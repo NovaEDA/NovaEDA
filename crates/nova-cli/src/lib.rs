@@ -4,6 +4,7 @@
 //! returns an `Outcome`, which is printed here.
 
 mod check;
+mod diff;
 mod export;
 mod fmt;
 mod git;
@@ -83,6 +84,21 @@ enum Command {
         path: PathBuf,
     },
 
+    /// Show what changed in the design.
+    ///
+    /// The files are compared with those of the last commit, or of the git
+    /// revision OLD. With NEW, two revisions are compared. OLD and NEW can
+    /// also be two schematic files or two board files.
+    Diff {
+        /// A git revision, such as `main` or `HEAD~1`, or a file.
+        old: Option<String>,
+        /// A git revision, or a file.
+        new: Option<String>,
+        /// A project folder or project file.
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
+
     /// Rewrite files in the form Nova writes them.
     Fmt {
         /// A folder, or one file.
@@ -130,6 +146,41 @@ enum Command {
 enum GitCommand {
     /// Make a repository, `.gitignore` and `.gitattributes`.
     Init,
+
+    /// Let git merge designs and check files before a commit.
+    ///
+    /// This is for one copy of a repository. Everyone who works on the design
+    /// runs it in theirs.
+    Setup {
+        /// Take it back.
+        #[arg(long)]
+        remove: bool,
+    },
+
+    /// Put the changes of two sides together, for git to run.
+    ///
+    /// The result is written to OURS. The exit code is 1 if there are
+    /// conflicts.
+    Merge {
+        /// The file both sides started from.
+        base: PathBuf,
+        /// The file of this side.
+        ours: PathBuf,
+        /// The file of the other side.
+        theirs: PathBuf,
+        /// What the file is called in the repository. Left out, it is OURS.
+        name: Option<PathBuf>,
+    },
+
+    /// What git runs at certain times.
+    #[command(subcommand)]
+    Hook(HookCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum HookCommand {
+    /// Check how the files that are about to be committed are written.
+    PreCommit,
 }
 
 #[derive(Debug, Subcommand)]
@@ -358,7 +409,8 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Info { path } => info::run(path, cli.verbose),
         Command::Fmt { path, check } => fmt::run(path, *check),
         Command::Migrate { path } => migrate::run(path),
-        Command::Git(GitCommand::Init) => git::init(cli.verbose),
+        Command::Diff { old, new, path } => diff::run(old.as_deref(), new.as_deref(), path),
+        Command::Git(command) => git_command(command, cli.verbose),
         Command::Sch(SchCommand::List { path }) => sch::list(path),
         Command::Sch(SchCommand::Nets { path }) => sch::nets(path),
         Command::Sch(SchCommand::Annotate { path, reset }) => sch::annotate(path, *reset),
@@ -378,6 +430,21 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
             export::pos(path, output.as_deref())
         }
         Command::Lib(command) => lib_command(command),
+    }
+}
+
+fn git_command(command: &GitCommand, verbose: bool) -> Result<Outcome, String> {
+    match command {
+        GitCommand::Init => git::init(verbose),
+        GitCommand::Setup { remove: false } => git::setup::install(),
+        GitCommand::Setup { remove: true } => git::setup::remove(),
+        GitCommand::Merge {
+            base,
+            ours,
+            theirs,
+            name,
+        } => git::merge::run(base, ours, theirs, name.as_deref().unwrap_or(ours)),
+        GitCommand::Hook(HookCommand::PreCommit) => git::hook::pre_commit(),
     }
 }
 
