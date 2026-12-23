@@ -1,7 +1,8 @@
 //! Opening a whole project: its schematic, board and libraries.
 //!
 //! [`parse_prj`] reads only the project file. [`open_project`] also reads what
-//! it names, into the [`Project`] that editors change.
+//! it names, into the [`Project`] that editors change. [`load_libraries`] reads
+//! libraries alone.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -50,6 +51,26 @@ impl fmt::Display for OpenError {
 
 impl std::error::Error for OpenError {}
 
+/// One library file and what it holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LibraryFile {
+    /// The file.
+    pub path: PathBuf,
+    /// What is in it.
+    pub library: Library,
+}
+
+/// The contents of a library file.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Library {
+    /// From a `.nva_sym` file.
+    Symbols(SymbolLibrary),
+    /// From a `.nva_fp` file.
+    Footprint(Footprint),
+    /// From a `.nva_mod` file.
+    Modules(Vec<Module>),
+}
+
 /// Opens a project, given its folder or its `.nva_prj` file.
 ///
 /// The schematic and the board are read, and every `.nva_sym`, `.nva_fp` and
@@ -76,25 +97,16 @@ impl std::error::Error for OpenError {}
 /// # Ok::<(), nova_parser::parser::project::OpenError>(())
 /// ```
 pub fn open_project(path: impl AsRef<Path>) -> Result<Opened, OpenError> {
-    let path = project_file(path.as_ref())?;
-    let file = match parse_prj(&path) {
-        Ok(file) => file,
-        Err(error) => {
-            // Read again only to say where the mistake is.
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
-            let problems = prj_problems(&path, &text, error);
-            return Err(OpenError { problems });
-        }
-    };
+    let file = read_project(path.as_ref())?;
     let manifest = file.manifest();
     let documents = &manifest.documents;
-    let below_root = |path: &Path| file.root().join(path.strip_prefix(".").unwrap_or(path));
+    let below_root = |path: &Path| below(file.root(), path);
 
     let mut problems = Vec::new();
     let main = &documents.main_schematic;
     if documents.schematics.iter().any(|sheet| sheet != main) {
         let message = "several schematic sheets are not supported yet";
-        problems.push(Problem::new(&path, message));
+        problems.push(Problem::new(file.manifest_path(), message));
     }
 
     // One list of everything to read, so that the schematic, the board and the
@@ -114,35 +126,17 @@ pub fn open_project(path: impl AsRef<Path>) -> Result<Opened, OpenError> {
     let mut schematic = Schematic::default();
     let mut board = Board::default();
     let mut libraries = Libraries::default();
-    // The file that first used each name in the libraries.
-    let mut names = BTreeMap::new();
+    let mut names = Names::new();
     for ((_, file), content) in files.iter().zip(read) {
-        let mut is_new = |kind: &'static str, name: &str, problems: &mut Vec<Problem>| {
-            let first = *names.entry((kind, name.to_string())).or_insert(file);
-            if first != file {
-                let message = format!("{kind} {name:?} is also in {}", first.display());
-                problems.push(Problem::new(file, message));
-            }
-            first == file
-        };
         match content {
             Ok(Content::Schematic(content)) => schematic = content,
             Ok(Content::Board(content)) => board = content,
-            Ok(Content::Symbols(library)) => {
-                if is_new("symbol library", &library.name, &mut problems) {
-                    libraries.symbols.push(library);
-                }
-            }
-            Ok(Content::Footprint(footprint)) => {
-                if is_new("footprint", &footprint.name, &mut problems) {
-                    libraries.footprints.push(footprint);
-                }
-            }
-            Ok(Content::Modules(modules)) => {
-                for module in modules {
-                    if is_new("module", &module.name, &mut problems) {
-                        libraries.modules.modules.push(module);
-                    }
+            Ok(Content::Library(library)) => {
+                match keep_new(library, file, &mut names, &mut problems) {
+                    Some(Library::Symbols(library)) => libraries.symbols.push(library),
+                    Some(Library::Footprint(footprint)) => libraries.footprints.push(footprint),
+                    Some(Library::Modules(modules)) => libraries.modules.modules.extend(modules),
+                    None => {}
                 }
             }
             Err(found) => problems.extend(found),
@@ -161,6 +155,149 @@ pub fn open_project(path: impl AsRef<Path>) -> Result<Opened, OpenError> {
         libraries,
     };
     Ok(Opened { project, file })
+}
+
+/// Reads libraries alone, without the design that uses them.
+///
+/// `path` is a project, as for [`open_project`], and then its library folders
+/// are read; or another folder, and then every library file below it; or one
+/// library file. The files are in path order.
+///
+/// # Errors
+///
+/// Returns [`OpenError`] with every problem found: a file that cannot be read
+/// or parsed, or two symbol libraries, footprints or modules with one name.
+///
+/// # Examples
+///
+/// ```no_run
+/// use nova_parser::parser::project::load_libraries;
+///
+/// let files = load_libraries("example/files")?;
+/// println!("{} library files", files.len());
+/// # Ok::<(), nova_parser::parser::project::OpenError>(())
+/// ```
+pub fn load_libraries(path: impl AsRef<Path>) -> Result<Vec<LibraryFile>, OpenError> {
+    let mut problems = Vec::new();
+    let files = find_libraries(path.as_ref(), &mut problems)?;
+    let read = parallel::map(&files, usize::MAX, |(kind, file)| read_file(*kind, file));
+
+    let mut found = Vec::new();
+    let mut names = Names::new();
+    for ((_, file), content) in files.iter().zip(read) {
+        match content {
+            Ok(Content::Library(library)) => {
+                let kept = keep_new(library, file, &mut names, &mut problems);
+                found.extend(kept.map(|library| LibraryFile {
+                    path: file.clone(),
+                    library,
+                }));
+            }
+            // Only library files are on the list.
+            Ok(Content::Schematic(_) | Content::Board(_)) => {}
+            Err(wrong) => problems.extend(wrong),
+        }
+    }
+    if problems.is_empty() {
+        Ok(found)
+    } else {
+        Err(OpenError { problems })
+    }
+}
+
+/// The library files `path` stands for.
+fn find_libraries(
+    path: &Path,
+    problems: &mut Vec<Problem>,
+) -> Result<Vec<(FileKind, PathBuf)>, OpenError> {
+    let fail = |message: String| OpenError {
+        problems: vec![Problem::new(path, message)],
+    };
+    let metadata =
+        std::fs::metadata(path).map_err(|error| fail(format!("cannot read: {error}")))?;
+    let is_library = |kind: &FileKind| {
+        matches!(
+            kind,
+            FileKind::SymbolLibrary | FileKind::Footprint | FileKind::Module
+        )
+    };
+    if is_project(path) {
+        let file = read_project(path)?;
+        let below_root = |folder: &Path| below(file.root(), folder);
+        let folders = &file.manifest().libraries;
+        return Ok(library_files(folders, &below_root, problems));
+    }
+    if metadata.is_dir() {
+        let mut files = BTreeMap::new();
+        walk(path, problems, &mut |file| {
+            if let Some(kind) = FileKind::from_path(&file).filter(is_library) {
+                files.insert(file, kind);
+            }
+        });
+        return Ok(files.into_iter().map(|(file, kind)| (kind, file)).collect());
+    }
+    match FileKind::from_path(path).filter(is_library) {
+        Some(kind) => Ok(vec![(kind, path.to_path_buf())]),
+        None => Err(fail("not a library file".into())),
+    }
+}
+
+/// Whether the path is a project file or a folder holding one.
+fn is_project(path: &Path) -> bool {
+    let is_manifest = |path: &Path| FileKind::from_path(path) == Some(FileKind::Project);
+    match std::fs::read_dir(path) {
+        Ok(entries) => entries.flatten().any(|entry| is_manifest(&entry.path())),
+        Err(_) => is_manifest(path),
+    }
+}
+
+/// Reads the project file that `path` names or holds.
+fn read_project(path: &Path) -> Result<prj_parser::Project, OpenError> {
+    let path = project_file(path)?;
+    parse_prj(&path).map_err(|error| {
+        // Read again only to say where the mistake is.
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        OpenError {
+            problems: prj_problems(&path, &text, error),
+        }
+    })
+}
+
+/// A path of the project file, which is relative to the project folder.
+fn below(root: &Path, path: &Path) -> PathBuf {
+    root.join(path.strip_prefix(".").unwrap_or(path))
+}
+
+/// Each name in the libraries with the file that used it first.
+type Names<'a> = BTreeMap<(&'static str, String), &'a Path>;
+
+/// The library without what has a name another file used, which is a problem.
+fn keep_new<'a>(
+    library: Library,
+    file: &'a Path,
+    names: &mut Names<'a>,
+    problems: &mut Vec<Problem>,
+) -> Option<Library> {
+    let mut is_new = |kind: &'static str, name: &str| {
+        let first = *names.entry((kind, name.to_string())).or_insert(file);
+        if first != file {
+            let message = format!("{kind} {name:?} is also in {}", first.display());
+            problems.push(Problem::new(file, message));
+        }
+        first == file
+    };
+    match library {
+        Library::Symbols(library) => {
+            is_new("symbol library", &library.name).then_some(Library::Symbols(library))
+        }
+        Library::Footprint(footprint) => {
+            is_new("footprint", &footprint.name).then_some(Library::Footprint(footprint))
+        }
+        Library::Modules(mut modules) => {
+            modules.retain(|module| is_new("module", &module.name));
+            Some(Library::Modules(modules))
+        }
+    }
 }
 
 /// The project file that `path` names or holds.
@@ -192,9 +329,7 @@ fn project_file(path: &Path) -> Result<PathBuf, OpenError> {
 enum Content {
     Schematic(Schematic),
     Board(Board),
-    Symbols(SymbolLibrary),
-    Footprint(Footprint),
-    Modules(Vec<Module>),
+    Library(Library),
 }
 
 /// Reads a document or a library file. The project file is not read here.
@@ -203,10 +338,14 @@ fn read_file(kind: FileKind, file: &Path) -> Result<Content, Vec<Problem>> {
     match kind {
         FileKind::Schematic => parse_sch(file).map(Content::Schematic).map_err(problems),
         FileKind::Board => parse_pcb(file).map(Content::Board).map_err(problems),
-        FileKind::SymbolLibrary => parse_sym(file).map(Content::Symbols).map_err(problems),
-        FileKind::Footprint => parse_fp(file).map(Content::Footprint).map_err(problems),
+        FileKind::SymbolLibrary => parse_sym(file)
+            .map(|library| Content::Library(Library::Symbols(library)))
+            .map_err(problems),
+        FileKind::Footprint => parse_fp(file)
+            .map(|footprint| Content::Library(Library::Footprint(footprint)))
+            .map_err(problems),
         FileKind::Module => parse_mod(file)
-            .map(|library| Content::Modules(library.modules))
+            .map(|library| Content::Library(Library::Modules(library.modules)))
             .map_err(|error| mod_problems(file, error)),
         FileKind::Project => Err(vec![Problem::new(file, "not a document or a library")]),
     }
