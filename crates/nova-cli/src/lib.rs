@@ -8,6 +8,7 @@ mod export;
 mod fmt;
 mod git;
 mod info;
+mod library;
 mod migrate;
 mod new;
 mod pcb;
@@ -109,6 +110,13 @@ enum Command {
     /// Make files from a design.
     #[command(subcommand)]
     Export(ExportCommand),
+
+    /// Work with libraries of parts.
+    ///
+    /// Libraries are read from the library folders of a project, from every
+    /// library file below another folder, or from one file.
+    #[command(subcommand)]
+    Lib(LibCommand),
 }
 
 #[derive(Debug, Subcommand)]
@@ -159,6 +167,33 @@ enum ExportCommand {
         /// The file to write. It is printed if left out.
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum LibCommand {
+    /// List the parts and footprints.
+    List {
+        /// A project, a folder of libraries or one library file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+
+    /// Find parts by name, group, description or tag.
+    Search {
+        query: String,
+        /// A project, a folder of libraries or one library file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+
+    /// Show one part or footprint.
+    Show {
+        /// Such as `basic/Resistor/0603`.
+        name: String,
+        /// A project, a folder of libraries or one library file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
     },
 }
 
@@ -216,7 +251,22 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Export(ExportCommand::Pos { path, output }) => {
             export::pos(path, output.as_deref())
         }
+        Command::Lib(command) => lib_command(command),
     }
+}
+
+fn lib_command(command: &LibCommand) -> Result<Outcome, String> {
+    use library::view;
+    match command {
+        LibCommand::List { path } => view::list(path),
+        LibCommand::Search { query, path } => view::search(query, path),
+        LibCommand::Show { name, path } => view::show(name, path),
+    }
+}
+
+/// A line that says what its value is.
+fn labeled(label: &str, value: &str) -> String {
+    format!("{:<11}{value}", format!("{label}:"))
 }
 
 /// The project in a folder, or of a project file.

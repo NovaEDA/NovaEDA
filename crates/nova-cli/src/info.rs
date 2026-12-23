@@ -2,17 +2,14 @@
 
 use std::path::Path;
 
-use nova_parser::parser::project::open_project;
 use serde_json::json;
 
-use crate::Outcome;
+use crate::{Outcome, labeled, open};
 
 /// Shows the size of a project and, if `verbose` is set, its libraries by
 /// name.
 pub(crate) fn run(path: &Path, verbose: bool) -> Result<Outcome, String> {
-    let project = open_project(path)
-        .map_err(|error| error.to_string())?
-        .project;
+    let project = open(path)?;
     let (schematic, board) = (&project.schematic, &project.board);
     let libraries = &project.libraries;
     let symbols: Vec<_> = libraries.symbols.iter().map(|found| &found.name).collect();
@@ -46,7 +43,7 @@ pub(crate) fn run(path: &Path, verbose: bool) -> Result<Outcome, String> {
     ];
     let mut lines: Vec<String> = rows
         .iter()
-        .map(|(label, value)| format!("{:<11}{value}", format!("{label}:")))
+        .map(|(label, value)| labeled(label, value))
         .collect();
     if verbose {
         for (what, names) in [
