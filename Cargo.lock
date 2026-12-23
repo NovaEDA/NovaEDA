@@ -247,6 +247,7 @@ version = "0.1.0"
 dependencies = [
  "nova-core",
  "nova-parser",
+ "thiserror",
  "uuid",
 ]
 

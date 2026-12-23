@@ -246,19 +246,24 @@ pub fn draw(project: &Project) -> Drawing {
     }
 
     for (id, label) in &schematic.labels {
-        label_items(*id, label, &mut items);
+        label_items(Some(*id), label, &mut items);
     }
     for (id, mark) in &schematic.no_connects {
-        let arm = 635_000;
-        for side in [arm, -arm] {
-            let figure = Figure::Line {
-                from: offset(mark.at, -arm, -side),
-                to: offset(mark.at, arm, side),
-            };
-            push(&mut items, Some(*id), Layer::NoConnect, figure);
-        }
+        mark_items(Some(*id), mark.at, &mut items);
     }
     Drawing { items }
+}
+
+/// A cross over the end of a pin.
+pub(crate) fn mark_items(id: Option<Id>, at: Point, items: &mut Vec<Item>) {
+    let arm = 635_000;
+    for side in [arm, -arm] {
+        let figure = Figure::Line {
+            from: offset(at, -arm, -side),
+            to: offset(at, arm, side),
+        };
+        push(items, id, Layer::NoConnect, figure);
+    }
 }
 
 fn push(items: &mut Vec<Item>, id: Option<Id>, layer: Layer, figure: Figure) {
@@ -473,14 +478,14 @@ fn pin_texts(end: Point, body: Point, number: &str, name: Option<&str>) -> Vec<F
 }
 
 /// A signal's name beside its point, or the symbol of a supply or of ground.
-fn label_items(id: Id, label: &Label, items: &mut Vec<Item>) {
+pub(crate) fn label_items(id: Option<Id>, label: &Label, items: &mut Vec<Item>) {
     let at = label.at;
     let line = |from: (i64, i64), to: (i64, i64), items: &mut Vec<Item>| {
         let figure = Figure::Line {
             from: offset(at, from.0, from.1),
             to: offset(at, to.0, to.1),
         };
-        push(items, Some(id), Layer::Power, figure);
+        push(items, id, Layer::Power, figure);
     };
     let (layer, position, anchor) = match label.kind {
         LabelKind::Signal => {
@@ -489,7 +494,7 @@ fn label_items(id: Id, label: &Label, items: &mut Vec<Item>) {
                 radius: DOT / 2,
                 filled: false,
             };
-            push(items, Some(id), Layer::Label, figure);
+            push(items, id, Layer::Label, figure);
             (Layer::Label, offset(at, MM / 3, -MM / 3), Anchor::Start)
         }
         LabelKind::Power => {
@@ -506,5 +511,5 @@ fn label_items(id: Id, label: &Label, items: &mut Vec<Item>) {
         }
     };
     let figure = text_figure(position, label.name.clone(), TEXT, anchor);
-    push(items, Some(id), layer, figure);
+    push(items, id, layer, figure);
 }

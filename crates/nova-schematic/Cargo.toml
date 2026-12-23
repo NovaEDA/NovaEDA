@@ -6,6 +6,7 @@ license-file.workspace = true
 
 [dependencies]
 nova-core = { path = "../nova-core" }
+thiserror = "2.0.22"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
