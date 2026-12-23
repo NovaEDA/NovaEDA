@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::TempDir;
+use common::{KICAD_SHEET, TempDir};
 use std::path::PathBuf;
 
 use eframe::egui::{self, Key, Modifiers, Pos2, Role, Vec2};
@@ -469,6 +469,31 @@ fn a_double_click_beside_symbols_or_with_another_tool_shows_nothing() {
     press(&mut window, Key::W);
     double_click(&mut window, g(0, 0));
     assert!(!is_dialog_open(&window));
+}
+
+#[test]
+fn importing_opens_the_design_and_says_what_was_left_out() {
+    let dir = TempDir::new();
+    let file = dir.path("old.kicad_sch");
+    std::fs::write(&file, KICAD_SHEET).unwrap();
+    let mut window = window(NovaApp::new(None));
+    assert!(shows(&window, "Import design…"));
+    window.state_mut().import(&file, &dir.path("blink"));
+    window.run();
+    assert_eq!(symbols(&window), 1);
+    assert!(is_dialog_open(&window));
+    assert!(shows(&window, "left out 1 text"));
+    button(&mut window, "Close");
+    assert!(!is_dialog_open(&window));
+
+    // The menu has it too, and a file that cannot be read changes nothing.
+    button(&mut window, "File");
+    assert!(shows(&window, "Import…"));
+    std::fs::write(&file, "(kicad_sch (wire))").unwrap();
+    window.state_mut().import(&file, &dir.path("other"));
+    window.run();
+    assert!(shows(&window, "old.kicad_sch"));
+    assert_eq!(symbols(&window), 1);
 }
 
 #[test]

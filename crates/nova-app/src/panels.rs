@@ -34,6 +34,7 @@ impl NovaApp {
             ui.menu_button("File", |ui| {
                 entry(ui, actions, "New…", "Ctrl+N", Action::New);
                 entry(ui, actions, "Open…", "Ctrl+O", Action::Open);
+                entry(ui, actions, "Import…", "", Action::Import);
                 ui.menu_button("Open recent", |ui| {
                     for path in self.recent.paths() {
                         if ui.button(path.display().to_string()).clicked() {
@@ -100,6 +101,9 @@ impl NovaApp {
             }
             if ui.button("Open project…").clicked() {
                 actions.push(Action::Open);
+            }
+            if ui.button("Import design…").clicked() {
+                actions.push(Action::Import);
             }
             if !self.recent.paths().is_empty() {
                 ui.add_space(24.0);
@@ -412,15 +416,13 @@ impl NovaApp {
         };
         match dialog {
             Dialog::Error(error) => {
-                let shown = egui::Modal::new(egui::Id::unique("error")).show(ctx, |ui| {
-                    ui.set_max_width(480.0);
-                    ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-                        ui.label(&error);
-                    });
-                    ui.button("Close").clicked()
-                });
-                if !shown.inner && !shown.should_close() {
+                if !is_read(ctx, None, &error) {
                     self.dialog = Some(Dialog::Error(error));
+                }
+            }
+            Dialog::Notes(notes) => {
+                if !is_read(ctx, Some("Not everything could be taken over"), &notes) {
+                    self.dialog = Some(Dialog::Notes(notes));
                 }
             }
             Dialog::Unsaved(action) => self.ask_to_save(ctx, action),
@@ -537,6 +539,22 @@ fn is_same_tool(a: &Tool, b: &Tool) -> bool {
         (Tool::Label { kind: a, .. }, Tool::Label { kind: b, .. }) => a == b,
         _ => std::mem::discriminant(a) == std::mem::discriminant(b),
     }
+}
+
+/// Shows a message. Returns whether the user closed it.
+fn is_read(ctx: &egui::Context, heading: Option<&str>, message: &str) -> bool {
+    let shown = egui::Modal::new(egui::Id::unique("message")).show(ctx, |ui| {
+        ui.set_max_width(480.0);
+        if let Some(heading) = heading {
+            ui.heading(heading);
+            ui.add_space(4.0);
+        }
+        ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+            ui.label(message);
+        });
+        ui.button("Close").clicked()
+    });
+    shown.inner || shown.should_close()
 }
 
 /// One line of a menu. The keys are shown as this system writes them.

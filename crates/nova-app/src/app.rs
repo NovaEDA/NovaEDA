@@ -21,6 +21,8 @@ use crate::{Document, Recent};
 pub(crate) enum Action {
     New,
     Open,
+    /// Makes a project of a design of another program.
+    Import,
     OpenPath(PathBuf),
     Save,
     CloseProject,
@@ -79,6 +81,8 @@ pub(crate) enum Dialog {
     /// The design has unsaved changes and the action would lose them.
     Unsaved(Action),
     Error(String),
+    /// What an import left out or changed.
+    Notes(String),
     /// Everything about one symbol.
     Symbol(Box<Details>),
     /// Which symbol to place.
@@ -225,6 +229,20 @@ impl NovaApp {
         }
     }
 
+    /// Makes a project of a design of another program in a new folder, opens
+    /// it and shows what was left out.
+    pub fn import(&mut self, file: &Path, folder: &Path) {
+        match Document::import(file, folder) {
+            Ok((document, notes)) => {
+                self.adopt(document);
+                if !notes.is_empty() {
+                    self.dialog = Some(Dialog::Notes(notes.join("\n")));
+                }
+            }
+            Err(error) => self.report(error),
+        }
+    }
+
     fn adopt(&mut self, document: Document) {
         self.recent.add(document.manifest());
         self.catalog = catalog(&document.editor.project().libraries);
@@ -333,7 +351,12 @@ impl NovaApp {
     pub(crate) fn request(&mut self, action: Action, ctx: &egui::Context) {
         let discards = matches!(
             action,
-            Action::New | Action::Open | Action::OpenPath(_) | Action::CloseProject | Action::Quit
+            Action::New
+                | Action::Open
+                | Action::Import
+                | Action::OpenPath(_)
+                | Action::CloseProject
+                | Action::Quit
         );
         if discards {
             self.commit_fields();
@@ -361,6 +384,22 @@ impl NovaApp {
                     .add_filter("Nova project", &["nva_prj"]);
                 if let Some(file) = dialog.pick_file() {
                     self.open(&file);
+                }
+            }
+            Action::Import => {
+                let endings = ["kicad_pro", "kicad_sch", "kicad_pcb", "sch", "brd"];
+                let dialog = rfd::FileDialog::new()
+                    .set_title("Import a design of KiCad or EAGLE")
+                    .add_filter("KiCad and EAGLE", &endings);
+                let Some(file) = dialog.pick_file() else {
+                    return;
+                };
+                let name = file.file_stem().unwrap_or_default().to_string_lossy();
+                let dialog = rfd::FileDialog::new()
+                    .set_title("New project: a folder of this name is made")
+                    .set_file_name(name);
+                if let Some(folder) = dialog.save_file() {
+                    self.import(&file, &folder);
                 }
             }
             Action::OpenPath(path) => self.open(&path),

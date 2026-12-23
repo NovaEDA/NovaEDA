@@ -3,11 +3,12 @@
 use std::path::{Path, PathBuf};
 
 use nova_core::Board;
+use nova_parser::import::{import_design, save_design};
 use nova_parser::parser::pcb_parser::save_pcb;
 use nova_parser::parser::prj_parser::create_prj;
 use nova_parser::parser::project::{lock_path, open_project};
 use nova_parser::parser::sch_parser::save_sch;
-use nova_parser::utils::fs::{Lock, try_lock, write_replacing};
+use nova_parser::utils::fs::{Lock, try_lock, write_new, write_replacing};
 use nova_parser::utils::path::is_valid_file_name;
 use nova_schematic::{DEFAULT_SYMBOLS, Editor};
 
@@ -59,19 +60,26 @@ impl Document {
     /// Returns what to tell the user: the name cannot be used, something is in
     /// the way, or a file cannot be written.
     pub fn create(folder: &Path) -> Result<Self, String> {
-        let name = folder.file_name().and_then(|name| name.to_str());
-        let name = name
-            .filter(|name| is_valid_file_name(name))
-            .ok_or_else(|| format!("{}: not a usable project name", folder.display()))?;
-        // A link that leads nowhere is in the way as much as a folder is.
-        if folder.symlink_metadata().is_ok() {
-            return Err(format!("{} already exists", folder.display()));
-        }
+        let name = new_name(folder)?;
         create_prj(folder, name).map_err(|error| error.to_string())?;
-        let symbols = folder.join("lib").join("std.nva_sym");
-        write_replacing(&symbols, DEFAULT_SYMBOLS)
-            .map_err(|error| format!("{}: {error}", symbols.display()))?;
+        add_default_symbols(folder)?;
         Self::open(folder)
+    }
+
+    /// Makes a project of a design of another program, in a new folder after
+    /// which it is named, and opens it. Also returns what was left out or
+    /// changed, for the user to read.
+    ///
+    /// # Errors
+    ///
+    /// Returns what to tell the user: `file` cannot be read, or why the
+    /// project cannot be created.
+    pub fn import(file: &Path, folder: &Path) -> Result<(Self, Vec<String>), String> {
+        let name = new_name(folder)?;
+        let design = import_design(file).map_err(|error| error.to_string())?;
+        save_design(folder, name, &design.project).map_err(|error| error.to_string())?;
+        add_default_symbols(folder)?;
+        Ok((Self::open(folder)?, design.notes))
     }
 
     /// Writes the schematic, and the board if it was changed.
@@ -107,6 +115,25 @@ impl Document {
     pub fn folder(&self) -> &Path {
         self.manifest.parent().unwrap_or(Path::new("."))
     }
+}
+
+/// The name of a project in a folder that is yet to be made.
+fn new_name(folder: &Path) -> Result<&str, String> {
+    let name = folder.file_name().and_then(|name| name.to_str());
+    let name = name
+        .filter(|name| is_valid_file_name(name))
+        .ok_or_else(|| format!("{}: not a usable project name", folder.display()))?;
+    // A link that leads nowhere is in the way as much as a folder is.
+    if folder.symlink_metadata().is_ok() {
+        return Err(format!("{} already exists", folder.display()));
+    }
+    Ok(name)
+}
+
+/// Writes the symbols every project starts with.
+fn add_default_symbols(folder: &Path) -> Result<(), String> {
+    let file = folder.join("lib").join("std.nva_sym");
+    write_new(&file, DEFAULT_SYMBOLS).map_err(|error| format!("{}: {error}", file.display()))
 }
 
 /// The projects opened lately, the newest first.
