@@ -7,3 +7,6 @@ license-file.workspace = true
 [dependencies]
 nova-core = { path = "../nova-core" }
 uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+nova-parser = { path = "../nova-parser" }

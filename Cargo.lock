@@ -246,6 +246,7 @@ name = "nova-schematic"
 version = "0.1.0"
 dependencies = [
  "nova-core",
+ "nova-parser",
  "uuid",
 ]
 
