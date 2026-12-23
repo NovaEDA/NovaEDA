@@ -9,13 +9,17 @@ mod git;
 mod info;
 mod migrate;
 mod new;
+mod sch;
 
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use serde_json::Value;
+use nova_core::Point;
+use nova_core::units::format_mm;
+use nova_parser::parser::project::open_project;
+use serde_json::{Value, json};
 
 /// Command line interface of Nova EDA.
 #[derive(Debug, Parser)]
@@ -91,12 +95,26 @@ enum Command {
     /// Use git with a project.
     #[command(subcommand)]
     Git(GitCommand),
+
+    /// Work with the schematic of a project.
+    #[command(subcommand)]
+    Sch(SchCommand),
 }
 
 #[derive(Debug, Subcommand)]
 enum GitCommand {
     /// Make a repository, `.gitignore` and `.gitattributes`.
     Init,
+}
+
+#[derive(Debug, Subcommand)]
+enum SchCommand {
+    /// List the symbols.
+    List {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
 }
 
 /// What a command did.
@@ -145,7 +163,55 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Fmt { path, check } => fmt::run(path, *check),
         Command::Migrate { path } => migrate::run(path),
         Command::Git(GitCommand::Init) => git::init(cli.verbose),
+        Command::Sch(SchCommand::List { path }) => sch::list(path),
     }
+}
+
+/// The project in a folder, or of a project file.
+fn open(path: &Path) -> Result<nova_core::Project, String> {
+    open_project(path)
+        .map(|opened| opened.project)
+        .map_err(|error| error.to_string())
+}
+
+/// A text for a column, which is never left empty.
+fn cell(text: Option<&str>) -> String {
+    text.filter(|text| !text.is_empty())
+        .unwrap_or("-")
+        .to_string()
+}
+
+fn point_text(point: Point) -> String {
+    format!("{} {}", format_mm(point.x), format_mm(point.y))
+}
+
+/// A position as two lengths, written as in the files.
+fn point_json(point: Point) -> Value {
+    json!([format_mm(point.x), format_mm(point.y)])
+}
+
+/// Lines with their cells in columns, two spaces apart.
+fn table(rows: &[Vec<String>]) -> Vec<String> {
+    // Measured as printed, so that escapes do not move the columns.
+    let rows: Vec<Vec<String>> = (rows.iter())
+        .map(|row| row.iter().map(|cell| printable(cell)).collect())
+        .collect();
+    let mut widths = Vec::new();
+    for row in &rows {
+        widths.resize(widths.len().max(row.len()), 0);
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = cell.chars().count().max(*width);
+        }
+    }
+    rows.iter()
+        .map(|row| {
+            let cells = row.iter().zip(&widths);
+            let padded: Vec<_> = cells
+                .map(|(cell, &width)| format!("{cell:width$}"))
+                .collect();
+            padded.join("  ").trim_end().to_string()
+        })
+        .collect()
 }
 
 /// A number with its noun, which takes an `s` unless there is one of it.
