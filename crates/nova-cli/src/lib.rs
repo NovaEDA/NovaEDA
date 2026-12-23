@@ -5,6 +5,7 @@
 
 mod check;
 mod git;
+mod info;
 mod new;
 
 use std::io::{self, Write};
@@ -59,6 +60,13 @@ enum Command {
         syntax: bool,
     },
 
+    /// Show what a project holds.
+    Info {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+
     /// Use git with a project.
     #[command(subcommand)]
     Git(GitCommand),
@@ -110,6 +118,7 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
     match &cli.command {
         Command::New { name, no_git } => new::run(name, !no_git, cli.verbose),
         Command::Check { path, syntax } => check::run(path, *syntax, cli.verbose),
+        Command::Info { path } => info::run(path, cli.verbose),
         Command::Git(GitCommand::Init) => git::init(cli.verbose),
     }
 }
