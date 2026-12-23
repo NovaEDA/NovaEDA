@@ -10,8 +10,8 @@
 //! | `edit` | Commands that change a design, with undo and redo |
 //!
 //! [`units`] and [`reference`](mod@reference) are helpers that all of them use.
-//! [`check_design`] finds mistakes in a design, [`nets`] says what the
-//! schematic connects, [`erc`] checks its electrical rules and [`annotate`]
+//! [`check_design`] finds mistakes in a design, [`nets()`] says what the
+//! schematic connects, [`erc()`] checks its electrical rules and [`annotate()`]
 //! numbers its parts. [`diff_schematics`] and [`merge_schematics`] compare
 //! designs and put the changes of two people together.
 
