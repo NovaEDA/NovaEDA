@@ -3,13 +3,77 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use nova_core::FindingKind;
 use nova_core::reference::natural_cmp;
 use nova_core::units::{format_deg, format_mm};
+use nova_parser::parser::netlist::{listed_nets, serialize_netlist};
 use nova_parser::utils::fs::write_replacing;
 use serde_json::{Value, json};
 
+use crate::check::finding_json;
 use crate::pcb::side_name;
 use crate::{Outcome, count, open};
+
+/// Writes what the schematic connects.
+pub(crate) fn netlist(path: &Path, output: Option<&Path>) -> Result<Outcome, String> {
+    let project = open(path)?;
+    // With these, the netlist would not say what the circuit is.
+    let problems: Vec<_> = (nova_core::erc(&project).into_iter())
+        .filter(|finding| {
+            matches!(
+                finding.kind,
+                FindingKind::MissingLibrarySymbol
+                    | FindingKind::UnsupportedTurn
+                    | FindingKind::DuplicateReference
+                    | FindingKind::UnnumberedReference
+            )
+        })
+        .collect();
+    let mut outcome = Outcome {
+        lines: Vec::new(),
+        summary: String::new(),
+        json: json!({
+            "file": null,
+            "findings": problems.iter().map(finding_json).collect::<Vec<_>>(),
+        }),
+        found: !problems.is_empty(),
+    };
+    if !problems.is_empty() {
+        outcome.lines = problems
+            .into_iter()
+            .map(|finding| finding.message)
+            .collect();
+        let found = count(outcome.lines.len(), "problem");
+        outcome.summary = format!("not written: {found}");
+        return Ok(outcome);
+    }
+
+    let text = serialize_netlist(&project);
+    let Some(output) = output else {
+        outcome.json["netlist"] = text.clone().into();
+        outcome.lines = text.lines().map(str::to_string).collect();
+        return Ok(outcome);
+    };
+    write_new_output(output, &text)?;
+    let shown = output.display();
+    outcome.json["file"] = shown.to_string().into();
+    outcome.summary = format!(
+        "wrote {shown}: {}, {}",
+        count(project.schematic.symbols.len(), "part"),
+        count(listed_nets(&project).len(), "net")
+    );
+    Ok(outcome)
+}
+
+/// Writes an exported file, which must never take the place of a part of a
+/// design.
+pub(crate) fn write_new_output(output: &Path, text: &str) -> Result<(), String> {
+    let shown = output.display();
+    if is_nova_file(output) {
+        return Err(format!("{shown}: not writing over a Nova file"));
+    }
+    write_replacing(output, text).map_err(|error| format!("{shown}: {error}"))
+}
 
 /// The bill of materials: one line for each part to buy, with the references of
 /// the symbols that need it.
@@ -28,7 +92,8 @@ pub(crate) fn bom(path: &Path, output: Option<&Path>) -> Result<Outcome, String>
         let on_board = (project.board.parts.values())
             .find(|part| part.symbol == Some(*id))
             .and_then(|part| part.footprint.clone());
-        let footprint = on_board.or_else(|| found.as_ref()?.footprint.clone());
+        let footprint = (on_board.or_else(|| symbol.footprint.clone()))
+            .or_else(|| found.as_ref()?.footprint.clone());
         let (maker, code) = (found.and_then(|found| found.order))
             .map_or_else(Default::default, |order| (order.maker, order.code));
         let part = [
@@ -138,12 +203,7 @@ fn emit(
     json["file"] = Value::Null;
     if let Some(output) = output {
         let shown = output.display();
-        // An export must never take the place of a part of a design.
-        if is_nova_file(output) {
-            return Err(format!("{shown}: not writing over a Nova file"));
-        }
-        let text = outcome.lines.join("\n") + "\n";
-        write_replacing(output, &text).map_err(|error| format!("{shown}: {error}"))?;
+        write_new_output(output, &(outcome.lines.join("\n") + "\n"))?;
         json["file"] = shown.to_string().into();
         outcome.lines.clear();
         outcome.summary = format!("wrote {shown}: {wrote}");

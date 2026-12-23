@@ -4,7 +4,10 @@ use std::path::Path;
 
 use nova_core::reference::natural_cmp;
 use nova_core::units::format_deg;
-use nova_core::{FindingKind, check_design};
+use nova_core::{FindingKind, History, check_design};
+use nova_parser::parser::pcb_parser::save_pcb;
+use nova_parser::parser::project::open_project;
+use nova_parser::parser::sch_parser::save_sch;
 use serde_json::json;
 
 use crate::check::finding_json;
@@ -38,8 +41,10 @@ pub(crate) fn list(path: &Path) -> Result<Outcome, String> {
                 "reference": symbol.reference,
                 "value": symbol.value,
                 "lib": symbol.lib,
+                "footprint": symbol.footprint,
                 "at": point_json(symbol.at),
                 "turn": format_deg(symbol.turn),
+                "flip": symbol.flip,
             })).collect::<Vec<_>>(),
             "wires": wires,
         }),
@@ -68,11 +73,16 @@ pub(crate) fn nets(path: &Path) -> Result<Outcome, String> {
                 .map(|pin| format!("{}.{}", symbols[&pin.symbol].reference, pin.number))
                 .collect();
             let note = match pins.len() {
+                0 if net.wires.is_empty() => "label without pins".to_string(),
                 0 => format!("{} without pins", count(net.wires.len(), "wire")),
-                1 => "not connected".to_string(),
+                1 if net.labels.is_empty() => "not connected".to_string(),
+                1 => "only one pin".to_string(),
                 _ => String::new(),
             };
-            vec![cell(Some(&pins.join(" "))), note]
+            // A name made for a lone pin would say nothing.
+            let named = pins.len() > 1 || !net.labels.is_empty();
+            let name = named.then_some(net.name.as_str());
+            vec![cell(name), cell(Some(&pins.join(" "))), note]
         })
         .collect();
     let with_pins =
@@ -91,6 +101,8 @@ pub(crate) fn nets(path: &Path) -> Result<Outcome, String> {
         ),
         json: json!({
             "nets": nets.iter().map(|net| json!({
+                "name": net.name,
+                "labels": net.labels.iter().map(ToString::to_string).collect::<Vec<_>>(),
                 "pins": net.pins.iter().map(|pin| json!({
                     "reference": symbols[&pin.symbol].reference,
                     "number": pin.number,
@@ -101,5 +113,64 @@ pub(crate) fn nets(path: &Path) -> Result<Outcome, String> {
             "findings": findings.iter().map(finding_json).collect::<Vec<_>>(),
         }),
         found: !findings.is_empty(),
+    })
+}
+
+/// Checks the electrical rules.
+pub(crate) fn erc(path: &Path) -> Result<Outcome, String> {
+    let findings = nova_core::erc(&open(path)?);
+    let summary = match findings.len() {
+        0 => "no problems".to_string(),
+        found => count(found, "problem"),
+    };
+    Ok(Outcome {
+        lines: (findings.iter())
+            .map(|finding| finding.message.clone())
+            .collect(),
+        summary,
+        json: json!({ "findings": findings.iter().map(finding_json).collect::<Vec<_>>() }),
+        found: !findings.is_empty(),
+    })
+}
+
+/// Numbers the symbols, and the parts on the board that stand for them.
+pub(crate) fn annotate(path: &Path, all: bool) -> Result<Outcome, String> {
+    let mut opened = open_project(path).map_err(|error| error.to_string())?;
+    let changes = nova_core::annotate(&opened.project, all);
+    let commands = nova_core::annotation_commands(&opened.project, all);
+    let symbols = &opened.project.schematic.symbols;
+    let renamed: Vec<(String, String)> = (changes.iter())
+        .map(|(id, new)| (symbols[id].reference.clone(), new.clone()))
+        .collect();
+
+    let board = opened.project.board.clone();
+    History::default()
+        .execute_group(&mut opened.project, "Number the symbols", commands)
+        .map_err(|error| error.to_string())?;
+    let shown = |path: &Path, error| format!("{}: {error}", path.display());
+    if !renamed.is_empty() {
+        let file = opened.schematic_path();
+        save_sch(&file, &opened.project.schematic).map_err(|error| shown(&file, error))?;
+    }
+    if opened.project.board != board {
+        let file = opened.board_path();
+        save_pcb(&file, &opened.project.board).map_err(|error| shown(&file, error))?;
+    }
+
+    let summary = match renamed.len() {
+        0 => "every symbol has a number".to_string(),
+        changed => format!("numbered {}", count(changed, "symbol")),
+    };
+    Ok(Outcome {
+        lines: (renamed.iter())
+            .map(|(old, new)| format!("{} -> {new}", cell(Some(old))))
+            .collect(),
+        summary,
+        json: json!({
+            "renamed": (renamed.iter())
+                .map(|(old, new)| json!({ "from": old, "to": new }))
+                .collect::<Vec<_>>(),
+        }),
+        found: false,
     })
 }

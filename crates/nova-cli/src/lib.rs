@@ -69,6 +69,13 @@ enum Command {
         syntax: bool,
     },
 
+    /// Check the electrical rules of the schematic.
+    Erc {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+
     /// Show what a project holds.
     Info {
         /// A project folder or project file.
@@ -140,6 +147,16 @@ enum SchCommand {
         #[arg(default_value = ".")]
         path: PathBuf,
     },
+
+    /// Number the symbols that have no number yet, such as `R?`.
+    Annotate {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Number every symbol again.
+        #[arg(long)]
+        reset: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -154,6 +171,16 @@ enum PcbCommand {
 
 #[derive(Debug, Subcommand)]
 enum ExportCommand {
+    /// What the schematic connects.
+    Netlist {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The file to write. It is printed if left out.
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
+
     /// The bill of materials, as CSV.
     Bom {
         /// A project folder or project file.
@@ -303,7 +330,12 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Git(GitCommand::Init) => git::init(cli.verbose),
         Command::Sch(SchCommand::List { path }) => sch::list(path),
         Command::Sch(SchCommand::Nets { path }) => sch::nets(path),
+        Command::Sch(SchCommand::Annotate { path, reset }) => sch::annotate(path, *reset),
+        Command::Erc { path } => sch::erc(path),
         Command::Pcb(PcbCommand::List { path }) => pcb::list(path),
+        Command::Export(ExportCommand::Netlist { path, output }) => {
+            export::netlist(path, output.as_deref())
+        }
         Command::Export(ExportCommand::Bom { path, output }) => {
             export::bom(path, output.as_deref())
         }

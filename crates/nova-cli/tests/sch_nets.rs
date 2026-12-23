@@ -46,12 +46,12 @@ fn lists_one_net_to_a_line() {
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(
         run.stdout,
-        "R1.1       not connected\n\
-         R1.2 R2.1\n\
-         R2.2       not connected\n\
-         R10.1      not connected\n\
-         R10.2      not connected\n\
-         -          1 wire without pins\n\
+        "-       R1.1       not connected\n\
+         N_R1_2  R1.2 R2.1\n\
+         -       R2.2       not connected\n\
+         -       R10.1      not connected\n\
+         -       R10.2      not connected\n\
+         -       -          1 wire without pins\n\
          1 net, 4 unconnected pins\n"
     );
 }
@@ -66,8 +66,8 @@ fn says_which_symbols_leave_the_list_incomplete() {
     assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
     assert_eq!(
         run.stdout,
-        "R2.1  not connected\n\
-         R2.2  not connected\n\
+        "-  R2.1  not connected\n\
+         -  R2.2  not connected\n\
          R1: no symbol \"nothing/R\" in the libraries\n\
          R2: turned by 45deg, but pins are placed at quarter turns only\n\
          0 nets, 2 unconnected pins\n"
@@ -87,6 +87,7 @@ fn tells_the_nets_as_json() {
             {"reference": "R2", "number": "1", "symbol": "00000000-0000-4000-8000-000000000002"},
         ])
     );
+    assert_eq!(joined["name"], "N_R1_2");
     assert_eq!(
         joined["wires"],
         serde_json::json!(["11111111-0000-4000-8000-000000000001"])
