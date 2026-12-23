@@ -16,6 +16,17 @@
 
 use std::fmt::Write;
 
+/// A position in a design file, in nanometers.
+///
+/// `x` grows to the right and `y` grows downward.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Point {
+    /// Distance to the right of the origin.
+    pub x: i64,
+    /// Distance below the origin.
+    pub y: i64,
+}
+
 /// Decimal places of a millimeter value: one nanometer is `0.000001mm`.
 const MM_DECIMALS: u32 = 6;
 

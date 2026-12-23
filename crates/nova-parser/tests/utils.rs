@@ -62,7 +62,7 @@ fn angles_are_below_a_full_turn() {
 
 #[test]
 fn recognizes_file_names_urls_and_inner_paths() {
-    assert!(is_valid_file_name("내 보드 v1.2"));
+    assert!(is_valid_file_name("my board µ v1.2"));
     for bad in ["", "  ", ".", "..", "a/b", "a\\b", "a\0b"] {
         assert!(!is_valid_file_name(bad), "{bad:?}");
     }
@@ -136,7 +136,7 @@ fn reads_lengths_in_any_unit() {
 fn quotes_strings_and_reads_them_back() {
     assert_eq!(quote("R1"), r#""R1""#);
     assert_eq!(quote("a\"b\\c\n"), r#""a\"b\\c\n""#);
-    for text in ["", "저항 (330\u{2126})", "\"\\\n\t\r", "C:\\new"] {
+    for text in ["", "résistance (330\u{2126})", "\"\\\n\t\r", "C:\\new"] {
         let quoted = quote(text);
         assert!(!quoted.contains('\n'), "stays on one line");
         assert_eq!(unquote(&quoted).as_deref(), Some(text));

@@ -99,6 +99,29 @@ pub fn is_absolute_link(link: &str) -> bool {
     has_drive || link.starts_with(['/', '\\'])
 }
 
+/// Checks a file path written in a Nova file: it must be relative and use
+/// `/`. The error says what is wrong.
+pub(crate) fn check_stored_path(path: &str) -> Result<(), &'static str> {
+    if path.is_empty() {
+        return Err("the path is empty");
+    }
+    if is_absolute_link(path) {
+        return Err("absolute paths are not allowed; write the path relative to this file");
+    }
+    if path.contains('\\') {
+        return Err("use `/` in paths");
+    }
+    // `file:…` and other schemes are not paths.
+    if path
+        .split('/')
+        .next()
+        .is_some_and(|first| first.contains(':'))
+    {
+        return Err("only relative paths and http or https addresses are allowed");
+    }
+    Ok(())
+}
+
 /// Rewrites `target` as a path relative to the folder `base`.
 ///
 /// Nova files store file paths only in relative form, with `/` between the

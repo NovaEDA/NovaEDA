@@ -34,19 +34,30 @@
 /// ```
 pub fn quote(text: &str) -> String {
     let mut quoted = String::with_capacity(text.len() + 2);
-    quoted.push('"');
-    for character in text.chars() {
-        match character {
-            '"' => quoted.push_str("\\\""),
-            '\\' => quoted.push_str("\\\\"),
-            '\n' => quoted.push_str("\\n"),
-            '\t' => quoted.push_str("\\t"),
-            '\r' => quoted.push_str("\\r"),
-            other => quoted.push(other),
-        }
-    }
-    quoted.push('"');
+    quote_into(text, &mut quoted);
     quoted
+}
+
+/// Like [`quote`], but appends to `out` without a string of its own.
+pub(crate) fn quote_into(text: &str, out: &mut String) {
+    out.push('"');
+    // Runs of ordinary characters are copied in one piece.
+    let mut copied = 0;
+    for (at, character) in text.char_indices() {
+        let escape = match character {
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            '\n' => "\\n",
+            '\t' => "\\t",
+            '\r' => "\\r",
+            _ => continue,
+        };
+        out.push_str(&text[copied..at]);
+        out.push_str(escape);
+        copied = at + 1; // Every escaped character is one byte long.
+    }
+    out.push_str(&text[copied..]);
+    out.push('"');
 }
 
 /// Reads a quoted string, including its two quotes, and returns the text.
@@ -73,6 +84,10 @@ pub fn quote(text: &str) -> String {
 /// ```
 pub fn unquote(quoted: &str) -> Option<String> {
     let inner = quoted.strip_prefix('"')?.strip_suffix('"')?;
+    // Most strings have nothing to resolve.
+    if !inner.contains(['"', '\\']) {
+        return Some(inner.to_string());
+    }
     let mut text = String::with_capacity(inner.len());
     let mut characters = inner.chars();
     while let Some(character) = characters.next() {

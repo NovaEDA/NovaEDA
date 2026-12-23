@@ -119,7 +119,7 @@ fn rejects_names_that_cannot_be_file_names() {
         );
     }
     assert_eq!(
-        parse(&with("name = \"demo\"", "name = \"내 보드\"")).unwrap(),
-        "내 보드"
+        parse(&with("name = \"demo\"", "name = \"mi diseño\"")).unwrap(),
+        "mi diseño"
     );
 }
