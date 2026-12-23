@@ -1,6 +1,6 @@
 //! Copying what is selected.
 
-use nova_core::reference::{next_reference, split_reference};
+use nova_core::reference::{FreeReferences, split_reference};
 use nova_core::{Command, Id, Object, Point};
 
 use super::{EditError, Editor, GRID, map_points};
@@ -72,20 +72,18 @@ impl Editor {
             x: point.x.saturating_add(by.x),
             y: point.y.saturating_add(by.y),
         };
-        let mut used: Vec<String> = self.references().map(str::to_string).collect();
+        let mut used = FreeReferences::new(self.references());
         let mut ids = Vec::with_capacity(objects.len());
         let commands: Vec<Command> = (objects.into_iter())
             .map(|object| {
                 let mut object = map_points(object, &moved);
-                if let Object::Symbol(symbol) = &mut object {
-                    if used.contains(&symbol.reference) {
-                        let old = &symbol.reference;
-                        let prefix = split_reference(old)
-                            .map_or(old.trim_end_matches('?'), |(prefix, _)| prefix);
-                        let next = next_reference(prefix, used.iter().map(String::as_str));
-                        symbol.reference = next;
-                    }
-                    used.push(symbol.reference.clone());
+                if let Object::Symbol(symbol) = &mut object
+                    && !used.add(&symbol.reference)
+                {
+                    let old = &symbol.reference;
+                    let prefix = split_reference(old)
+                        .map_or(old.trim_end_matches('?'), |(prefix, _)| prefix);
+                    symbol.reference = used.take(prefix);
                 }
                 let id = Id::new_v4();
                 ids.push(id);
