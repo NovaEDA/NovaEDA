@@ -1,11 +1,13 @@
 use std::collections::BTreeMap;
-use std::io::Write;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use toml_edit::{DocumentMut, Item, TableLike};
 use uuid::Uuid;
+
+use crate::utils::fs::{write_new, write_replacing};
+use crate::utils::path::{is_inside_folder, is_valid_file_name};
 
 /// The contents of a Nova project file (`.nva_prj`).
 ///
@@ -411,11 +413,19 @@ pub fn parse_prj(path: impl AsRef<Path>) -> Result<Project, ProjectError> {
 ///   [`ProjectManifest`].
 /// - [`ProjectError::InvalidManifest`] if [`validate_prj`] rejects it.
 pub fn parse_prj_str(text: &str) -> Result<ProjectManifest, ProjectError> {
-    // Checked first: another format may not match `ProjectManifest` at all.
-    check_format_version(text)?;
-    let manifest: ProjectManifest = toml::from_str(text)?;
-    validate_prj(&manifest)?;
-    Ok(manifest)
+    match toml::from_str::<ProjectManifest>(text) {
+        Ok(manifest) => {
+            validate_prj(&manifest)?;
+            Ok(manifest)
+        }
+        Err(error) => {
+            // Another format may not match `ProjectManifest` at all, and then
+            // its version explains more than the field that did not match.
+            // It is looked up only on failure, so a good file is parsed once.
+            check_format_version(text)?;
+            Err(error.into())
+        }
+    }
 }
 
 /// Checks that the contents of a manifest are acceptable.
@@ -497,11 +507,12 @@ pub fn serialize_prj(manifest: &ProjectManifest) -> Result<String, ProjectError>
 /// - [`ProjectError::Serialize`] or [`ProjectError::Io`] if writing fails.
 pub fn save_prj(project: &mut Project) -> Result<(), ProjectError> {
     validate_prj(&project.manifest)?;
-    let new_text = serialize_prj(&project.manifest)?;
 
     let text = match std::fs::read_to_string(&project.manifest_path) {
-        Ok(old_text) => update_text(&old_text, &new_text)?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(new_text),
+        Ok(old_text) => update_text(&old_text, &project.manifest)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Some(serialize_prj(&project.manifest)?)
+        }
         Err(e) => return Err(e.into()),
     };
     if let Some(text) = text {
@@ -625,7 +636,7 @@ fn check_format_version(text: &str) -> Result<(), ProjectError> {
 }
 
 fn check_name(name: &str) -> Result<(), ProjectError> {
-    if name.trim().is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+    if !is_valid_file_name(name) {
         return Err(invalid(format!(
             "project name {name:?} cannot be used as a file name"
         )));
@@ -634,7 +645,7 @@ fn check_name(name: &str) -> Result<(), ProjectError> {
 }
 
 fn check_document(path: &Path, extension: &str) -> Result<(), ProjectError> {
-    if !is_inside_project(path) {
+    if !is_inside_folder(path) {
         return Err(invalid(format!(
             "document path {path:?} must be a relative path inside the project folder"
         )));
@@ -647,19 +658,14 @@ fn check_document(path: &Path, extension: &str) -> Result<(), ProjectError> {
     Ok(())
 }
 
-/// Whether `path` is relative, names something, and never goes up a folder.
-fn is_inside_project(path: &Path) -> bool {
-    path.components()
-        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
-        && path.components().any(|c| matches!(c, Component::Normal(_)))
-}
-
 /// Fails if `root` holds a project file or one of `names`.
 fn check_is_free(root: &Path, names: &[&str]) -> Result<(), ProjectError> {
     for entry in std::fs::read_dir(root)? {
         let path = entry?.path();
         let is_project = path.extension().is_some_and(|e| e == "nva_prj");
-        let is_taken = names.iter().any(|n| path.file_name().is_some_and(|f| f == *n));
+        let is_taken = names
+            .iter()
+            .any(|n| path.file_name().is_some_and(|f| f == *n));
         if is_project || is_taken {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::AlreadyExists,
@@ -671,28 +677,17 @@ fn check_is_free(root: &Path, names: &[&str]) -> Result<(), ProjectError> {
     Ok(())
 }
 
-fn write_new(path: &Path, text: &str) -> std::io::Result<()> {
-    std::fs::File::create_new(path)?.write_all(text.as_bytes())
-}
-
-/// Replaces the file at `path` by writing a temporary file and renaming it.
-fn write_replacing(path: &Path, text: &str) -> std::io::Result<()> {
-    let temporary = path.with_extension(format!("{}.tmp", Uuid::new_v4()));
-    let result = write_new(&temporary, text).and_then(|()| std::fs::rename(&temporary, path));
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    result
-}
-
-/// Applies the difference between the existing file and `new_text` to the
+/// Applies the difference between the existing file and `manifest` to the
 /// existing file. Returns `None` if they mean the same.
-fn update_text(old_text: &str, new_text: &str) -> Result<Option<String>, ProjectError> {
-    // Both sides are normalized, so that only real changes differ.
+fn update_text(old_text: &str, manifest: &ProjectManifest) -> Result<Option<String>, ProjectError> {
+    // Both sides go through the same conversion, so that only real changes
+    // differ, not spellings such as `1.0.0` and `^1.0.0`. Tables are compared,
+    // not manifests: paths such as `lib` and `lib/` are equal as `PathBuf`.
     let old_manifest: ProjectManifest = toml::from_str(old_text)?;
-    let old: toml::Table = toml::from_str(&serialize_prj(&old_manifest)?)?;
-    let new: toml::Table = toml::from_str(new_text)?;
+    let old = toml::Table::try_from(&old_manifest)?;
+    let new = toml::Table::try_from(manifest)?;
     if old == new {
+        // The usual case: no text has to be written or edited.
         return Ok(None);
     }
 
@@ -701,7 +696,7 @@ fn update_text(old_text: &str, new_text: &str) -> Result<Option<String>, Project
             .map_err(|e| invalid(e.to_string()))
     };
     let mut document = parse(old_text)?;
-    let source = parse(new_text)?;
+    let source = parse(&serialize_prj(manifest)?)?;
     apply_changes(document.as_table_mut(), source.as_table(), &old, &new);
     Ok(Some(document.to_string()))
 }
@@ -727,7 +722,8 @@ fn apply_changes(
             (Some(item), Some(toml::Value::Table(old)), toml::Value::Table(new))
                 if item.is_table_like() && source_item.is_table_like() =>
             {
-                if let (Some(t), Some(s)) = (item.as_table_like_mut(), source_item.as_table_like()) {
+                if let (Some(t), Some(s)) = (item.as_table_like_mut(), source_item.as_table_like())
+                {
                     apply_changes(t, s, old, new);
                 }
             }

@@ -56,7 +56,10 @@ fn saved() -> (TempDir, PathBuf, Project) {
 
 fn invalid(from: &str, to: &str) -> bool {
     assert!(TEXT.contains(from), "{from}");
-    matches!(parse_prj_str(&TEXT.replace(from, to)), Err(ProjectError::InvalidManifest(_)))
+    matches!(
+        parse_prj_str(&TEXT.replace(from, to)),
+        Err(ProjectError::InvalidManifest(_))
+    )
 }
 
 #[test]
@@ -71,9 +74,18 @@ fn parses_a_string_and_round_trips_through_serialize() {
 #[test]
 fn only_format_major_one_is_supported() {
     for bad in ["0.9.0", "2.0.0"] {
-        let text = TEXT.replace("format_version = \"1.0.0\"", &format!("format_version = \"{bad}\""));
-        assert!(matches!(parse_prj_str(&text), Err(ProjectError::UnsupportedVersion(_))));
-        assert!(matches!(migrate_prj(&text), Err(ProjectError::UnsupportedVersion(_))));
+        let text = TEXT.replace(
+            "format_version = \"1.0.0\"",
+            &format!("format_version = \"{bad}\""),
+        );
+        assert!(matches!(
+            parse_prj_str(&text),
+            Err(ProjectError::UnsupportedVersion(_))
+        ));
+        assert!(matches!(
+            migrate_prj(&text),
+            Err(ProjectError::UnsupportedVersion(_))
+        ));
     }
     assert_eq!(migrate_prj(TEXT).unwrap(), TEXT);
 }
@@ -89,7 +101,10 @@ fn validate_checks_documents_and_dependencies() {
         "{ version = \"1\", branch = \"main\" }",
         "{ git = \"u\", tag = \"v1\", rev = \"abc\" }",
     ] {
-        assert!(invalid("\"1.0.0\" # spelled", &format!("{bad} # spelled")), "{bad}");
+        assert!(
+            invalid("\"1.0.0\" # spelled", &format!("{bad} # spelled")),
+            "{bad}"
+        );
     }
 }
 
@@ -127,7 +142,10 @@ fn saving_adds_and_removes_entries() {
 fn save_rejects_an_invalid_project_and_keeps_the_file() {
     let (_dir, path, mut project) = saved();
     project.manifest_mut().project.name = "a/b".into();
-    assert!(matches!(save_prj(&mut project), Err(ProjectError::InvalidManifest(_))));
+    assert!(matches!(
+        save_prj(&mut project),
+        Err(ProjectError::InvalidManifest(_))
+    ));
     assert_eq!(fs::read_to_string(&path).unwrap(), TEXT);
 }
 
@@ -162,14 +180,56 @@ fn creates_a_project_that_can_be_parsed() {
 fn create_refuses_bad_names_and_existing_files() {
     let dir = TempDir::new();
     let root = dir.0.join("p");
-    assert!(matches!(create_prj(&root, "../x"), Err(ProjectError::InvalidManifest(_))));
+    assert!(matches!(
+        create_prj(&root, "../x"),
+        Err(ProjectError::InvalidManifest(_))
+    ));
     assert!(!root.exists());
 
     for existing in ["other.nva_prj", "blink.nva_sch", "blink.nva_pcb"] {
         let dir = TempDir::new();
         fs::write(dir.0.join(existing), "mine").unwrap();
-        assert!(matches!(create_prj(&dir.0, "blink"), Err(ProjectError::Io(_))));
+        assert!(matches!(
+            create_prj(&dir.0, "blink"),
+            Err(ProjectError::Io(_))
+        ));
         assert_eq!(fs::read_to_string(dir.0.join(existing)).unwrap(), "mine");
         assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
     }
+}
+
+#[test]
+fn saving_keeps_dates_in_extensions() {
+    let (_dir, path, _) = saved();
+    let text = format!("{TEXT}\n[extensions]\nmade = 2026-01-02T03:04:05Z\nlist = [1979-05-27]\n");
+    fs::write(&path, &text).unwrap();
+    let mut project = parse_prj(&path).unwrap();
+    project.manifest_mut().project.name = "renamed".into();
+    save_prj(&mut project).unwrap();
+    let expected = text.replace("name = \"demo\"", "name = \"renamed\"");
+    assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+
+    let newer = toml::Value::Datetime("2027-01-01".parse().unwrap());
+    project
+        .manifest_mut()
+        .extensions
+        .insert("made".into(), newer);
+    save_prj(&mut project).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("made = 2027-01-01\n"), "{text}");
+}
+
+#[test]
+fn saving_writes_a_path_that_only_differs_in_spelling() {
+    let (_dir, path, mut project) = saved();
+    project.manifest_mut().libraries.symbols = vec!["lib/".into()];
+    save_prj(&mut project).unwrap();
+    // `lib` and `lib/` compare equal as paths, but the file should follow.
+    project.manifest_mut().libraries.symbols = vec!["lib".into()];
+    save_prj(&mut project).unwrap();
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .contains("symbols = [\"lib\"]")
+    );
 }

@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use nova_parser::parser::prj_parser::{ProjectError, parse_prj};
 use uuid::Uuid;
 
-const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../example/files/demo.nva_prj");
+const EXAMPLE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../example/files/demo.nva_prj"
+);
 
 const VALID: &str = r#"
 format_version = "1.0.0"
@@ -53,18 +56,27 @@ fn parses_the_example_project() {
 
 #[test]
 fn missing_file_is_an_io_error() {
-    assert!(matches!(parse_prj("no/such.nva_prj"), Err(ProjectError::Io(_))));
+    assert!(matches!(
+        parse_prj("no/such.nva_prj"),
+        Err(ProjectError::Io(_))
+    ));
 }
 
 #[test]
 fn broken_toml_is_a_parse_error() {
     assert!(matches!(parse("name = "), Err(ProjectError::Parse(_))));
-    assert!(matches!(parse(&with("license = \"MIT\"", "")), Err(ProjectError::Parse(_))));
+    assert!(matches!(
+        parse(&with("license = \"MIT\"", "")),
+        Err(ProjectError::Parse(_))
+    ));
 }
 
 #[test]
 fn newer_format_is_unsupported_even_if_its_layout_changed() {
-    for text in [with("\"1.0.0\"", "\"2.0.0\""), "format_version = \"2.0.0\"".to_string()] {
+    for text in [
+        with("\"1.0.0\"", "\"2.0.0\""),
+        "format_version = \"2.0.0\"".to_string(),
+    ] {
         match parse(&text) {
             Err(ProjectError::UnsupportedVersion(v)) => assert_eq!(v.major, 2),
             other => panic!("{other:?}"),
@@ -75,12 +87,24 @@ fn newer_format_is_unsupported_even_if_its_layout_changed() {
 
 #[test]
 fn rejects_document_paths_outside_the_project() {
-    for bad in ["../x.nva_sch", "a/../../x.nva_sch", "/tmp/x.nva_sch", "", "."] {
+    for bad in [
+        "../x.nva_sch",
+        "a/../../x.nva_sch",
+        "/tmp/x.nva_sch",
+        "",
+        ".",
+    ] {
         let main = with("./demo-sch.nva_sch", bad);
         let board = with("./demo-pcb.nva_pcb", bad);
-        let extra = with("[documents]", &format!("[documents]\nschematics = [\"{bad}\"]"));
+        let extra = with(
+            "[documents]",
+            &format!("[documents]\nschematics = [\"{bad}\"]"),
+        );
         for text in [main, board, extra] {
-            assert!(matches!(parse(&text), Err(ProjectError::InvalidManifest(_))), "{bad:?}");
+            assert!(
+                matches!(parse(&text), Err(ProjectError::InvalidManifest(_))),
+                "{bad:?}"
+            );
         }
     }
 }
@@ -89,7 +113,13 @@ fn rejects_document_paths_outside_the_project() {
 fn rejects_names_that_cannot_be_file_names() {
     for bad in ["", "  ", ".", "..", "a/b", "a\\\\b"] {
         let text = with("name = \"demo\"", &format!("name = \"{bad}\""));
-        assert!(matches!(parse(&text), Err(ProjectError::InvalidManifest(_))), "{bad:?}");
+        assert!(
+            matches!(parse(&text), Err(ProjectError::InvalidManifest(_))),
+            "{bad:?}"
+        );
     }
-    assert_eq!(parse(&with("name = \"demo\"", "name = \"내 보드\"")).unwrap(), "내 보드");
+    assert_eq!(
+        parse(&with("name = \"demo\"", "name = \"내 보드\"")).unwrap(),
+        "내 보드"
+    );
 }
