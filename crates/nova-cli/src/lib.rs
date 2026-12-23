@@ -4,6 +4,7 @@
 //! returns an `Outcome`, which is printed here.
 
 mod git;
+mod new;
 
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -38,6 +39,15 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Create a project in a new folder.
+    New {
+        /// Name of the project and of its folder.
+        name: String,
+        /// Do not set the folder up for git.
+        #[arg(long)]
+        no_git: bool,
+    },
+
     /// Use git with a project.
     #[command(subcommand)]
     Git(GitCommand),
@@ -87,6 +97,7 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
             .map_err(|error| format!("{}: {error}", directory.display()))?;
     }
     match &cli.command {
+        Command::New { name, no_git } => new::run(name, !no_git, cli.verbose),
         Command::Git(GitCommand::Init) => git::init(cli.verbose),
     }
 }
