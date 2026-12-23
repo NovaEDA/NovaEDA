@@ -9,7 +9,9 @@ mod canvas;
 mod chooser;
 mod details;
 mod document;
+mod language;
 mod panels;
 
 pub use app::{Export, NovaApp};
 pub use document::{Document, Recent, config_folder};
+pub use language::Texts;

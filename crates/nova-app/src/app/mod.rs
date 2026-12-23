@@ -4,6 +4,7 @@ mod action;
 mod files;
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use eframe::egui::{self, ViewportCommand};
 use nova_core::{Finding, Id, LabelKind, LinkKind, Point};
@@ -14,7 +15,7 @@ use nova_schematic::{EditError, Editor};
 use crate::canvas::{Gesture, View};
 use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
-use crate::{Document, Recent};
+use crate::{Document, Recent, Texts};
 
 pub(crate) use action::Action;
 pub use files::Export;
@@ -65,6 +66,8 @@ impl Default for Fields {
 pub struct NovaApp {
     pub(crate) document: Option<Document>,
     pub(crate) recent: Recent,
+    /// What the window says, in its language.
+    pub(crate) texts: Rc<Texts>,
     pub(crate) view: View,
     pub(crate) gesture: Gesture,
     /// What happened last, shown at the bottom.
@@ -88,12 +91,13 @@ pub struct NovaApp {
 }
 
 impl NovaApp {
-    /// A window with nothing open. `config` is the folder for the list of
+    /// A window in English with nothing open. `config` is the folder for the list of
     /// recent projects; without one the list is forgotten at the end.
     pub fn new(config: Option<PathBuf>) -> Self {
         NovaApp {
             document: None,
             recent: Recent::load(config.map(|folder| folder.join("recent"))),
+            texts: Rc::default(),
             view: View::default(),
             gesture: Gesture::None,
             message: String::new(),
@@ -109,6 +113,11 @@ impl NovaApp {
             quitting: false,
             title: String::new(),
         }
+    }
+
+    /// Shows the window in another language than English.
+    pub fn set_language(&mut self, texts: Texts) {
+        self.texts = Rc::new(texts);
     }
 
     /// The design being edited.

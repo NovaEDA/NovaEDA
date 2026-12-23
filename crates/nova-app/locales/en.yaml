@@ -1,0 +1,168 @@
+# The texts of the Nova editor in English, its default language.
+#
+# For another language, copy this file and translate what is right of the
+# colons. Texts that are left out stay in English. Words in braces, such as
+# {count}, are filled in by the program and have to stay as they are.
+
+menu:
+  file: File
+  new: New…
+  open: Open…
+  import: Import…
+  recent: Open recent
+  save: Save
+  export_svg: Export SVG…
+  export_pdf: Export PDF…
+  export_netlist: Export netlist…
+  close: Close project
+  quit: Quit
+  edit: Edit
+  undo: Undo
+  undo_step: "Undo {step}"
+  redo: Redo
+  redo_step: "Redo {step}"
+  cut: Cut
+  copy: Copy
+  paste: Paste
+  duplicate: Duplicate
+  delete: Delete
+  select_all: Select all
+  rotate: Rotate
+  flip: Flip
+  view: View
+  zoom_in: Zoom in
+  zoom_out: Zoom out
+  zoom_to_fit: Zoom to fit
+  design: Design
+  number: Number symbols
+  check: Check rules
+
+# Shown while no project is open.
+welcome:
+  new: New project…
+  open: Open project…
+  import: Import design…
+  recent: Recent projects
+
+# The column left of the sheet.
+tools:
+  select: Select
+  symbol: Symbol
+  wire: Wire
+  label: Label
+  power: Power
+  ground: Ground
+  no_connect: No connect
+
+# What a screen reader calls the sheet.
+sheet:
+  name: Schematic
+
+# The row above the sheet.
+actions:
+  undo: Undo
+  redo: Redo
+  rotate: Rotate
+  flip: Flip
+  number: Number
+  check: Check
+  fit: Fit
+  net_name: Net name
+
+buttons:
+  save: Save
+  discard: Discard
+  cancel: Cancel
+  close: Close
+  ok: OK
+  place: Place
+
+# The panel on the right.
+properties:
+  title: Properties
+  nothing: Nothing is selected
+  many: "{count} objects selected"
+  reference: Reference
+  value: Value
+  footprint: Footprint
+  name: Name
+  kind: Kind
+  signal: Signal
+  power: Power
+  ground: Ground
+  wire: "Wire, {length} mm"
+  no_connect: No-connect mark
+  open_data_sheet: Open data sheet
+
+problems:
+  title: "Problems ({count})"
+  none: No problems found
+  one: 1 problem found
+  many: "{count} problems found"
+
+history:
+  title: History
+  # The state before the first step.
+  opened: Opened
+
+# Opening and writing files, and what is said about it.
+files:
+  new_project: "New project: a folder of this name is made"
+  untitled: untitled
+  open_project: Open project
+  project: Nova project
+  import: Import a design of KiCad or EAGLE
+  importable: KiCad and EAGLE
+  export: Export
+  opened: "Opened {name}"
+  saved: "Saved {name}"
+  wrote: "Wrote {file}"
+  save_changes: "Save the changes to {name}?"
+  left_out: Not everything could be taken over
+  no_project: no project is open
+  over_design: "{file}: an export must not be written over a design file"
+  not_written: "Not written:"
+  # What another program gets when it pastes objects of Nova.
+  copied: "{count} objects copied in Nova"
+
+# The popup in which a symbol is chosen.
+symbols:
+  title: Choose a symbol
+  search: Search
+  nothing: Nothing found
+  footprint: "Footprint {name}"
+
+# The popup with everything about one symbol.
+details:
+  position: Position
+  rotation: Rotation
+  mirrored: Mirrored
+  "yes": "Yes"
+  "no": "No"
+  library_symbol: Library symbol
+  no_library_symbol: None
+  library_footprint: Library footprint
+  description: Description
+  keywords: Keywords
+  order: Order
+  data_sheet: Data sheet
+  note: Note
+  pins: "Pins ({count})"
+  no_pins: No library of the project has pins for this symbol
+  number: Number
+  name: Name
+  type: Type
+  net: Net
+  not_connected: Not connected
+  marked: Marked no-connect
+
+pin_types:
+  passive: Passive
+  input: Input
+  output: Output
+  bidirectional: Bidirectional
+  power_input: Power input
+  power_output: Power output
+  open_drain: Open drain
+  tri_state: Tri-state
+  unconnected: Unconnected

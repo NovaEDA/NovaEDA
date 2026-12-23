@@ -1,11 +1,14 @@
 //! The windows that are in the way until answered.
 
+use std::rc::Rc;
+
 use eframe::egui::{self, ScrollArea};
 use nova_schematic::Tool;
 
 use crate::app::{Action, Dialog, NovaApp};
 use crate::chooser::Chosen;
 use crate::details::Answer;
+use crate::language::Texts;
 
 impl NovaApp {
     pub(crate) fn dialogs(&mut self, ctx: &egui::Context) {
@@ -13,20 +16,21 @@ impl NovaApp {
         let Some(dialog) = self.dialog.take() else {
             return;
         };
+        let texts = Rc::clone(&self.texts);
         match dialog {
             Dialog::Error(error) => {
-                if !is_read(ctx, None, &error) {
+                if !is_read(ctx, &texts, None, &error) {
                     self.dialog = Some(Dialog::Error(error));
                 }
             }
             Dialog::Notes(notes) => {
-                if !is_read(ctx, Some("Not everything could be taken over"), &notes) {
+                if !is_read(ctx, &texts, Some(&texts.files.left_out), &notes) {
                     self.dialog = Some(Dialog::Notes(notes));
                 }
             }
             Dialog::Unsaved(action) => self.ask_to_save(ctx, action),
             Dialog::Symbol(mut details) => {
-                let done = match details.show(ctx) {
+                let done = match details.show(ctx, &texts) {
                     Answer::Open => Ok(false),
                     Answer::Cancel => Ok(true),
                     Answer::OpenLink(target) => {
@@ -58,7 +62,7 @@ impl NovaApp {
                     return;
                 };
                 let libraries = &document.editor.project().libraries;
-                match chooser.show(ctx, &self.catalog, libraries) {
+                match chooser.show(ctx, &texts, &self.catalog, libraries) {
                     Chosen::Open => self.dialog = Some(Dialog::Choose(chooser)),
                     Chosen::Nothing => {}
                     Chosen::Symbol(lib) => {
@@ -77,14 +81,15 @@ impl NovaApp {
 
     fn ask_to_save(&mut self, ctx: &egui::Context, action: Action) {
         let name = self.document.as_ref().map_or("", |d| d.name());
-        let question = format!("Save the changes to {name}?");
+        let question = self.texts.files.save_changes.replace("{name}", name);
+        let buttons = &self.texts.buttons;
         let shown = egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
             ui.label(question);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                let save = ui.button("Save").clicked();
-                let discard = ui.button("Discard").clicked();
-                let cancel = ui.button("Cancel").clicked();
+                let save = ui.button(&buttons.save).clicked();
+                let discard = ui.button(&buttons.discard).clicked();
+                let cancel = ui.button(&buttons.cancel).clicked();
                 (save, discard, cancel)
             })
             .inner
@@ -99,7 +104,7 @@ impl NovaApp {
 }
 
 /// Shows a message. Returns whether the user closed it.
-fn is_read(ctx: &egui::Context, heading: Option<&str>, message: &str) -> bool {
+fn is_read(ctx: &egui::Context, texts: &Texts, heading: Option<&str>, message: &str) -> bool {
     let shown = egui::Modal::new(egui::Id::unique("message")).show(ctx, |ui| {
         ui.set_max_width(480.0);
         if let Some(heading) = heading {
@@ -109,7 +114,7 @@ fn is_read(ctx: &egui::Context, heading: Option<&str>, message: &str) -> bool {
         ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
             ui.label(message);
         });
-        ui.button("Close").clicked()
+        ui.button(&texts.buttons.close).clicked()
     });
     shown.inner || shown.should_close()
 }

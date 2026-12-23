@@ -1,6 +1,7 @@
 //! What the menus, buttons and keys do.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use eframe::egui::{self, Event, Key, KeyboardShortcut, Modifiers, ViewportCommand};
 use nova_core::{Id, LabelKind, Point};
@@ -71,19 +72,21 @@ impl NovaApp {
     }
 
     pub(crate) fn perform(&mut self, action: Action, ctx: &egui::Context) {
+        let texts = Rc::clone(&self.texts);
+        let files = &texts.files;
         match action {
             Action::New => {
                 let dialog = rfd::FileDialog::new()
-                    .set_title("New project: a folder of this name is made")
-                    .set_file_name("untitled");
+                    .set_title(&files.new_project)
+                    .set_file_name(&files.untitled);
                 if let Some(folder) = dialog.save_file() {
                     self.create(&folder);
                 }
             }
             Action::Open => {
                 let dialog = rfd::FileDialog::new()
-                    .set_title("Open project")
-                    .add_filter("Nova project", &["nva_prj"]);
+                    .set_title(&files.open_project)
+                    .add_filter(&files.project, &["nva_prj"]);
                 if let Some(file) = dialog.pick_file() {
                     self.open(&file);
                 }
@@ -91,14 +94,14 @@ impl NovaApp {
             Action::Import => {
                 let endings = ["kicad_pro", "kicad_sch", "kicad_pcb", "sch", "brd"];
                 let dialog = rfd::FileDialog::new()
-                    .set_title("Import a design of KiCad or EAGLE")
-                    .add_filter("KiCad and EAGLE", &endings);
+                    .set_title(&files.import)
+                    .add_filter(&files.importable, &endings);
                 let Some(file) = dialog.pick_file() else {
                     return;
                 };
                 let name = file.file_stem().unwrap_or_default().to_string_lossy();
                 let dialog = rfd::FileDialog::new()
-                    .set_title("New project: a folder of this name is made")
+                    .set_title(&files.new_project)
                     .set_file_name(name);
                 if let Some(folder) = dialog.save_file() {
                     self.import(&file, &folder);
@@ -122,7 +125,7 @@ impl NovaApp {
                 };
                 let name = format!("{}.{}", document.name(), kind.extension());
                 let dialog = rfd::FileDialog::new()
-                    .set_title("Export")
+                    .set_title(&files.export)
                     .set_directory(document.folder())
                     .set_file_name(name);
                 if let Some(file) = dialog.save_file() {
@@ -196,9 +199,9 @@ impl NovaApp {
                     .map(|editor| (editor.revision(), nova_core::erc(editor.project())));
                 if let Some((_, found)) = &checked {
                     self.message = match found.len() {
-                        0 => "No problems found".to_string(),
-                        1 => "1 problem found".to_string(),
-                        count => format!("{count} problems found"),
+                        0 => texts.problems.none.clone(),
+                        1 => texts.problems.one.clone(),
+                        count => texts.problems.many.replace("{count}", &count.to_string()),
                     };
                     self.findings = checked;
                 }
@@ -237,8 +240,8 @@ impl NovaApp {
         if editor.copy() {
             // With nothing on the clipboard of the system, its paste key
             // would not reach the program.
-            let count = editor.selection().len();
-            ctx.copy_text(format!("{count} objects copied in Nova"));
+            let count = editor.selection().len().to_string();
+            ctx.copy_text(self.texts.files.copied.replace("{count}", &count));
         }
     }
 

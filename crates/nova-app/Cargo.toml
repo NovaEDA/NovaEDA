@@ -10,6 +10,8 @@ nova-parser = { path = "../nova-parser" }
 nova-schematic = { path = "../nova-schematic" }
 eframe = "0.38.1"
 rfd = "0.18.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_yaml_ng = "0.10.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 winit = { version = "0.30.13", default-features = false }

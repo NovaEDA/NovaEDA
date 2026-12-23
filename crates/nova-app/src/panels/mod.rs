@@ -3,6 +3,8 @@
 mod dialogs;
 mod inspector;
 
+use std::rc::Rc;
+
 use eframe::egui::{self, Button, Key, KeyboardShortcut, Modifiers};
 use nova_core::LabelKind;
 use nova_schematic::Tool;
@@ -31,12 +33,13 @@ impl NovaApp {
 
     fn menu(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let open = self.document.is_some();
+        let texts = &self.texts.menu;
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                entry(ui, actions, "New…", "Ctrl+N", Action::New);
-                entry(ui, actions, "Open…", "Ctrl+O", Action::Open);
-                entry(ui, actions, "Import…", "", Action::Import);
-                ui.menu_button("Open recent", |ui| {
+            ui.menu_button(&texts.file, |ui| {
+                entry(ui, actions, &texts.new, "Ctrl+N", Action::New);
+                entry(ui, actions, &texts.open, "Ctrl+O", Action::Open);
+                entry(ui, actions, &texts.import, "", Action::Import);
+                ui.menu_button(&texts.recent, |ui| {
                     for path in self.recent.paths() {
                         if ui.button(path.display().to_string()).clicked() {
                             actions.push(Action::OpenPath(path.clone()));
@@ -45,15 +48,21 @@ impl NovaApp {
                 });
                 if open {
                     ui.separator();
-                    entry(ui, actions, "Save", "Ctrl+S", Action::Save);
+                    entry(ui, actions, &texts.save, "Ctrl+S", Action::Save);
                     let export = Action::Export;
-                    entry(ui, actions, "Export SVG…", "", export(Export::Svg));
-                    entry(ui, actions, "Export PDF…", "", export(Export::Pdf));
-                    entry(ui, actions, "Export netlist…", "", export(Export::Netlist));
+                    entry(ui, actions, &texts.export_svg, "", export(Export::Svg));
+                    entry(ui, actions, &texts.export_pdf, "", export(Export::Pdf));
+                    entry(
+                        ui,
+                        actions,
+                        &texts.export_netlist,
+                        "",
+                        export(Export::Netlist),
+                    );
                     ui.separator();
-                    entry(ui, actions, "Close project", "", Action::CloseProject);
+                    entry(ui, actions, &texts.close, "", Action::CloseProject);
                 }
-                entry(ui, actions, "Quit", "Ctrl+Q", Action::Quit);
+                entry(ui, actions, &texts.quit, "Ctrl+Q", Action::Quit);
             });
             if !open {
                 return;
@@ -61,54 +70,58 @@ impl NovaApp {
             let history = self.editor().map(|editor| editor.history());
             let undo = history.and_then(|history| history.undo_names().next());
             let redo = history.and_then(|history| history.redo_names().next());
-            ui.menu_button("Edit", |ui| {
-                let named = |verb: &str, step: Option<&str>| match step {
-                    Some(step) => format!("{verb} {step}"),
-                    None => verb.to_string(),
+            ui.menu_button(&texts.edit, |ui| {
+                let undo = match undo {
+                    Some(step) => &texts.undo_step.replace("{step}", step),
+                    None => &texts.undo,
                 };
-                entry(ui, actions, &named("Undo", undo), "Ctrl+Z", Action::Undo);
-                let again = named("Redo", redo);
-                entry(ui, actions, &again, "Ctrl+Shift+Z", Action::Redo);
+                entry(ui, actions, undo, "Ctrl+Z", Action::Undo);
+                let redo = match redo {
+                    Some(step) => &texts.redo_step.replace("{step}", step),
+                    None => &texts.redo,
+                };
+                entry(ui, actions, redo, "Ctrl+Shift+Z", Action::Redo);
                 ui.separator();
-                entry(ui, actions, "Cut", "Ctrl+X", Action::Cut);
-                entry(ui, actions, "Copy", "Ctrl+C", Action::Copy);
-                entry(ui, actions, "Paste", "Ctrl+V", Action::Paste);
-                entry(ui, actions, "Duplicate", "Ctrl+D", Action::Duplicate);
-                entry(ui, actions, "Delete", "Del", Action::Delete);
-                entry(ui, actions, "Select all", "Ctrl+A", Action::SelectAll);
+                entry(ui, actions, &texts.cut, "Ctrl+X", Action::Cut);
+                entry(ui, actions, &texts.copy, "Ctrl+C", Action::Copy);
+                entry(ui, actions, &texts.paste, "Ctrl+V", Action::Paste);
+                entry(ui, actions, &texts.duplicate, "Ctrl+D", Action::Duplicate);
+                entry(ui, actions, &texts.delete, "Del", Action::Delete);
+                entry(ui, actions, &texts.select_all, "Ctrl+A", Action::SelectAll);
                 ui.separator();
-                entry(ui, actions, "Rotate", "R", Action::Rotate);
-                entry(ui, actions, "Flip", "F", Action::Flip);
+                entry(ui, actions, &texts.rotate, "R", Action::Rotate);
+                entry(ui, actions, &texts.flip, "F", Action::Flip);
             });
-            ui.menu_button("View", |ui| {
-                entry(ui, actions, "Zoom in", "Ctrl++", Action::ZoomIn);
-                entry(ui, actions, "Zoom out", "Ctrl+-", Action::ZoomOut);
-                entry(ui, actions, "Zoom to fit", "Home", Action::ZoomToFit);
+            ui.menu_button(&texts.view, |ui| {
+                entry(ui, actions, &texts.zoom_in, "Ctrl++", Action::ZoomIn);
+                entry(ui, actions, &texts.zoom_out, "Ctrl+-", Action::ZoomOut);
+                entry(ui, actions, &texts.zoom_to_fit, "Home", Action::ZoomToFit);
             });
-            ui.menu_button("Design", |ui| {
-                entry(ui, actions, "Number symbols", "", Action::Annotate);
-                entry(ui, actions, "Check rules", "", Action::Check);
+            ui.menu_button(&texts.design, |ui| {
+                entry(ui, actions, &texts.number, "", Action::Annotate);
+                entry(ui, actions, &texts.check, "", Action::Check);
             });
         });
     }
 
     fn welcome(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let texts = &self.texts.welcome;
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() / 4.0);
             ui.heading("Nova");
             ui.add_space(12.0);
-            if ui.button("New project…").clicked() {
+            if ui.button(&texts.new).clicked() {
                 actions.push(Action::New);
             }
-            if ui.button("Open project…").clicked() {
+            if ui.button(&texts.open).clicked() {
                 actions.push(Action::Open);
             }
-            if ui.button("Import design…").clicked() {
+            if ui.button(&texts.import).clicked() {
                 actions.push(Action::Import);
             }
             if !self.recent.paths().is_empty() {
                 ui.add_space(24.0);
-                ui.label("Recent projects");
+                ui.label(&texts.recent);
                 for path in self.recent.paths() {
                     if ui.link(path.display().to_string()).clicked() {
                         actions.push(Action::OpenPath(path.clone()));
@@ -132,16 +145,17 @@ impl NovaApp {
             turn: 0,
             flip: false,
         };
+        let texts = &self.texts.tools;
         ui.add_space(4.0);
         ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
             for (name, key, choice) in [
-                ("Select", "Esc", Tool::Select),
-                ("Symbol", "P", place),
-                ("Wire", "W", Tool::Wire { from: None }),
-                ("Label", "L", label(LabelKind::Signal)),
-                ("Power", "", label(LabelKind::Power)),
-                ("Ground", "", label(LabelKind::Ground)),
-                ("No connect", "Q", Tool::NoConnect),
+                (&texts.select, "Esc", Tool::Select),
+                (&texts.symbol, "P", place),
+                (&texts.wire, "W", Tool::Wire { from: None }),
+                (&texts.label, "L", label(LabelKind::Signal)),
+                (&texts.power, "", label(LabelKind::Power)),
+                (&texts.ground, "", label(LabelKind::Ground)),
+                (&texts.no_connect, "Q", Tool::NoConnect),
             ] {
                 let mut button = ui.selectable_label(is_same_tool(&choice, tool), name);
                 if !key.is_empty() {
@@ -163,6 +177,8 @@ impl NovaApp {
         let Some(editor) = self.editor() else {
             return;
         };
+        let texts = Rc::clone(&self.texts);
+        let texts = &texts.actions;
         let tool = editor.tool().clone();
         let history = editor.history();
         let can = (
@@ -171,13 +187,13 @@ impl NovaApp {
         );
         ui.horizontal_wrapped(|ui| {
             for (name, key, enabled, action) in [
-                ("Undo", "Ctrl+Z", can.0, Action::Undo),
-                ("Redo", "Ctrl+Shift+Z", can.1, Action::Redo),
-                ("Rotate", "R", true, Action::Rotate),
-                ("Flip", "F", true, Action::Flip),
-                ("Number", "", true, Action::Annotate),
-                ("Check", "", true, Action::Check),
-                ("Fit", "Home", true, Action::ZoomToFit),
+                (&texts.undo, "Ctrl+Z", can.0, Action::Undo),
+                (&texts.redo, "Ctrl+Shift+Z", can.1, Action::Redo),
+                (&texts.rotate, "R", true, Action::Rotate),
+                (&texts.flip, "F", true, Action::Flip),
+                (&texts.number, "", true, Action::Annotate),
+                (&texts.check, "", true, Action::Check),
+                (&texts.fit, "Home", true, Action::ZoomToFit),
             ] {
                 let mut button = ui.add_enabled(enabled, Button::new(name));
                 if !key.is_empty() {
@@ -189,7 +205,7 @@ impl NovaApp {
             }
             if let Tool::Label { name, kind } = &tool {
                 ui.separator();
-                let title = ui.label("Net name");
+                let title = ui.label(&texts.net_name);
                 let mut text = name.clone();
                 let field = ui
                     .add(egui::TextEdit::singleline(&mut text).desired_width(100.0))

@@ -1,6 +1,8 @@
 //! The panel on the right: what is selected, what the rules check found and
 //! what was done.
 
+use std::rc::Rc;
+
 use eframe::egui::{self, Button, Key, RichText, ScrollArea};
 use nova_core::{Id, LabelKind};
 
@@ -9,7 +11,7 @@ use crate::app::{Action, NovaApp};
 impl NovaApp {
     pub(super) fn inspector(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.heading("Properties");
+            ui.heading(&self.texts.properties.title);
             self.properties(ui, actions);
             ui.separator();
             self.findings_list(ui, actions);
@@ -18,6 +20,8 @@ impl NovaApp {
     }
 
     fn properties(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let texts = Rc::clone(&self.texts);
+        let texts = &texts.properties;
         let Some(editor) = self.editor() else {
             return;
         };
@@ -28,8 +32,8 @@ impl NovaApp {
             self.commit_fields();
             let count = self.editor().map_or(0, |e| e.selection().len());
             ui.weak(match count {
-                0 => "Nothing is selected".to_string(),
-                count => format!("{count} objects selected"),
+                0 => texts.nothing.clone(),
+                count => texts.many.replace("{count}", &count.to_string()),
             });
             return;
         };
@@ -53,17 +57,17 @@ impl NovaApp {
         egui::Grid::new("properties").num_columns(2).show(ui, |ui| {
             let fields = &mut self.fields;
             if is_symbol {
-                edited.add(text_field(ui, id, "Reference", &mut fields.reference));
-                edited.add(text_field(ui, id, "Value", &mut fields.value));
-                edited.add(text_field(ui, id, "Footprint", &mut fields.footprint));
+                edited.add(text_field(ui, id, &texts.reference, &mut fields.reference));
+                edited.add(text_field(ui, id, &texts.value, &mut fields.value));
+                edited.add(text_field(ui, id, &texts.footprint, &mut fields.footprint));
             } else if is_label {
-                edited.add(text_field(ui, id, "Name", &mut fields.name));
-                ui.label("Kind");
+                edited.add(text_field(ui, id, &texts.name, &mut fields.name));
+                ui.label(&texts.kind);
                 ui.horizontal(|ui| {
                     for (kind, name) in [
-                        (LabelKind::Signal, "Signal"),
-                        (LabelKind::Power, "Power"),
-                        (LabelKind::Ground, "Ground"),
+                        (LabelKind::Signal, &texts.signal),
+                        (LabelKind::Power, &texts.power),
+                        (LabelKind::Ground, &texts.ground),
                     ] {
                         if ui.radio_value(&mut fields.kind, kind, name).changed() {
                             edited.typed = true;
@@ -77,9 +81,10 @@ impl NovaApp {
         if let Some(wire) = wire {
             let length = (wire.to.x.abs_diff(wire.from.x) as f64)
                 .hypot(wire.to.y.abs_diff(wire.from.y) as f64);
-            ui.label(format!("Wire, {:.2} mm", length / 1e6));
+            let length = format!("{:.2}", length / 1e6);
+            ui.label(texts.wire.replace("{length}", &length));
         } else if !is_symbol && !is_label {
-            ui.label("No-connect mark");
+            ui.label(&texts.no_connect);
         }
         self.fields.typed |= edited.typed;
         if edited.given_up {
@@ -93,7 +98,7 @@ impl NovaApp {
             ui.weak(&lib);
             for target in self.datasheets(&lib) {
                 if ui
-                    .button("Open data sheet")
+                    .button(&texts.open_data_sheet)
                     .on_hover_text(&target)
                     .clicked()
                 {
@@ -138,13 +143,14 @@ impl NovaApp {
         let Some((_, findings)) = &self.findings else {
             return;
         };
-        let title = format!("Problems ({})", findings.len());
+        let texts = &self.texts.problems;
+        let title = texts.title.replace("{count}", &findings.len().to_string());
         egui::CollapsingHeader::new(title)
             .id_salt("problems")
             .default_open(true)
             .show(ui, |ui| {
                 if findings.is_empty() {
-                    ui.weak("No problems found");
+                    ui.weak(&texts.none);
                 }
                 ScrollArea::vertical()
                     .id_salt("problem-list")
@@ -160,7 +166,7 @@ impl NovaApp {
             });
     }
 
-    fn history_list(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    fn history_list(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let Some(editor) = self.editor() else {
             return;
         };
@@ -170,10 +176,14 @@ impl NovaApp {
         let mut names: Vec<&str> = history.undo_names().collect();
         names.reverse();
         names.extend(history.redo_names());
-        egui::CollapsingHeader::new("History")
+        egui::CollapsingHeader::new(&self.texts.history.title)
+            .id_salt("history")
             .default_open(true)
             .show(ui, |ui| {
-                if ui.selectable_label(position == 0, "Opened").clicked() {
+                if ui
+                    .selectable_label(position == 0, &self.texts.history.opened)
+                    .clicked()
+                {
                     actions.push(Action::GoTo(0));
                 }
                 for (index, name) in names.iter().enumerate() {

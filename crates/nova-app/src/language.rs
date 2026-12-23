@@ -1,0 +1,141 @@
+//! The language of the window. Its texts are in YAML files, of which the
+//! English one is built in.
+
+use serde::Deserialize;
+use serde_yaml_ng::Value;
+
+/// The default language.
+const ENGLISH: &str = include_str!("../locales/en.yaml");
+
+/// Makes a struct for each group of texts, so that a text that is missing in
+/// the English file, or that the program does not use, is noticed.
+macro_rules! texts {
+    ($($group:ident: $name:ident { $($text:ident $(= $key:literal)?),* $(,)? })*) => {
+        /// The texts of the window in one language.
+        ///
+        /// The default is English. What another language leaves out is in
+        /// English too.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// use nova_app::Texts;
+        ///
+        /// assert!(Texts::parse("menu:\n  file: Datei\n").is_ok());
+        /// assert!(Texts::parse("menu:\n  fiel: Datei\n").is_err());
+        /// ```
+        #[derive(Debug, Clone, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub struct Texts {
+            $(pub(crate) $group: $name,)*
+        }
+
+        $(
+            #[derive(Debug, Clone, Deserialize)]
+            #[serde(deny_unknown_fields)]
+            pub(crate) struct $name {
+                $($(#[serde(rename = $key)])? pub(crate) $text: String,)*
+            }
+        )*
+    };
+}
+
+texts! {
+    menu: Menu {
+        file, new, open, import, recent, save, export_svg, export_pdf, export_netlist, close, quit,
+        edit, undo, undo_step, redo, redo_step, cut, copy, paste, duplicate, delete, select_all,
+        rotate, flip, view, zoom_in, zoom_out, zoom_to_fit, design, number, check,
+    }
+    welcome: Welcome { new, open, import, recent }
+    tools: Tools { select, symbol, wire, label, power, ground, no_connect }
+    sheet: Sheet { name }
+    actions: Actions {
+        undo, redo, rotate, flip, number, check, fit, net_name,
+    }
+    buttons: Buttons { save, discard, cancel, close, ok, place }
+    properties: Properties {
+        title, nothing, many, reference, value, footprint, name, kind, signal, power, ground, wire,
+        no_connect, open_data_sheet,
+    }
+    problems: Problems { title, none, one, many }
+    history: History { title, opened }
+    files: Files {
+        new_project, untitled, open_project, project, import, importable, export, opened, saved,
+        wrote, save_changes, left_out, no_project, over_design, not_written, copied,
+    }
+    symbols: Symbols { title, search, nothing, footprint }
+    details: DetailTexts {
+        position, rotation, mirrored, yes, no, library_symbol, no_library_symbol,
+        library_footprint, description, keywords, order, data_sheet, note, pins, no_pins, number,
+        name, kind = "type", net, not_connected, marked,
+    }
+    pin_types: PinTypes {
+        passive, input, output, bidirectional, power_input, power_output, open_drain, tri_state,
+        unconnected,
+    }
+}
+
+impl Default for Texts {
+    fn default() -> Self {
+        serde_yaml_ng::from_str(ENGLISH).expect("the built-in language is complete")
+    }
+}
+
+impl Texts {
+    /// Reads a language from a file like `locales/en.yaml`, which may leave
+    /// texts out.
+    ///
+    /// # Errors
+    ///
+    /// Returns what is wrong: the text is not YAML, or it has something that
+    /// is not in the English file or not of the same form there.
+    pub fn parse(yaml: &str) -> Result<Self, String> {
+        let translated: Value = serde_yaml_ng::from_str(yaml).map_err(|error| error.to_string())?;
+        let mut texts: Value =
+            serde_yaml_ng::from_str(ENGLISH).map_err(|error| error.to_string())?;
+        translate(&mut texts, translated, "")?;
+        serde_yaml_ng::from_value(texts).map_err(|error| error.to_string())
+    }
+}
+
+/// Puts the translated texts in the place of the English ones. `path` says
+/// where they are in the file.
+fn translate(english: &mut Value, translated: Value, path: &str) -> Result<(), String> {
+    match (english, translated) {
+        (Value::Mapping(english), Value::Mapping(translated)) => {
+            for (key, value) in translated {
+                let name = match &key {
+                    Value::String(name) => name.clone(),
+                    other => (serde_yaml_ng::to_string(other).unwrap_or_default())
+                        .trim_end()
+                        .to_string(),
+                };
+                let path = match path {
+                    "" => name,
+                    _ => format!("{path}.{name}"),
+                };
+                match english.get_mut(&key) {
+                    Some(text) => translate(text, value, &path)?,
+                    None => return Err(format!("{path}: there is no such text")),
+                }
+            }
+            Ok(())
+        }
+        (Value::Mapping(_), _) if path.is_empty() => Err("not a file of texts".to_string()),
+        (Value::Mapping(_), _) => Err(format!("{path}: not a group of texts")),
+        (Value::String(english), Value::String(translated)) => {
+            if let Some(gap) = gaps(english).find(|gap| !translated.contains(gap)) {
+                return Err(format!("{path}: `{gap}` is missing"));
+            }
+            *english = translated;
+            Ok(())
+        }
+        _ => Err(format!("{path}: not a text")),
+    }
+}
+
+/// The places of a text that the program fills in, such as `{count}`.
+fn gaps(text: &str) -> impl Iterator<Item = &str> {
+    (text.match_indices('{'))
+        .filter_map(|(start, _)| Some(&text[start..=start + text[start..].find('}')?]))
+}

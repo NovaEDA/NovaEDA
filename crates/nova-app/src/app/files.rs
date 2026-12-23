@@ -80,7 +80,7 @@ impl NovaApp {
         self.catalog = catalog(&document.editor.project().libraries);
         self.library_folders = library_folders(&document);
         self.last_symbol = None;
-        self.message = format!("Opened {}", document.name());
+        self.message = self.texts.files.opened.replace("{name}", document.name());
         self.document = Some(document);
         self.findings = None;
         self.fields = Fields::default();
@@ -97,7 +97,7 @@ impl NovaApp {
         };
         match document.save() {
             Ok(()) => {
-                self.message = format!("Saved {}", document.name());
+                self.message = self.texts.files.saved.replace("{name}", document.name());
                 true
             }
             Err(error) => {
@@ -110,19 +110,21 @@ impl NovaApp {
     /// Writes the schematic to `path` in another form.
     pub fn export(&mut self, kind: Export, path: &Path) {
         match self.try_export(kind, path) {
-            Ok(()) => self.message = format!("Wrote {}", path.display()),
+            Ok(()) => {
+                let file = path.display().to_string();
+                self.message = self.texts.files.wrote.replace("{file}", &file);
+            }
             Err(error) => self.report(error),
         }
     }
 
     fn try_export(&self, kind: Export, path: &Path) -> Result<(), String> {
-        let editor = self.editor().ok_or("no project is open")?;
+        let texts = &self.texts.files;
+        let editor = self.editor().ok_or(&*texts.no_project)?;
         let extension = path.extension().and_then(|found| found.to_str());
         if extension.is_some_and(|found| found.to_ascii_lowercase().starts_with("nva")) {
-            return Err(format!(
-                "{}: an export must not be written over a design file",
-                path.display()
-            ));
+            let file = path.display().to_string();
+            return Err(texts.over_design.replace("{file}", &file));
         }
         let text = match kind {
             Export::Svg => to_svg(editor.drawing()),
@@ -133,7 +135,7 @@ impl NovaApp {
                     let messages: Vec<&str> = (problems.iter())
                         .map(|finding| finding.message.as_str())
                         .collect();
-                    return Err(format!("Not written:\n{}", messages.join("\n")));
+                    return Err(format!("{}\n{}", texts.not_written, messages.join("\n")));
                 }
                 serialize_netlist(editor.project())
             }

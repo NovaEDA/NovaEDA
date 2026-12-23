@@ -7,6 +7,8 @@ use nova_core::reference::natural_cmp;
 use nova_core::units::format_mm;
 use nova_core::{Id, LinkKind, PinKind, Project, Shape, nets};
 
+use crate::language::{PinTypes, Texts};
+
 /// What is known of a symbol, and the texts that can be changed.
 #[derive(Debug)]
 pub(crate) struct Details {
@@ -24,7 +26,7 @@ pub(crate) struct Details {
     placement: Vec<(String, String)>,
     library: Vec<(String, String)>,
     /// The name of each link's kind, what to show and where it leads.
-    links: Vec<(&'static str, String, String)>,
+    links: Vec<(String, String, String)>,
     pins: Vec<PinRow>,
 }
 
@@ -32,7 +34,7 @@ pub(crate) struct Details {
 struct PinRow {
     number: String,
     name: String,
-    kind: &'static str,
+    kind: String,
     net: String,
 }
 
@@ -51,7 +53,9 @@ pub(crate) enum Answer {
 
 impl Details {
     /// Gathers what there is to know about a symbol, if it is one.
-    pub(crate) fn of(project: &Project, id: Id) -> Option<Self> {
+    pub(crate) fn of(project: &Project, id: Id, texts: &Texts) -> Option<Self> {
+        let pin_types = &texts.pin_types;
+        let texts = &texts.details;
         let symbol = project.schematic.symbols.get(&id)?;
         let info = symbol
             .lib
@@ -61,11 +65,11 @@ impl Details {
         let row = |name: &str, value: String| (name.to_string(), value);
         let at = format!("{}, {}", format_mm(symbol.at.x), format_mm(symbol.at.y));
         let turn = f64::from(symbol.turn) / 1000.0;
-        let mirrored = if symbol.flip { "Yes" } else { "No" };
+        let mirrored = if symbol.flip { &texts.yes } else { &texts.no };
         let placement = vec![
-            row("Position", at),
-            row("Rotation", format!("{turn}°")),
-            row("Mirrored", mirrored.to_string()),
+            row(&texts.position, at),
+            row(&texts.rotation, format!("{turn}°")),
+            row(&texts.mirrored, mirrored.to_string()),
         ];
 
         let mut library = Vec::new();
@@ -73,24 +77,24 @@ impl Details {
         let mut pins = Vec::new();
         let mut library_footprint = None;
         if let Some(info) = info {
-            library.extend(info.about.map(|about| row("Description", about)));
+            library.extend(info.about.map(|about| row(&texts.description, about)));
             if !info.tags.is_empty() {
-                library.push(row("Keywords", info.tags.join(", ")));
+                library.push(row(&texts.keywords, info.tags.join(", ")));
             }
             if let Some(order) = &info.order {
-                library.push(row("Order", format!("{} {}", order.maker, order.code)));
+                library.push(row(&texts.order, format!("{} {}", order.maker, order.code)));
             }
             library.extend(info.fields.into_iter().map(|f| (f.name, f.value)));
             for link in info.links {
                 let kind = match link.kind {
-                    LinkKind::Datasheet => "Data sheet",
-                    LinkKind::Note => "Note",
+                    LinkKind::Datasheet => &texts.data_sheet,
+                    LinkKind::Note => &texts.note,
                 };
                 let text = match link.about {
                     Some(about) => format!("{about} ({})", link.target),
                     None => link.target.clone(),
                 };
-                links.push((kind, text, link.target));
+                links.push((kind.clone(), text, link.target));
             }
 
             let nets = nets_of(project, id);
@@ -106,12 +110,12 @@ impl Details {
                     .is_some_and(|end| marks.contains(&(end.x, end.y)));
                 let net = match nets.get(&pin.number) {
                     Some(net) => net.clone(),
-                    None if marked => "Marked no-connect".to_string(),
-                    None => "Not connected".to_string(),
+                    None if marked => texts.marked.clone(),
+                    None => texts.not_connected.clone(),
                 };
                 pins.push(PinRow {
                     name: pin.name.unwrap_or_default(),
-                    kind: kind_name(pin.kind),
+                    kind: type_name(pin.kind, pin_types).to_string(),
                     number: pin.number,
                     net,
                 });
@@ -136,7 +140,7 @@ impl Details {
         })
     }
 
-    pub(crate) fn show(&mut self, ctx: &egui::Context) -> Answer {
+    pub(crate) fn show(&mut self, ctx: &egui::Context, texts: &Texts) -> Answer {
         let mut answer = Answer::Open;
         let modal = egui::Modal::new(egui::Id::unique("symbol details"));
         let (ok, cancel) = modal
@@ -147,15 +151,19 @@ impl Details {
                 ScrollArea::vertical()
                     .max_height(room.y.min(640.0) - 90.0)
                     .show(ui, |ui| {
-                        self.facts(ui, &mut answer);
-                        self.pin_table(ui);
+                        self.facts(ui, texts, &mut answer);
+                        self.pin_table(ui, texts);
                     });
                 if let Some(error) = &self.error {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }
                 ui.separator();
-                ui.horizontal(|ui| (ui.button("OK").clicked(), ui.button("Cancel").clicked()))
-                    .inner
+                let buttons = &texts.buttons;
+                ui.horizontal(|ui| {
+                    let ok = ui.button(&buttons.ok).clicked();
+                    (ok, ui.button(&buttons.cancel).clicked())
+                })
+                .inner
             })
             .inner;
         // A click beside the popup does not close it: that would lose what
@@ -173,16 +181,17 @@ impl Details {
         }
     }
 
-    fn facts(&mut self, ui: &mut egui::Ui, answer: &mut Answer) {
+    fn facts(&mut self, ui: &mut egui::Ui, texts: &Texts, answer: &mut Answer) {
+        let (texts, titles) = (&texts.details, &texts.properties);
         Grid::new("facts")
             .num_columns(2)
             .spacing([16.0, 6.0])
             .show(ui, |ui| {
                 let hint = self.library_footprint.as_deref().unwrap_or_default();
                 for (name, text, hint) in [
-                    ("Reference", &mut self.reference, ""),
-                    ("Value", &mut self.value, ""),
-                    ("Footprint", &mut self.footprint, hint),
+                    (&titles.reference, &mut self.reference, ""),
+                    (&titles.value, &mut self.value, ""),
+                    (&titles.footprint, &mut self.footprint, hint),
                 ] {
                     let title = ui.label(name);
                     let field = TextEdit::singleline(text).hint_text(hint);
@@ -193,16 +202,16 @@ impl Details {
                 for (name, value) in &self.placement {
                     fact(ui, name, value);
                 }
-                let lib = self.lib.as_deref().unwrap_or("None");
-                fact(ui, "Library symbol", lib);
+                let lib = self.lib.as_deref().unwrap_or(&texts.no_library_symbol);
+                fact(ui, &texts.library_symbol, lib);
                 if let Some(footprint) = &self.library_footprint {
-                    fact(ui, "Library footprint", footprint);
+                    fact(ui, &texts.library_footprint, footprint);
                 }
                 for (name, value) in &self.library {
                     fact(ui, name, value);
                 }
                 for (kind, text, target) in &self.links {
-                    ui.label(*kind);
+                    ui.label(kind);
                     if ui.link(text).clicked() {
                         *answer = Answer::OpenLink(target.clone());
                     }
@@ -211,26 +220,28 @@ impl Details {
             });
     }
 
-    fn pin_table(&self, ui: &mut egui::Ui) {
+    fn pin_table(&self, ui: &mut egui::Ui, texts: &Texts) {
+        let texts = &texts.details;
         ui.add_space(8.0);
         if self.pins.is_empty() {
-            ui.weak("No library of the project has pins for this symbol");
+            ui.weak(&texts.no_pins);
             return;
         }
-        ui.strong(format!("Pins ({})", self.pins.len()));
+        let count = self.pins.len().to_string();
+        ui.strong(texts.pins.replace("{count}", &count));
         Grid::new("pins")
             .num_columns(4)
             .striped(true)
             .spacing([24.0, 4.0])
             .show(ui, |ui| {
-                for title in ["Number", "Name", "Type", "Net"] {
+                for title in [&texts.number, &texts.name, &texts.kind, &texts.net] {
                     ui.weak(title);
                 }
                 ui.end_row();
                 for pin in &self.pins {
                     ui.label(&pin.number);
                     ui.label(&pin.name);
-                    ui.label(pin.kind);
+                    ui.label(&pin.kind);
                     ui.label(&pin.net);
                     ui.end_row();
                 }
@@ -258,16 +269,16 @@ fn nets_of(project: &Project, id: Id) -> HashMap<String, String> {
     found
 }
 
-fn kind_name(kind: PinKind) -> &'static str {
+fn type_name(kind: PinKind, texts: &PinTypes) -> &str {
     match kind {
-        PinKind::Passive => "Passive",
-        PinKind::Input => "Input",
-        PinKind::Output => "Output",
-        PinKind::Bidirectional => "Bidirectional",
-        PinKind::PowerIn => "Power input",
-        PinKind::PowerOut => "Power output",
-        PinKind::OpenDrain => "Open drain",
-        PinKind::TriState => "Tri-state",
-        PinKind::Unconnected => "Unconnected",
+        PinKind::Passive => &texts.passive,
+        PinKind::Input => &texts.input,
+        PinKind::Output => &texts.output,
+        PinKind::Bidirectional => &texts.bidirectional,
+        PinKind::PowerIn => &texts.power_input,
+        PinKind::PowerOut => &texts.power_output,
+        PinKind::OpenDrain => &texts.open_drain,
+        PinKind::TriState => &texts.tri_state,
+        PinKind::Unconnected => &texts.unconnected,
     }
 }
