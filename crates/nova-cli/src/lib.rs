@@ -171,6 +171,26 @@ enum PcbCommand {
 
 #[derive(Debug, Subcommand)]
 enum ExportCommand {
+    /// The schematic as an SVG picture.
+    Svg {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The file to write. It is printed if left out.
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
+
+    /// The schematic on an A4 page, for printing.
+    Pdf {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The file to write.
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
+    },
+
     /// What the schematic connects.
     Netlist {
         /// A project folder or project file.
@@ -333,6 +353,10 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Sch(SchCommand::Annotate { path, reset }) => sch::annotate(path, *reset),
         Command::Erc { path } => sch::erc(path),
         Command::Pcb(PcbCommand::List { path }) => pcb::list(path),
+        Command::Export(ExportCommand::Svg { path, output }) => {
+            export::svg(path, output.as_deref())
+        }
+        Command::Export(ExportCommand::Pdf { path, output }) => export::pdf(path, output),
         Command::Export(ExportCommand::Netlist { path, output }) => {
             export::netlist(path, output.as_deref())
         }

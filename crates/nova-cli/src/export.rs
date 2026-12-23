@@ -8,11 +8,45 @@ use nova_core::reference::natural_cmp;
 use nova_core::units::{format_deg, format_mm};
 use nova_parser::parser::netlist::{listed_nets, serialize_netlist};
 use nova_parser::utils::fs::write_replacing;
+use nova_schematic::{draw, to_pdf, to_svg};
 use serde_json::{Value, json};
 
 use crate::check::finding_json;
 use crate::pcb::side_name;
 use crate::{Outcome, count, open};
+
+/// Draws the schematic as an SVG picture.
+pub(crate) fn svg(path: &Path, output: Option<&Path>) -> Result<Outcome, String> {
+    let project = open(path)?;
+    let text = to_svg(&draw(&project));
+    let Some(output) = output else {
+        return Ok(Outcome {
+            lines: text.lines().map(str::to_string).collect(),
+            summary: String::new(),
+            json: json!({ "file": null, "svg": text }),
+            found: false,
+        });
+    };
+    picture(output, &text, project.schematic.symbols.len())
+}
+
+/// Draws the schematic on a page.
+pub(crate) fn pdf(path: &Path, output: &Path) -> Result<Outcome, String> {
+    let project = open(path)?;
+    let text = to_pdf(&draw(&project));
+    picture(output, &text, project.schematic.symbols.len())
+}
+
+fn picture(output: &Path, text: &str, symbols: usize) -> Result<Outcome, String> {
+    write_new_output(output, text)?;
+    let shown = output.display();
+    Ok(Outcome {
+        lines: Vec::new(),
+        summary: format!("wrote {shown}: {}", count(symbols, "symbol")),
+        json: json!({ "file": shown.to_string() }),
+        found: false,
+    })
+}
 
 /// Writes what the schematic connects.
 pub(crate) fn netlist(path: &Path, output: Option<&Path>) -> Result<Outcome, String> {

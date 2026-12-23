@@ -121,3 +121,33 @@ fn the_bom_takes_the_footprint_of_the_symbol_first() {
     let run = dir.nova(&["export", "bom", "blink"]);
     assert!(run.stdout.contains("R1,1,330,R_0402,"), "{}", run.stdout);
 }
+
+#[test]
+fn exports_the_schematic_as_svg_and_pdf() {
+    let dir = pair("R1", "R2");
+    let run = dir.nova(&["export", "svg", "blink"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(run.stdout.starts_with("<svg "), "{}", run.stdout);
+    assert!(run.stdout.contains(">R1</text>"), "{}", run.stdout);
+
+    for (format, start) in [("svg", "<svg "), ("pdf", "%PDF-1.4")] {
+        let file = format!("blink.{format}");
+        let run = dir.nova(&["export", format, "blink", "-o", &file]);
+        assert_eq!(
+            run.stdout,
+            format!("wrote {file}: 2 symbols\n"),
+            "{}",
+            run.stderr
+        );
+        assert!(dir.read(&file).starts_with(start));
+    }
+
+    let run = dir.nova(&["export", "pdf", "blink"]);
+    assert_eq!(run.code, 2, "a PDF is not for a terminal");
+    let run = dir.nova(&["export", "svg", "blink", "-o", "blink/blink.nva_pcb"]);
+    assert!(
+        run.stderr.contains("not writing over a Nova file"),
+        "{}",
+        run.stderr
+    );
+}
