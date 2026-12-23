@@ -1,7 +1,7 @@
 //! The schematic editor, without its screen: what is drawn and what the user
 //! can do to it.
 //!
-//! [`draw`] turns a schematic into lines, circles and texts, which
+//! [`draw()`] turns a schematic into lines, circles and texts, which
 //! [`to_svg`], [`to_pdf`] and the editor's canvas all show the same way.
 //!
 //! An [`Editor`] holds a design being edited: what is selected, what was

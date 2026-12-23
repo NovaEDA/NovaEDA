@@ -1,0 +1,116 @@
+//! Putting objects on the sheet and taking them away.
+
+use nova_core::reference::next_reference;
+use nova_core::{Command, Id, Label, LabelKind, NoConnect, Object, PlacedSymbol, Point, Wire};
+
+use super::{EditError, Editor, FULL_TURN};
+
+impl Editor {
+    /// Places a library symbol, numbered with the next free reference.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::UnknownSymbol`] if no library has `lib`.
+    pub fn place_symbol(
+        &mut self,
+        lib: &str,
+        at: Point,
+        turn: u32,
+        flip: bool,
+    ) -> Result<Id, EditError> {
+        let info = (self.project.libraries.symbol(lib))
+            .ok_or_else(|| EditError::UnknownSymbol(lib.to_string()))?;
+        let prefix = info.prefix.as_deref().unwrap_or("U");
+        let reference = next_reference(prefix, self.references());
+        let name = format!("Place {reference}");
+        let symbol = PlacedSymbol {
+            lib: Some(lib.to_string()),
+            reference,
+            value: info.name,
+            footprint: None,
+            at,
+            turn: turn % FULL_TURN,
+            flip,
+        };
+        let id = Id::new_v4();
+        self.commit(name, vec![Command::Add(id, Object::Symbol(symbol))])?;
+        Ok(id)
+    }
+
+    /// Draws a wire, with one corner if the points are not level or upright
+    /// from one another: first across, then up or down.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::Command`] if a wire cannot be added.
+    pub fn add_wire(&mut self, from: Point, to: Point) -> Result<Vec<Id>, EditError> {
+        let wires: Vec<(Id, Wire)> = (path(from, to).into_iter())
+            .map(|wire| (Id::new_v4(), wire))
+            .collect();
+        let commands = (wires.iter())
+            .map(|&(id, wire)| Command::Add(id, Object::Wire(wire)))
+            .collect();
+        self.commit("Draw wire", commands)?;
+        Ok(wires.into_iter().map(|(id, _)| id).collect())
+    }
+
+    /// Names the net at a point.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::EmptyName`] for an empty name.
+    pub fn add_label(&mut self, name: &str, kind: LabelKind, at: Point) -> Result<Id, EditError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(EditError::EmptyName);
+        }
+        let label = Label {
+            name: name.to_string(),
+            kind,
+            at,
+        };
+        let id = Id::new_v4();
+        let step = format!("Add label {name}");
+        self.commit(step, vec![Command::Add(id, Object::Label(label))])?;
+        Ok(id)
+    }
+
+    /// Marks a pin as not to be connected. A mark that is there is kept.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::Command`] if the mark cannot be added.
+    pub fn add_no_connect(&mut self, at: Point) -> Result<Id, EditError> {
+        let marks = &self.project.schematic.no_connects;
+        if let Some((&id, _)) = marks.iter().find(|(_, mark)| mark.at == at) {
+            return Ok(id);
+        }
+        let id = Id::new_v4();
+        let mark = Object::NoConnect(NoConnect { at });
+        self.commit("Add no-connect mark", vec![Command::Add(id, mark)])?;
+        Ok(id)
+    }
+
+    /// Removes what is selected.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::Command`] if an object cannot be removed.
+    pub fn delete_selection(&mut self) -> Result<(), EditError> {
+        let name = self.step_name("Delete");
+        let commands = (self.selection.iter().copied())
+            .map(Command::Remove)
+            .collect();
+        self.commit(name, commands)
+    }
+}
+
+/// The wires from one point to another, level and upright.
+pub(crate) fn path(from: Point, to: Point) -> Vec<Wire> {
+    let corner = Point { x: to.x, y: from.y };
+    [(from, corner), (corner, to)]
+        .into_iter()
+        .filter(|(from, to)| from != to)
+        .map(|(from, to)| Wire { from, to })
+        .collect()
+}
