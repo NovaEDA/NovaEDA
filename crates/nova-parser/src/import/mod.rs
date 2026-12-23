@@ -5,6 +5,7 @@
 //!
 //! | Program | Files |
 //! |---|---|
+//! | EAGLE 6 and newer | `.sch`, `.brd` |
 //! | KiCad 6 and newer | `.kicad_pro`, `.kicad_sch`, `.kicad_pcb`, and footprints from `.pretty` folders of the project |
 //!
 //! Nova does not know everything these programs do. What had to be left out
@@ -19,6 +20,7 @@
 
 mod build;
 mod curves;
+mod eagle;
 pub mod kicad;
 
 use std::collections::HashSet;
@@ -105,11 +107,12 @@ pub fn import_design(path: impl AsRef<Path>) -> Result<ImportedDesign, ImportErr
     let extension = extension.unwrap_or_default().to_ascii_lowercase();
     match extension.as_str() {
         "kicad_pro" | "kicad_sch" | "kicad_pcb" => kicad::import(file),
-        "sch" | "pro" => Err(ImportError::new(file, kicad::TOO_OLD)),
+        "sch" | "brd" => eagle::import(file),
+        "pro" => Err(ImportError::new(file, kicad::TOO_OLD)),
         _ => Err(ImportError::new(
             file,
             "not a design that can be taken over; it can be a .kicad_pro, .kicad_sch or \
-             .kicad_pcb file of KiCad",
+             .kicad_pcb file of KiCad, or a .sch or .brd file of EAGLE",
         )),
     }
 }

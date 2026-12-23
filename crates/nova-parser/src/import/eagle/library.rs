@@ -1,0 +1,422 @@
+//! Reading the libraries that EAGLE keeps in each file.
+
+use std::collections::{HashMap, HashSet};
+
+use nova_core::{
+    Direction, Field, Footprint, Land, LandKind, LandShape, PinKind, Point, Shape, Size, SymbolInfo,
+};
+
+use super::{
+    Rotation, Wrong, Xml, child, children, members, number, optional, outline, rotation, spot,
+    text, without_bars,
+};
+use crate::import::build::board::{Footprints, add_ink, area_around, turned};
+use crate::import::build::schematic::{Place, add_strokes, upward_point};
+use crate::import::build::{
+    HOLE, Notes, PADS_ON_BOTH_SIDES, Room, clean, clean_number, length, unused,
+};
+use crate::import::curves::Spot;
+
+/// The libraries of a file.
+pub(super) struct Libraries<'a> {
+    /// By name and, as two can have the same, the address they are from.
+    all: HashMap<(&'a str, &'a str), Library<'a>>,
+}
+
+struct Library<'a> {
+    packages: HashMap<&'a str, Xml<'a>>,
+    symbols: HashMap<&'a str, Xml<'a>>,
+    device_sets: HashMap<&'a str, Xml<'a>>,
+}
+
+/// Everything about a part except where it is.
+pub(super) struct Device<'a> {
+    pub(super) info: SymbolInfo,
+    pub(super) value: String,
+    /// The name of its package.
+    pub(super) package: Option<&'a str>,
+    pub(super) gates: Vec<Gate<'a>>,
+}
+
+pub(super) struct Gate<'a> {
+    pub(super) name: &'a str,
+    /// The lines of its symbol, without the pins.
+    pub(super) shapes: Vec<Shape>,
+    pub(super) pins: Vec<Pin<'a>>,
+}
+
+pub(super) struct Pin<'a> {
+    pub(super) name: &'a str,
+    pub(super) role: Role,
+    /// One for each pad it leads to, all at one point.
+    pub(super) numbers: Vec<String>,
+    /// What all of them have. The number is empty.
+    pub(super) pin: nova_core::Pin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Role {
+    /// It takes power. Where nothing is attached, its name says from where.
+    Power,
+    /// It is the sign of a supply, not a pin of a part.
+    Supply,
+    Other,
+}
+
+impl Pin<'_> {
+    /// The net a pin for power is on if nothing is attached. As the pins of a
+    /// symbol have different names, `GND@1` and `GND@2` both mean `GND`.
+    pub(super) fn supply_name(&self) -> &str {
+        without_count(self.name)
+    }
+}
+
+fn without_count(name: &str) -> &str {
+    match name.split_once('@') {
+        Some((name, _)) if !name.is_empty() => name,
+        _ => name,
+    }
+}
+
+impl<'a> Libraries<'a> {
+    pub(super) fn new(node: Xml<'a>) -> Self {
+        let by_name = |library, list, name| {
+            members(library, list, name)
+                .filter_map(|node| Some((node.attribute("name")?, node)))
+                .collect()
+        };
+        let all = members(node, "libraries", "library")
+            .map(|node| {
+                let library = Library {
+                    packages: by_name(node, "packages", "package"),
+                    symbols: by_name(node, "symbols", "symbol"),
+                    device_sets: by_name(node, "devicesets", "deviceset"),
+                };
+                let urn = node.attribute("urn").unwrap_or_default();
+                ((node.attribute("name").unwrap_or_default(), urn), library)
+            })
+            .collect();
+        Libraries { all }
+    }
+
+    /// The library that a part or an element names.
+    fn of(&self, node: Xml<'a>) -> Result<&Library<'a>, Wrong> {
+        let name = text(node, "library")?;
+        let urn = node.attribute("library_urn").unwrap_or_default();
+        (self.all.get(&(name, urn)))
+            .or_else(|| self.all.get(&(name, "")))
+            .ok_or_else(|| Wrong::new(node, format!("there is no library {name:?}")))
+    }
+
+    /// The Nova name of the package that a part or an element uses. It is
+    /// read where it is used first.
+    pub(super) fn footprint(
+        &self,
+        node: Xml<'a>,
+        package: &str,
+        footprints: &mut Footprints,
+        notes: &mut Notes,
+    ) -> Result<String, Wrong> {
+        let library = self.of(node)?;
+        let urn = node.attribute("library_urn").unwrap_or_default();
+        let full_name = format!("{}:{urn}:{package}", text(node, "library")?);
+        if let Some(name) = footprints.name_of(&full_name) {
+            return Ok(name.to_string());
+        }
+        let found = library.packages.get(package);
+        let found = found
+            .ok_or_else(|| Wrong::new(node, format!("its library has no package {package:?}")))?;
+        Ok(footprints.add(&full_name, footprint(*found, notes)?))
+    }
+
+    pub(super) fn device(&self, part: Xml<'a>, room: &mut Room) -> Result<Device<'a>, Wrong> {
+        let library = self.of(part)?;
+        let (set_name, name) = (text(part, "deviceset")?, text(part, "device")?);
+        let missing = |what: &str, name: &str| {
+            Wrong::new(part, format!("its library has no {what} {name:?}"))
+        };
+        let set =
+            *(library.device_sets.get(set_name)).ok_or_else(|| missing("device set", set_name))?;
+        let device = members(set, "devices", "device")
+            .find(|device| device.attribute("name") == Some(name))
+            .ok_or_else(|| missing("device", name))?;
+
+        // The pads of each pin.
+        let mut pads: HashMap<(&str, &str), Vec<String>> = HashMap::new();
+        for connect in members(device, "connects", "connect") {
+            let pads_of = text(connect, "pad")?;
+            (room.take_texts(pads_of.split_whitespace())).map_err(|why| Wrong::new(part, why))?;
+            let numbers = pads_of.split_whitespace().map(clean_number);
+            let key = (text(connect, "gate")?, text(connect, "pin")?);
+            pads.entry(key).or_default().extend(numbers);
+        }
+        let mut taken: HashSet<String> = pads.values().flatten().cloned().collect();
+
+        let mut gates = Vec::new();
+        for gate in members(set, "gates", "gate") {
+            let (name, symbol) = (text(gate, "name")?, text(gate, "symbol")?);
+            let symbol = (library.symbols.get(symbol)).ok_or_else(|| missing("symbol", symbol))?;
+            let mut own = Gate {
+                name,
+                shapes: Vec::new(),
+                pins: Vec::new(),
+            };
+            for node in symbol.children() {
+                if node.has_tag_name("pin") {
+                    let (role, pin) = pin(node)?;
+                    let name = text(node, "name")?;
+                    let numbers = pads.remove(&(own.name, name));
+                    // Without a pad the name has to do.
+                    let numbers = numbers.filter(|numbers| !numbers.is_empty());
+                    let numbers =
+                        numbers.unwrap_or_else(|| vec![unused(&mut taken, &clean_number(name))]);
+                    own.pins.push(Pin {
+                        name,
+                        role,
+                        numbers,
+                        pin,
+                    });
+                } else if node.attribute("layer") == Some("94") {
+                    let known = own.shapes.len();
+                    add_shape(node, &mut own.shapes)?;
+                    (room.take_shapes(&own.shapes[known..]))
+                        .map_err(|why| Wrong::new(part, why))?;
+                }
+            }
+            gates.push(own);
+        }
+
+        let technology = part.attribute("technology").unwrap_or_default();
+        let full_name = full_name(set_name, name, technology);
+        let has_own_value = set.attribute("uservalue") == Some("yes");
+        let value = part.attribute("value").map(clean);
+        let value = value.or_else(|| (!has_own_value).then(|| full_name.clone()));
+
+        // What the part says goes over what the library says.
+        let mut fields: Vec<Field> = Vec::new();
+        let listed = members(device, "technologies", "technology")
+            .filter(|node| node.attribute("name").unwrap_or_default() == technology)
+            .flat_map(|node| children(node, "attribute"));
+        for node in listed.chain(children(part, "attribute")) {
+            let name = clean(text(node, "name")?);
+            let value = clean(node.attribute("value").unwrap_or_default());
+            if name.is_empty() || value.is_empty() {
+                continue;
+            }
+            (room.take_texts([name.as_str(), &value])).map_err(|why| Wrong::new(part, why))?;
+            match fields.iter_mut().find(|field| field.name == name) {
+                Some(field) => field.value = value,
+                None => fields.push(Field { name, value }),
+            }
+        }
+        let prefix = set.attribute("prefix").map(clean);
+        let about = about(set);
+        (room.take_texts(prefix.as_deref().into_iter().chain(about.as_deref())))
+            .map_err(|why| Wrong::new(part, why))?;
+        Ok(Device {
+            info: SymbolInfo {
+                name: full_name,
+                prefix: prefix.filter(|prefix| !prefix.is_empty()),
+                about,
+                fields,
+                ..SymbolInfo::default()
+            },
+            value: value.unwrap_or_default(),
+            package: device.attribute("package").filter(|name| !name.is_empty()),
+            gates,
+        })
+    }
+}
+
+/// The name of a device. In that of its set `*` stands for the technology and
+/// `?` for the variant; without them they follow it.
+fn full_name(set: &str, variant: &str, technology: &str) -> String {
+    let mut name = set.to_string();
+    for (mark, text) in [('*', technology), ('?', variant)] {
+        if name.contains(mark) {
+            name = name.replace(mark, text);
+        } else {
+            name.push_str(text);
+        }
+    }
+    clean(&name)
+}
+
+/// The first paragraph of a description, which is HTML.
+fn about(node: Xml) -> Option<String> {
+    let html = child(node, "description")?.text()?;
+    let mut text = String::new();
+    let mut rest = html;
+    while let Some((before, tag)) = rest.split_once('<') {
+        text.push_str(before);
+        let Some((tag, after)) = tag.split_once('>') else {
+            rest = "";
+            break;
+        };
+        let name = tag.trim_matches('/').split_whitespace().next();
+        let ends = (name.unwrap_or_default().to_ascii_lowercase()).as_str() == "p"
+            || name.is_some_and(|name| name.eq_ignore_ascii_case("br"));
+        if ends && !text.trim().is_empty() {
+            rest = "";
+            break;
+        }
+        rest = after;
+    }
+    text.push_str(rest);
+    for (mark, character) in [
+        ("&nbsp;", " "),
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&quot;", "\""),
+        ("&amp;", "&"),
+    ] {
+        text = text.replace(mark, character);
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    Some(clean(&words.join(" "))).filter(|text| !text.is_empty())
+}
+
+fn pin(node: Xml) -> Result<(Role, nova_core::Pin), Wrong> {
+    let direction = node.attribute("direction").unwrap_or("io");
+    let (role, kind) = match direction {
+        "in" => (Role::Other, PinKind::Input),
+        "out" => (Role::Other, PinKind::Output),
+        "io" => (Role::Other, PinKind::Bidirectional),
+        "oc" => (Role::Other, PinKind::OpenDrain),
+        "hiz" => (Role::Other, PinKind::TriState),
+        "nc" => (Role::Other, PinKind::Unconnected),
+        "pwr" => (Role::Power, PinKind::PowerIn),
+        "sup" => (Role::Supply, PinKind::PowerOut),
+        _ => (Role::Other, PinKind::Passive),
+    };
+    let length_of = match node.attribute("length").unwrap_or("long") {
+        "point" => 0.0,
+        "short" => 2.54,
+        "middle" => 5.08,
+        _ => 7.62,
+    };
+    let Rotation { mirror, turn } = rotation(node)?;
+    if !turn.is_multiple_of(90_000) {
+        return Err(Wrong::new(node, "a pin must point left, right, up or down"));
+    }
+    let place = Place {
+        at: Point::default(),
+        turn: Rotation { mirror, turn }.after_mirror(),
+        flip: mirror,
+    };
+    let name = without_bars(without_count(text(node, "name")?));
+    let pin = nova_core::Pin {
+        number: String::new(),
+        kind,
+        name: Some(name).filter(|name| !name.is_empty()),
+        at: upward_point(spot(node, "x", "y")?),
+        length: length(length_of),
+        toward: place.direction(Direction::Right),
+    };
+    Ok((role, pin))
+}
+
+fn add_shape(node: Xml, shapes: &mut Vec<Shape>) -> Result<(), Wrong> {
+    let Some(spots) = outline(node)? else {
+        return Ok(());
+    };
+    let is_straight = node.has_tag_name("rectangle") && rotation(node)?.turn.is_multiple_of(90_000);
+    match spots[..] {
+        [from, _, to, ..] if is_straight => shapes.push(Shape::Box {
+            from: upward_point(from),
+            to: upward_point(to),
+        }),
+        _ => add_strokes(shapes, spots),
+    }
+    Ok(())
+}
+
+fn footprint(node: Xml, notes: &mut Notes) -> Result<Footprint, Wrong> {
+    let mut footprint = Footprint {
+        name: text(node, "name")?.to_string(),
+        about: about(node),
+        lands: Vec::new(),
+        ink: Vec::new(),
+        keepout: None,
+        solid: None,
+    };
+    let mut around: Vec<Spot> = Vec::new();
+    for node in node.children() {
+        match node.tag_name().name() {
+            "smd" | "pad" => footprint.lands.push(land(node, notes)?),
+            "hole" => notes.left_out(HOLE),
+            _ => {
+                let layer = node.attribute("layer");
+                if layer != Some("21") && layer != Some("39") {
+                    continue;
+                }
+                let Some(spots) = outline(node)? else {
+                    continue;
+                };
+                let spots = downward(spots);
+                if layer == Some("39") {
+                    around.extend(spots);
+                } else {
+                    let width = optional(node, "width")?.unwrap_or_default();
+                    add_ink(&mut footprint.ink, &spots, length(width));
+                }
+            }
+        }
+    }
+    footprint.keepout = area_around(&around);
+    Ok(footprint)
+}
+
+/// Spots of a file in Nova's directions.
+pub(super) fn downward(spots: Vec<Spot>) -> Vec<Spot> {
+    spots.into_iter().map(|(x, y)| (x, -y)).collect()
+}
+
+fn land(node: Xml, notes: &mut Notes) -> Result<Land, Wrong> {
+    let turn = rotation(node)?.turn;
+    let (shape, size, drill) = if node.has_tag_name("smd") {
+        if node.attribute("layer") == Some("16") {
+            notes.say(PADS_ON_BOTH_SIDES);
+        }
+        let size = spot(node, "dx", "dy")?;
+        let roundness = optional(node, "roundness")?.unwrap_or_default();
+        let shape = match roundness {
+            100.0 if size.0 == size.1 => LandShape::Circle,
+            100.0 => LandShape::Oval,
+            _ => LandShape::Rect,
+        };
+        (shape, size, None)
+    } else {
+        let drill = number(node, "drill")?;
+        // What EAGLE takes if the pad has no size of its own.
+        let ring = (drill / 4.0).clamp(0.254, 0.508);
+        let diameter = optional(node, "diameter")?.filter(|diameter| *diameter > 0.0);
+        let diameter = diameter.unwrap_or(drill + 2.0 * ring);
+        let round = (diameter, diameter);
+        let (shape, size) = match node.attribute("shape") {
+            Some("square") => (LandShape::Rect, round),
+            Some("long") => (LandShape::Oval, (2.0 * diameter, diameter)),
+            // Of a pad that is longer on one side, the round part.
+            _ => (LandShape::Circle, round),
+        };
+        (shape, size, Some(length(drill)))
+    };
+    if size.0 <= 0.0 || size.1 <= 0.0 || drill.is_some_and(|drill| drill <= 0) {
+        return Err(Wrong::new(node, "a pad must have a size"));
+    }
+    let size = turned(size, turn, notes);
+    Ok(Land {
+        number: clean_number(text(node, "name")?),
+        kind: match drill {
+            Some(_) => LandKind::Thru,
+            None => LandKind::Smd,
+        },
+        shape,
+        at: upward_point(spot(node, "x", "y")?),
+        size: Size {
+            width: length(size.0).max(1),
+            height: length(size.1).max(1),
+        },
+        drill,
+    })
+}

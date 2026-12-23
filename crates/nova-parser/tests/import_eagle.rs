@@ -1,0 +1,570 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+
+use nova_core::{
+    Direction, LabelKind, LandKind, LandShape, Net, PinKind, Point, Shape, Side, check_design, nets,
+};
+use nova_parser::import::{ImportedDesign, import_design, save_design};
+use nova_parser::parser::project::open_project;
+use uuid::Uuid;
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("nova-{}", Uuid::new_v4()));
+        fs::create_dir_all(&path).unwrap();
+        TempDir(path)
+    }
+
+    fn write(&self, name: &str, text: impl AsRef<[u8]>) {
+        fs::write(self.0.join(name), text).unwrap();
+    }
+
+    fn import(&self, name: &str) -> ImportedDesign {
+        import_design(self.0.join(name)).unwrap_or_else(|error| panic!("{error}"))
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const PACKAGES: &str = r#"<packages>
+  <package name="R0603">
+    <description>&lt;b&gt;RESISTOR&lt;/b&gt;&lt;p&gt; chip</description>
+    <wire x1="-1" y1="0.8" x2="1" y2="0.8" width="0.2" layer="21"/>
+    <wire x1="-1" y1="0.8" x2="1" y2="0.8" width="0.2" layer="51"/>
+    <rectangle x1="-2" y1="-1" x2="2" y2="1.5" layer="39"/>
+    <smd name="1" x="-0.85" y="0.1" dx="1" dy="1.1" layer="1"/>
+    <smd name="2" x="0.85" y="0.1" dx="1.1" dy="1" layer="1" rot="R90"/>
+    <text x="0" y="0" size="1" layer="25">&gt;NAME</text>
+  </package>
+  <package name="DIL3">
+    <pad name="1" x="-2.54" y="0" drill="0.8" shape="square"/>
+    <pad name="2" x="0" y="0" drill="0.8" diameter="1.5" shape="long" rot="R90"/>
+    <pad name="3" x="2.54" y="0" drill="0.8" diameter="1.5" shape="octagon"/>
+    <hole x="0" y="5" drill="3"/>
+  </package>
+</packages>"#;
+
+/// The library that the sheets of these tests use.
+fn library() -> String {
+    format!(
+        r#"<library name="my">{PACKAGES}
+<symbols>
+  <symbol name="R">
+    <wire x1="-2.54" y1="-0.889" x2="2.54" y2="-0.889" width="0.254" layer="94"/>
+    <pin name="1" x="-5.08" y="0" visible="off" length="short" direction="pas"/>
+    <pin name="2" x="5.08" y="0" visible="off" length="short" direction="pas" rot="R180"/>
+  </symbol>
+  <symbol name="CORNER">
+    <pin name="A" x="2.54" y="5.08" length="point" rot="R270"/>
+  </symbol>
+  <symbol name="GATE">
+    <rectangle x1="-2.54" y1="-2.54" x2="2.54" y2="2.54" layer="94"/>
+    <pin name="IN" x="-5.08" y="0" length="short" direction="in"/>
+    <pin name="!OUT" x="5.08" y="0" length="short" direction="oc" rot="R180"/>
+  </symbol>
+  <symbol name="POWER">
+    <pin name="VCC@1" x="0" y="7.62" length="middle" direction="pwr" rot="R270"/>
+    <pin name="GND" x="0" y="-7.62" length="middle" direction="pwr" rot="R90"/>
+  </symbol>
+  <symbol name="GND"><pin name="GND" x="0" y="2.54" length="short" direction="sup" rot="R270"/></symbol>
+  <symbol name="FRAME"><wire x1="0" y1="0" x2="100" y2="0" width="0.4" layer="94"/></symbol>
+</symbols>
+<devicesets>
+  <deviceset name="R_*" prefix="R" uservalue="yes">
+    <description>&lt;b&gt;Resistor&lt;/b&gt;&amp;nbsp;of any kind&lt;p&gt;More text</description>
+    <gates><gate name="G$1" symbol="R" x="0" y="0"/></gates>
+    <devices><device name="0603" package="R0603">
+      <connects><connect gate="G$1" pin="1" pad="1"/><connect gate="G$1" pin="2" pad="2"/></connects>
+      <technologies><technology name="HP"><attribute name="TOL" value="1%"/></technology></technologies>
+    </device></devices>
+  </deviceset>
+  <deviceset name="CORNER" prefix="J">
+    <gates><gate name="G$1" symbol="CORNER" x="0" y="0"/></gates>
+    <devices><device name=""><technologies><technology name=""/></technologies></device></devices>
+  </deviceset>
+  <deviceset name="DUAL" prefix="IC">
+    <gates>
+      <gate name="A" symbol="GATE" x="0" y="0"/><gate name="B" symbol="GATE" x="0" y="0"/>
+      <gate name="P" symbol="POWER" x="0" y="0" addlevel="request"/>
+    </gates>
+    <devices><device name="N" package="DIL3">
+      <connects>
+        <connect gate="A" pin="IN" pad="1"/><connect gate="A" pin="!OUT" pad="2"/>
+        <connect gate="B" pin="IN" pad="4"/><connect gate="B" pin="!OUT" pad="5"/>
+        <connect gate="P" pin="VCC@1" pad="8"/><connect gate="P" pin="GND" pad="3 7"/>
+      </connects>
+      <technologies><technology name=""/></technologies>
+    </device></devices>
+  </deviceset>
+  <deviceset name="GND" prefix="GND">
+    <gates><gate name="1" symbol="GND" x="0" y="0"/></gates>
+    <devices><device name=""><technologies><technology name=""/></technologies></device></devices>
+  </deviceset>
+  <deviceset name="FRAME">
+    <gates><gate name="G$1" symbol="FRAME" x="0" y="0"/></gates>
+    <devices><device name=""><technologies><technology name=""/></technologies></device></devices>
+  </deviceset>
+</devicesets></library>"#
+    )
+}
+
+fn file(drawing: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE eagle SYSTEM \"eagle.dtd\">\n\
+         <eagle version=\"9.6.2\"><drawing>{drawing}</drawing></eagle>\n"
+    )
+}
+
+/// A schematic. Each sheet is its instances and its nets.
+fn schematic(parts: &str, sheets: &[(&str, &str)]) -> String {
+    let sheets: String = (sheets.iter())
+        .map(|(instances, nets)| {
+            format!(
+                "<sheet><plain/><instances>{instances}</instances><busses/><nets>{nets}</nets></sheet>"
+            )
+        })
+        .collect();
+    file(&format!(
+        "<schematic><libraries>{}</libraries><parts>{parts}</parts><sheets>{sheets}</sheets></schematic>",
+        library()
+    ))
+}
+
+fn part(name: &str, set: &str, device: &str, more: &str) -> String {
+    format!(
+        "<part name=\"{name}\" library=\"my\" deviceset=\"{set}\" device=\"{device}\" {more}/>\n"
+    )
+}
+
+fn resistor(name: &str) -> String {
+    part(name, "R_*", "0603", "technology=\"HP\" value=\"10k\"")
+}
+
+fn instance(part: &str, gate: &str, x: f64, y: f64, rot: &str) -> String {
+    format!("<instance part=\"{part}\" gate=\"{gate}\" x=\"{x}\" y=\"{y}\" rot=\"{rot}\"/>\n")
+}
+
+fn net(name: &str, segments: &[&str]) -> String {
+    let segments: String = (segments.iter())
+        .map(|segment| format!("<segment>{segment}</segment>"))
+        .collect();
+    format!("<net name=\"{name}\" class=\"0\">{segments}</net>\n")
+}
+
+fn pin(part: &str, gate: &str, pin: &str) -> String {
+    format!("<pinref part=\"{part}\" gate=\"{gate}\" pin=\"{pin}\"/>")
+}
+
+fn wire(x1: f64, y1: f64, x2: f64, y2: f64) -> String {
+    format!("<wire x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\" width=\"0.15\" layer=\"91\"/>")
+}
+
+fn mm(x: f64, y: f64) -> Point {
+    let nanometers = |value: f64| (value * 1e6).round() as i64;
+    Point {
+        x: nanometers(x),
+        y: nanometers(y),
+    }
+}
+
+/// The pins of each net with more than one, or with a name, such as `R1.2`.
+fn connections(design: &ImportedDesign) -> BTreeMap<String, Vec<String>> {
+    let symbols = &design.project.schematic.symbols;
+    let pins = |net: &Net| -> Vec<String> {
+        (net.pins.iter())
+            .map(|pin| format!("{}.{}", symbols[&pin.symbol].reference, pin.number))
+            .collect()
+    };
+    (nets(&design.project).iter())
+        .filter(|net| net.pins.len() > 1 || !net.labels.is_empty())
+        .map(|net| (net.name.clone(), pins(net)))
+        .collect()
+}
+
+fn expect(design: &ImportedDesign, wanted: &[(&str, &[&str])]) {
+    let wanted: BTreeMap<String, Vec<String>> = (wanted.iter())
+        .map(|(name, pins)| {
+            let pins = pins.iter().map(|pin| pin.to_string()).collect();
+            (name.to_string(), pins)
+        })
+        .collect();
+    assert_eq!(connections(design), wanted);
+}
+
+/// Where a pin of a symbol is on the sheet, and which way it points.
+fn pin_of(design: &ImportedDesign, reference: &str, number: &str) -> (Point, nova_core::Pin) {
+    let project = &design.project;
+    let symbol = (project.schematic.symbols.values())
+        .find(|symbol| symbol.reference == reference)
+        .unwrap();
+    let info = project
+        .libraries
+        .symbol(symbol.lib.as_deref().unwrap())
+        .unwrap();
+    let pin = (info.shapes.iter())
+        .find_map(|shape| match shape {
+            Shape::Pin(pin) if pin.number == number => Some(pin.clone()),
+            _ => None,
+        })
+        .unwrap();
+    (symbol.place(pin.at).unwrap(), pin)
+}
+
+#[test]
+fn takes_over_a_sheet() {
+    let dir = TempDir::new();
+    let parts = resistor("R1") + &resistor("R2") + &part("FRAME1", "FRAME", "", "");
+    let instances = instance("R1", "G$1", 20.32, 50.8, "R0")
+        + &instance("R2", "G$1", 40.64, 50.8, "R0")
+        + &instance("FRAME1", "G$1", 0.0, 0.0, "R0");
+    let middle = [
+        pin("R1", "G$1", "2"),
+        pin("R2", "G$1", "1"),
+        wire(25.4, 50.8, 35.56, 50.8),
+    ];
+    let end = pin("R2", "G$1", "2") + &wire(45.72, 50.8, 50.8, 50.8);
+    let nets = net("N$1", &[&middle.concat()]) + &net("!RESET", &[&end]);
+    dir.write("a.sch", schematic(&parts, &[(&instances, &nets)]));
+    let design = dir.import("a.sch");
+    let project = &design.project;
+
+    // A net that only has a number needs no label.
+    let found = connections(&design);
+    assert_eq!(found["/RESET"], ["R2.2"]);
+    assert_eq!(found.len(), 2);
+    assert!(found.values().any(|pins| pins[..] == ["R1.2", "R2.1"]));
+    assert_eq!(project.schematic.labels.len(), 1);
+
+    assert_eq!(project.name, "a");
+    assert_eq!(project.schematic.symbols.len(), 2);
+    let (at, pin) = pin_of(&design, "R1", "1");
+    // EAGLE counts upward, Nova downward.
+    assert_eq!(at, mm(15.24, -50.8));
+    assert_eq!((pin.length, pin.toward), (2_540_000, Direction::Right));
+    let symbol = (project.schematic.symbols.values().next()).unwrap();
+    assert_eq!(symbol.lib.as_deref(), Some("eagle/my/R_HP0603"));
+    assert_eq!(symbol.value, "10k");
+    assert_eq!(symbol.footprint.as_deref(), Some("R0603"));
+    let info = project.libraries.symbol("eagle/my/R_HP0603").unwrap();
+    assert_eq!(info.prefix.as_deref(), Some("R"));
+    assert_eq!(info.about.as_deref(), Some("Resistor of any kind"));
+    assert_eq!(info.fields[0].name, "TOL");
+    assert_eq!(project.libraries.footprints[0].name, "R0603");
+    assert_eq!(check_design(project), []);
+    let notes = design.notes.join("\n");
+    assert!(notes.contains("1 frame"), "{notes}");
+}
+
+#[test]
+fn pins_are_where_eagle_has_them() {
+    // The pin is 2.54 to the right and 5.08 above the origin of the symbol.
+    // It is turned counter-clockwise first and mirrored left to right then.
+    let cases = [
+        ("R0", (2.54, 5.08)),
+        ("R90", (-5.08, 2.54)),
+        ("R180", (-2.54, -5.08)),
+        ("R270", (5.08, -2.54)),
+        ("MR0", (-2.54, 5.08)),
+        ("MR90", (5.08, 2.54)),
+        ("MR180", (2.54, -5.08)),
+        ("MR270", (-5.08, -2.54)),
+    ];
+    for (rot, (x, y)) in cases {
+        let dir = TempDir::new();
+        let parts = part("J1", "CORNER", "", "");
+        let instances = instance("J1", "G$1", 50.8, 25.4, rot);
+        dir.write("a.sch", schematic(&parts, &[(&instances, "")]));
+        let (at, _) = pin_of(&dir.import("a.sch"), "J1", "A");
+        assert_eq!(at, mm(50.8 + x, -(25.4 + y)), "{rot}");
+    }
+}
+
+#[test]
+fn nets_go_over_all_sheets() {
+    let dir = TempDir::new();
+    let parts = resistor("R1") + &resistor("R2");
+    let first = instance("R1", "G$1", 20.32, 50.8, "R0");
+    let second = instance("R2", "G$1", 20.32, 50.8, "R0");
+    let one = pin("R1", "G$1", "2") + &wire(25.4, 50.8, 35.56, 50.8);
+    // Two lines of one segment that EAGLE joins by name only.
+    let two = pin("R2", "G$1", "2")
+        + &wire(25.4, 50.8, 35.56, 50.8)
+        + &pin("R2", "G$1", "1")
+        + &wire(15.24, 50.8, 10.16, 50.8);
+    let sheets = [
+        (first.as_str(), &*net("N$1", &[&one])),
+        (second.as_str(), &*net("N$1", &[&two])),
+    ];
+    dir.write("a.sch", schematic(&parts, &sheets));
+    let design = dir.import("a.sch");
+    expect(&design, &[("N$1", &["R1.2", "R2.1", "R2.2"])]);
+}
+
+#[test]
+fn gates_become_one_symbol_and_power_is_connected() {
+    let dir = TempDir::new();
+    let parts = part("IC1", "DUAL", "N", "") + &part("GND1", "GND", "", "") + &resistor("R1");
+    let instances = instance("IC1", "A", 20.32, 50.8, "R0")
+        + &instance("IC1", "B", 20.32, 25.4, "MR0")
+        + &instance("R1", "G$1", 50.8, 50.8, "R0")
+        + &instance("GND1", "1", 60.96, 48.26, "R0");
+    let ground = pin("R1", "G$1", "2") + &pin("GND1", "1", "GND");
+    let ground = ground + &wire(55.88, 50.8, 60.96, 50.8);
+    let out = pin("IC1", "A", "!OUT") + &pin("R1", "G$1", "1") + &wire(25.4, 50.8, 45.72, 50.8);
+    // The gates are drawn facing each other.
+    let loop_ = pin("IC1", "B", "IN") + &wire(25.4, 25.4, 30.48, 25.4);
+    let nets = net("AGND", &[&ground]) + &net("N$1", &[&out]) + &net("IN_B", &[&loop_]);
+    dir.write("a.sch", schematic(&parts, &[(&instances, &nets)]));
+    let design = dir.import("a.sch");
+    let found = connections(&design);
+    // The supply gate is on no sheet. EAGLE connects it by the names of its
+    // pins, of which `GND` has two pads.
+    assert_eq!(found["VCC"], ["IC1.8"]);
+    assert_eq!(found["GND"], ["IC1.3", "IC1.7"]);
+    assert_eq!(found["AGND"], ["R1.2"]);
+    assert_eq!(found["IN_B"], ["IC1.4"]);
+    assert!(found.values().any(|pins| pins[..] == ["IC1.2", "R1.1"]));
+
+    let labels = &design.project.schematic.labels;
+    let ground = labels.values().find(|label| label.name == "AGND").unwrap();
+    assert_eq!(
+        (ground.kind, ground.at),
+        (LabelKind::Ground, mm(60.96, -50.8))
+    );
+    assert_eq!(design.project.schematic.symbols.len(), 2);
+    let (_, out) = pin_of(&design, "IC1", "2");
+    assert_eq!(out.name.as_deref(), Some("/OUT"));
+    assert_eq!(out.kind, PinKind::OpenDrain);
+    let (at, input) = pin_of(&design, "IC1", "4");
+    assert_eq!((at, input.toward), (mm(25.4, -25.4), Direction::Left));
+    assert_eq!(check_design(&design.project), []);
+}
+
+const BOARD: &str = r#"<plain>
+  <wire x1="0" y1="0" x2="40" y2="0" width="0" layer="20"/>
+  <wire x1="40" y1="0" x2="40" y2="20" width="0" layer="20"/>
+  <wire x1="40" y1="20" x2="0" y2="20" width="0" layer="20"/>
+  <wire x1="0" y1="20" x2="0" y2="0" width="0" layer="20"/>
+  <text x="1" y="1" size="1" layer="21">Hello</text>
+</plain>
+<elements>
+  <element name="R1" library="my" package="R0603" value="10k" x="10" y="5" rot="R90"/>
+  <element name="R2" library="my" package="R0603" value="10k" x="20" y="5" rot="MR90"/>
+  <element name="IC1" library="my" package="DIL3" value="" x="30" y="10"/>
+</elements>
+<signals>
+  <signal name="A">
+    <contactref element="R1" pad="1"/>
+    <wire x1="10" y1="5" x2="12" y2="5" width="0.25" layer="1"/>
+    <wire x1="12" y1="5" x2="14" y2="7" width="0.25" layer="16" curve="90"/>
+    <wire x1="12" y1="5" x2="14" y2="7" width="0.25" layer="2"/>
+    <wire x1="12" y1="5" x2="14" y2="7" width="0" layer="19"/>
+    <via x="12" y="5" extent="1-16" drill="0.3"/>
+    <polygon width="0.2" layer="1"><vertex x="0" y="0"/><vertex x="1" y="0"/><vertex x="1" y="1"/></polygon>
+  </signal>
+</signals>"#;
+
+fn board() -> String {
+    file(&format!(
+        "<board>{}</board>",
+        BOARD.replacen(
+            "<elements>",
+            &format!("<libraries><library name=\"my\">{PACKAGES}</library></libraries><elements>"),
+            1
+        )
+    ))
+}
+
+#[test]
+fn takes_over_a_board() {
+    let dir = TempDir::new();
+    dir.write("a.brd", board());
+    let design = dir.import("a.brd");
+    let board = &design.project.board;
+    let outline = board.outline.unwrap();
+    assert_eq!((outline.from, outline.to), (mm(0.0, -20.0), mm(40.0, 0.0)));
+
+    let part = |reference: &str| {
+        let mut parts = board.parts.values();
+        parts.find(|part| part.reference == reference).unwrap()
+    };
+    assert_eq!((part("R1").at, part("R1").turn), (mm(10.0, -5.0), 90_000));
+    assert_eq!(
+        (part("R1").side, part("R2").side),
+        (Side::Top, Side::Bottom)
+    );
+    // Land 1 is 0.85 to the left and 0.1 above. A quarter turn puts it below
+    // and to the left, and the mirror to the right.
+    let land = |reference: &str| {
+        let part = part(reference);
+        let name = part.footprint.as_ref().unwrap();
+        let mut footprints = design.project.libraries.footprints.iter();
+        let land = footprints.find(|f| f.name == *name).unwrap().lands[0].at;
+        let x = if part.side == Side::Bottom {
+            -land.x
+        } else {
+            land.x
+        };
+        let place = nova_core::PlacedSymbol {
+            lib: None,
+            reference: String::new(),
+            value: String::new(),
+            footprint: None,
+            at: part.at,
+            turn: part.turn,
+            flip: false,
+        };
+        place.place(Point { x, y: land.y }).unwrap()
+    };
+    assert_eq!(land("R1"), mm(9.9, -4.15));
+    assert_eq!(land("R2"), mm(20.1, -4.15));
+
+    let footprints = &design.project.libraries.footprints;
+    let chip = footprints.iter().find(|f| f.name == "R0603").unwrap();
+    assert_eq!(chip.about.as_deref(), Some("RESISTOR"));
+    assert_eq!(chip.lands[0].at, mm(-0.85, -0.1));
+    // A land that is turned has its sides the other way round.
+    for land in &chip.lands {
+        assert_eq!((land.size.width, land.size.height), (1_000_000, 1_100_000));
+        assert_eq!((land.kind, land.shape), (LandKind::Smd, LandShape::Rect));
+    }
+    assert_eq!((chip.ink.len(), chip.ink[0].width), (1, 200_000));
+    let keepout = chip.keepout.unwrap();
+    assert_eq!((keepout.from, keepout.to), (mm(-2.0, -1.5), mm(2.0, 1.0)));
+    let row = footprints.iter().find(|f| f.name == "DIL3").unwrap();
+    let lands: Vec<_> = (row.lands.iter())
+        .map(|land| (land.shape, land.size.width, land.size.height, land.drill))
+        .collect();
+    // Without a diameter it is a quarter of the hole more on each side, but
+    // at least 0.254.
+    assert_eq!(
+        lands,
+        [
+            (LandShape::Rect, 1_308_000, 1_308_000, Some(800_000)),
+            (LandShape::Oval, 1_500_000, 3_000_000, Some(800_000)),
+            (LandShape::Circle, 1_500_000, 1_500_000, Some(800_000)),
+        ]
+    );
+
+    let top: Vec<_> = (board.tracks.values())
+        .filter(|track| track.side == Side::Top)
+        .collect();
+    assert_eq!(top.len(), 1);
+    assert_eq!((top[0].from, top[0].to), (mm(10.0, -5.0), mm(12.0, -5.0)));
+    // The curve bends around the point above its start.
+    let bottom: Vec<_> = (board.tracks.values())
+        .filter(|track| track.side == Side::Bottom)
+        .collect();
+    assert!(bottom.len() > 1);
+    for track in bottom {
+        for end in [track.from, track.to] {
+            let (x, y) = ((end.x - 12_000_000) as f64, (end.y + 7_000_000) as f64);
+            assert!((x.hypot(y) - 2e6).abs() < 10.0);
+        }
+    }
+    let notes = design.notes.join("\n");
+    for note in ["1 via", "1 track", "1 zone", "1 hole", "1 text"] {
+        assert!(notes.contains(note), "{note}: {notes}");
+    }
+}
+
+#[test]
+fn a_small_file_cannot_fill_the_memory() {
+    let dir = TempDir::new();
+    let circles = r#"<circle x="0" y="0" radius="5" width="0.1" layer="94"/>"#.repeat(1000);
+    let attributes: String = (0..1000)
+        .map(|i| format!(r#"<attribute name="A{i}" value="{}"/>"#, "a".repeat(200)))
+        .collect();
+    let about = "a".repeat(200_000);
+    let parts: String = (0..1000)
+        .map(|i| format!(r#"<part name="U{i}" library="l" deviceset="D" device=""/>"#))
+        .collect();
+    let instances: String = (0..1000)
+        .map(|i| format!(r#"<instance part="U{i}" gate="G" x="0" y="0"/>"#))
+        .collect();
+    for (circles, attributes, about) in [
+        (circles.as_str(), "", ""),
+        ("", attributes.as_str(), ""),
+        ("", "", about.as_str()),
+    ] {
+        let text = file(&format!(
+            r#"<schematic><libraries><library name="l">
+            <symbols><symbol name="S">{circles}<pin name="1" x="0" y="0"/></symbol></symbols>
+            <devicesets><deviceset name="D"><description>{about}</description>
+            <gates><gate name="G" symbol="S" x="0" y="0"/></gates>
+            <devices><device name=""><technologies><technology name="">{attributes}</technology>
+            </technologies></device></devices></deviceset></devicesets></library></libraries>
+            <parts>{parts}</parts>
+            <sheets><sheet><instances>{instances}</instances></sheet></sheets></schematic>"#
+        ));
+        dir.write("a.sch", &text);
+        let error = import_design(dir.0.join("a.sch")).unwrap_err();
+        assert!(error.message.contains("too large"), "{error}");
+    }
+}
+
+#[test]
+fn what_is_taken_over_can_be_saved_and_opened() {
+    let dir = TempDir::new();
+    let parts =
+        resistor("R1") + &resistor("R2") + &part("IC1", "DUAL", "N", "value=\"a &lt;b&gt;\"");
+    let instances = instance("R1", "G$1", 20.32, 50.8, "R0")
+        + &instance("R2", "G$1", 20.32, 25.4, "MR270")
+        + &instance("IC1", "A", 60.96, 50.8, "R0");
+    dir.write("a.sch", schematic(&parts, &[(&instances, "")]));
+    dir.write("a.brd", board());
+    // Either file stands for the design.
+    let design = dir.import("a.brd");
+    let project = &design.project;
+    for part in project.board.parts.values() {
+        let symbol = &project.schematic.symbols[&part.symbol.unwrap()];
+        assert_eq!(symbol.reference, part.reference);
+        assert_eq!(symbol.footprint, part.footprint);
+    }
+    let folder = dir.0.join("taken");
+    save_design(&folder, "taken", project).unwrap();
+    let opened = open_project(&folder).unwrap().project;
+    assert_eq!(opened.schematic, project.schematic);
+    assert_eq!(opened.board, project.board);
+    assert_eq!(opened.libraries, project.libraries);
+}
+
+#[test]
+fn says_what_is_wrong() {
+    let dir = TempDir::new();
+    let error = |name: &str| import_design(dir.0.join(name)).unwrap_err().to_string();
+    // Before version 6 the files were not text.
+    dir.write("old.brd", [0x10, 0x00, 0x7f, 0xff, 0xfe]);
+    let message = error("old.brd");
+    assert!(
+        message.contains("old.brd: ") && message.contains("EAGLE 6"),
+        "{message}"
+    );
+    dir.write(
+        "other.sch",
+        "v 20110115 2\nC 40000 40000 0 0 0 title-B.sym\n",
+    );
+    assert!(error("other.sch").contains("other.sch"));
+    dir.write("cut.sch", "<?xml version=\"1.0\"?>\n<eagle>\n<drawing>");
+    assert!(error("cut.sch").contains("cut.sch"));
+    assert!(error("missing.sch").contains("missing.sch"));
+
+    let parts = resistor("R1").replace("0603", "0402");
+    let instances = instance("R1", "G$1", 0.0, 0.0, "R0");
+    dir.write("part.sch", schematic(&parts, &[(&instances, "")]));
+    let message = error("part.sch");
+    assert!(
+        message.contains("line ") && message.contains("0402"),
+        "{message}"
+    );
+    let bad = instance("R1", "G$1", 0.0, 0.0, "R45");
+    dir.write("rot.sch", schematic(&resistor("R1"), &[(&bad, "")]));
+    assert!(error("rot.sch").contains("quarter"), "{}", error("rot.sch"));
+}

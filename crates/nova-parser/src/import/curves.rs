@@ -33,6 +33,23 @@ pub(super) fn arc(start: Spot, middle: Spot, end: Spot) -> Vec<Spot> {
     spots
 }
 
+/// The arc from `start` to `end` that turns by `degrees` on its way,
+/// counter-clockwise where `y` grows upward.
+pub(super) fn arc_by_angle(start: Spot, end: Spot, degrees: f64) -> Vec<Spot> {
+    let half = (degrees / 2.0).to_radians();
+    if degrees == 0.0 || half.sin().abs() < 1e-6 {
+        return vec![start, end];
+    }
+    // The middle of the arc is this far to the right of the straight way.
+    let (dx, dy) = (end.0 - start.0, end.1 - start.1);
+    let bulge = (half / 2.0).tan() / 2.0;
+    let middle = (
+        (start.0 + end.0) / 2.0 + dy * bulge,
+        (start.1 + end.1) / 2.0 - dx * bulge,
+    );
+    arc(start, middle, end)
+}
+
 /// A curve with two control points, in eight pieces.
 pub(super) fn bezier([a, b, c, d]: [Spot; 4]) -> Vec<Spot> {
     (0..=8)
@@ -89,5 +106,33 @@ mod tests {
         let spots = arc((1.0, 0.0), (-slant, -slant), (0.0, 1.0));
         assert!(spots.iter().any(|(x, y)| *x < -0.5 && *y < -0.5));
         assert!(!spots.iter().any(|(x, y)| *x > 0.1 && *y > 0.1));
+    }
+
+    fn near(a: Spot, b: Spot) -> bool {
+        (a.0 - b.0).hypot(a.1 - b.1) < 1e-9
+    }
+
+    #[test]
+    fn an_arc_by_angle_turns_counter_clockwise() {
+        // A quarter from the right of the origin to above it.
+        let spots = arc_by_angle((1.0, 0.0), (0.0, 1.0), 90.0);
+        assert!(
+            spots
+                .iter()
+                .all(|spot| near((spot.0.hypot(spot.1), 0.0), (1.0, 0.0)))
+        );
+        // The other way the center is on the other side.
+        let spots = arc_by_angle((1.0, 0.0), (0.0, 1.0), -90.0);
+        assert!(
+            (spots.iter()).all(|spot| near(((spot.0 - 1.0).hypot(spot.1 - 1.0), 0.0), (1.0, 0.0)))
+        );
+        // Three quarters stay on the first circle's other part.
+        let spots = arc_by_angle((0.0, 1.0), (1.0, 0.0), 270.0);
+        assert!(spots.iter().any(|&spot| spot.0 < -0.9));
+        assert!(
+            spots
+                .iter()
+                .all(|spot| near((spot.0.hypot(spot.1), 0.0), (1.0, 0.0)))
+        );
     }
 }

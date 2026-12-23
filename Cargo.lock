@@ -2148,6 +2148,7 @@ name = "nova-parser"
 version = "0.1.0"
 dependencies = [
  "nova-core",
+ "roxmltree",
  "semver",
  "serde",
  "serde_json",
