@@ -16,8 +16,8 @@
       (tags "capacitor" "electrolytic")
       (stroke :from -2.032mm -0.635mm :to 2.032mm -0.635mm)
       (stroke :from -2.032mm 0.635mm :to 2.032mm 0.635mm)
-      (stroke :from -2.032mm -1.905mm :to -1.016mm -1.905mm)
-      (stroke :from -1.524mm -2.413mm :to -1.524mm -1.397mm)
+      (stroke :from 1.016mm -1.905mm :to 2.032mm -1.905mm)
+      (stroke :from 1.524mm -2.413mm :to 1.524mm -1.397mm)
       (pin 1 :passive :at 0mm -3.81mm :len 3.175mm :toward down)
       (pin 2 :passive :at 0mm 3.81mm :len 3.175mm :toward up))
     (symbol "L" :prefix "L" :about "Inductor"
@@ -60,8 +60,8 @@
       (stroke :from 1.27mm -1.27mm :to 0mm 1.27mm)
       (stroke :from 0mm 1.27mm :to -1.27mm -1.27mm)
       (stroke :from -1.27mm 1.27mm :to 1.27mm 1.27mm)
-      (pin 2 :passive :name "A" :at 0mm -3.81mm :len 2.54mm :toward down)
-      (pin 1 :passive :name "K" :at 0mm 3.81mm :len 2.54mm :toward up))
+      (pin 2 :passive :at 0mm -3.81mm :len 2.54mm :toward down)
+      (pin 1 :passive :at 0mm 3.81mm :len 2.54mm :toward up))
     (symbol "LED" :about "Light emitting diode"
       (stroke :from -1.27mm -1.27mm :to 1.27mm -1.27mm)
       (stroke :from 1.27mm -1.27mm :to 0mm 1.27mm)
@@ -73,8 +73,8 @@
       (stroke :from 1.778mm 0.508mm :to 3.048mm 1.778mm)
       (stroke :from 3.048mm 1.778mm :to 2.54mm 1.651mm)
       (stroke :from 3.048mm 1.778mm :to 2.921mm 1.27mm)
-      (pin 2 :passive :name "A" :at 0mm -3.81mm :len 2.54mm :toward down)
-      (pin 1 :passive :name "K" :at 0mm 3.81mm :len 2.54mm :toward up))
+      (pin 2 :passive :at 0mm -3.81mm :len 2.54mm :toward down)
+      (pin 1 :passive :at 0mm 3.81mm :len 2.54mm :toward up))
     (symbol "Zener" :about "Zener diode"
       (stroke :from -1.27mm -1.27mm :to 1.27mm -1.27mm)
       (stroke :from 1.27mm -1.27mm :to 0mm 1.27mm)
@@ -82,8 +82,8 @@
       (stroke :from -1.27mm 0.762mm :to -1.27mm 1.27mm)
       (stroke :from -1.27mm 1.27mm :to 1.27mm 1.27mm)
       (stroke :from 1.27mm 1.27mm :to 1.27mm 1.778mm)
-      (pin 2 :passive :name "A" :at 0mm -3.81mm :len 2.54mm :toward down)
-      (pin 1 :passive :name "K" :at 0mm 3.81mm :len 2.54mm :toward up)))
+      (pin 2 :passive :at 0mm -3.81mm :len 2.54mm :toward down)
+      (pin 1 :passive :at 0mm 3.81mm :len 2.54mm :toward up)))
   (group "Transistor" :prefix "Q" :about "Transistors"
     (tags "transistor")
     (symbol "NPN" :about "NPN transistor: 1 base, 2 collector, 3 emitter"
@@ -149,8 +149,8 @@
       (stroke :from -1.016mm -0.508mm :to 1.016mm -0.508mm)
       (stroke :from -2.032mm 0.508mm :to 2.032mm 0.508mm)
       (stroke :from -1.016mm 1.27mm :to 1.016mm 1.27mm)
-      (stroke :from -2.032mm -2.286mm :to -1.016mm -2.286mm)
-      (stroke :from -1.524mm -2.794mm :to -1.524mm -1.778mm)
+      (stroke :from 1.016mm -2.286mm :to 2.032mm -2.286mm)
+      (stroke :from 1.524mm -2.794mm :to 1.524mm -1.778mm)
       (pin 1 :passive :at 0mm -3.81mm :len 2.54mm :toward down)
       (pin 2 :passive :at 0mm 3.81mm :len 2.54mm :toward up))
     (symbol "Regulator" :prefix "U" :about "Voltage regulator with three pins"
