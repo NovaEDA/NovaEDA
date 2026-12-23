@@ -4,6 +4,7 @@ pub mod sch_parser;
 pub mod fp_parser;
 pub mod sym_parser;
 pub mod mod_parser;
+pub mod netlist;
 pub mod check_parse;
 pub mod project;
 pub mod sexpr;

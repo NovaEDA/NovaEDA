@@ -30,6 +30,20 @@ pub struct Opened {
     pub file: prj_parser::Project,
 }
 
+impl Opened {
+    /// Where the schematic is.
+    pub fn schematic_path(&self) -> PathBuf {
+        let documents = &self.file.manifest().documents;
+        below(self.file.root(), &documents.main_schematic)
+    }
+
+    /// Where the board is.
+    pub fn board_path(&self) -> PathBuf {
+        let documents = &self.file.manifest().documents;
+        below(self.file.root(), &documents.board)
+    }
+}
+
 /// Why a project could not be opened: everything that is wrong with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenError {
