@@ -278,6 +278,17 @@ enum LibCommand {
         name: String,
     },
 
+    /// Take over a symbol library of another program.
+    ///
+    /// KiCad `.kicad_sym` files are read.
+    Import {
+        /// A `.kicad_sym` file.
+        file: PathBuf,
+        /// The `.nva_sym` file to write.
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
+    },
+
     /// Put a symbol library and a footprint into a module file.
     ///
     /// The module is named after the footprint, and every symbol must name it.
@@ -379,6 +390,7 @@ fn lib_command(command: &LibCommand) -> Result<Outcome, String> {
         LibCommand::Datasheet { name, path, print } => datasheet::run(name, path, *print),
         LibCommand::Check { path } => library::check::run(path),
         LibCommand::New { kind, name } => library::make::run(*kind, name),
+        LibCommand::Import { file, output } => library::import::run(file, output),
         LibCommand::Pack {
             symbols,
             footprint,

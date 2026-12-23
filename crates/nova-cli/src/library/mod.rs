@@ -2,6 +2,7 @@
 
 pub(crate) mod check;
 pub(crate) mod datasheet;
+pub(crate) mod import;
 pub(crate) mod make;
 pub(crate) mod pack;
 pub(crate) mod view;
