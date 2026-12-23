@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/nova-parser", "crates/nova-core", "crates/nova-cli"]
+members = [
+    "crates/nova-parser",
+    "crates/nova-core",
+    "crates/nova-schematic",
+    "crates/nova-cli",
+]
 
 [workspace.package]
 edition = "2024"

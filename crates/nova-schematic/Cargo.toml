@@ -1,0 +1,9 @@
+[package]
+name = "nova-schematic"
+version = "0.1.0"
+edition.workspace = true
+license-file.workspace = true
+
+[dependencies]
+nova-core = { path = "../nova-core" }
+uuid = { version = "1", features = ["v4"] }

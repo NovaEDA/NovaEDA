@@ -215,6 +215,7 @@ dependencies = [
  "clap",
  "nova-core",
  "nova-parser",
+ "nova-schematic",
  "serde_json",
 ]
 
@@ -237,6 +238,14 @@ dependencies = [
  "thiserror",
  "toml",
  "toml_edit",
+ "uuid",
+]
+
+[[package]]
+name = "nova-schematic"
+version = "0.1.0"
+dependencies = [
+ "nova-core",
  "uuid",
 ]
 
