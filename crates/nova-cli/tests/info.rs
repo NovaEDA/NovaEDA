@@ -40,7 +40,7 @@ fn shows_what_a_project_holds() {
             "parts:     0",
             "tracks:    0",
             "outline:   no",
-            "libraries: 0 symbol, 1 footprint, 0 module",
+            "libraries: 1 symbol, 1 footprint, 0 module",
         ]
     );
 }

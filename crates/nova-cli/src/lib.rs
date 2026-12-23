@@ -4,6 +4,7 @@
 //! returns an `Outcome`, which is printed here.
 
 mod check;
+mod diff;
 mod export;
 mod fmt;
 mod git;
@@ -69,10 +70,32 @@ enum Command {
         syntax: bool,
     },
 
+    /// Check the electrical rules of the schematic.
+    Erc {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+
     /// Show what a project holds.
     Info {
         /// A project folder or project file.
         #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+
+    /// Show what changed in the design.
+    ///
+    /// The files are compared with those of the last commit, or of the git
+    /// revision OLD. With NEW, two revisions are compared. OLD and NEW can
+    /// also be two schematic files or two board files.
+    Diff {
+        /// A git revision, such as `main` or `HEAD~1`, or a file.
+        old: Option<String>,
+        /// A git revision, or a file.
+        new: Option<String>,
+        /// A project folder or project file.
+        #[arg(long, default_value = ".")]
         path: PathBuf,
     },
 
@@ -123,6 +146,41 @@ enum Command {
 enum GitCommand {
     /// Make a repository, `.gitignore` and `.gitattributes`.
     Init,
+
+    /// Let git merge designs and check files before a commit.
+    ///
+    /// This is for one copy of a repository. Everyone who works on the design
+    /// runs it in theirs.
+    Setup {
+        /// Take it back.
+        #[arg(long)]
+        remove: bool,
+    },
+
+    /// Put the changes of two sides together, for git to run.
+    ///
+    /// The result is written to OURS. The exit code is 1 if there are
+    /// conflicts.
+    Merge {
+        /// The file both sides started from.
+        base: PathBuf,
+        /// The file of this side.
+        ours: PathBuf,
+        /// The file of the other side.
+        theirs: PathBuf,
+        /// What the file is called in the repository. Left out, it is OURS.
+        name: Option<PathBuf>,
+    },
+
+    /// What git runs at certain times.
+    #[command(subcommand)]
+    Hook(HookCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum HookCommand {
+    /// Check how the files that are about to be committed are written.
+    PreCommit,
 }
 
 #[derive(Debug, Subcommand)]
@@ -132,6 +190,23 @@ enum SchCommand {
         /// A project folder or project file.
         #[arg(default_value = ".")]
         path: PathBuf,
+    },
+
+    /// List which pins are connected.
+    Nets {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+
+    /// Number the symbols that have no number yet, such as `R?`.
+    Annotate {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Number every symbol again.
+        #[arg(long)]
+        reset: bool,
     },
 }
 
@@ -147,6 +222,36 @@ enum PcbCommand {
 
 #[derive(Debug, Subcommand)]
 enum ExportCommand {
+    /// The schematic as an SVG picture.
+    Svg {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The file to write. It is printed if left out.
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
+
+    /// The schematic on an A4 page, for printing.
+    Pdf {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The file to write.
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
+    },
+
+    /// What the schematic connects.
+    Netlist {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The file to write. It is printed if left out.
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
+
     /// The bill of materials, as CSV.
     Bom {
         /// A project folder or project file.
@@ -224,6 +329,17 @@ enum LibCommand {
         name: String,
     },
 
+    /// Take over a symbol library of another program.
+    ///
+    /// KiCad `.kicad_sym` files are read.
+    Import {
+        /// A `.kicad_sym` file.
+        file: PathBuf,
+        /// The `.nva_sym` file to write.
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
+    },
+
     /// Put a symbol library and a footprint into a module file.
     ///
     /// The module is named after the footprint, and every symbol must name it.
@@ -293,9 +409,20 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Info { path } => info::run(path, cli.verbose),
         Command::Fmt { path, check } => fmt::run(path, *check),
         Command::Migrate { path } => migrate::run(path),
-        Command::Git(GitCommand::Init) => git::init(cli.verbose),
+        Command::Diff { old, new, path } => diff::run(old.as_deref(), new.as_deref(), path),
+        Command::Git(command) => git_command(command, cli.verbose),
         Command::Sch(SchCommand::List { path }) => sch::list(path),
+        Command::Sch(SchCommand::Nets { path }) => sch::nets(path),
+        Command::Sch(SchCommand::Annotate { path, reset }) => sch::annotate(path, *reset),
+        Command::Erc { path } => sch::erc(path),
         Command::Pcb(PcbCommand::List { path }) => pcb::list(path),
+        Command::Export(ExportCommand::Svg { path, output }) => {
+            export::svg(path, output.as_deref())
+        }
+        Command::Export(ExportCommand::Pdf { path, output }) => export::pdf(path, output),
+        Command::Export(ExportCommand::Netlist { path, output }) => {
+            export::netlist(path, output.as_deref())
+        }
         Command::Export(ExportCommand::Bom { path, output }) => {
             export::bom(path, output.as_deref())
         }
@@ -303,6 +430,21 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
             export::pos(path, output.as_deref())
         }
         Command::Lib(command) => lib_command(command),
+    }
+}
+
+fn git_command(command: &GitCommand, verbose: bool) -> Result<Outcome, String> {
+    match command {
+        GitCommand::Init => git::init(verbose),
+        GitCommand::Setup { remove: false } => git::setup::install(),
+        GitCommand::Setup { remove: true } => git::setup::remove(),
+        GitCommand::Merge {
+            base,
+            ours,
+            theirs,
+            name,
+        } => git::merge::run(base, ours, theirs, name.as_deref().unwrap_or(ours)),
+        GitCommand::Hook(HookCommand::PreCommit) => git::hook::pre_commit(),
     }
 }
 
@@ -315,6 +457,7 @@ fn lib_command(command: &LibCommand) -> Result<Outcome, String> {
         LibCommand::Datasheet { name, path, print } => datasheet::run(name, path, *print),
         LibCommand::Check { path } => library::check::run(path),
         LibCommand::New { kind, name } => library::make::run(*kind, name),
+        LibCommand::Import { file, output } => library::import::run(file, output),
         LibCommand::Pack {
             symbols,
             footprint,

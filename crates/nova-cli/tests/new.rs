@@ -66,3 +66,17 @@ fn takes_any_letters_and_spaces() {
     assert_eq!(json["git"], true);
     assert_eq!(open_project(dir.path(name)).unwrap().project.name, name);
 }
+
+#[test]
+fn a_new_project_has_the_default_symbols() {
+    let dir = TempDir::new();
+    assert_eq!(dir.nova(&["new", "blink", "--no-git"]).code, 0);
+    assert!(
+        dir.read("blink/lib/std.nva_sym")
+            .starts_with("(symbols \"std\"")
+    );
+    let run = dir.nova(&["lib", "show", "std/Passive/R", "blink"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let run = dir.nova(&["check", "blink"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+}

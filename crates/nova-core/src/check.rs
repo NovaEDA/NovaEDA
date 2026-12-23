@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::reference::natural_cmp;
+use crate::units::format_deg;
 use crate::{Footprint, Id, Libraries, Project, Shape, SymbolInfo};
 
 /// The kinds of mistakes [`check_design`] and [`check_libraries`] find.
@@ -30,6 +31,25 @@ pub enum FindingKind {
     PinWithoutLand,
     /// A footprint has a land that the symbol using it has no pin for.
     LandWithoutPin,
+    /// A symbol is turned by an angle other than a multiple of 90 degrees, so
+    /// its pins join nothing.
+    UnsupportedTurn,
+    /// A reference has no number, such as `R?`.
+    UnnumberedReference,
+    /// Nothing is connected to a pin, and it has no no-connect mark.
+    PinNotConnected,
+    /// A pin with a no-connect mark is connected.
+    NoConnectConnected,
+    /// A no-connect mark is not on a pin.
+    StrayNoConnect,
+    /// A label connects fewer than two pins.
+    LabelConnectsNothing,
+    /// One net has two names.
+    NetNameConflict,
+    /// Outputs of different parts drive one net.
+    OutputConflict,
+    /// A power input is on a net that nothing supplies.
+    PowerNotDriven,
 }
 
 /// One mistake in a design.
@@ -142,7 +162,16 @@ fn check_part(
     }
 }
 
-fn check_schematic(project: &Project, findings: &mut Vec<Finding>) {
+/// The names of the footprints that the libraries have.
+fn footprint_names(libraries: &Libraries) -> HashSet<&str> {
+    let modules = libraries.modules.modules.iter();
+    (libraries.footprints.iter())
+        .chain(modules.map(|module| &module.footprint))
+        .map(|footprint| footprint.name.as_str())
+        .collect()
+}
+
+pub(crate) fn check_schematic(project: &Project, findings: &mut Vec<Finding>) {
     let schematic = &project.schematic;
     let references = schematic.symbols.iter();
     check_references(
@@ -152,12 +181,26 @@ fn check_schematic(project: &Project, findings: &mut Vec<Finding>) {
     );
 
     let known = library_symbols(&project.libraries);
+    let footprints = footprint_names(&project.libraries);
     for (id, symbol) in &schematic.symbols {
+        if let Some(name) = &symbol.footprint
+            && !footprints.contains(name.as_str())
+        {
+            let message = format!("no footprint {name:?} in the libraries");
+            let kind = FindingKind::MissingFootprint;
+            findings.push(finding(kind, *id, &symbol.reference, message));
+        }
         if let Some(lib) = &symbol.lib
             && !known.contains(lib)
         {
             let message = format!("no symbol {lib:?} in the libraries");
             let kind = FindingKind::MissingLibrarySymbol;
+            findings.push(finding(kind, *id, &symbol.reference, message));
+        }
+        if symbol.turn % 90_000 != 0 {
+            let turn = format_deg(symbol.turn);
+            let message = format!("turned by {turn}, but pins are placed at quarter turns only");
+            let kind = FindingKind::UnsupportedTurn;
             findings.push(finding(kind, *id, &symbol.reference, message));
         }
     }
@@ -178,12 +221,7 @@ fn check_board(project: &Project, findings: &mut Vec<Finding>) {
         findings,
     );
 
-    let libraries = &project.libraries;
-    let modules = libraries.modules.modules.iter();
-    let footprints: HashSet<&str> = (libraries.footprints.iter())
-        .chain(modules.map(|module| &module.footprint))
-        .map(|footprint| footprint.name.as_str())
-        .collect();
+    let footprints = footprint_names(&project.libraries);
     for (id, part) in &board.parts {
         let symbols = &project.schematic.symbols;
         if part.symbol.is_some_and(|id| !symbols.contains_key(&id)) {
@@ -213,7 +251,12 @@ fn check_board(project: &Project, findings: &mut Vec<Finding>) {
 
 /// A finding about one object. The message starts with the object's reference,
 /// if it has one.
-fn finding(kind: FindingKind, id: Id, reference: &str, message: impl Into<String>) -> Finding {
+pub(crate) fn finding(
+    kind: FindingKind,
+    id: Id,
+    reference: &str,
+    message: impl Into<String>,
+) -> Finding {
     let message = message.into();
     Finding {
         kind,

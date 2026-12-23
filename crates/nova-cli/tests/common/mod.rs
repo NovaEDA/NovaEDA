@@ -1,7 +1,7 @@
 // Each test file uses a part of these helpers.
 #![allow(dead_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -51,19 +51,98 @@ impl TempDir {
 
     /// Runs `nova` in this folder.
     pub fn nova(&self, args: &[&str]) -> Run {
-        let output = Command::new(env!("CARGO_BIN_EXE_nova"))
-            .args(args)
-            .current_dir(&self.0)
-            // These would point git away from the folder of the test.
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .output()
-            .unwrap();
-        Run {
-            code: output.status.code().unwrap(),
-            stdout: String::from_utf8(output.stdout).unwrap(),
-            stderr: String::from_utf8(output.stderr).unwrap(),
-        }
+        run(env!("CARGO_BIN_EXE_nova"), args, &self.0)
+    }
+
+    /// Runs `git` in this folder, which must work.
+    pub fn git(&self, args: &[&str]) {
+        let run = run("git", args, &self.0);
+        assert_eq!(run.code, 0, "git {args:?}: {}{}", run.stdout, run.stderr);
+    }
+}
+
+fn run(program: &str, args: &[&str], folder: &Path) -> Run {
+    let mut command = Command::new(program);
+    // The settings of whoever runs the tests must not change them, and these
+    // variables would point git away from the folder of the test.
+    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
+        command.env_remove(name);
+    }
+    for name in ["GIT_AUTHOR", "GIT_COMMITTER"] {
+        command.env(format!("{name}_NAME"), "Test");
+        command.env(format!("{name}_EMAIL"), "test@example.com");
+    }
+    let output = command
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(args)
+        .current_dir(folder)
+        .output()
+        .unwrap();
+    Run {
+        code: output.status.code().unwrap(),
+        stdout: String::from_utf8(output.stdout).unwrap(),
+        stderr: String::from_utf8(output.stderr).unwrap(),
+    }
+}
+
+/// Writes a schematic with `R1`, a resistor of 330 ohms.
+pub fn write_schematic(dir: &TempDir, name: &str) {
+    dir.write(
+        name,
+        "(schematic\n  (format 1)\n  (symbol \"11111111-1111-4111-8111-111111111111\" \
+         :lib \"std/Passive/R\" :ref \"R1\" :value \"330\" :at 25.4mm 25.4mm :turn 0deg))\n",
+    );
+}
+
+/// A repository with a project in the folder `blink`.
+pub struct Repository {
+    pub dir: TempDir,
+}
+
+impl Repository {
+    /// The project has the schematic of [`write_schematic`], committed on
+    /// `main`.
+    pub fn with_resistor() -> Self {
+        let dir = TempDir::new();
+        dir.git(&["init", "-q", "-b", "main"]);
+        assert_eq!(dir.nova(&["new", "blink"]).code, 0);
+        write_schematic(&dir, "blink/blink.nva_sch");
+        let repository = Repository { dir };
+        repository.commit("first");
+        repository
+    }
+
+    /// Runs `nova` in the project.
+    pub fn nova(&self, args: &[&str]) -> Run {
+        let folder = self.dir.path("blink");
+        run(env!("CARGO_BIN_EXE_nova"), args, &folder)
+    }
+
+    pub fn git(&self, args: &[&str]) {
+        self.dir.git(args);
+    }
+
+    /// Runs `git`, which may fail.
+    pub fn try_git(&self, args: &[&str]) -> Run {
+        run("git", args, &self.dir.path(""))
+    }
+
+    pub fn commit(&self, message: &str) {
+        self.git(&["add", "."]);
+        self.git(&["commit", "-qm", message]);
+    }
+
+    pub fn schematic(&self) -> String {
+        self.dir.read("blink/blink.nva_sch")
+    }
+
+    /// Changes the text of the schematic.
+    pub fn replace(&self, old: &str, new: &str) {
+        let text = self.schematic();
+        assert!(text.contains(old), "{text}");
+        self.dir
+            .write("blink/blink.nva_sch", &text.replace(old, new));
     }
 }
 

@@ -13,6 +13,8 @@ fn at(x: i64, y: i64) -> Point {
 
 fn resistor(reference: &str) -> PlacedSymbol {
     PlacedSymbol {
+        flip: false,
+        footprint: None,
         lib: None,
         reference: reference.into(),
         value: "1k".into(),

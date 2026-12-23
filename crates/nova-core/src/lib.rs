@@ -10,22 +10,39 @@
 //! | `edit` | Commands that change a design, with undo and redo |
 //!
 //! [`units`] and [`reference`](mod@reference) are helpers that all of them use.
-//! [`check_design`] finds mistakes in a design.
+//! [`check_design`] finds mistakes in a design, [`nets`] says what the
+//! schematic connects, [`erc`] checks its electrical rules and [`annotate`]
+//! numbers its parts. [`diff_schematics`] and [`merge_schematics`] compare
+//! designs and put the changes of two people together.
 
+mod annotate;
 mod check;
+mod compare;
 mod edit;
+mod erc;
 mod library;
 mod model;
+mod nets;
 pub mod reference;
 pub mod units;
 
+pub use annotate::{annotate, annotation_commands};
 pub use check::{Finding, FindingKind, check_design, check_libraries};
+pub use compare::{
+    Change, ChangeKind, Conflict, Merged, PropertyChange, diff_boards, diff_schematics,
+    merge_boards, merge_schematics,
+};
 pub use edit::{Command, CommandError, History, Object};
+pub use erc::{erc, netlist_errors};
 pub use library::{
     Area, Direction, Entry, Field, Footprint, Group, Ink, Land, LandKind, LandShape, Link,
     LinkKind, Module, ModuleLibrary, Order, Pin, PinKind, Shape, Size, SymbolInfo, SymbolLibrary,
 };
-pub use model::{Board, Libraries, Part, PlacedSymbol, Project, Schematic, Side, Track, Wire};
+pub use model::{
+    Board, Label, LabelKind, Libraries, NoConnect, Part, PlacedSymbol, Project, Schematic, Side,
+    Track, Wire,
+};
+pub use nets::{Net, NetPin, nets};
 pub use units::Point;
 
 /// The identifier of an object in a design. It stays the same when the object

@@ -30,6 +30,20 @@ pub struct Opened {
     pub file: prj_parser::Project,
 }
 
+impl Opened {
+    /// Where the schematic is.
+    pub fn schematic_path(&self) -> PathBuf {
+        let documents = &self.file.manifest().documents;
+        below(self.file.root(), &documents.main_schematic)
+    }
+
+    /// Where the board is.
+    pub fn board_path(&self) -> PathBuf {
+        let documents = &self.file.manifest().documents;
+        below(self.file.root(), &documents.board)
+    }
+}
+
 /// Why a project could not be opened: everything that is wrong with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenError {
@@ -155,6 +169,20 @@ pub fn open_project(path: impl AsRef<Path>) -> Result<Opened, OpenError> {
         libraries,
     };
     Ok(Opened { project, file })
+}
+
+/// Where the lock of a project is: beside its `.nva_prj` file, with the
+/// extension `.nva_lck`. `path` is as for [`open_project`].
+///
+/// Lock it with [`try_lock`](crate::utils::fs::try_lock) before changing the
+/// project, so that two programs do not save over each other.
+///
+/// # Errors
+///
+/// Returns [`OpenError`] if the folder does not hold exactly one `.nva_prj`
+/// file.
+pub fn lock_path(path: impl AsRef<Path>) -> Result<PathBuf, OpenError> {
+    Ok(project_file(path.as_ref())?.with_extension("nva_lck"))
 }
 
 /// Reads libraries alone, without the design that uses them.
@@ -300,8 +328,13 @@ fn keep_new<'a>(
     }
 }
 
-/// The project file that `path` names or holds.
-fn project_file(path: &Path) -> Result<PathBuf, OpenError> {
+/// The `.nva_prj` file that `path` names, or that is in the folder it names.
+///
+/// # Errors
+///
+/// Returns [`OpenError`] if a folder does not hold exactly one `.nva_prj` file.
+pub fn project_file(path: impl AsRef<Path>) -> Result<PathBuf, OpenError> {
+    let path = path.as_ref();
     if !path.is_dir() {
         return Ok(path.to_path_buf());
     }

@@ -130,6 +130,8 @@ fn a_name_that_no_library_has_is_an_error() {
 fn looks_in_the_library_folders_of_a_project() {
     let dir = TempDir::new();
     assert_eq!(dir.nova(&["new", "blink", "--no-git"]).code, 0);
+    // Leave the default symbols of a new project out of the count.
+    std::fs::remove_file(dir.path("blink/lib/std.nva_sym")).unwrap();
     dir.write("blink/lib/chips.nva_mod", MODULES);
     dir.write("blink/elsewhere.nva_sym", SYMBOLS);
     let run = dir.nova(&["-C", "blink", "lib", "list"]);

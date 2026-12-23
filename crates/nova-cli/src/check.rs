@@ -92,6 +92,15 @@ pub(crate) fn finding_json(finding: &Finding) -> Value {
         FindingKind::MissingSymbol => "missing-symbol",
         FindingKind::PinWithoutLand => "pin-without-land",
         FindingKind::LandWithoutPin => "land-without-pin",
+        FindingKind::UnsupportedTurn => "unsupported-turn",
+        FindingKind::UnnumberedReference => "unnumbered-reference",
+        FindingKind::PinNotConnected => "pin-not-connected",
+        FindingKind::NoConnectConnected => "no-connect-connected",
+        FindingKind::StrayNoConnect => "stray-no-connect",
+        FindingKind::LabelConnectsNothing => "label-connects-nothing",
+        FindingKind::NetNameConflict => "net-name-conflict",
+        FindingKind::OutputConflict => "output-conflict",
+        FindingKind::PowerNotDriven => "power-not-driven",
     };
     let ids: Vec<_> = finding.ids.iter().map(ToString::to_string).collect();
     json!({ "kind": kind, "ids": ids, "message": finding.message })

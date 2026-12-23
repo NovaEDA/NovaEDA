@@ -1,0 +1,25 @@
+//! The schematic editor, without its screen: what is drawn and what the user
+//! can do to it.
+//!
+//! [`draw`] turns a schematic into lines, circles and texts, which
+//! [`to_svg`], [`to_pdf`] and the editor's canvas all show the same way.
+//!
+//! An [`Editor`] holds a design being edited: what is selected, what was
+//! copied, the [`Tool`] in hand and the named steps that can be undone.
+
+mod draw;
+mod editor;
+mod pdf;
+mod pick;
+mod svg;
+pub mod text;
+mod tool;
+
+pub use draw::{Anchor, Drawing, Figure, Item, Layer, draw, symbol_items};
+pub use editor::{EditError, Editor, GRID, snap};
+pub use pdf::to_pdf;
+pub use svg::to_svg;
+pub use tool::Tool;
+
+/// The symbol library that a new project starts with, named `std`.
+pub const DEFAULT_SYMBOLS: &str = include_str!("../symbols/std.nva_sym");

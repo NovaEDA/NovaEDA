@@ -2,7 +2,7 @@
 
 use std::mem;
 
-use crate::{Area, Id, Part, PlacedSymbol, Project, Track, Wire};
+use crate::{Area, Id, Label, NoConnect, Part, PlacedSymbol, Project, Track, Wire};
 
 /// Something on the schematic or the board that has an [`Id`].
 #[derive(Debug, Clone, PartialEq)]
@@ -11,6 +11,10 @@ pub enum Object {
     Symbol(PlacedSymbol),
     /// A wire on the schematic.
     Wire(Wire),
+    /// A label on the schematic.
+    Label(Label),
+    /// A no-connect mark on the schematic.
+    NoConnect(NoConnect),
     /// A part on the board.
     Part(Part),
     /// A track on the board.
@@ -122,6 +126,14 @@ fn find(project: &Project, id: Id) -> Option<Object> {
     let (schematic, board) = (&project.schematic, &project.board);
     (schematic.symbols.get(&id).cloned().map(Object::Symbol))
         .or_else(|| schematic.wires.get(&id).copied().map(Object::Wire))
+        .or_else(|| schematic.labels.get(&id).cloned().map(Object::Label))
+        .or_else(|| {
+            schematic
+                .no_connects
+                .get(&id)
+                .copied()
+                .map(Object::NoConnect)
+        })
         .or_else(|| board.parts.get(&id).cloned().map(Object::Part))
         .or_else(|| board.tracks.get(&id).copied().map(Object::Track))
 }
@@ -132,6 +144,8 @@ fn holds(project: &Project, id: Id, object: &Object) -> bool {
     match object {
         Object::Symbol(symbol) => schematic.symbols.get(&id) == Some(symbol),
         Object::Wire(wire) => schematic.wires.get(&id) == Some(wire),
+        Object::Label(label) => schematic.labels.get(&id) == Some(label),
+        Object::NoConnect(mark) => schematic.no_connects.get(&id) == Some(mark),
         Object::Part(part) => board.parts.get(&id) == Some(part),
         Object::Track(track) => board.tracks.get(&id) == Some(track),
     }
@@ -147,6 +161,14 @@ fn exchange(project: &mut Project, id: Id, object: &Object) -> Option<Object> {
             Object::Symbol(mem::replace(old, new.clone()))
         }
         Object::Wire(new) => Object::Wire(mem::replace(schematic.wires.get_mut(&id)?, *new)),
+        Object::Label(new) => {
+            let old = schematic.labels.get_mut(&id)?;
+            Object::Label(mem::replace(old, new.clone()))
+        }
+        Object::NoConnect(new) => {
+            let old = schematic.no_connects.get_mut(&id)?;
+            Object::NoConnect(mem::replace(old, *new))
+        }
         Object::Part(new) => {
             let old = board.parts.get_mut(&id)?;
             Object::Part(mem::replace(old, new.clone()))
@@ -160,6 +182,8 @@ fn take(project: &mut Project, id: Id) -> Option<Object> {
     let (schematic, board) = (&mut project.schematic, &mut project.board);
     (schematic.symbols.remove(&id).map(Object::Symbol))
         .or_else(|| schematic.wires.remove(&id).map(Object::Wire))
+        .or_else(|| schematic.labels.remove(&id).map(Object::Label))
+        .or_else(|| schematic.no_connects.remove(&id).map(Object::NoConnect))
         .or_else(|| board.parts.remove(&id).map(Object::Part))
         .or_else(|| board.tracks.remove(&id).map(Object::Track))
 }
@@ -172,6 +196,12 @@ fn insert(project: &mut Project, id: Id, object: Object) {
         }
         Object::Wire(wire) => {
             project.schematic.wires.insert(id, wire);
+        }
+        Object::Label(label) => {
+            project.schematic.labels.insert(id, label);
+        }
+        Object::NoConnect(mark) => {
+            project.schematic.no_connects.insert(id, mark);
         }
         Object::Part(part) => {
             project.board.parts.insert(id, part);
@@ -188,6 +218,8 @@ fn label(object: &Object) -> String {
     let (kind, reference) = match object {
         Object::Symbol(symbol) => ("symbol", symbol.reference.as_str()),
         Object::Wire(_) => ("wire", ""),
+        Object::Label(label) => ("label", label.name.as_str()),
+        Object::NoConnect(_) => ("no-connect mark", ""),
         Object::Part(part) => ("part", part.reference.as_str()),
         Object::Track(_) => ("track", ""),
     };
@@ -220,6 +252,20 @@ fn change_name(old: &Object, new: &Object) -> String {
             }) == *b
             {
                 format!("Rotate {}", label(old))
+            } else if (PlacedSymbol {
+                at: b.at,
+                turn: b.turn,
+                flip: b.flip,
+                ..a.clone()
+            }) == *b
+            {
+                format!("Flip {}", label(old))
+            } else if (PlacedSymbol {
+                footprint: b.footprint.clone(),
+                ..a.clone()
+            }) == *b
+            {
+                format!("Change footprint of {}", reference())
             } else if (PlacedSymbol {
                 value: b.value.clone(),
                 ..a.clone()
@@ -276,6 +322,16 @@ fn change_name(old: &Object, new: &Object) -> String {
             }
         }
         (Object::Wire(_), Object::Wire(_)) => "Move wire".into(),
+        (Object::Label(a), Object::Label(b)) => {
+            if a.name == b.name && a.kind == b.kind {
+                format!("Move {}", label(old))
+            } else if a.at == b.at && a.name != b.name {
+                format!("Rename label {} to {}", a.name, b.name)
+            } else {
+                edit()
+            }
+        }
+        (Object::NoConnect(_), Object::NoConnect(_)) => "Move no-connect mark".into(),
         (Object::Track(a), Object::Track(b)) => {
             if (Track {
                 width: b.width,
