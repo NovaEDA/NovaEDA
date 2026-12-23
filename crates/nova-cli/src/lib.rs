@@ -7,6 +7,7 @@ mod check;
 mod fmt;
 mod git;
 mod info;
+mod migrate;
 mod new;
 
 use std::io::{self, Write};
@@ -78,6 +79,15 @@ enum Command {
         check: bool,
     },
 
+    /// Bring files of an older format up to date.
+    ///
+    /// There is only one format so far, so this only checks the files.
+    Migrate {
+        /// A folder, or one file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+
     /// Use git with a project.
     #[command(subcommand)]
     Git(GitCommand),
@@ -133,6 +143,7 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Check { path, syntax } => check::run(path, *syntax, cli.verbose),
         Command::Info { path } => info::run(path, cli.verbose),
         Command::Fmt { path, check } => fmt::run(path, *check),
+        Command::Migrate { path } => migrate::run(path),
         Command::Git(GitCommand::Init) => git::init(cli.verbose),
     }
 }
