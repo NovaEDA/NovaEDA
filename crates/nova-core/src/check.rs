@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crate::reference::natural_cmp;
+use crate::units::format_deg;
 use crate::{Footprint, Id, Libraries, Project, Shape, SymbolInfo};
 
 /// The kinds of mistakes [`check_design`] and [`check_libraries`] find.
@@ -30,6 +31,9 @@ pub enum FindingKind {
     PinWithoutLand,
     /// A footprint has a land that the symbol using it has no pin for.
     LandWithoutPin,
+    /// A symbol is turned by an angle other than a multiple of 90 degrees, so
+    /// its pins join nothing.
+    UnsupportedTurn,
 }
 
 /// One mistake in a design.
@@ -158,6 +162,12 @@ fn check_schematic(project: &Project, findings: &mut Vec<Finding>) {
         {
             let message = format!("no symbol {lib:?} in the libraries");
             let kind = FindingKind::MissingLibrarySymbol;
+            findings.push(finding(kind, *id, &symbol.reference, message));
+        }
+        if symbol.turn % 90_000 != 0 {
+            let turn = format_deg(symbol.turn);
+            let message = format!("turned by {turn}, but pins are placed at quarter turns only");
+            let kind = FindingKind::UnsupportedTurn;
             findings.push(finding(kind, *id, &symbol.reference, message));
         }
     }

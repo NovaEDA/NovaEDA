@@ -92,6 +92,7 @@ pub(crate) fn finding_json(finding: &Finding) -> Value {
         FindingKind::MissingSymbol => "missing-symbol",
         FindingKind::PinWithoutLand => "pin-without-land",
         FindingKind::LandWithoutPin => "land-without-pin",
+        FindingKind::UnsupportedTurn => "unsupported-turn",
     };
     let ids: Vec<_> = finding.ids.iter().map(ToString::to_string).collect();
     json!({ "kind": kind, "ids": ids, "message": finding.message })

@@ -208,3 +208,22 @@ fn finds_lines_without_length_or_width() {
         ]
     );
 }
+
+#[test]
+fn reports_a_symbol_that_is_not_at_a_quarter_turn() {
+    let mut project = project();
+    add_symbol(&mut project, 1, "R1", Some("basic/Resistor/0603"));
+    add_symbol(&mut project, 2, "R2", Some("basic/Resistor/0603"));
+    let symbols = &mut project.schematic.symbols;
+    symbols.get_mut(&id(1)).unwrap().turn = 45_000;
+    symbols.get_mut(&id(2)).unwrap().turn = 270_000;
+
+    let found = check_design(&project);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].kind, FindingKind::UnsupportedTurn);
+    assert_eq!(found[0].ids, [id(1)]);
+    assert_eq!(
+        found[0].message,
+        "R1: turned by 45deg, but pins are placed at quarter turns only"
+    );
+}
