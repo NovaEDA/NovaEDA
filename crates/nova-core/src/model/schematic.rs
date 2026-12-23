@@ -26,7 +26,8 @@ pub struct PlacedSymbol {
     pub value: String,
     /// Position of the symbol's origin.
     pub at: Point,
-    /// Rotation in millidegrees, below `360_000`.
+    /// Rotation in millidegrees, below `360_000`, counter-clockwise on the
+    /// screen.
     pub turn: u32,
 }
 
