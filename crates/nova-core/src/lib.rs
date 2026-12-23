@@ -19,7 +19,7 @@ mod model;
 pub mod reference;
 pub mod units;
 
-pub use check::{Finding, FindingKind, check_design};
+pub use check::{Finding, FindingKind, check_design, check_libraries};
 pub use edit::{Command, CommandError, History, Object};
 pub use library::{
     Area, Direction, Entry, Field, Footprint, Group, Ink, Land, LandKind, LandShape, Link,

@@ -90,6 +90,8 @@ fn finding_json(finding: &Finding) -> Value {
         FindingKind::MissingLibrarySymbol => "missing-library-symbol",
         FindingKind::MissingFootprint => "missing-footprint",
         FindingKind::MissingSymbol => "missing-symbol",
+        FindingKind::PinWithoutLand => "pin-without-land",
+        FindingKind::LandWithoutPin => "land-without-pin",
     };
     let ids: Vec<_> = finding.ids.iter().map(ToString::to_string).collect();
     json!({ "kind": kind, "ids": ids, "message": finding.message })

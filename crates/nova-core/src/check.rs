@@ -1,15 +1,16 @@
 //! Looking for mistakes in a design that is written correctly.
 //!
 //! The parsers reject text that is not a Nova file. [`check_design`] looks at
-//! what a well-formed design says. Electrical and manufacturing rules are not
+//! what a well-formed design says, and [`check_libraries`] at whether parts and
+//! their footprints go together. Electrical and manufacturing rules are not
 //! checked here; they belong to the schematic and layout editors.
 
 use std::collections::{BTreeMap, HashSet};
 
 use crate::reference::natural_cmp;
-use crate::{Id, Libraries, Project};
+use crate::{Footprint, Id, Libraries, Project, Shape, SymbolInfo};
 
-/// The kinds of mistakes [`check_design`] finds.
+/// The kinds of mistakes [`check_design`] and [`check_libraries`] find.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FindingKind {
     /// Two symbols, or two parts, have the same reference.
@@ -20,10 +21,15 @@ pub enum FindingKind {
     NonPositiveWidth,
     /// A symbol names a library symbol that no library has.
     MissingLibrarySymbol,
-    /// A part names a footprint that no library has.
+    /// A part, or a symbol of a library, names a footprint that no library
+    /// has.
     MissingFootprint,
     /// A part belongs to a symbol that is not on the schematic.
     MissingSymbol,
+    /// A symbol has a pin that its footprint has no land for.
+    PinWithoutLand,
+    /// A footprint has a land that the symbol using it has no pin for.
+    LandWithoutPin,
 }
 
 /// One mistake in a design.
@@ -56,6 +62,84 @@ pub fn check_design(project: &Project) -> Vec<Finding> {
     check_schematic(project, &mut findings);
     check_board(project, &mut findings);
     findings
+}
+
+/// Finds the symbols whose pins do not go with the lands of their footprint.
+/// The order is the same every time: symbol libraries first, then modules.
+///
+/// A symbol that names no footprint is not looked at. The findings are about no
+/// object, so they have no IDs.
+///
+/// # Examples
+///
+/// ```
+/// use nova_core::{Libraries, check_libraries};
+///
+/// assert!(check_libraries(&Libraries::default()).is_empty());
+/// ```
+pub fn check_libraries(libraries: &Libraries) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    let files = (libraries.symbols.iter()).map(|library| (&library.name, library, None));
+    let modules = (libraries.modules.modules.iter())
+        .map(|module| (&module.name, &module.symbols, Some(&module.footprint)));
+    for (name, library, own) in files.chain(modules) {
+        for (path, symbol) in library.resolve_all() {
+            let part = format!("{name}/{path}");
+            check_part(libraries, &part, &symbol, own, &mut findings);
+        }
+    }
+    findings
+}
+
+/// Checks one symbol against its footprint. `own` is that of its module.
+fn check_part(
+    libraries: &Libraries,
+    part: &str,
+    symbol: &SymbolInfo,
+    own: Option<&Footprint>,
+    findings: &mut Vec<Finding>,
+) {
+    let Some(wanted) = &symbol.footprint else {
+        return;
+    };
+    let mut report = |kind, message: String| {
+        findings.push(Finding {
+            kind,
+            ids: Vec::new(),
+            message: format!("{part}: {message}"),
+        });
+    };
+    let modules = libraries.modules.modules.iter();
+    let footprint = (own.into_iter())
+        .chain(&libraries.footprints)
+        .chain(modules.map(|module| &module.footprint))
+        .find(|footprint| footprint.name == *wanted);
+    let Some(footprint) = footprint else {
+        let message = format!("no footprint {wanted:?} in the libraries");
+        return report(FindingKind::MissingFootprint, message);
+    };
+
+    let pins: Vec<&str> = (symbol.shapes.iter())
+        .filter_map(|shape| match shape {
+            Shape::Pin(pin) => Some(pin.number.as_str()),
+            _ => None,
+        })
+        .collect();
+    // Several lands may share a number, which is then looked at once.
+    let mut lands: Vec<&str> = Vec::new();
+    for land in &footprint.lands {
+        if !lands.contains(&land.number.as_str()) {
+            lands.push(&land.number);
+        }
+    }
+    for pin in pins.iter().filter(|pin| !lands.contains(pin)) {
+        let message = format!("pin {pin} has no land on footprint {wanted:?}");
+        report(FindingKind::PinWithoutLand, message);
+    }
+    for land in lands.iter().filter(|land| !pins.contains(land)) {
+        let message = format!("land {land} of footprint {wanted:?} has no pin");
+        report(FindingKind::LandWithoutPin, message);
+    }
 }
 
 fn check_schematic(project: &Project, findings: &mut Vec<Finding>) {
