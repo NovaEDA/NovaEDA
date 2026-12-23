@@ -27,7 +27,7 @@ pub mod units;
 pub use annotate::{annotate, annotation_commands};
 pub use check::{Finding, FindingKind, check_design, check_libraries};
 pub use edit::{Command, CommandError, History, Object};
-pub use erc::erc;
+pub use erc::{erc, netlist_errors};
 pub use library::{
     Area, Direction, Entry, Field, Footprint, Group, Ink, Land, LandKind, LandShape, Link,
     LinkKind, Module, ModuleLibrary, Order, Pin, PinKind, Shape, Size, SymbolInfo, SymbolLibrary,

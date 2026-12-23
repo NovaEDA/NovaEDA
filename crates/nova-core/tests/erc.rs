@@ -1,7 +1,7 @@
 use nova_core::{
     Direction, Entry, History, Id, Label, LabelKind, NoConnect, Part, Pin, PinKind, PlacedSymbol,
     Point, Project, Shape, Side, SymbolInfo, SymbolLibrary, Wire, annotate, annotation_commands,
-    erc,
+    erc, netlist_errors,
 };
 
 fn symbol(name: &str, prefix: &str, pins: &[(&str, PinKind, i64, i64)]) -> Entry {
@@ -265,4 +265,19 @@ fn reports_a_footprint_of_a_symbol_that_no_library_has() {
         found(&project)[0],
         "R1: no footprint \"R_9999\" in the libraries"
     );
+}
+
+#[test]
+fn a_netlist_is_wrong_only_for_what_changes_the_circuit() {
+    let mut project = project();
+    place(&mut project, 1, "R", "R1", (0, 0));
+    // Loose pins are a mistake, but the netlist still says what is there.
+    assert!(netlist_errors(&project).is_empty());
+    place(&mut project, 2, "R", "R?", (50_000_000, 0));
+    place(&mut project, 3, "Nothing", "U1", (90_000_000, 0));
+    let kinds: Vec<_> = netlist_errors(&project)
+        .into_iter()
+        .map(|finding| format!("{:?}", finding.kind))
+        .collect();
+    assert_eq!(kinds, ["MissingLibrarySymbol", "UnnumberedReference"]);
 }

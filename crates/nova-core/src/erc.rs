@@ -7,6 +7,23 @@ use crate::nets::{PlacedPin, placed_pins};
 use crate::reference::natural_cmp;
 use crate::{Finding, FindingKind, Id, Label, LabelKind, Net, PinKind, Project, nets};
 
+/// The mistakes with which a netlist would not say what the circuit is: a
+/// symbol that no library has, an unsupported turn, and a reference used twice
+/// or without a number. Check this before writing a netlist.
+pub fn netlist_errors(project: &Project) -> Vec<Finding> {
+    let mut findings = erc(project);
+    findings.retain(|finding| {
+        matches!(
+            finding.kind,
+            FindingKind::MissingLibrarySymbol
+                | FindingKind::UnsupportedTurn
+                | FindingKind::DuplicateReference
+                | FindingKind::UnnumberedReference
+        )
+    });
+    findings
+}
+
 /// Finds what is wrong with the schematic: everything [`check_design`] reports
 /// about it, references without a number, and what the nets show:
 ///
