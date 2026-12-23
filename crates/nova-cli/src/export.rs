@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use nova_core::FindingKind;
 use nova_core::reference::natural_cmp;
 use nova_core::units::{format_deg, format_mm};
 use nova_parser::parser::netlist::{listed_nets, serialize_netlist};
@@ -51,18 +50,7 @@ fn picture(output: &Path, text: &str, symbols: usize) -> Result<Outcome, String>
 /// Writes what the schematic connects.
 pub(crate) fn netlist(path: &Path, output: Option<&Path>) -> Result<Outcome, String> {
     let project = open(path)?;
-    // With these, the netlist would not say what the circuit is.
-    let problems: Vec<_> = (nova_core::erc(&project).into_iter())
-        .filter(|finding| {
-            matches!(
-                finding.kind,
-                FindingKind::MissingLibrarySymbol
-                    | FindingKind::UnsupportedTurn
-                    | FindingKind::DuplicateReference
-                    | FindingKind::UnnumberedReference
-            )
-        })
-        .collect();
+    let problems = nova_core::netlist_errors(&project);
     let mut outcome = Outcome {
         lines: Vec::new(),
         summary: String::new(),

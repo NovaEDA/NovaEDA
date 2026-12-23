@@ -76,6 +76,21 @@ fn annotate_numbers_the_new_symbols() {
 }
 
 #[test]
+fn annotate_leaves_a_project_alone_that_is_open() {
+    let dir = pair("R?", "R1");
+    let open = nova_parser::utils::fs::try_lock(&dir.path("blink/blink.nva_lck"));
+    let _open = open.unwrap().expect("nobody has it");
+    let run = dir.nova(&["sch", "annotate", "blink"]);
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    assert!(
+        run.stderr.contains("open in another program"),
+        "{}",
+        run.stderr
+    );
+    assert!(dir.read("blink/blink.nva_sch").contains(":ref \"R?\""));
+}
+
+#[test]
 fn exports_the_netlist() {
     let dir = pair("R1", "R2");
     let run = dir.nova(&["export", "netlist", "blink"]);

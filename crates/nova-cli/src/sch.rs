@@ -6,8 +6,9 @@ use nova_core::reference::natural_cmp;
 use nova_core::units::format_deg;
 use nova_core::{FindingKind, History, check_design};
 use nova_parser::parser::pcb_parser::save_pcb;
-use nova_parser::parser::project::open_project;
+use nova_parser::parser::project::{lock_path, open_project};
 use nova_parser::parser::sch_parser::save_sch;
+use nova_parser::utils::fs::try_lock;
 use serde_json::json;
 
 use crate::check::finding_json;
@@ -135,6 +136,11 @@ pub(crate) fn erc(path: &Path) -> Result<Outcome, String> {
 
 /// Numbers the symbols, and the parts on the board that stand for them.
 pub(crate) fn annotate(path: &Path, all: bool) -> Result<Outcome, String> {
+    // Locked before reading, so that nothing changes what was read.
+    let lock = lock_path(path).map_err(|error| error.to_string())?;
+    let _lock = try_lock(&lock)
+        .map_err(|error| format!("{}: {error}", lock.display()))?
+        .ok_or_else(|| format!("{}: the project is open in another program", path.display()))?;
     let mut opened = open_project(path).map_err(|error| error.to_string())?;
     let changes = nova_core::annotate(&opened.project, all);
     let commands = nova_core::annotation_commands(&opened.project, all);
