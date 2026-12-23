@@ -1,0 +1,274 @@
+use nova_core::{
+    Area, Board, Change, ChangeKind, Id, Label, LabelKind, Merged, NoConnect, Part, PlacedSymbol,
+    Point, Schematic, Side, Track, Wire, diff_boards, diff_schematics, merge_boards,
+    merge_schematics,
+};
+
+fn id(number: u128) -> Id {
+    Id::from_u128(number)
+}
+
+fn mm(x: i64, y: i64) -> Point {
+    Point {
+        x: x * 1_000_000,
+        y: y * 1_000_000,
+    }
+}
+
+fn symbol(reference: &str, value: &str, at: Point) -> PlacedSymbol {
+    PlacedSymbol {
+        lib: Some("std/Passive/R".into()),
+        reference: reference.into(),
+        value: value.into(),
+        footprint: None,
+        at,
+        turn: 0,
+        flip: false,
+    }
+}
+
+fn part(reference: &str, at: Point) -> Part {
+    Part {
+        symbol: None,
+        footprint: Some("R_0603".into()),
+        reference: reference.into(),
+        at,
+        turn: 0,
+        side: Side::Top,
+    }
+}
+
+/// `R1` with 330 ohms and a wire.
+fn schematic() -> Schematic {
+    let mut schematic = Schematic::default();
+    schematic
+        .symbols
+        .insert(id(1), symbol("R1", "330", mm(10, 10)));
+    let (from, to) = (mm(0, 0), mm(5, 0));
+    schematic.wires.insert(id(2), Wire { from, to });
+    schematic
+}
+
+fn lines(changes: &[Change]) -> Vec<String> {
+    changes.iter().map(Change::to_string).collect()
+}
+
+fn messages<T>(merged: &Merged<T>) -> Vec<&str> {
+    let conflicts = merged.conflicts.iter();
+    conflicts.map(|found| found.message.as_str()).collect()
+}
+
+#[test]
+fn equal_designs_have_no_changes() {
+    assert!(diff_schematics(&schematic(), &schematic()).is_empty());
+    assert!(diff_boards(&Board::default(), &Board::default()).is_empty());
+}
+
+#[test]
+fn schematic_changes_are_told_by_what_the_objects_are_called() {
+    let old = schematic();
+    let mut new = schematic();
+    let changed = new.symbols.get_mut(&id(1)).unwrap();
+    changed.value = "470".into();
+    changed.at = mm(20, 10);
+    changed.footprint = Some("R_0603".into());
+    new.symbols.insert(id(12), symbol("R10", "1k", mm(1, 1)));
+    new.symbols.insert(id(11), symbol("R2", "1k", mm(2, 2)));
+    new.wires.clear();
+    let label = Label {
+        name: "VCC".into(),
+        kind: LabelKind::Power,
+        at: mm(0, 0),
+    };
+    new.labels.insert(id(3), label);
+    new.no_connects.insert(id(4), NoConnect { at: mm(7, 8) });
+
+    let changes = diff_schematics(&old, &new);
+    assert_eq!(
+        lines(&changes),
+        [
+            "~ symbol R1: value 330 -> 470, footprint none -> R_0603, at 10mm 10mm -> 20mm 10mm",
+            "+ symbol R2: library std/Passive/R, value 1k, at 2mm 2mm, turn 0deg",
+            "+ symbol R10: library std/Passive/R, value 1k, at 1mm 1mm, turn 0deg",
+            "- wire: from 0mm 0mm, to 5mm 0mm",
+            "+ label VCC: kind power, at 0mm 0mm",
+            "+ no-connect: at 7mm 8mm",
+        ]
+    );
+    assert_eq!(changes[0].kind, ChangeKind::Changed);
+    assert_eq!(changes[0].id, Some(id(1)));
+}
+
+#[test]
+fn a_renamed_symbol_is_called_by_its_old_name() {
+    let mut new = schematic();
+    new.symbols.get_mut(&id(1)).unwrap().reference = "R7".into();
+    let changes = diff_schematics(&schematic(), &new);
+    assert_eq!(lines(&changes), ["~ symbol R1: reference R1 -> R7"]);
+}
+
+#[test]
+fn board_changes_include_the_outline() {
+    let mut old = Board::default();
+    old.parts.insert(id(1), part("R1", mm(1, 1)));
+    let mut new = old.clone();
+    new.outline = Some(Area {
+        from: mm(0, 0),
+        to: mm(50, 30),
+    });
+    let moved = new.parts.get_mut(&id(1)).unwrap();
+    moved.side = Side::Bottom;
+    moved.turn = 90_000;
+    let track = Track {
+        from: mm(0, 0),
+        to: mm(1, 0),
+        width: 250_000,
+        side: Side::Top,
+    };
+    new.tracks.insert(id(2), track);
+    assert_eq!(
+        lines(&diff_boards(&old, &new)),
+        [
+            "+ outline: from 0mm 0mm, to 50mm 30mm",
+            "~ part R1: turn 0deg -> 90deg, side top -> bottom",
+            "+ track: from 0mm 0mm, to 1mm 0mm, width 0.25mm, side top",
+        ]
+    );
+}
+
+#[test]
+fn changes_of_both_sides_are_put_together() {
+    let base = schematic();
+    let mut ours = base.clone();
+    ours.symbols.get_mut(&id(1)).unwrap().value = "470".into();
+    ours.symbols.insert(id(5), symbol("R2", "1k", mm(1, 1)));
+    let mut theirs = base.clone();
+    theirs.symbols.get_mut(&id(1)).unwrap().at = mm(30, 30);
+    theirs.symbols.insert(id(6), symbol("R3", "2k", mm(2, 2)));
+    theirs.wires.clear();
+
+    let merged = merge_schematics(&base, &ours, &theirs);
+    assert_eq!(messages(&merged), [""; 0]);
+    let symbols = &merged.design.symbols;
+    assert_eq!(symbols.len(), 3);
+    // Both changes of one symbol.
+    assert_eq!(symbols[&id(1)], symbol("R1", "470", mm(30, 30)));
+    assert!(merged.design.wires.is_empty());
+}
+
+#[test]
+fn the_same_change_on_both_sides_is_no_conflict() {
+    let base = schematic();
+    let mut both = base.clone();
+    both.symbols.get_mut(&id(1)).unwrap().value = "470".into();
+    both.wires.clear();
+    let merged = merge_schematics(&base, &both, &both);
+    assert!(merged.conflicts.is_empty());
+    assert_eq!(merged.design, both);
+}
+
+#[test]
+fn different_changes_of_one_property_are_a_conflict_that_keeps_ours() {
+    let base = schematic();
+    let with_value = |value: &str| {
+        let mut changed = base.clone();
+        changed.symbols.get_mut(&id(1)).unwrap().value = value.into();
+        changed
+    };
+    let merged = merge_schematics(&base, &with_value("470"), &with_value("560"));
+    assert_eq!(
+        messages(&merged),
+        ["symbol R1: value is 470 in ours and 560 in theirs, was 330"]
+    );
+    assert_eq!(merged.conflicts[0].id, Some(id(1)));
+    assert_eq!(merged.design.symbols[&id(1)].value, "470");
+}
+
+#[test]
+fn a_move_and_a_turn_do_not_mix() {
+    // Together they would put the pins where neither side had them.
+    let base = schematic();
+    let mut ours = base.clone();
+    ours.symbols.get_mut(&id(1)).unwrap().at = mm(20, 20);
+    let mut theirs = base.clone();
+    theirs.symbols.get_mut(&id(1)).unwrap().turn = 90_000;
+    let merged = merge_schematics(&base, &ours, &theirs);
+    assert_eq!(
+        messages(&merged),
+        ["symbol R1: it is placed differently in ours and theirs"]
+    );
+    assert_eq!(merged.design, ours);
+}
+
+#[test]
+fn what_one_side_deleted_and_the_other_changed_is_kept() {
+    let base = schematic();
+    let mut deleted = base.clone();
+    deleted.symbols.clear();
+    let mut changed = base.clone();
+    changed.symbols.get_mut(&id(1)).unwrap().value = "470".into();
+
+    let merged = merge_schematics(&base, &deleted, &changed);
+    assert_eq!(
+        messages(&merged),
+        ["symbol R1: deleted in ours, changed in theirs; it is kept"]
+    );
+    assert_eq!(merged.design.symbols[&id(1)].value, "470");
+    let merged = merge_schematics(&base, &changed, &deleted);
+    assert_eq!(
+        messages(&merged),
+        ["symbol R1: changed in ours, deleted in theirs; it is kept"]
+    );
+    assert_eq!(merged.design.symbols[&id(1)].value, "470");
+}
+
+#[test]
+fn one_reference_given_on_both_sides_is_a_conflict() {
+    let base = schematic();
+    let mut ours = base.clone();
+    ours.symbols.insert(id(5), symbol("R2", "1k", mm(1, 1)));
+    ours.symbols.insert(id(7), symbol("R?", "1k", mm(1, 1)));
+    let mut theirs = base.clone();
+    theirs.symbols.insert(id(6), symbol("R2", "2k", mm(2, 2)));
+    theirs.symbols.insert(id(8), symbol("R?", "2k", mm(2, 2)));
+    let merged = merge_schematics(&base, &ours, &theirs);
+    assert_eq!(
+        messages(&merged),
+        ["symbol R2: ours and theirs gave this reference to different symbols"]
+    );
+    // Both are there, to be numbered again.
+    assert_eq!(merged.design.symbols.len(), 5);
+}
+
+#[test]
+fn boards_are_merged_like_schematics() {
+    let area = |x| {
+        let (from, to) = (mm(0, 0), mm(x, 10));
+        Some(Area { from, to })
+    };
+    let mut base = Board {
+        outline: area(10),
+        ..Board::default()
+    };
+    base.parts.insert(id(1), part("R1", mm(1, 1)));
+    let mut ours = base.clone();
+    ours.outline = area(20);
+    ours.parts.get_mut(&id(1)).unwrap().footprint = Some("R_0402".into());
+    let mut theirs = base.clone();
+    theirs.parts.get_mut(&id(1)).unwrap().at = mm(3, 3);
+
+    let merged = merge_boards(&base, &ours, &theirs);
+    assert!(merged.conflicts.is_empty());
+    assert_eq!(merged.design.outline, area(20));
+    let merged_part = &merged.design.parts[&id(1)];
+    assert_eq!(merged_part.footprint.as_deref(), Some("R_0402"));
+    assert_eq!(merged_part.at, mm(3, 3));
+
+    theirs.outline = area(30);
+    let merged = merge_boards(&base, &ours, &theirs);
+    assert_eq!(
+        messages(&merged),
+        ["outline: it is different in ours and theirs"]
+    );
+    assert_eq!(merged.design.outline, area(20));
+}
