@@ -3,7 +3,9 @@
 
 use std::rc::Rc;
 
-use eframe::egui::{self, Button, Key, RichText, ScrollArea};
+use eframe::egui::{
+    self, Align, Button, Key, Popup, RichText, Role, ScrollArea, Sense, Shape, Vec2, WidgetInfo,
+};
 use nova_core::{Id, LabelKind};
 
 use crate::app::{Action, NovaApp};
@@ -167,36 +169,63 @@ impl NovaApp {
     }
 
     fn history_list(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        egui::CollapsingHeader::new(&self.texts.history.title)
+            .id_salt("history")
+            .default_open(true)
+            .show(ui, |ui| self.history_steps(ui, false, actions));
+    }
+
+    /// A small button with an arrow, called `name`, that opens the history.
+    pub(super) fn history_popup(&self, ui: &mut egui::Ui, name: &str, actions: &mut Vec<Action>) {
+        let size = Vec2::new(16.0, ui.spacing().interact_size.y);
+        let arrow = ui.add(Button::new("").min_size(size).sense(Sense::click()));
+        arrow.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+        // Drawn, as not every font has arrows.
+        let (middle, color) = (
+            arrow.rect.center(),
+            ui.style().interact(&arrow).fg_stroke.color,
+        );
+        let corners = [(-3.5, -2.0), (3.5, -2.0), (0.0, 2.5)];
+        let corners = corners.map(|(x, y)| middle + Vec2::new(x, y));
+        let triangle = Shape::convex_polygon(corners.to_vec(), color, egui::Stroke::NONE);
+        ui.painter().add(triangle);
+
+        let arrow = arrow.on_hover_text(name);
+        let is_opening = arrow.clicked();
+        Popup::menu(&arrow).show(|ui| {
+            ui.set_min_width(180.0);
+            ui.weak(&self.texts.history.title);
+            ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| self.history_steps(ui, is_opening, actions));
+        });
+    }
+
+    /// Every step in the order it was taken, the undone ones last. A click on
+    /// one goes there. With `reveal` the present one is scrolled to.
+    fn history_steps(&self, ui: &mut egui::Ui, reveal: bool, actions: &mut Vec<Action>) {
         let Some(editor) = self.editor() else {
             return;
         };
         let history = editor.history();
         let position = history.position();
-        // Every step in the order it was taken, the undone ones last.
         let mut names: Vec<&str> = history.undo_names().collect();
+        names.push(&self.texts.history.opened);
         names.reverse();
         names.extend(history.redo_names());
-        egui::CollapsingHeader::new(&self.texts.history.title)
-            .id_salt("history")
-            .default_open(true)
-            .show(ui, |ui| {
-                if ui
-                    .selectable_label(position == 0, &self.texts.history.opened)
-                    .clicked()
-                {
-                    actions.push(Action::GoTo(0));
-                }
-                for (index, name) in names.iter().enumerate() {
-                    let step = index + 1;
-                    let text = match step > position {
-                        true => RichText::new(*name).weak(),
-                        false => RichText::new(*name),
-                    };
-                    if ui.selectable_label(step == position, text).clicked() {
-                        actions.push(Action::GoTo(step));
-                    }
-                }
-            });
+        for (step, name) in names.into_iter().enumerate() {
+            let text = match step > position {
+                true => RichText::new(name).weak(),
+                false => RichText::new(name),
+            };
+            let line = ui.selectable_label(step == position, text);
+            if line.clicked() {
+                actions.push(Action::GoTo(step));
+            }
+            if reveal && step == position {
+                line.scroll_to_me(Some(Align::Center));
+            }
+        }
     }
 }
 

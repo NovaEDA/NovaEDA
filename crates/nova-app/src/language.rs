@@ -50,7 +50,7 @@ texts! {
     tools: Tools { select, symbol, wire, label, power, ground, no_connect }
     sheet: Sheet { name }
     actions: Actions {
-        undo, redo, rotate, flip, number, check, fit, net_name,
+        undo, undo_history, redo, redo_history, rotate, flip, number, check, fit, net_name,
     }
     buttons: Buttons { save, discard, cancel, close, ok, place }
     properties: Properties {

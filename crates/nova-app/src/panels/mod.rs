@@ -185,16 +185,9 @@ impl NovaApp {
             history.undo_names().next().is_some(),
             history.redo_names().next().is_some(),
         );
+        let mut steps = Vec::new();
         ui.horizontal_wrapped(|ui| {
-            for (name, key, enabled, action) in [
-                (&texts.undo, "Ctrl+Z", can.0, Action::Undo),
-                (&texts.redo, "Ctrl+Shift+Z", can.1, Action::Redo),
-                (&texts.rotate, "R", true, Action::Rotate),
-                (&texts.flip, "F", true, Action::Flip),
-                (&texts.number, "", true, Action::Annotate),
-                (&texts.check, "", true, Action::Check),
-                (&texts.fit, "Home", true, Action::ZoomToFit),
-            ] {
+            let mut button = |ui: &mut egui::Ui, name: &str, key: &str, enabled, action| {
                 let mut button = ui.add_enabled(enabled, Button::new(name));
                 if !key.is_empty() {
                     button = button.on_hover_text(shortcut_text(ui.ctx(), key));
@@ -202,7 +195,40 @@ impl NovaApp {
                 if button.clicked() {
                     actions.push(action);
                 }
+            };
+            // Each with an arrow close to it, which opens the history.
+            for (name, history, key, enabled, action) in [
+                (
+                    &texts.undo,
+                    &texts.undo_history,
+                    "Ctrl+Z",
+                    can.0,
+                    Action::Undo,
+                ),
+                (
+                    &texts.redo,
+                    &texts.redo_history,
+                    "Ctrl+Shift+Z",
+                    can.1,
+                    Action::Redo,
+                ),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 1.0;
+                    button(ui, name, key, enabled, action);
+                    self.history_popup(ui, history, &mut steps);
+                });
             }
+            for (name, key, action) in [
+                (&texts.rotate, "R", Action::Rotate),
+                (&texts.flip, "F", Action::Flip),
+                (&texts.number, "", Action::Annotate),
+                (&texts.check, "", Action::Check),
+                (&texts.fit, "Home", Action::ZoomToFit),
+            ] {
+                button(ui, name, key, true, action);
+            }
+            actions.append(&mut steps);
             if let Tool::Label { name, kind } = &tool {
                 ui.separator();
                 let title = ui.label(&texts.net_name);

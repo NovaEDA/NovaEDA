@@ -61,7 +61,9 @@ sheet:
 # The row above the sheet.
 actions:
   undo: Undo
+  undo_history: Undo history
   redo: Redo
+  redo_history: Redo history
   rotate: Rotate
   flip: Flip
   number: Number

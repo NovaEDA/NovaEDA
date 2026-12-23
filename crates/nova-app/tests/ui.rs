@@ -553,6 +553,61 @@ fn the_history_names_every_step_and_goes_back_to_it() {
     assert_eq!(symbols(&window), 2);
 }
 
+/// The widgets with this text that are in the popup below the arrows, and not
+/// in the panel on the right.
+fn in_popup(window: &Window, label: &str) -> Option<egui::Rect> {
+    let mut rects = window.query_all_by_label(label).map(|node| node.rect());
+    rects.find(|rect| rect.right() < 600.0)
+}
+
+#[test]
+fn an_arrow_beside_undo_and_redo_opens_the_history() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    place(&mut window, g(0, 0));
+    place(&mut window, g(10, 0));
+    place(&mut window, g(20, 0));
+    command(&mut window, Key::Z);
+    assert_eq!(symbols(&window), 2);
+
+    for (name, arrow, step, count) in [
+        ("Undo", "Undo history", "Place R1", 1),
+        ("Redo", "Redo history", "Place R3", 3),
+    ] {
+        assert_eq!(in_popup(&window, "Opened"), None);
+        let (button_rect, arrow_rect) = (
+            window.get_by_label(name).rect(),
+            window.get_by_label(arrow).rect(),
+        );
+        let gap = arrow_rect.left() - button_rect.right();
+        assert!((0.0..4.0).contains(&gap), "{gap}");
+
+        button(&mut window, arrow);
+        // All of it, what was undone too.
+        for step in ["Opened", "Place R1", "Place R2", "Place R3"] {
+            assert!(in_popup(&window, step).is_some(), "{step}");
+        }
+        let at = in_popup(&window, step).unwrap().center();
+        click_at(&mut window, at);
+        assert_eq!(symbols(&window), count);
+    }
+    assert_eq!(in_popup(&window, "Opened"), None);
+}
+
+#[test]
+fn a_long_history_opens_where_the_design_is() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    for number in 0..60 {
+        let editor = window.state_mut().editor_mut().unwrap();
+        editor.place_symbol(R, g(number * 10, 0), 0, false).unwrap();
+    }
+    window.run();
+    button(&mut window, "Undo history");
+    let last = in_popup(&window, "Place R60").unwrap();
+    assert!(last.bottom() < 500.0, "{last}");
+}
+
 #[test]
 fn writes_drawings_and_the_netlist() {
     let dir = TempDir::new();
@@ -630,6 +685,11 @@ fn pictures_of_the_window() {
     button(&mut window, "Check");
     press(&mut window, Key::Home);
     write(&mut window, "window.png");
+    command(&mut window, Key::Z);
+    command(&mut window, Key::Z);
+    button(&mut window, "Undo history");
+    write(&mut window, "history.png");
+    press(&mut window, Key::Escape);
     double_click(&mut window, g(8, -4));
     write(&mut window, "details.png");
     button(&mut window, "Cancel");
