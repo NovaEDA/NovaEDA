@@ -87,6 +87,35 @@ pub struct Wire {
     pub to: Point,
 }
 
+impl Wire {
+    /// Whether `point` lies on the wire, its ends included.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nova_core::{Point, Wire};
+    ///
+    /// let wire = Wire {
+    ///     from: Point { x: 0, y: 0 },
+    ///     to: Point { x: 4, y: 2 },
+    /// };
+    /// assert!(wire.contains(Point { x: 2, y: 1 }));
+    /// assert!(!wire.contains(Point { x: 2, y: 2 }));
+    /// ```
+    pub fn contains(&self, point: Point) -> bool {
+        let (a, b) = (self.from, self.to);
+        let within = |value: i64, a: i64, b: i64| (a.min(b)..=a.max(b)).contains(&value);
+        // Within the bounds of the wire the two products have the same sign,
+        // so comparing their sizes is enough. Any two coordinates are less
+        // than 2^64 apart, so neither product overflows.
+        let product = |a: u64, b: u64| u128::from(a) * u128::from(b);
+        within(point.x, a.x, b.x)
+            && within(point.y, a.y, b.y)
+            && product(a.x.abs_diff(b.x), a.y.abs_diff(point.y))
+                == product(a.y.abs_diff(b.y), a.x.abs_diff(point.x))
+    }
+}
+
 /// What a label stands for, written like `:kind power`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LabelKind {

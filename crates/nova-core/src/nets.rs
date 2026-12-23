@@ -100,7 +100,7 @@ pub fn nets(project: &Project) -> Vec<Net> {
         let low = (a.x.min(b.x), a.y.min(b.y));
         let high = (a.x.max(b.x), a.y.max(b.y));
         for (&(x, y), &other) in ends.range(low..=high) {
-            if is_on(Point { x, y }, wire) {
+            if wire.contains(Point { x, y }) {
                 join(&mut parents, item, other);
             }
         }
@@ -180,20 +180,6 @@ pub(crate) fn placed_pins(project: &Project) -> Vec<PlacedPin> {
         }
     }
     pins
-}
-
-/// Whether `point` lies on the wire, its ends included.
-pub(crate) fn is_on(point: Point, wire: &Wire) -> bool {
-    let (a, b) = (wire.from, wire.to);
-    let within = |value: i64, a: i64, b: i64| (a.min(b)..=a.max(b)).contains(&value);
-    // Within the bounds of the wire the two products have the same sign, so
-    // comparing their sizes is enough. Any two coordinates are less than 2^64
-    // apart, so neither product overflows.
-    let product = |a: u64, b: u64| u128::from(a) * u128::from(b);
-    within(point.x, a.x, b.x)
-        && within(point.y, a.y, b.y)
-        && product(a.x.abs_diff(b.x), a.y.abs_diff(point.y))
-            == product(a.y.abs_diff(b.y), a.x.abs_diff(point.x))
 }
 
 /// The item that stands for everything joined to `item`.
