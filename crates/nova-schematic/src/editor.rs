@@ -71,6 +71,8 @@ pub struct Editor {
     pub(crate) tool: Tool,
     drawing: Drawing,
     pub(crate) index: Index,
+    /// Counts the changes of the design.
+    revision: u64,
     /// What the selection turns about. It is kept while the same objects are
     /// turned again, so that four turns bring them back.
     pivot: Option<Point>,
@@ -91,6 +93,7 @@ impl Editor {
             tool: Tool::Select,
             drawing,
             index,
+            revision: 0,
             pivot: None,
         }
     }
@@ -108,6 +111,12 @@ impl Editor {
     /// The steps that were taken, for undoing and redoing by name.
     pub fn history(&self) -> &History {
         &self.history
+    }
+
+    /// A number that is another one after every change of the design, so that
+    /// what was worked out from it can be kept until then.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Whether the design differs from the one that was saved.
@@ -163,6 +172,7 @@ impl Editor {
 
     /// Draws the design again and forgets what is no longer there.
     fn changed(&mut self) {
+        self.revision += 1;
         self.drawing = draw(&self.project);
         self.index = Index::new(&self.project, &self.drawing);
         let mut selection = std::mem::take(&mut self.selection);
@@ -590,21 +600,47 @@ impl Editor {
         symbol.cloned().ok_or(EditError::Missing)
     }
 
-    /// Renames a symbol and the parts on the board that stand for it.
+    /// Changes the reference, value and footprint of a symbol as one step,
+    /// named after what is different. The parts on the board that stand for
+    /// the symbol are renamed with it. With no footprint, or an empty one, the
+    /// symbol has that of its library symbol.
     ///
     /// # Errors
     ///
-    /// Returns [`EditError::EmptyName`] for an empty reference and
+    /// Returns [`EditError::EmptyName`] if the reference is taken away and
     /// [`EditError::Missing`] if there is no such symbol.
-    pub fn set_reference(&mut self, id: Id, reference: &str) -> Result<(), EditError> {
+    pub fn set_properties(
+        &mut self,
+        id: Id,
+        reference: &str,
+        value: &str,
+        footprint: Option<String>,
+    ) -> Result<(), EditError> {
         let reference = reference.trim();
-        if reference.is_empty() {
+        let old = self.symbol(id)?;
+        // One that a file left empty may stay so while the rest is changed.
+        if reference.is_empty() && !old.reference.is_empty() {
             return Err(EditError::EmptyName);
         }
-        let mut symbol = self.symbol(id)?;
-        let name = format!("Rename {} to {reference}", symbol.reference);
-        symbol.reference = reference.to_string();
-        let mut commands = vec![Command::Replace(id, Object::Symbol(symbol))];
+        let new = PlacedSymbol {
+            reference: reference.to_string(),
+            value: value.to_string(),
+            footprint: footprint
+                .map(|name| name.trim().to_string())
+                .filter(|name| !name.is_empty()),
+            ..old.clone()
+        };
+        let name = match (
+            new.reference != old.reference,
+            new.value != old.value,
+            new.footprint != old.footprint,
+        ) {
+            (true, false, false) => format!("Rename {} to {reference}", old.reference),
+            (false, true, false) => format!("Change value of {}", old.reference),
+            (false, false, true) => format!("Change footprint of {}", old.reference),
+            _ => format!("Change properties of {}", old.reference),
+        };
+        let mut commands = vec![Command::Replace(id, Object::Symbol(new))];
         for (part_id, part) in &self.project.board.parts {
             if part.symbol == Some(id) {
                 let mut part = part.clone();
@@ -615,16 +651,24 @@ impl Editor {
         self.commit(name, commands)
     }
 
+    /// Renames a symbol, as [`Editor::set_properties`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Editor::set_properties`].
+    pub fn set_reference(&mut self, id: Id, reference: &str) -> Result<(), EditError> {
+        let symbol = self.symbol(id)?;
+        self.set_properties(id, reference, &symbol.value, symbol.footprint)
+    }
+
     /// Changes the value of a symbol.
     ///
     /// # Errors
     ///
-    /// Returns [`EditError::Missing`] if there is no such symbol.
+    /// Returns the errors of [`Editor::set_properties`].
     pub fn set_value(&mut self, id: Id, value: &str) -> Result<(), EditError> {
-        let mut symbol = self.symbol(id)?;
-        let name = format!("Change value of {}", symbol.reference);
-        symbol.value = value.to_string();
-        self.commit(name, vec![Command::Replace(id, Object::Symbol(symbol))])
+        let symbol = self.symbol(id)?;
+        self.set_properties(id, &symbol.reference, value, symbol.footprint)
     }
 
     /// Gives a symbol a footprint of its own, or with `None` the one of its
@@ -632,12 +676,10 @@ impl Editor {
     ///
     /// # Errors
     ///
-    /// Returns [`EditError::Missing`] if there is no such symbol.
+    /// Returns the errors of [`Editor::set_properties`].
     pub fn set_footprint(&mut self, id: Id, footprint: Option<String>) -> Result<(), EditError> {
-        let mut symbol = self.symbol(id)?;
-        let name = format!("Change footprint of {}", symbol.reference);
-        symbol.footprint = footprint.filter(|footprint| !footprint.is_empty());
-        self.commit(name, vec![Command::Replace(id, Object::Symbol(symbol))])
+        let symbol = self.symbol(id)?;
+        self.set_properties(id, &symbol.reference, &symbol.value, footprint)
     }
 
     /// Changes the name and kind of a label.

@@ -238,6 +238,39 @@ fn properties_are_changed_as_steps_of_their_own() {
 }
 
 #[test]
+fn several_properties_change_as_one_step_named_by_what_changed() {
+    let mut editor = editor();
+    let id = place(&mut editor, g(0, 0));
+    let steps = editor.history().len();
+    let footprint = || Some("R_0603".to_string());
+    editor.set_properties(id, "R7", "330", footprint()).unwrap();
+    assert_eq!(editor.history().len(), steps + 1);
+    assert_eq!(last_step(&editor), "Change properties of R1");
+    let symbol = &editor.project().schematic.symbols[&id];
+    assert_eq!(
+        (symbol.reference.as_str(), symbol.value.as_str()),
+        ("R7", "330")
+    );
+    assert_eq!(symbol.footprint, footprint());
+
+    editor.set_properties(id, "R7", "470", footprint()).unwrap();
+    assert_eq!(last_step(&editor), "Change value of R7");
+    editor.set_properties(id, "R8", "470", footprint()).unwrap();
+    assert_eq!(last_step(&editor), "Rename R7 to R8");
+    editor
+        .set_properties(id, "R8", "470", Some(" ".into()))
+        .unwrap();
+    assert_eq!(last_step(&editor), "Change footprint of R8");
+    assert_eq!(editor.project().schematic.symbols[&id].footprint, None);
+
+    let steps = editor.history().len();
+    editor.set_properties(id, "R8", "470", None).unwrap();
+    assert_eq!(editor.history().len(), steps, "nothing changed");
+    assert!(editor.set_properties(id, " ", "1", None).is_err());
+    assert_eq!(editor.project().schematic.symbols[&id].value, "470");
+}
+
+#[test]
 fn knows_whether_there_is_something_to_save() {
     let mut editor = editor();
     assert!(!editor.is_changed());
