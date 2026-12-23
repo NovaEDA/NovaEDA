@@ -208,6 +208,31 @@ fn a_group_of_symbols_can_be_folded() {
 }
 
 #[test]
+fn the_tools_are_in_a_column_left_of_the_sheet() {
+    let dir = TempDir::new();
+    let window = project(&dir);
+    let sheet = window.get_by_label("Schematic").rect();
+    let names = [
+        "Select",
+        "Symbol",
+        "Wire",
+        "Label",
+        "Power",
+        "Ground",
+        "No connect",
+    ];
+    let rects = names.map(|name| window.get_by_label(name).rect());
+    for (name, rect) in names.iter().zip(&rects) {
+        assert!(rect.right() <= sheet.left(), "{name}: {rect:?}");
+        assert!(rect.top() >= sheet.top(), "{name}: {rect:?}");
+    }
+    assert!(rects.windows(2).all(|two| two[0].bottom() <= two[1].top()));
+    // What acts on the design stays above it.
+    let undo = window.get_by_label("Undo").rect();
+    assert!(undo.bottom() <= sheet.top());
+}
+
+#[test]
 fn keys_choose_tools_undo_and_redo() {
     let dir = TempDir::new();
     let mut window = project(&dir);

@@ -15,8 +15,12 @@ impl NovaApp {
             egui::CentralPanel::default().show(ui, |ui| self.welcome(ui, actions));
             return;
         }
-        egui::Panel::top("tools").show(ui, |ui| self.tools(ui, actions));
+        egui::Panel::top("actions").show(ui, |ui| self.actions(ui, actions));
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
+        egui::Panel::left("tools")
+            .default_size(104.0)
+            .resizable(false)
+            .show(ui, |ui| self.tools(ui, actions));
         egui::Panel::right("inspector")
             .default_size(260.0)
             .resizable(true)
@@ -109,7 +113,48 @@ impl NovaApp {
         });
     }
 
-    fn tools(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    /// What the pointer does on the sheet, one button below the other.
+    fn tools(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let Some(tool) = self.editor().map(|editor| editor.tool()) else {
+            return;
+        };
+        let label = |kind| Tool::Label {
+            name: String::new(),
+            kind,
+        };
+        let place = Tool::Place {
+            lib: String::new(),
+            turn: 0,
+            flip: false,
+        };
+        ui.add_space(4.0);
+        ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
+            for (name, key, choice) in [
+                ("Select", "Esc", Tool::Select),
+                ("Symbol", "P", place),
+                ("Wire", "W", Tool::Wire { from: None }),
+                ("Label", "L", label(LabelKind::Signal)),
+                ("Power", "", label(LabelKind::Power)),
+                ("Ground", "", label(LabelKind::Ground)),
+                ("No connect", "Q", Tool::NoConnect),
+            ] {
+                let mut button = ui.selectable_label(is_same_tool(&choice, tool), name);
+                if !key.is_empty() {
+                    button = button.on_hover_text(key);
+                }
+                if button.clicked() {
+                    actions.push(match choice {
+                        // Which symbol is asked first.
+                        Tool::Place { .. } => Action::ChooseSymbol,
+                        choice => Action::Tool(choice),
+                    });
+                }
+            }
+        });
+    }
+
+    /// What can be done with the design and the selection.
+    fn actions(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let Some(editor) = self.editor() else {
             return;
         };
@@ -120,38 +165,6 @@ impl NovaApp {
             history.redo_names().next().is_some(),
         );
         ui.horizontal_wrapped(|ui| {
-            let kind_of = |tool: &Tool| match tool {
-                Tool::Label { kind, .. } => Some(*kind),
-                _ => None,
-            };
-            let label = |kind| Tool::Label {
-                name: String::new(),
-                kind,
-            };
-            let placing = matches!(tool, Tool::Place { .. });
-            let symbol = ui.selectable_label(placing, "Symbol").on_hover_text("P");
-            if symbol.clicked() {
-                actions.push(Action::ChooseSymbol);
-            }
-            for (name, key, choice) in [
-                ("Select", "Esc", Tool::Select),
-                ("Wire", "W", Tool::Wire { from: None }),
-                ("Label", "L", label(LabelKind::Signal)),
-                ("Power", "", label(LabelKind::Power)),
-                ("Ground", "", label(LabelKind::Ground)),
-                ("No connect", "Q", Tool::NoConnect),
-            ] {
-                let chosen = std::mem::discriminant(&choice) == std::mem::discriminant(&tool)
-                    && kind_of(&choice) == kind_of(&tool);
-                let mut button = ui.selectable_label(chosen, name);
-                if !key.is_empty() {
-                    button = button.on_hover_text(key);
-                }
-                if button.clicked() {
-                    actions.push(Action::Tool(choice));
-                }
-            }
-            ui.separator();
             for (name, key, enabled, action) in [
                 ("Undo", "Ctrl+Z", can.0, Action::Undo),
                 ("Redo", "Ctrl+Shift+Z", can.1, Action::Redo),
@@ -163,7 +176,7 @@ impl NovaApp {
             ] {
                 let mut button = ui.add_enabled(enabled, Button::new(name));
                 if !key.is_empty() {
-                    button = button.on_hover_text(key);
+                    button = button.on_hover_text(shortcut_text(ui.ctx(), key));
                 }
                 if button.clicked() {
                     actions.push(action);
@@ -515,6 +528,14 @@ fn text_field(ui: &mut egui::Ui, id: Id, title: &str, text: &mut String) -> Edit
         typed: field.changed(),
         done,
         given_up: done && ui.input(|i| i.key_pressed(Key::Escape)),
+    }
+}
+
+/// Whether two tools are the same, whatever they are used for.
+fn is_same_tool(a: &Tool, b: &Tool) -> bool {
+    match (a, b) {
+        (Tool::Label { kind: a, .. }, Tool::Label { kind: b, .. }) => a == b,
+        _ => std::mem::discriminant(a) == std::mem::discriminant(b),
     }
 }
 
