@@ -1,6 +1,6 @@
 //! A whole design: what an editor works on.
 
-use crate::{Board, Footprint, Id, ModuleLibrary, Schematic, SymbolLibrary};
+use crate::{Board, Footprint, Id, ModuleLibrary, Schematic, SymbolInfo, SymbolLibrary};
 
 /// A design in memory, with the libraries it takes its parts from.
 ///
@@ -28,4 +28,17 @@ pub struct Libraries {
     pub footprints: Vec<Footprint>,
     /// The modules of all `.nva_mod` files.
     pub modules: ModuleLibrary,
+}
+
+impl Libraries {
+    /// Returns the symbol that `:lib` names, such as `basic/Resistor/0603`,
+    /// with what it takes over from its groups. The first part of the name is a
+    /// symbol library or a module.
+    pub fn symbol(&self, lib: &str) -> Option<SymbolInfo> {
+        let from_library = lib.split_once('/').and_then(|(name, path)| {
+            let library = self.symbols.iter().find(|library| library.name == name)?;
+            library.resolve(path)
+        });
+        from_library.or_else(|| self.modules.resolve(lib).map(|(_, symbol)| symbol))
+    }
 }
