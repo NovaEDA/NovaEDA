@@ -14,47 +14,14 @@
 //! [`parse_sch`] reads a file and [`save_sch`] writes one. See [`sexpr`] for
 //! the text rules.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use uuid::Uuid;
 
 use crate::parser::sexpr::{self, FileError, Form, Node, check_written, vacant_id};
 use crate::utils::fs::write_replacing;
-use crate::utils::units::Point;
 
-/// The contents of one `.nva_sch` file. An ID is used by one object only.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Schematic {
-    /// The parts on the sheet.
-    pub symbols: BTreeMap<Uuid, PlacedSymbol>,
-    /// The connections between them.
-    pub wires: BTreeMap<Uuid, Wire>,
-}
-
-/// A symbol placed on a schematic.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PlacedSymbol {
-    /// Which library symbol it is, such as `R_0603/Resistor/0603`.
-    pub lib: Option<String>,
-    /// Reference designator, such as `R1`.
-    pub reference: String,
-    /// Value shown beside the part, such as `330`.
-    pub value: String,
-    /// Position of the symbol's origin.
-    pub at: Point,
-    /// Rotation in millidegrees, below `360_000`.
-    pub turn: u32,
-}
-
-/// A straight connection.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Wire {
-    /// One end.
-    pub from: Point,
-    /// The other end.
-    pub to: Point,
-}
+pub use nova_core::{PlacedSymbol, Schematic, Wire};
 
 /// Reads a schematic file.
 ///
@@ -134,34 +101,36 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
 /// Returns [`FileError::Invalid`] if the text could not be read back as the
 /// same schematic, for example if a wire and a symbol share an ID.
 pub fn serialize_sch(schematic: &Schematic) -> Result<String, FileError> {
-    let mut items = vec![Node::list(
-        "format",
-        [Node::atom(sexpr::FORMAT.to_string())],
-    )];
-    for (id, symbol) in &schematic.symbols {
-        let mut parts = vec![Node::string(id.to_string())];
-        if let Some(lib) = &symbol.lib {
-            parts.extend([Node::atom(":lib"), Node::string(lib)]);
-        }
-        parts.extend([
-            Node::atom(":ref"),
-            Node::string(&symbol.reference),
-            Node::atom(":value"),
-            Node::string(&symbol.value),
-        ]);
-        parts.extend(Node::point(":at", symbol.at));
-        parts.extend([Node::atom(":turn"), Node::angle(symbol.turn)]);
-        items.push(Node::list("symbol", parts));
-    }
-    for (id, wire) in &schematic.wires {
-        let mut parts = vec![Node::string(id.to_string())];
-        parts.extend(Node::point(":from", wire.from));
-        parts.extend(Node::point(":to", wire.to));
-        items.push(Node::list("wire", parts));
-    }
-
-    let text = sexpr::write(&Node::list("schematic", items));
+    let symbols: Vec<_> = schematic.symbols.iter().collect();
+    let wires: Vec<_> = schematic.wires.iter().collect();
+    let mut text = sexpr::document_start("schematic");
+    sexpr::write_lines(&symbols, |&(id, symbol)| symbol_node(id, symbol), &mut text);
+    sexpr::write_lines(&wires, |&(id, wire)| wire_node(id, wire), &mut text);
+    text.push_str(")\n");
     check_written(text, schematic, parse_sch_str)
+}
+
+fn symbol_node<'a>(id: &Uuid, symbol: &'a PlacedSymbol) -> Node<'a> {
+    let mut parts = vec![Node::string(id.to_string())];
+    if let Some(lib) = &symbol.lib {
+        parts.extend([Node::atom(":lib"), Node::string(lib)]);
+    }
+    parts.extend([
+        Node::atom(":ref"),
+        Node::string(&symbol.reference),
+        Node::atom(":value"),
+        Node::string(&symbol.value),
+    ]);
+    parts.extend(Node::point(":at", symbol.at));
+    parts.extend([Node::atom(":turn"), Node::angle(symbol.turn)]);
+    Node::list("symbol", parts)
+}
+
+fn wire_node(id: &Uuid, wire: &Wire) -> Node<'static> {
+    let mut parts = vec![Node::string(id.to_string())];
+    parts.extend(Node::point(":from", wire.from));
+    parts.extend(Node::point(":to", wire.to));
+    Node::list("wire", parts)
 }
 
 /// Saves a schematic, replacing the file in one step.

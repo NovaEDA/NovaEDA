@@ -35,6 +35,7 @@ use std::io;
 
 use uuid::Uuid;
 
+use crate::utils::parallel;
 use crate::utils::text::{quote_into, unquote};
 use crate::utils::units::{Point, format_deg, format_mm, parse_deg, parse_mm};
 
@@ -425,6 +426,41 @@ pub fn write(node: &Node) -> String {
     text
 }
 
+/// Items that one thread writes at a time.
+const ITEMS_PER_CHUNK: usize = 1_000;
+
+/// The start of a document such as `(schematic (format 1) …)`, for files with
+/// many items. Add the items with [`write_line`] or [`write_lines`], then `)`
+/// and a line break. The text is the same as [`write`] gives for the whole tree.
+pub(crate) fn document_start(name: &str) -> String {
+    format!("({name}\n  (format {FORMAT})")
+}
+
+/// Appends an item of the outermost list on a line of its own.
+pub(crate) fn write_line(item: &Node, out: &mut String) {
+    out.push_str("\n  ");
+    write_node(item, 1, out);
+}
+
+/// Appends a line for each item. Many items are turned into text on all
+/// processors, a chunk at a time.
+pub(crate) fn write_lines<'a, T: Sync>(
+    items: &[T],
+    node: impl Fn(&T) -> Node<'a> + Sync,
+    out: &mut String,
+) {
+    let chunks: Vec<&[T]> = items.chunks(ITEMS_PER_CHUNK).collect();
+    let texts = parallel::map(&chunks, usize::MAX, |chunk| {
+        let mut text = String::new();
+        for item in *chunk {
+            write_line(&node(item), &mut text);
+        }
+        text
+    });
+    out.reserve(texts.iter().map(String::len).sum());
+    out.extend(texts);
+}
+
 fn write_node(node: &Node, depth: usize, out: &mut String) {
     match &node.value {
         Value::Atom(atom) => out.push_str(atom),
@@ -456,27 +492,10 @@ pub trait Keyword: Copy + 'static {
     fn as_str(self) -> &'static str;
 }
 
-/// Declares an enum whose variants are written as fixed words.
+/// Gives the words of an enum, which is defined with the data it belongs to.
+/// A variant that is left out is a compile error.
 macro_rules! keywords {
-    // For an enum declared elsewhere: only its words.
     ($name:ident { $($variant:ident => $text:literal,)+ }) => {
-        impl $crate::parser::sexpr::Keyword for $name {
-            const ALL: &'static [Self] = &[$(Self::$variant,)+];
-
-            fn as_str(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $text,)+
-                }
-            }
-        }
-    };
-    ($(#[$meta:meta])* $name:ident { $($(#[$doc:meta])* $variant:ident => $text:literal,)+ }) => {
-        $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum $name {
-            $($(#[$doc])* $variant,)+
-        }
-
         impl $crate::parser::sexpr::Keyword for $name {
             const ALL: &'static [Self] = &[$(Self::$variant,)+];
 

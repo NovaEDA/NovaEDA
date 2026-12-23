@@ -14,7 +14,6 @@
 //! [`parse_pcb`] reads a file and [`save_pcb`] writes one. See [`sexpr`] for
 //! the text rules.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use uuid::Uuid;
@@ -24,57 +23,14 @@ use crate::parser::sexpr::{
     self, FileError, Form, Keyword, Node, check_written, keywords, set_once, vacant_id,
 };
 use crate::utils::fs::write_replacing;
-use crate::utils::units::Point;
+
+pub use nova_core::{Board, Part, Side, Track};
 
 keywords! {
-    /// A side of the board, written like `:side top`.
     Side {
-        /// The front.
         Top => "top",
-        /// The back.
         Bottom => "bottom",
     }
-}
-
-/// The contents of one `.nva_pcb` file. An ID is used by one object only.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Board {
-    /// The rectangle the board is cut to.
-    pub outline: Option<Area>,
-    /// The parts placed on the board.
-    pub parts: BTreeMap<Uuid, Part>,
-    /// The copper connections.
-    pub tracks: BTreeMap<Uuid, Track>,
-}
-
-/// A part placed on the board.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Part {
-    /// ID of the schematic symbol this part stands for.
-    pub symbol: Option<Uuid>,
-    /// Name of the footprint.
-    pub footprint: Option<String>,
-    /// Reference designator, such as `R1`.
-    pub reference: String,
-    /// Position of the footprint's origin.
-    pub at: Point,
-    /// Rotation in millidegrees, below `360_000`.
-    pub turn: u32,
-    /// The side the part is mounted on.
-    pub side: Side,
-}
-
-/// A straight piece of copper.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Track {
-    /// One end.
-    pub from: Point,
-    /// The other end.
-    pub to: Point,
-    /// Width in nanometers, more than zero.
-    pub width: i64,
-    /// The layer it is on.
-    pub side: Side,
 }
 
 /// Reads a board file.
@@ -171,47 +127,50 @@ pub fn parse_pcb_str(text: &str) -> Result<Board, FileError> {
 /// Returns [`FileError::Invalid`] if the text could not be read back as the
 /// same board, for example if a track has no width.
 pub fn serialize_pcb(board: &Board) -> Result<String, FileError> {
-    let mut items = vec![Node::list(
-        "format",
-        [Node::atom(sexpr::FORMAT.to_string())],
-    )];
+    let parts: Vec<_> = board.parts.iter().collect();
+    let tracks: Vec<_> = board.tracks.iter().collect();
+    let mut text = sexpr::document_start("board");
     if let Some(area) = board.outline {
         let corners = [Node::point(":from", area.from), Node::point(":to", area.to)];
-        items.push(Node::list("outline", corners.into_iter().flatten()));
+        let outline = Node::list("outline", corners.into_iter().flatten());
+        sexpr::write_line(&outline, &mut text);
     }
-    for (id, part) in &board.parts {
-        let mut parts = vec![Node::string(id.to_string())];
-        if let Some(symbol) = part.symbol {
-            parts.extend([Node::atom(":symbol"), Node::string(symbol.to_string())]);
-        }
-        if let Some(footprint) = &part.footprint {
-            parts.extend([Node::atom(":footprint"), Node::string(footprint)]);
-        }
-        parts.extend([Node::atom(":ref"), Node::string(&part.reference)]);
-        parts.extend(Node::point(":at", part.at));
-        parts.extend([
-            Node::atom(":turn"),
-            Node::angle(part.turn),
-            Node::atom(":side"),
-            Node::atom(part.side.as_str()),
-        ]);
-        items.push(Node::list("part", parts));
-    }
-    for (id, track) in &board.tracks {
-        let mut parts = vec![Node::string(id.to_string())];
-        parts.extend(Node::point(":from", track.from));
-        parts.extend(Node::point(":to", track.to));
-        parts.extend([
-            Node::atom(":width"),
-            Node::length(track.width),
-            Node::atom(":side"),
-            Node::atom(track.side.as_str()),
-        ]);
-        items.push(Node::list("track", parts));
-    }
-
-    let text = sexpr::write(&Node::list("board", items));
+    sexpr::write_lines(&parts, |&(id, part)| part_node(id, part), &mut text);
+    sexpr::write_lines(&tracks, |&(id, track)| track_node(id, track), &mut text);
+    text.push_str(")\n");
     check_written(text, board, parse_pcb_str)
+}
+
+fn part_node<'a>(id: &Uuid, part: &'a Part) -> Node<'a> {
+    let mut parts = vec![Node::string(id.to_string())];
+    if let Some(symbol) = part.symbol {
+        parts.extend([Node::atom(":symbol"), Node::string(symbol.to_string())]);
+    }
+    if let Some(footprint) = &part.footprint {
+        parts.extend([Node::atom(":footprint"), Node::string(footprint)]);
+    }
+    parts.extend([Node::atom(":ref"), Node::string(&part.reference)]);
+    parts.extend(Node::point(":at", part.at));
+    parts.extend([
+        Node::atom(":turn"),
+        Node::angle(part.turn),
+        Node::atom(":side"),
+        Node::atom(part.side.as_str()),
+    ]);
+    Node::list("part", parts)
+}
+
+fn track_node(id: &Uuid, track: &Track) -> Node<'static> {
+    let mut parts = vec![Node::string(id.to_string())];
+    parts.extend(Node::point(":from", track.from));
+    parts.extend(Node::point(":to", track.to));
+    parts.extend([
+        Node::atom(":width"),
+        Node::length(track.width),
+        Node::atom(":side"),
+        Node::atom(track.side.as_str()),
+    ]);
+    Node::list("track", parts)
 }
 
 /// Saves a board, replacing the file in one step.
