@@ -162,16 +162,28 @@ fn is_nova_file(path: &Path) -> bool {
 }
 
 fn csv_field(text: &str) -> String {
-    // A spreadsheet would run a cell that looks like a formula. Signed values
-    // such as `+5V` are left as they are.
-    let formula = text.starts_with(['=', '@', '\t', '\r'])
-        || (text.starts_with(['+', '-']) && text.contains(['(', '|', '!', '=']));
-    let text = match formula {
-        true => format!("'{text}"),
-        false => text.to_string(),
-    };
-    match text.contains([',', '"', '\n', '\r']) {
-        true => format!("\"{}\"", text.replace('"', "\"\"")),
-        false => text,
+    // Some spreadsheets split cells at `;` or a tab rather than at commas, and
+    // quotes in the middle of a cell do not protect it. So every piece that
+    // could become a cell of its own is looked at.
+    let mut safe = String::with_capacity(text.len());
+    let mut start = 0;
+    for piece in text.split_inclusive(['\t', '\r', '\n', ';', ',']) {
+        if is_formula(&text[start..]) {
+            safe.push('\'');
+        }
+        safe.push_str(piece);
+        start += piece.len();
     }
+    match safe.contains([',', ';', '\t', '"', '\n', '\r']) {
+        true => format!("\"{}\"", safe.replace('"', "\"\"")),
+        false => safe,
+    }
+}
+
+/// Whether a spreadsheet would run a cell starting with this. Signed values
+/// such as `+5V` are not formulas.
+fn is_formula(cell: &str) -> bool {
+    let cell = cell.trim_start_matches(|first: char| first.is_whitespace() || first == '"');
+    cell.starts_with(['=', '@'])
+        || (cell.starts_with(['+', '-']) && cell.contains(['(', '|', '!', '=']))
 }

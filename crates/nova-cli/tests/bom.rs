@@ -93,3 +93,29 @@ fn tells_the_bill_as_json() {
     assert_eq!(line["part_number"], "EX-R0603-330");
     assert_eq!(json["file"], serde_json::Value::Null);
 }
+
+#[test]
+fn no_piece_of_a_value_starts_a_formula() {
+    // Some spreadsheets split cells at `;` or a tab rather than at commas.
+    let dir = project(&[
+        symbol(1, "", "A1", "a;=1+1"),
+        symbol(2, "", "A2", "a\\t=1+1"),
+        symbol(3, "", "A3", "1k; \\\"@SUM(1)"),
+        symbol(4, "", "A4", "10u;-5V"),
+    ]);
+    let run = dir.nova(&["export", "bom", "blink", "-o", "bom.csv"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let text = dir.read("bom.csv");
+    let values: Vec<_> = (text.lines().skip(1))
+        .map(|line| line.split(',').nth(2).unwrap())
+        .collect();
+    assert_eq!(
+        values,
+        [
+            "\"a;'=1+1\"",
+            "\"a\t'=1+1\"",
+            "\"1k;' \"\"@SUM(1)\"",
+            "\"10u;-5V\"",
+        ]
+    );
+}
