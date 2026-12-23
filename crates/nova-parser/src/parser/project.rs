@@ -328,8 +328,13 @@ fn keep_new<'a>(
     }
 }
 
-/// The project file that `path` names or holds.
-fn project_file(path: &Path) -> Result<PathBuf, OpenError> {
+/// The `.nva_prj` file that `path` names, or that is in the folder it names.
+///
+/// # Errors
+///
+/// Returns [`OpenError`] if a folder does not hold exactly one `.nva_prj` file.
+pub fn project_file(path: impl AsRef<Path>) -> Result<PathBuf, OpenError> {
+    let path = path.as_ref();
     if !path.is_dir() {
         return Ok(path.to_path_buf());
     }

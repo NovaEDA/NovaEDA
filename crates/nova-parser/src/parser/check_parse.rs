@@ -169,7 +169,7 @@ pub fn check_file(path: impl AsRef<Path>) -> Report {
         return Report::failed(Problem::new(path, "not a Nova file that can be checked"));
     };
     let problems = match std::fs::read_to_string(path) {
-        Ok(text) => check_text(kind, path, &text),
+        Ok(text) => text_problems(kind, path, &text),
         Err(error) => vec![Problem::new(path, format!("cannot read: {error}"))],
     };
     Report {
@@ -236,8 +236,32 @@ fn has_nova_extension(path: &Path) -> bool {
         .is_some_and(|extension| extension.starts_with("nva_"))
 }
 
-/// Checks the contents of a file of a known kind.
-fn check_text(kind: FileKind, path: &Path, text: &str) -> Vec<Problem> {
+/// Checks text that is not in a file, such as an older state of one. `path`
+/// says which kind of file it would be, and is what the problems name.
+///
+/// # Examples
+///
+/// ```
+/// use nova_parser::parser::check_parse::check_text;
+///
+/// assert!(check_text("old.nva_sch", "(schematic (format 1))").is_ok());
+/// let report = check_text("old.nva_sch", "(schematic");
+/// assert_eq!(report.problems.len(), 1);
+/// ```
+pub fn check_text(path: impl AsRef<Path>, text: &str) -> Report {
+    let path = path.as_ref();
+    let Some(kind) = FileKind::from_path(path) else {
+        return Report::failed(Problem::new(path, "not a Nova file that can be checked"));
+    };
+    Report {
+        checked: vec![path.to_path_buf()],
+        skipped: Vec::new(),
+        problems: text_problems(kind, path, text),
+    }
+}
+
+/// Finds the mistakes in the contents of a file of a known kind.
+fn text_problems(kind: FileKind, path: &Path, text: &str) -> Vec<Problem> {
     let problems = match kind {
         FileKind::Project => parse_prj_str(text)
             .err()
