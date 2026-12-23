@@ -79,7 +79,7 @@ pub struct Problem {
 
 impl Problem {
     /// A problem with no known place in the file.
-    fn new(path: &Path, message: impl Into<String>) -> Self {
+    pub(crate) fn new(path: &Path, message: impl Into<String>) -> Self {
         Problem {
             path: path.to_path_buf(),
             line: None,
@@ -188,30 +188,13 @@ pub fn check_file(path: impl AsRef<Path>) -> Report {
 /// they were checked one after another.
 pub fn check_dir(path: impl AsRef<Path>) -> Report {
     let mut report = Report::default();
-    let mut folders = vec![path.as_ref().to_path_buf()];
-    while let Some(folder) = folders.pop() {
-        let entries =
-            std::fs::read_dir(&folder).and_then(|entries| entries.collect::<io::Result<Vec<_>>>());
-        let entries = match entries {
-            Ok(entries) => entries,
-            Err(error) => {
-                let message = format!("cannot read the folder: {error}");
-                report.problems.push(Problem::new(&folder, message));
-                continue;
-            }
-        };
-        for entry in entries {
-            let path = entry.path();
-            // The type of a link is not that of its target.
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                folders.push(path);
-            } else if FileKind::from_path(&path).is_some() {
-                report.checked.push(path);
-            } else if has_nova_extension(&path) {
-                report.skipped.push(path);
-            }
+    walk(path.as_ref(), &mut report.problems, &mut |path| {
+        if FileKind::from_path(&path).is_some() {
+            report.checked.push(path);
+        } else if has_nova_extension(&path) {
+            report.skipped.push(path);
         }
-    }
+    });
     report.checked.sort();
     report.skipped.sort();
     let problems = parallel::map(&report.checked, usize::MAX, |file| {
@@ -219,6 +202,32 @@ pub fn check_dir(path: impl AsRef<Path>) -> Report {
     });
     report.problems.extend(problems.into_iter().flatten());
     report
+}
+
+/// Calls `found` for every file in `folder` and the folders inside it. Links to
+/// folders are not followed. A folder that cannot be read is a problem.
+pub(crate) fn walk(folder: &Path, problems: &mut Vec<Problem>, found: &mut impl FnMut(PathBuf)) {
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let entries =
+            std::fs::read_dir(&folder).and_then(|entries| entries.collect::<io::Result<Vec<_>>>());
+        let entries = match entries {
+            Ok(entries) => entries,
+            Err(error) => {
+                let message = format!("cannot read the folder: {error}");
+                problems.push(Problem::new(&folder, message));
+                continue;
+            }
+        };
+        for entry in entries {
+            // The type of a link is not that of its target.
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push(entry.path());
+            } else {
+                found(entry.path());
+            }
+        }
+    }
 }
 
 fn has_nova_extension(path: &Path) -> bool {
@@ -229,41 +238,51 @@ fn has_nova_extension(path: &Path) -> bool {
 
 /// Checks the contents of a file of a known kind.
 fn check_text(kind: FileKind, path: &Path, text: &str) -> Vec<Problem> {
-    match kind {
-        FileKind::Project => check_project(path, text),
-        FileKind::Schematic => problems_of(path, parse_sch_str(text)),
-        FileKind::Board => problems_of(path, parse_pcb_str(text)),
-        FileKind::SymbolLibrary => problems_of(path, parse_sym_str(text)),
-        FileKind::Footprint => problems_of(path, parse_fp_str(text)),
-        FileKind::Module => check_module(path, text),
-    }
+    let problems = match kind {
+        FileKind::Project => parse_prj_str(text)
+            .err()
+            .map(|error| prj_problems(path, text, error)),
+        FileKind::Schematic => parse_sch_str(text)
+            .err()
+            .map(|error| file_problems(path, error)),
+        FileKind::Board => parse_pcb_str(text)
+            .err()
+            .map(|error| file_problems(path, error)),
+        FileKind::SymbolLibrary => parse_sym_str(text)
+            .err()
+            .map(|error| file_problems(path, error)),
+        FileKind::Footprint => parse_fp_str(text)
+            .err()
+            .map(|error| file_problems(path, error)),
+        FileKind::Module => parse_mod_str(text)
+            .err()
+            .map(|error| mod_problems(path, error)),
+    };
+    problems.unwrap_or_default()
 }
 
-/// The problem an S-expression parser found, if any.
-fn problems_of<T>(path: &Path, result: Result<T, FileError>) -> Vec<Problem> {
-    match result {
-        Ok(_) => Vec::new(),
-        Err(FileError::Parse(error)) => {
-            vec![Problem::at(path, error.line, error.column, error.message)]
-        }
-        Err(error) => vec![Problem::new(path, error.to_string())],
-    }
+/// What an S-expression parser found.
+pub(crate) fn file_problems(path: &Path, error: FileError) -> Vec<Problem> {
+    vec![match error {
+        FileError::Parse(error) => Problem::at(path, error.line, error.column, error.message),
+        FileError::Io(error) => Problem::new(path, format!("cannot read: {error}")),
+        error => Problem::new(path, error.to_string()),
+    }]
 }
 
-fn check_project(path: &Path, text: &str) -> Vec<Problem> {
-    match parse_prj_str(text) {
-        Ok(_) => Vec::new(),
-        Err(ProjectError::Parse(error)) => {
-            vec![match error.span() {
-                Some(span) => {
-                    let (line, column) = position(text, span.start);
-                    Problem::at(path, line, column, error.message())
-                }
-                None => Problem::new(path, error.message()),
-            }]
-        }
-        Err(error) => vec![Problem::new(path, error.to_string())],
-    }
+/// What the project file parser found in `text`.
+pub(crate) fn prj_problems(path: &Path, text: &str, error: ProjectError) -> Vec<Problem> {
+    vec![match error {
+        ProjectError::Parse(error) => match error.span() {
+            Some(span) => {
+                let (line, column) = position(text, span.start);
+                Problem::at(path, line, column, error.message())
+            }
+            None => Problem::new(path, error.message()),
+        },
+        ProjectError::Io(error) => Problem::new(path, format!("cannot read: {error}")),
+        error => Problem::new(path, error.to_string()),
+    }]
 }
 
 /// The line and column of a byte offset.
@@ -274,16 +293,17 @@ fn position(text: &str, offset: usize) -> (usize, usize) {
     (line, before[line_start..].chars().count() + 1)
 }
 
-fn check_module(path: &Path, text: &str) -> Vec<Problem> {
-    match parse_mod_str(text) {
-        Ok(_) => Vec::new(),
-        Err(ModError::Parse(error)) => {
+/// What the module parser found.
+pub(crate) fn mod_problems(path: &Path, error: ModError) -> Vec<Problem> {
+    match error {
+        ModError::Parse(error) => {
             vec![Problem::at(path, error.line, error.column, error.message)]
         }
-        Err(ModError::Modules(messages)) => messages
+        ModError::Modules(messages) => messages
             .into_iter()
             .map(|message| Problem::new(path, message))
             .collect(),
-        Err(error) => vec![Problem::new(path, error.to_string())],
+        ModError::Io(error) => vec![Problem::new(path, format!("cannot read: {error}"))],
+        error => vec![Problem::new(path, error.to_string())],
     }
 }
