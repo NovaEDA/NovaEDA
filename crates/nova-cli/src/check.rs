@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use nova_core::{Finding, FindingKind, check_design};
-use nova_parser::parser::check_parse::{self, Problem};
+use nova_parser::parser::check_parse::{self, Problem, Report};
 use nova_parser::parser::project::open_project;
 use serde_json::{Value, json};
 
@@ -12,11 +12,7 @@ use crate::{Outcome, count};
 /// Checks a file, or every Nova file in a folder. A project is then also
 /// opened and its design checked, unless `syntax_only` is set.
 pub(crate) fn run(path: &Path, syntax_only: bool, verbose: bool) -> Result<Outcome, String> {
-    std::fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let report = check_parse::check(path);
-    if report.checked.is_empty() && report.is_ok() {
-        return Err(format!("no Nova files in {}", path.display()));
-    }
+    let report = find(path)?;
 
     let mut problems = report.problems;
     let mut findings = Vec::new();
@@ -56,6 +52,17 @@ pub(crate) fn run(path: &Path, syntax_only: bool, verbose: bool) -> Result<Outco
     })
 }
 
+/// Checks how the files at `path` are written. It is an error if there is no
+/// Nova file there.
+pub(crate) fn find(path: &Path) -> Result<Report, String> {
+    std::fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let report = check_parse::check(path);
+    if report.checked.is_empty() && report.is_ok() {
+        return Err(format!("no Nova files in {}", path.display()));
+    }
+    Ok(report)
+}
+
 /// Whether the path is a project file or a folder holding one.
 fn is_project(path: &Path) -> bool {
     let is_manifest = |path: &Path| path.extension().is_some_and(|found| found == "nva_prj");
@@ -66,7 +73,7 @@ fn is_project(path: &Path) -> bool {
         .is_ok_and(|entries| entries.flatten().any(|entry| is_manifest(&entry.path())))
 }
 
-fn problem_json(problem: &Problem) -> Value {
+pub(crate) fn problem_json(problem: &Problem) -> Value {
     json!({
         "path": problem.path.display().to_string(),
         "line": problem.line,

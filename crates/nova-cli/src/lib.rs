@@ -4,6 +4,7 @@
 //! returns an `Outcome`, which is printed here.
 
 mod check;
+mod fmt;
 mod git;
 mod info;
 mod new;
@@ -67,6 +68,16 @@ enum Command {
         path: PathBuf,
     },
 
+    /// Rewrite files in the form Nova writes them.
+    Fmt {
+        /// A folder, or one file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Only tell which files would change.
+        #[arg(long)]
+        check: bool,
+    },
+
     /// Use git with a project.
     #[command(subcommand)]
     Git(GitCommand),
@@ -119,6 +130,7 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::New { name, no_git } => new::run(name, !no_git, cli.verbose),
         Command::Check { path, syntax } => check::run(path, *syntax, cli.verbose),
         Command::Info { path } => info::run(path, cli.verbose),
+        Command::Fmt { path, check } => fmt::run(path, *check),
         Command::Git(GitCommand::Init) => git::init(cli.verbose),
     }
 }
