@@ -1,0 +1,9 @@
+(footprint "R_0603"
+  (format 1)
+  (about "Resistor 0603 (1608 metric)")
+  (land 1 :smd :rect :at -0.825mm 0mm :size 0.8mm 0.95mm)
+  (land 2 :smd :rect :at 0.825mm 0mm :size 0.8mm 0.95mm)
+  (ink :from -0.237mm -0.522mm :to 0.237mm -0.522mm :width 0.12mm)
+  (ink :from -0.237mm 0.522mm :to 0.237mm 0.522mm :width 0.12mm)
+  (keepout :from -1.48mm -0.73mm :to 1.48mm 0.73mm)
+  (solid "r_0603.step"))

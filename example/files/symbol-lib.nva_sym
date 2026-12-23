@@ -1,0 +1,34 @@
+(symbols "basic"
+  (format 1)
+  (group "Resistor" :prefix "R" :about "Resistors"
+    (tags "resistor" "passive")
+    (box :from -1.016mm -2.54mm :to 1.016mm 2.54mm)
+    (pin 1 :passive :at 0mm -3.81mm :len 1.27mm :toward down)
+    (pin 2 :passive :at 0mm 3.81mm :len 1.27mm :toward up)
+    (symbol "0603" :about "1608 metric" :footprint "R_0603"
+      (link :datasheet "https://example.com/datasheets/r0603.pdf")
+      (link :datasheet "docs/r0603.pdf" :about "Local copy, relative to this file")
+      (link :note "../docs/resistor-notes.pdf" :about "One folder up")
+      (order :maker "Example Maker" :code "EX-R0603-330")
+      (field "tolerance" "1%")
+      (field "power" "0.1W"))
+    (symbol "0402" :about "1005 metric" :footprint "R_0402"
+      (field "tolerance" "1%")
+      (field "power" "0.063W")))
+  (group "Capacitor" :prefix "C" :about "Capacitors"
+    (tags "capacitor" "passive")
+    (stroke :from -2.032mm -0.635mm :to 2.032mm -0.635mm)
+    (stroke :from -2.032mm 0.635mm :to 2.032mm 0.635mm)
+    (pin 1 :passive :at 0mm -3.81mm :len 3.175mm :toward down)
+    (pin 2 :passive :at 0mm 3.81mm :len 3.175mm :toward up)
+    (symbol "0603" :about "1608 metric")
+    (symbol "0402" :about "1005 metric"))
+  (group "Diode" :prefix "D" :about "Diodes"
+    (tags "diode")
+    (symbol "LED" :about "Light emitting diode"
+      (stroke :from -1.27mm -1.27mm :to 1.27mm -1.27mm)
+      (stroke :from -1.27mm -1.27mm :to 0mm 1.27mm)
+      (stroke :from 1.27mm -1.27mm :to 0mm 1.27mm)
+      (stroke :from -1.27mm 1.27mm :to 1.27mm 1.27mm)
+      (pin 2 :passive :name "A" :at 0mm -3.81mm :len 2.54mm :toward down)
+      (pin 1 :passive :name "K" :at 0mm 3.81mm :len 2.54mm :toward up))))

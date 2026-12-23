@@ -1,0 +1,6 @@
+(board
+  (format 1)
+  (outline :from 5mm 5mm :to 20mm 15mm)
+  (part "44444444-4444-4444-8444-444444444444" :symbol "11111111-1111-4111-8111-111111111111" :footprint "R_0603" :ref "R1" :at 10mm 10mm :turn 0deg :side top)
+  (part "55555555-5555-4555-8555-555555555555" :symbol "22222222-2222-4222-8222-222222222222" :footprint "R_0603" :ref "R2" :at 15mm 10mm :turn 0deg :side top)
+  (track "66666666-6666-4666-8666-666666666666" :from 10.825mm 10mm :to 14.175mm 10mm :width 0.25mm :side top))

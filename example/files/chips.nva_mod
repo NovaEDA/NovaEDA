@@ -1,0 +1,35 @@
+{
+  "format_version": "1.0.0",
+  "modules": [
+    {
+      "name": "R_0603",
+      "sym": [
+        "(symbols \"basic\"",
+        "  (format 1)",
+        "  (group \"Resistor\" :prefix \"R\" :about \"Resistors\"",
+        "    (tags \"resistor\" \"passive\")",
+        "    (box :from -1.016mm -2.54mm :to 1.016mm 2.54mm)",
+        "    (pin 1 :passive :at 0mm -3.81mm :len 1.27mm :toward down)",
+        "    (pin 2 :passive :at 0mm 3.81mm :len 1.27mm :toward up)",
+        "    (symbol \"0603\" :about \"1608 metric\" :footprint \"R_0603\"",
+        "      (link :datasheet \"https://example.com/datasheets/r0603.pdf\")",
+        "      (link :datasheet \"docs/r0603.pdf\" :about \"Local copy, relative to this file\")",
+        "      (link :note \"../docs/resistor-notes.pdf\" :about \"One folder up\")",
+        "      (order :maker \"Example Maker\" :code \"EX-R0603-330\")",
+        "      (field \"tolerance\" \"1%\")",
+        "      (field \"power\" \"0.1W\"))))"
+      ],
+      "fp": [
+        "(footprint \"R_0603\"",
+        "  (format 1)",
+        "  (about \"Resistor 0603 (1608 metric)\")",
+        "  (land 1 :smd :rect :at -0.825mm 0mm :size 0.8mm 0.95mm)",
+        "  (land 2 :smd :rect :at 0.825mm 0mm :size 0.8mm 0.95mm)",
+        "  (ink :from -0.237mm -0.522mm :to 0.237mm -0.522mm :width 0.12mm)",
+        "  (ink :from -0.237mm 0.522mm :to 0.237mm 0.522mm :width 0.12mm)",
+        "  (keepout :from -1.48mm -0.73mm :to 1.48mm 0.73mm)",
+        "  (solid \"r_0603.step\"))"
+      ]
+    }
+  ]
+}

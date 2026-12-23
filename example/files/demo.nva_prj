@@ -1,0 +1,112 @@
+# ------------------------------------------------------------
+# File format version
+# This is not the version of your project. It is the version of
+# the rules used to write this file. Nova uses it to decide
+# whether it can read the file correctly.
+# Do not edit it by hand.
+# ------------------------------------------------------------
+# Don't Change Version.
+format_version = "1.0.0"
+
+
+# ------------------------------------------------------------
+# [project] Basic project information
+# ------------------------------------------------------------
+[project]
+
+# Unique identifier (UUID) of the project.
+# It stays the same even if you rename the project or its folder.
+# Set it once when the project is created and never change it.
+# If you copy this file to start a new project, use a new one.
+id = "550e8400-e29b-41d4-a716-446655440000"
+
+# Project name, as shown on screen.
+name = "demo"
+
+# Version of your design, managed by you (not format_version above).
+# Convention: "major.minor.patch"  e.g. 0.1.0 -> 0.2.0 -> 1.0.0
+version = "0.1.0"
+
+# Short description of what the project is.
+description = "Example electronic design project"
+
+# People who made the project. Separate several with commas.
+# e.g. [ "Kim", "Lee" ]
+authors = [ "Developer" ]
+
+# Terms under which others may use this design.
+# Common examples: "MIT", "Apache-2.0", "CERN-OHL-S-2.0" (hardware),
+#                  "Proprietary" (not public)
+license = "CERN-OHL-S-2.0"
+
+
+# ------------------------------------------------------------
+# [settings] Project settings
+# ------------------------------------------------------------
+[settings]
+
+# Length unit used on screen and for input.
+# "mm" (millimeter) or "mil" (1/1000 inch, 1 mil = 0.0254 mm)
+unit = "mm"
+
+# Smallest unit used to store coordinates.
+# 1 nm = 0.000001 mm. Coordinates are stored as integers to avoid
+# rounding errors. e.g. 25.4 mm is stored as 25400000.
+coordinate_resolution = "1nm"
+
+# Language of the application. e.g. "en-US" (English), "ko-KR" (Korean)
+language = "en-US"
+
+
+# ------------------------------------------------------------
+# [documents] Design documents that belong to the project
+# Paths are relative to the folder that contains this file.
+# "./" means "this folder".
+# ------------------------------------------------------------
+[documents]
+
+# Main schematic, opened first.
+main-schematic = "./demo-sch.nva_sch"
+
+# Additional schematic sheets besides the main one.
+# Empty means there is only one schematic.
+# e.g. [ "./power.nva_sch", "./usb.nva_sch" ]
+schematics = []
+
+# PCB (board) design file.
+board = "./demo-pcb.nva_pcb"
+
+
+# ------------------------------------------------------------
+# [libraries] Folders searched for part libraries
+# All listed folders are searched.
+# ------------------------------------------------------------
+[libraries]
+
+# Symbols (.nva_sym): part drawings used in schematics
+symbols = ["libraries/"]
+
+# Footprints (.nva_fp): solder pad shapes placed on the PCB
+footprints = ["libraries/"]
+
+# 3D models (.step, .glb, ...): part shapes shown in the 3D viewer
+models = ["libraries/"]
+
+
+# ------------------------------------------------------------
+# [dependencies] External libraries this project needs
+# ------------------------------------------------------------
+[dependencies]
+
+
+# ------------------------------------------------------------
+# [plugins] Plugins (add-ons) used by this project
+# ------------------------------------------------------------
+[plugins]
+
+
+# ------------------------------------------------------------
+# [extensions] Place for plugins or other tools to keep their
+# own settings (this is not about file extensions)
+# ------------------------------------------------------------
+[extensions]
