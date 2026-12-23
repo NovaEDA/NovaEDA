@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::reference::natural_cmp;
-use crate::{Id, Label, Pin, Point, Project, Shape, SymbolInfo, Wire};
+use crate::{Id, Label, Pin, PinKind, Point, Project, Shape, SymbolInfo, Wire};
 
 /// A pin of a symbol on the schematic.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,6 +12,13 @@ pub struct NetPin {
     pub symbol: Id,
     /// The number of the pin.
     pub number: String,
+}
+
+/// A pin with where its end is, if that is known, and its electrical type.
+pub(crate) struct PlacedPin {
+    pub(crate) pin: NetPin,
+    pub(crate) at: Option<Point>,
+    pub(crate) kind: PinKind,
 }
 
 /// Pins, wires and labels that are connected to one another.
@@ -73,7 +80,7 @@ pub fn nets(project: &Project) -> Vec<Net> {
     let label_ends =
         (labels.iter().enumerate()).map(|(number, (_, label))| (wires.len() + number, label.at));
     let pin_ends = (pins.iter().enumerate())
-        .filter_map(|(number, (_, at))| Some((first_pin + number, (*at)?)));
+        .filter_map(|(number, placed)| Some((first_pin + number, placed.at?)));
     for (item, point) in wire_ends.chain(label_ends).chain(pin_ends) {
         let first = *ends.entry((point.x, point.y)).or_insert(item);
         join(&mut parents, first, item);
@@ -111,9 +118,9 @@ pub fn nets(project: &Project) -> Vec<Net> {
         number
     };
     // The pins are in the order they are listed in, so this orders the nets.
-    for (number, (pin, _)) in pins.into_iter().enumerate() {
+    for (number, placed) in pins.into_iter().enumerate() {
         let net = net_of(first_pin + number, &mut nets);
-        nets[net].pins.push(pin);
+        nets[net].pins.push(placed.pin);
     }
     for (item, (id, _)) in wires.iter().enumerate() {
         let net = net_of(item, &mut nets);
@@ -136,8 +143,8 @@ pub fn nets(project: &Project) -> Vec<Net> {
 }
 
 /// The pins of the symbols on the schematic, in the order they are listed in,
-/// each with the place of its end if that is known.
-pub(crate) fn placed_pins(project: &Project) -> Vec<(NetPin, Option<Point>)> {
+/// each with what is known about it.
+pub(crate) fn placed_pins(project: &Project) -> Vec<PlacedPin> {
     let mut symbols: Vec<_> = project.schematic.symbols.iter().collect();
     symbols.sort_by(|(_, a), (_, b)| natural_cmp(&a.reference, &b.reference));
 
@@ -162,14 +169,14 @@ pub(crate) fn placed_pins(project: &Project) -> Vec<(NetPin, Option<Point>)> {
             .collect();
         own.sort_by(|a, b| natural_cmp(&a.number, &b.number));
         for pin in own {
-            let number = pin.number.clone();
-            pins.push((
-                NetPin {
+            pins.push(PlacedPin {
+                pin: NetPin {
                     symbol: *id,
-                    number,
+                    number: pin.number.clone(),
                 },
-                symbol.place(pin.at),
-            ));
+                at: symbol.place(pin.at),
+                kind: pin.kind,
+            });
         }
     }
     pins
