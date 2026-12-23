@@ -5,6 +5,7 @@ members = [
     "crates/nova-core",
     "crates/nova-schematic",
     "crates/nova-cli",
+    "crates/nova-app",
 ]
 
 [workspace.package]

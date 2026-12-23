@@ -1,0 +1,589 @@
+//! The window, driven without a screen: clicks, keys and what they change.
+
+mod common;
+
+use common::TempDir;
+use std::path::PathBuf;
+
+use eframe::egui::{self, Key, Modifiers, Pos2, Role, Vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use nova_app::{Export, NovaApp};
+use nova_core::{Id, Point};
+use nova_schematic::{GRID, Tool};
+
+const R: &str = "std/Passive/R";
+
+type Window = Harness<'static, NovaApp>;
+
+fn window(app: NovaApp) -> Window {
+    let mut window = Harness::builder()
+        .with_size(Vec2::new(1280.0, 800.0))
+        // Opening a project lays out several new panels at once.
+        .with_max_steps(20)
+        // Fast enough for two clicks to be a double click.
+        .with_step_dt(0.01)
+        .build_eframe(move |_| app);
+    window.run();
+    window
+}
+
+/// A window with a new project called `blink`.
+fn project(dir: &TempDir) -> Window {
+    let mut app = NovaApp::new(None);
+    app.create(&dir.path("blink"));
+    assert!(app.editor().is_some(), "{}", app.message());
+    window(app)
+}
+
+/// A point so many grid steps right of and below the origin.
+fn g(x: i64, y: i64) -> Point {
+    Point {
+        x: x * GRID,
+        y: y * GRID,
+    }
+}
+
+fn screen(window: &Window, point: Point) -> Pos2 {
+    window.state().screen_position(point)
+}
+
+fn click_at(window: &mut Window, at: Pos2) {
+    window.hover_at(at);
+    window.drag_at(at);
+    window.drop_at(at);
+    window.run();
+}
+
+fn drag(window: &mut Window, from: Pos2, to: Pos2) {
+    window.hover_at(from);
+    window.drag_at(from);
+    window.step();
+    window.hover_at(from + (to - from) / 2.0);
+    window.step();
+    window.hover_at(to);
+    window.step();
+    window.drop_at(to);
+    window.run();
+}
+
+fn place(window: &mut Window, at: Point) -> Id {
+    let editor = window.state_mut().editor_mut().unwrap();
+    let id = editor.place_symbol(R, at, 0, false).unwrap();
+    window.run();
+    id
+}
+
+fn symbols(window: &Window) -> usize {
+    let editor = window.state().editor().unwrap();
+    editor.project().schematic.symbols.len()
+}
+
+fn tool(window: &Window) -> Tool {
+    window.state().editor().unwrap().tool().clone()
+}
+
+fn press(window: &mut Window, key: Key) {
+    window.key_press(key);
+    window.run();
+}
+
+fn command(window: &mut Window, key: Key) {
+    window.key_press_modifiers(Modifiers::COMMAND, key);
+    window.run();
+}
+
+fn button(window: &mut Window, label: &str) {
+    window.get_by_label(label).click();
+    window.run();
+}
+
+/// Whether some widget's text holds `part`.
+fn shows(window: &Window, part: &str) -> bool {
+    window.query_all_by_label_contains(part).next().is_some()
+}
+
+#[test]
+fn without_a_project_it_offers_to_make_or_open_one() {
+    let dir = TempDir::new();
+    let folder = dir.path("blink");
+    drop(nova_app::Document::create(&folder).unwrap());
+    // A project opened before is offered again.
+    let config = dir.path("config");
+    let mut first = NovaApp::new(Some(config.clone()));
+    first.open(&folder);
+    drop(first);
+
+    let mut window = window(NovaApp::new(Some(config)));
+    window.get_by_label("New project…");
+    window.get_by_label("Open project…");
+    window.get_by_label_contains("blink.nva_prj").click();
+    window.run();
+    assert!(window.state().editor().is_some());
+}
+
+/// Which library symbol is in hand.
+fn in_hand(window: &Window) -> Option<String> {
+    match tool(window) {
+        Tool::Place { lib, .. } => Some(lib),
+        _ => None,
+    }
+}
+
+fn is_dialog_open(window: &Window) -> bool {
+    window.query_by_role(Role::Dialog).is_some()
+}
+
+#[test]
+fn a_symbol_is_chosen_in_a_popup_and_placed_on_the_sheet() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    // The list is not in the way until it is asked for.
+    assert!(window.query_by_label("C_Polarized").is_none());
+    button(&mut window, "Symbol");
+    assert!(is_dialog_open(&window));
+    button(&mut window, "R");
+    assert!(shows(&window, "std/Passive/R"));
+    button(&mut window, "Place");
+    assert!(!is_dialog_open(&window));
+    assert_eq!(in_hand(&window).as_deref(), Some(R));
+
+    let at = screen(&window, g(4, -2));
+    click_at(&mut window, at);
+    assert_eq!(symbols(&window), 1);
+    let editor = window.state().editor().unwrap();
+    let symbol = editor.project().schematic.symbols.values().next().unwrap();
+    assert_eq!((symbol.reference.as_str(), symbol.at), ("R1", g(4, -2)));
+}
+
+#[test]
+fn a_symbol_is_found_by_typing() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    press(&mut window, Key::P);
+    window.event(egui::Event::Text("led".into()));
+    window.run();
+    assert!(window.query_by_label("Crystal").is_none());
+    press(&mut window, Key::Enter);
+    assert!(!is_dialog_open(&window));
+    assert_eq!(in_hand(&window).as_deref(), Some("std/Diode/LED"));
+
+    // The arrows go through what was found.
+    press(&mut window, Key::P);
+    window.event(egui::Event::Text("passive c".into()));
+    window.run();
+    press(&mut window, Key::ArrowDown);
+    press(&mut window, Key::Enter);
+    assert_eq!(in_hand(&window).as_deref(), Some("std/Passive/C_Polarized"));
+}
+
+#[test]
+fn choosing_a_symbol_can_be_given_up_and_a_double_click_takes_one() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    press(&mut window, Key::P);
+    button(&mut window, "R");
+    press(&mut window, Key::Escape);
+    assert!(!is_dialog_open(&window));
+    assert_eq!(tool(&window), Tool::Select);
+
+    press(&mut window, Key::P);
+    let at = window.get_by_label("Zener").rect().center();
+    click_at(&mut window, at);
+    click_at(&mut window, at);
+    assert!(!is_dialog_open(&window));
+    assert_eq!(in_hand(&window).as_deref(), Some("std/Diode/Zener"));
+}
+
+#[test]
+fn a_group_of_symbols_can_be_folded() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    press(&mut window, Key::P);
+    assert!(window.query_by_label("Zener").is_some());
+    let group = window.get_by_label_contains("Diode").rect().center();
+    click_at(&mut window, group);
+    assert!(window.query_by_label("Zener").is_none());
+    assert!(window.query_by_label("R").is_some());
+}
+
+#[test]
+fn keys_choose_tools_undo_and_redo() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    press(&mut window, Key::W);
+    assert_eq!(tool(&window), Tool::Wire { from: None });
+    press(&mut window, Key::Escape);
+    assert_eq!(tool(&window), Tool::Select);
+
+    place(&mut window, g(0, 0));
+    command(&mut window, Key::Z);
+    assert_eq!(symbols(&window), 0);
+    window.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    window.run();
+    assert_eq!(symbols(&window), 1);
+
+    command(&mut window, Key::A);
+    press(&mut window, Key::R);
+    let editor = window.state().editor().unwrap();
+    let symbol = editor.project().schematic.symbols.values().next().unwrap();
+    assert_eq!(symbol.turn, 90_000);
+    press(&mut window, Key::Delete);
+    assert_eq!(symbols(&window), 0);
+}
+
+#[test]
+fn wires_are_drawn_by_clicking() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    button(&mut window, "Wire");
+    let (from, to) = (screen(&window, g(0, 0)), screen(&window, g(8, 4)));
+    click_at(&mut window, from);
+    click_at(&mut window, to);
+    let editor = window.state().editor().unwrap();
+    assert_eq!(editor.project().schematic.wires.len(), 2);
+}
+
+#[test]
+fn dragging_moves_what_is_under_the_pointer_and_a_box_selects() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let id = place(&mut window, g(0, 0));
+    let (from, to) = (screen(&window, g(0, 0)), screen(&window, g(6, 2)));
+    drag(&mut window, from, to);
+    let at = |window: &Window| {
+        let editor = window.state().editor().unwrap();
+        editor.project().schematic.symbols[&id].at
+    };
+    assert_eq!(at(&window), g(6, 2));
+
+    press(&mut window, Key::Escape);
+    let (from, to) = (screen(&window, g(-12, -12)), screen(&window, g(20, 16)));
+    drag(&mut window, from, to);
+    assert!(window.state().editor().unwrap().selection().contains(&id));
+}
+
+#[test]
+fn what_is_copied_can_be_pasted() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let id = place(&mut window, g(0, 0));
+    window.state_mut().editor_mut().unwrap().select([id]);
+    window.event(egui::Event::Copy);
+    window.run();
+    let at = screen(&window, g(10, 0));
+    window.hover_at(at);
+    window.event(egui::Event::Paste("from the system".into()));
+    window.run();
+    assert_eq!(symbols(&window), 2);
+}
+
+#[test]
+fn the_value_is_changed_in_the_properties_panel() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let id = place(&mut window, g(0, 0));
+    window.state_mut().editor_mut().unwrap().select([id]);
+    window.run();
+    let value = || "Value".to_string();
+    window
+        .get_by_role_and_label(Role::TextInput, &value())
+        .focus();
+    window.run();
+    command(&mut window, Key::A);
+    window
+        .get_by_role_and_label(Role::TextInput, &value())
+        .type_text("330");
+    window.run();
+    press(&mut window, Key::Enter);
+    let editor = window.state().editor().unwrap();
+    assert_eq!(editor.project().schematic.symbols[&id].value, "330");
+    let last = editor.history().undo_names().next().unwrap();
+    assert_eq!(last, "Change value of R1");
+}
+
+/// A library of one symbol that says everything a symbol can.
+const REGULATOR: &str = r#"(symbols "mine"
+  (format 1)
+  (symbol "LDO" :prefix "U" :about "A small regulator" :footprint "SOT-23"
+    (tags "ldo" "3v3")
+    (link :datasheet "https://example.com/ldo.pdf")
+    (link :note "notes/ldo.md" :about "Layout advice")
+    (order :maker "Acme" :code "LDO-33")
+    (field "Voltage" "3.3V")
+    (box :from -2.54mm -2.54mm :to 2.54mm 2.54mm)
+    (pin 1 :power-in :name "IN" :at -5.08mm 0mm :len 2.54mm :toward right)
+    (pin 2 :power-out :name "OUT" :at 5.08mm 0mm :len 2.54mm :toward left)
+    (pin 3 :passive :name "EN" :at 0mm 5.08mm :len 2.54mm :toward up)))
+"#;
+
+/// A window with an `LDO` at the origin, its input on `VIN`.
+fn regulator(dir: &TempDir) -> (Window, Id) {
+    let folder = dir.path("blink");
+    drop(nova_app::Document::create(&folder).unwrap());
+    std::fs::write(folder.join("lib/mine.nva_sym"), REGULATOR).unwrap();
+    let mut app = NovaApp::new(None);
+    app.open(&folder);
+    assert!(app.editor().is_some(), "{}", app.message());
+    let mut window = window(app);
+    let editor = window.state_mut().editor_mut().unwrap();
+    let id = editor.place_symbol("mine/LDO", g(0, 0), 0, false).unwrap();
+    let power = nova_core::LabelKind::Power;
+    editor.add_label("VIN", power, g(-4, 0)).unwrap();
+    editor.add_no_connect(g(0, 4)).unwrap();
+    window.run();
+    (window, id)
+}
+
+fn double_click(window: &mut Window, point: Point) {
+    let at = screen(window, point);
+    click_at(window, at);
+    click_at(window, at);
+}
+
+#[test]
+fn a_double_click_on_a_symbol_shows_everything_about_it() {
+    let dir = TempDir::new();
+    let (mut window, _) = regulator(&dir);
+    assert!(!is_dialog_open(&window));
+    double_click(&mut window, g(0, 0));
+
+    let dialog = window.get_by_role(Role::Dialog);
+    let shown: Vec<String> = dialog
+        .children_recursive()
+        .filter_map(|node| node.accesskit_node().label().or(node.value()))
+        .collect();
+    for text in [
+        "U1",
+        "mine/LDO",
+        "0mm, 0mm",
+        "A small regulator",
+        "ldo, 3v3",
+        "SOT-23",
+        "Acme LDO-33",
+        "Voltage",
+        "3.3V",
+        "https://example.com/ldo.pdf",
+        "Layout advice (notes/ldo.md)",
+        "IN",
+        "Power input",
+        "VIN",
+        "OUT",
+        "Not connected",
+        "EN",
+        "Marked no-connect",
+    ] {
+        assert!(shown.iter().any(|found| found == text), "{text}: {shown:?}");
+    }
+}
+
+#[test]
+fn the_details_of_a_symbol_are_changed_with_ok_and_kept_with_cancel() {
+    let dir = TempDir::new();
+    let (mut window, id) = regulator(&dir);
+    let retype = |window: &mut Window, label: &str, text: &str| {
+        let field = |window: &Window| {
+            let dialog = window.get_by_role(Role::Dialog);
+            dialog.get_by_role_and_label(Role::TextInput, label).focus();
+        };
+        field(window);
+        window.run();
+        command(window, Key::A);
+        window
+            .get_by_role(Role::Dialog)
+            .get_by_role_and_label(Role::TextInput, label)
+            .type_text(text);
+        window.run();
+    };
+    let read = |window: &Window| {
+        let editor = window.state().editor().unwrap();
+        let symbol = &editor.project().schematic.symbols[&id];
+        (symbol.reference.clone(), symbol.value.clone())
+    };
+
+    double_click(&mut window, g(0, 0));
+    retype(&mut window, "Value", "lost");
+    button(&mut window, "Cancel");
+    assert!(!is_dialog_open(&window));
+    assert_eq!(read(&window), ("U1".into(), "LDO".into()));
+
+    double_click(&mut window, g(0, 0));
+    retype(&mut window, "Reference", "U9");
+    retype(&mut window, "Value", "LDO-33");
+    button(&mut window, "OK");
+    assert!(!is_dialog_open(&window));
+    assert_eq!(read(&window), ("U9".into(), "LDO-33".into()));
+    // Both are taken back together.
+    command(&mut window, Key::Z);
+    assert_eq!(read(&window), ("U1".into(), "LDO".into()));
+}
+
+#[test]
+fn a_reference_that_cannot_be_used_keeps_the_details_open() {
+    let dir = TempDir::new();
+    let (mut window, _) = regulator(&dir);
+    double_click(&mut window, g(0, 0));
+    window
+        .get_by_role(Role::Dialog)
+        .get_by_role_and_label(Role::TextInput, "Reference")
+        .focus();
+    window.run();
+    command(&mut window, Key::A);
+    press(&mut window, Key::Backspace);
+    button(&mut window, "OK");
+    assert!(is_dialog_open(&window));
+    assert!(shows(&window, "the name must not be empty"));
+}
+
+#[test]
+fn a_double_click_beside_symbols_or_with_another_tool_shows_nothing() {
+    let dir = TempDir::new();
+    let (mut window, _) = regulator(&dir);
+    double_click(&mut window, g(12, 12));
+    assert!(!is_dialog_open(&window));
+    press(&mut window, Key::W);
+    double_click(&mut window, g(0, 0));
+    assert!(!is_dialog_open(&window));
+}
+
+#[test]
+fn closing_with_unsaved_changes_asks_first() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    place(&mut window, g(0, 0));
+    let close = |window: &mut Window| {
+        let viewports = &mut window.input_mut().viewports;
+        let info = viewports.entry(egui::ViewportId::ROOT).or_default();
+        info.events.push(egui::ViewportEvent::Close);
+        window.run();
+    };
+    close(&mut window);
+    assert!(shows(&window, "Save the changes to blink?"));
+    button(&mut window, "Cancel");
+    assert!(!shows(&window, "Save the changes to blink?"));
+    assert!(window.state().editor().unwrap().is_changed());
+
+    close(&mut window);
+    button(&mut window, "Save");
+    let saved = std::fs::read_to_string(dir.path("blink/blink.nva_sch")).unwrap();
+    assert!(saved.contains(":ref \"R1\""), "{saved}");
+}
+
+#[test]
+fn the_quit_key_asks_about_unsaved_changes_too() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    place(&mut window, g(0, 0));
+    command(&mut window, Key::Q);
+    assert!(shows(&window, "Save the changes to blink?"));
+    assert_eq!(tool(&window), Tool::Select, "Q alone is a tool");
+}
+
+#[test]
+fn the_rules_check_lists_problems_and_selects_what_they_are_about() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let id = place(&mut window, g(0, 0));
+    button(&mut window, "Check");
+    assert!(shows(&window, "R1: pin 1 is not connected"));
+    window.get_by_label("R1: pin 1 is not connected").click();
+    window.run();
+    assert!(window.state().editor().unwrap().selection().contains(&id));
+}
+
+#[test]
+fn the_history_names_every_step_and_goes_back_to_it() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    place(&mut window, g(0, 0));
+    place(&mut window, g(10, 0));
+    button(&mut window, "Place R1");
+    assert_eq!(symbols(&window), 1);
+    button(&mut window, "Place R2");
+    assert_eq!(symbols(&window), 2);
+}
+
+#[test]
+fn writes_drawings_and_the_netlist() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    place(&mut window, g(0, 0));
+    let app = window.state_mut();
+    for (kind, name, start) in [
+        (Export::Svg, "out.svg", "<svg"),
+        (Export::Pdf, "out.pdf", "%PDF"),
+        (Export::Netlist, "out.net", "(netlist"),
+    ] {
+        app.export(kind, &dir.path(name));
+        let written = std::fs::read_to_string(dir.path(name)).unwrap();
+        assert!(written.contains(start), "{name}: {}", app.message());
+    }
+    // A design file is never the target of an export.
+    let sheet = dir.path("blink/blink.nva_sch");
+    let before = std::fs::read_to_string(&sheet).unwrap();
+    app.export(Export::Svg, &sheet);
+    assert_eq!(std::fs::read_to_string(&sheet).unwrap(), before);
+}
+
+#[test]
+fn the_window_title_says_what_is_open_and_whether_it_is_saved() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    assert_eq!(window.state().title(), "blink - Nova");
+    place(&mut window, g(0, 0));
+    assert_eq!(window.state().title(), "blink* - Nova");
+    command(&mut window, Key::S);
+    assert_eq!(window.state().title(), "blink - Nova");
+}
+
+/// Writes pictures of the window and its popups to look at, if
+/// `NOVA_PICTURES` names a folder for them.
+#[test]
+fn pictures_of_the_window() {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(PathBuf::from) else {
+        return;
+    };
+    let write = |window: &mut Window, name: &str| {
+        window.render().unwrap().save(folder.join(name)).unwrap();
+    };
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    for (lib, at) in [
+        ("std/Power/Battery", g(-12, 4)),
+        ("std/Passive/R", g(8, -4)),
+        ("std/Diode/LED", g(8, 8)),
+        ("std/Amplifier/OpAmp", g(24, 2)),
+    ] {
+        let editor = window.state_mut().editor_mut().unwrap();
+        editor.place_symbol(lib, at, 0, false).unwrap();
+    }
+    let editor = window.state_mut().editor_mut().unwrap();
+    // Each corner is given, so that no wire crosses a symbol.
+    for (from, to) in [
+        (g(-12, 1), g(-12, -7)),
+        (g(-12, -7), g(8, -7)),
+        (g(8, -1), g(8, 5)),
+        (g(-12, 7), g(-12, 11)),
+        (g(-12, 11), g(8, 11)),
+    ] {
+        editor.add_wire(from, to).unwrap();
+    }
+    editor
+        .add_label("VCC", nova_core::LabelKind::Power, g(-2, -7))
+        .unwrap();
+    editor
+        .add_label("GND", nova_core::LabelKind::Ground, g(-2, 11))
+        .unwrap();
+    let first = *editor.project().schematic.symbols.keys().next().unwrap();
+    editor.select([first]);
+    window.run();
+    button(&mut window, "Check");
+    press(&mut window, Key::Home);
+    write(&mut window, "window.png");
+    double_click(&mut window, g(8, -4));
+    write(&mut window, "details.png");
+    button(&mut window, "Cancel");
+    press(&mut window, Key::P);
+    press(&mut window, Key::ArrowDown);
+    write(&mut window, "choose.png");
+}
