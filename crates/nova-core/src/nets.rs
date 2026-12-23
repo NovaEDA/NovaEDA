@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::reference::natural_cmp;
-use crate::{Id, Pin, Point, Project, Shape, SymbolInfo, Wire};
+use crate::{Id, Label, Pin, Point, Project, Shape, SymbolInfo, Wire};
 
 /// A pin of a symbol on the schematic.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,30 +14,36 @@ pub struct NetPin {
     pub number: String,
 }
 
-/// Pins and wires that are connected to one another.
+/// Pins, wires and labels that are connected to one another.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Net {
+    /// The name of its first label, or else one made from its first pin, such
+    /// as `N_R1_2`. Empty for a net with neither.
+    pub name: String,
     /// The pins, by the reference of their symbol and then by number.
     pub pins: Vec<NetPin>,
     /// The wires, by ID.
     pub wires: Vec<Id>,
+    /// The labels, by ID.
+    pub labels: Vec<Id>,
 }
 
-/// Works out the nets of the schematic. Every pin of every symbol and every
-/// wire is in exactly one of them; a pin that nothing touches has one of its
-/// own.
+/// Works out the nets of the schematic. Every pin of every symbol, every wire
+/// and every label is in exactly one of them; a pin that nothing touches has
+/// one of its own.
 ///
-/// - An end of a wire or of a pin joins every wire it lies on, at the ends of
-///   the wire or in its middle.
-/// - Pins that end at the same point are joined.
+/// - An end of a wire or of a pin, and a label, join every wire they lie on,
+///   at the ends of the wire or in its middle.
+/// - Pins and labels at the same point are joined.
+/// - Labels of the same name are joined.
 /// - Wires that only cross are not.
 ///
-/// Pins turn with their symbol, counter-clockwise on the screen. At an angle
-/// other than a quarter turn their places are not known, and they join
-/// nothing. A symbol that no library has brings no pins.
+/// Pins are placed as by [`PlacedSymbol::place`](crate::PlacedSymbol::place).
+/// Where that gives no place they join nothing. A symbol that no library has
+/// brings no pins.
 ///
 /// Nets with pins come first, in the order of their first pin; the others
-/// follow in the order of their first wire.
+/// follow in the order of their first wire, then of their first label.
 ///
 /// # Examples
 ///
@@ -54,18 +60,28 @@ pub struct Net {
 /// ```
 pub fn nets(project: &Project) -> Vec<Net> {
     let wires: Vec<(&Id, &Wire)> = project.schematic.wires.iter().collect();
+    let labels: Vec<(&Id, &Label)> = project.schematic.labels.iter().collect();
     let pins = placed_pins(project);
-    // The wires are numbered first and the pins after them.
-    let mut parents: Vec<usize> = (0..wires.len() + pins.len()).collect();
+    // The wires are numbered first, then the labels, then the pins.
+    let first_pin = wires.len() + labels.len();
+    let mut parents: Vec<usize> = (0..first_pin + pins.len()).collect();
 
     // Every point where something ends, with one of the things ending there.
     let mut ends: BTreeMap<(i64, i64), usize> = BTreeMap::new();
     let wire_ends = (wires.iter().enumerate())
         .flat_map(|(item, (_, wire))| [(item, wire.from), (item, wire.to)]);
+    let label_ends =
+        (labels.iter().enumerate()).map(|(number, (_, label))| (wires.len() + number, label.at));
     let pin_ends = (pins.iter().enumerate())
-        .filter_map(|(number, (_, at))| Some((wires.len() + number, (*at)?)));
-    for (item, point) in wire_ends.chain(pin_ends) {
+        .filter_map(|(number, (_, at))| Some((first_pin + number, (*at)?)));
+    for (item, point) in wire_ends.chain(label_ends).chain(pin_ends) {
         let first = *ends.entry((point.x, point.y)).or_insert(item);
+        join(&mut parents, first, item);
+    }
+    let mut named: HashMap<&str, usize> = HashMap::new();
+    for (number, (_, label)) in labels.iter().enumerate() {
+        let item = wires.len() + number;
+        let first = *named.entry(&label.name).or_insert(item);
         join(&mut parents, first, item);
     }
 
@@ -96,19 +112,32 @@ pub fn nets(project: &Project) -> Vec<Net> {
     };
     // The pins are in the order they are listed in, so this orders the nets.
     for (number, (pin, _)) in pins.into_iter().enumerate() {
-        let net = net_of(wires.len() + number, &mut nets);
+        let net = net_of(first_pin + number, &mut nets);
         nets[net].pins.push(pin);
     }
     for (item, (id, _)) in wires.iter().enumerate() {
         let net = net_of(item, &mut nets);
         nets[net].wires.push(**id);
     }
+    for (number, (id, label)) in labels.iter().enumerate() {
+        let net = net_of(wires.len() + number, &mut nets);
+        nets[net].labels.push(**id);
+        if nets[net].name.is_empty() {
+            nets[net].name.clone_from(&label.name);
+        }
+    }
+    for net in &mut nets {
+        if let (true, Some(pin)) = (net.name.is_empty(), net.pins.first()) {
+            let reference = &project.schematic.symbols[&pin.symbol].reference;
+            net.name = format!("N_{reference}_{}", pin.number);
+        }
+    }
     nets
 }
 
 /// The pins of the symbols on the schematic, in the order they are listed in,
 /// each with the place of its end if that is known.
-fn placed_pins(project: &Project) -> Vec<(NetPin, Option<Point>)> {
+pub(crate) fn placed_pins(project: &Project) -> Vec<(NetPin, Option<Point>)> {
     let mut symbols: Vec<_> = project.schematic.symbols.iter().collect();
     symbols.sort_by(|(_, a), (_, b)| natural_cmp(&a.reference, &b.reference));
 
@@ -133,39 +162,21 @@ fn placed_pins(project: &Project) -> Vec<(NetPin, Option<Point>)> {
             .collect();
         own.sort_by(|a, b| natural_cmp(&a.number, &b.number));
         for pin in own {
-            let at = turned(pin.at, symbol.turn).map(|offset| Point {
-                x: symbol.at.x.saturating_add(offset.x),
-                y: symbol.at.y.saturating_add(offset.y),
-            });
             let number = pin.number.clone();
             pins.push((
                 NetPin {
                     symbol: *id,
                     number,
                 },
-                at,
+                symbol.place(pin.at),
             ));
         }
     }
     pins
 }
 
-/// Turns `point` about the origin, counter-clockwise on the screen, where `y`
-/// grows downward. Returns `None` if `turn` is not a quarter turn.
-fn turned(point: Point, turn: u32) -> Option<Point> {
-    let Point { x, y } = point;
-    let (x, y) = match turn {
-        0 => (x, y),
-        90_000 => (y, x.saturating_neg()),
-        180_000 => (x.saturating_neg(), y.saturating_neg()),
-        270_000 => (y.saturating_neg(), x),
-        _ => return None,
-    };
-    Some(Point { x, y })
-}
-
 /// Whether `point` lies on the wire, its ends included.
-fn is_on(point: Point, wire: &Wire) -> bool {
+pub(crate) fn is_on(point: Point, wire: &Wire) -> bool {
     let (a, b) = (wire.from, wire.to);
     let within = |value: i64, a: i64, b: i64| (a.min(b)..=a.max(b)).contains(&value);
     // Within the bounds of the wire the two products have the same sign, so

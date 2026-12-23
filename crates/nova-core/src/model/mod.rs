@@ -6,4 +6,4 @@ mod schematic;
 
 pub use board::{Board, Part, Side, Track};
 pub use project::{Libraries, Project};
-pub use schematic::{PlacedSymbol, Schematic, Wire};
+pub use schematic::{Label, LabelKind, NoConnect, PlacedSymbol, Schematic, Wire};

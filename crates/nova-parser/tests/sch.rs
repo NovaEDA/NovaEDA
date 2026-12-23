@@ -91,7 +91,7 @@ fn rejects_mistakes() {
             wire(ID1).replace("1mm 0mm", "1mm 0mm :width 1mm"),
             "unexpected `:width`",
         ),
-        ("(label \"a\")".into(), "unknown"),
+        ("(bus \"a\")".into(), "unknown"),
     ] {
         match parse_sch_str(&schematic(&body)) {
             Err(FileError::Parse(error)) => {

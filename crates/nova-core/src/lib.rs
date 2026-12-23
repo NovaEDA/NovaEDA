@@ -27,7 +27,10 @@ pub use library::{
     Area, Direction, Entry, Field, Footprint, Group, Ink, Land, LandKind, LandShape, Link,
     LinkKind, Module, ModuleLibrary, Order, Pin, PinKind, Shape, Size, SymbolInfo, SymbolLibrary,
 };
-pub use model::{Board, Libraries, Part, PlacedSymbol, Project, Schematic, Side, Track, Wire};
+pub use model::{
+    Board, Label, LabelKind, Libraries, NoConnect, Part, PlacedSymbol, Project, Schematic, Side,
+    Track, Wire,
+};
 pub use nets::{Net, NetPin, nets};
 pub use units::Point;
 

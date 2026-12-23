@@ -57,6 +57,8 @@ fn add_symbol(project: &mut Project, number: u128, reference: &str, lib: Option<
         value: String::new(),
         at: at(0, 0),
         turn: 0,
+        flip: false,
+        footprint: None,
     };
     project.schematic.symbols.insert(id(number), symbol);
 }
