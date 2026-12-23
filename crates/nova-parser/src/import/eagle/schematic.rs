@@ -10,9 +10,8 @@ use nova_core::{Id, LabelKind, Point, Project, Shape, Wire, nets};
 use super::library::{Device, Gate, Libraries, Role};
 use super::{Wrong, Xml, children, members, place, spot, text, without_bars};
 use crate::import::build::board::Footprints;
-use crate::import::build::schematic::{
-    NewLabel, Page, Part, Place, Reach, Unit, finish_schematic, supply_kind, upward_point,
-};
+use crate::import::build::page::{NewLabel, Page, Place, Reach, Unit};
+use crate::import::build::schematic::{Part, finish_schematic, supply_kind, upward_point};
 use crate::import::build::{Ids, Notes, Room, SHEET_DRAWING, SHEET_TEXT, clean, unused};
 
 /// The name of the symbol library that is made.

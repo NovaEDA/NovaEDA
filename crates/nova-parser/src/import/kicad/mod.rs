@@ -4,6 +4,8 @@
 //! [`import_kicad_sym`] a symbol library.
 
 mod board;
+mod buses;
+mod names;
 mod schematic;
 mod symbols;
 

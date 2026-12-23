@@ -14,7 +14,8 @@ use nova_core::Project;
 use roxmltree::{Document, ParsingOptions};
 
 use super::build::board::{Footprints, link_by_reference};
-use super::build::schematic::{Place, upward_point};
+use super::build::page::Place;
+use super::build::schematic::upward_point;
 use super::build::{Notes, millidegrees};
 use super::curves::{self, Spot};
 use super::{ImportError, ImportedDesign, kicad};

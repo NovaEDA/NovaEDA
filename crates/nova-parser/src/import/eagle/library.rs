@@ -11,7 +11,8 @@ use super::{
     text, without_bars,
 };
 use crate::import::build::board::{Footprints, add_ink, area_around, turned};
-use crate::import::build::schematic::{Place, add_strokes, upward_point};
+use crate::import::build::page::Place;
+use crate::import::build::schematic::{add_strokes, upward_point};
 use crate::import::build::{
     HOLE, Notes, PADS_ON_BOTH_SIDES, Room, clean, clean_number, length, unused,
 };

@@ -1,6 +1,7 @@
 //! Putting a Nova design together from what an importer finds.
 
 pub(super) mod board;
+pub(super) mod page;
 pub(super) mod schematic;
 
 use std::collections::HashSet;
