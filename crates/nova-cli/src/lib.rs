@@ -223,6 +223,29 @@ enum LibCommand {
         /// Name of the library and of its file.
         name: String,
     },
+
+    /// Put a symbol library and a footprint into a module file.
+    ///
+    /// The module is named after the footprint, and every symbol must name it.
+    /// Modules already in the file are kept.
+    Pack {
+        /// A `.nva_sym` file.
+        symbols: PathBuf,
+        /// A `.nva_fp` file.
+        footprint: PathBuf,
+        /// The `.nva_mod` file.
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
+    },
+
+    /// Write the modules of a file as separate libraries.
+    Unpack {
+        /// A `.nva_mod` file.
+        file: PathBuf,
+        /// The folder to write to.
+        #[arg(short, long, value_name = "DIR")]
+        output: PathBuf,
+    },
 }
 
 /// What a command did.
@@ -292,6 +315,12 @@ fn lib_command(command: &LibCommand) -> Result<Outcome, String> {
         LibCommand::Datasheet { name, path, print } => datasheet::run(name, path, *print),
         LibCommand::Check { path } => library::check::run(path),
         LibCommand::New { kind, name } => library::make::run(*kind, name),
+        LibCommand::Pack {
+            symbols,
+            footprint,
+            output,
+        } => library::pack::pack(symbols, footprint, output),
+        LibCommand::Unpack { file, output } => library::pack::unpack(file, output),
     }
 }
 
