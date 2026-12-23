@@ -1,0 +1,132 @@
+//! `nova export`: files made from a design.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use nova_core::reference::natural_cmp;
+use nova_parser::utils::fs::write_replacing;
+use serde_json::{Value, json};
+
+use crate::{Outcome, count, open};
+
+/// The bill of materials: one line for each part to buy, with the references of
+/// the symbols that need it.
+pub(crate) fn bom(path: &Path, output: Option<&Path>) -> Result<Outcome, String> {
+    let project = open(path)?;
+    let mut symbols: Vec<_> = project.schematic.symbols.iter().collect();
+    symbols.sort_by(|(_, a), (_, b)| natural_cmp(&a.reference, &b.reference));
+
+    // Each line is a part and the references that use it.
+    let mut lines: Vec<([String; 5], Vec<&str>)> = Vec::new();
+    let mut line_of = HashMap::new();
+    for &(id, symbol) in &symbols {
+        let lib = symbol.lib.as_deref();
+        let found = lib.and_then(|lib| project.libraries.symbol(lib));
+        // What is on the board is what gets assembled.
+        let on_board = (project.board.parts.values())
+            .find(|part| part.symbol == Some(*id))
+            .and_then(|part| part.footprint.clone());
+        let footprint = on_board.or_else(|| found.as_ref()?.footprint.clone());
+        let (maker, code) = (found.and_then(|found| found.order))
+            .map_or_else(Default::default, |order| (order.maker, order.code));
+        let part = [
+            symbol.value.clone(),
+            footprint.unwrap_or_default(),
+            symbol.lib.clone().unwrap_or_default(),
+            maker,
+            code,
+        ];
+        let index = *line_of.entry(part.clone()).or_insert_with(|| {
+            lines.push((part, Vec::new()));
+            lines.len() - 1
+        });
+        lines[index].1.push(&symbol.reference);
+    }
+
+    let header = "References,Quantity,Value,Footprint,Symbol,Manufacturer,Part number";
+    let mut rows = vec![header.split(',').map(str::to_string).collect()];
+    rows.extend(lines.iter().map(|(part, references)| {
+        let mut row = vec![references.join(" "), references.len().to_string()];
+        row.extend(part.iter().cloned());
+        row
+    }));
+    let wrote = format!(
+        "{} in {}",
+        count(symbols.len(), "part"),
+        count(lines.len(), "line")
+    );
+    let optional = |text: &String| Some(text.clone()).filter(|text| !text.is_empty());
+    let json = json!({
+        "lines": lines.iter().map(|([value, footprint, lib, maker, code], references)| json!({
+            "references": references,
+            "quantity": references.len(),
+            "value": value,
+            "footprint": optional(footprint),
+            "symbol": optional(lib),
+            "manufacturer": optional(maker),
+            "part_number": optional(code),
+        })).collect::<Vec<_>>(),
+    });
+    emit(&rows, output, &wrote, json)
+}
+
+/// Writes a table as CSV to `output`, or prints it if no file is named.
+/// `wrote` says what was written.
+fn emit(
+    rows: &[Vec<String>],
+    output: Option<&Path>,
+    wrote: &str,
+    mut json: Value,
+) -> Result<Outcome, String> {
+    let lines: Vec<String> = (rows.iter())
+        .map(|row| {
+            let fields: Vec<_> = row.iter().map(|text| csv_field(text)).collect();
+            fields.join(",")
+        })
+        .collect();
+    let mut outcome = Outcome {
+        lines,
+        summary: String::new(),
+        json: Value::Null,
+        found: false,
+    };
+    json["file"] = Value::Null;
+    if let Some(output) = output {
+        let shown = output.display();
+        // An export must never take the place of a part of a design.
+        if is_nova_file(output) {
+            return Err(format!("{shown}: not writing over a Nova file"));
+        }
+        let text = outcome.lines.join("\n") + "\n";
+        write_replacing(output, &text).map_err(|error| format!("{shown}: {error}"))?;
+        json["file"] = shown.to_string().into();
+        outcome.lines.clear();
+        outcome.summary = format!("wrote {shown}: {wrote}");
+    }
+    outcome.json = json;
+    Ok(outcome)
+}
+
+/// Whether the name is that of a Nova file, in any letter case, as some file
+/// systems do not tell the cases apart.
+fn is_nova_file(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        let extension = extension.to_string_lossy().to_ascii_lowercase();
+        extension.starts_with("nva_")
+    })
+}
+
+fn csv_field(text: &str) -> String {
+    // A spreadsheet would run a cell that looks like a formula. Signed values
+    // such as `+5V` are left as they are.
+    let formula = text.starts_with(['=', '@', '\t', '\r'])
+        || (text.starts_with(['+', '-']) && text.contains(['(', '|', '!', '=']));
+    let text = match formula {
+        true => format!("'{text}"),
+        false => text.to_string(),
+    };
+    match text.contains([',', '"', '\n', '\r']) {
+        true => format!("\"{}\"", text.replace('"', "\"\"")),
+        false => text,
+    }
+}

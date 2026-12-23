@@ -4,6 +4,7 @@
 //! returns an `Outcome`, which is printed here.
 
 mod check;
+mod export;
 mod fmt;
 mod git;
 mod info;
@@ -104,6 +105,10 @@ enum Command {
     /// Work with the board of a project.
     #[command(subcommand)]
     Pcb(PcbCommand),
+
+    /// Make files from a design.
+    #[command(subcommand)]
+    Export(ExportCommand),
 }
 
 #[derive(Debug, Subcommand)]
@@ -129,6 +134,19 @@ enum PcbCommand {
         /// A project folder or project file.
         #[arg(default_value = ".")]
         path: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ExportCommand {
+    /// The bill of materials, as CSV.
+    Bom {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The file to write. It is printed if left out.
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
     },
 }
 
@@ -180,6 +198,9 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Git(GitCommand::Init) => git::init(cli.verbose),
         Command::Sch(SchCommand::List { path }) => sch::list(path),
         Command::Pcb(PcbCommand::List { path }) => pcb::list(path),
+        Command::Export(ExportCommand::Bom { path, output }) => {
+            export::bom(path, output.as_deref())
+        }
     }
 }
 
