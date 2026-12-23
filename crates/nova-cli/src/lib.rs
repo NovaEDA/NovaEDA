@@ -115,7 +115,9 @@ pub fn run() -> ExitCode {
             ExitCode::from(u8::from(outcome.found))
         }
         Err(message) => {
-            eprintln!("error: {message}");
+            // An error may list several problems, one to a line.
+            let lines: Vec<_> = message.split('\n').map(printable).collect();
+            eprintln!("error: {}", lines.join("\n"));
             ExitCode::from(2)
         }
     }
@@ -141,16 +143,30 @@ fn count(number: usize, noun: &str) -> String {
     format!("{number} {noun}{s}")
 }
 
+/// Names and messages come from files and may hold control characters, which a
+/// terminal would obey. They are shown as escapes instead.
+fn printable(line: &str) -> String {
+    let mut text = String::with_capacity(line.len());
+    for character in line.chars() {
+        if character.is_control() {
+            text.extend(character.escape_default());
+        } else {
+            text.push(character);
+        }
+    }
+    text
+}
+
 fn print(cli: &Cli, outcome: &Outcome) -> io::Result<()> {
     let mut out = io::stdout().lock();
     if cli.json {
         return writeln!(out, "{:#}", outcome.json);
     }
     for line in &outcome.lines {
-        writeln!(out, "{line}")?;
+        writeln!(out, "{}", printable(line))?;
     }
     if !cli.quiet && !outcome.summary.is_empty() {
-        writeln!(out, "{}", outcome.summary)?;
+        writeln!(out, "{}", printable(&outcome.summary))?;
     }
     Ok(())
 }
