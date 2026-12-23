@@ -195,6 +195,20 @@ enum LibCommand {
         #[arg(default_value = ".")]
         path: PathBuf,
     },
+
+    /// Open the data sheet of a part.
+    ///
+    /// Web addresses and pdf, txt, md, png and jpg files are opened.
+    Datasheet {
+        /// Such as `basic/Resistor/0603`.
+        name: String,
+        /// A project, a folder of libraries or one library file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Only say where the data sheets are.
+        #[arg(long)]
+        print: bool,
+    },
 }
 
 /// What a command did.
@@ -256,11 +270,12 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
 }
 
 fn lib_command(command: &LibCommand) -> Result<Outcome, String> {
-    use library::view;
+    use library::{datasheet, view};
     match command {
         LibCommand::List { path } => view::list(path),
         LibCommand::Search { query, path } => view::search(query, path),
         LibCommand::Show { name, path } => view::show(name, path),
+        LibCommand::Datasheet { name, path, print } => datasheet::run(name, path, *print),
     }
 }
 

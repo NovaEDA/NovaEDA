@@ -1,5 +1,6 @@
 //! `nova lib`: the parts that can be used.
 
+pub(crate) mod datasheet;
 pub(crate) mod view;
 
 use std::path::{Path, PathBuf};
