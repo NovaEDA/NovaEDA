@@ -218,6 +218,31 @@ fn pdf_offsets_point_at_the_objects() {
 }
 
 #[test]
+fn pdf_says_a_color_only_where_it_changes() {
+    let mut project = Project::default();
+    for number in 0..3 {
+        let wire = Wire {
+            from: at(0, number),
+            to: at(5, number),
+        };
+        let id = Id::from_u128(number as u128);
+        project.schematic.wires.insert(id, wire);
+    }
+    let label = Label {
+        name: "A".into(),
+        kind: LabelKind::Signal,
+        at: at(0, 0),
+    };
+    project.schematic.labels.insert(Id::from_u128(9), label);
+    let drawing = draw(&project);
+    assert_ne!(Layer::Wire.color(), Layer::Label.color());
+
+    let pdf = to_pdf(&drawing);
+    assert_eq!(pdf.matches(" l S\n").count(), 3);
+    assert_eq!(pdf.matches(" RG ").count(), 2, "{pdf}");
+}
+
+#[test]
 fn pdf_marks_what_its_font_lacks() {
     let mut project = project();
     let label = Label {

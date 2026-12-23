@@ -81,12 +81,17 @@ fn content(drawing: &Drawing) -> String {
     let length = |length: i64| length as f64 / 1e6 * scale * POINTS_PER_MM;
 
     let mut content = format!("{:.3} w 1 J\n", length(150_000));
+    let mut last_color = None;
     for item in &drawing.items {
-        let [red, green, blue] = item.layer.color().map(|part| f64::from(part) / 255.0);
-        let _ = writeln!(
-            content,
-            "{red:.3} {green:.3} {blue:.3} RG {red:.3} {green:.3} {blue:.3} rg"
-        );
+        let color = item.layer.color();
+        if last_color != Some(color) {
+            last_color = Some(color);
+            let [red, green, blue] = color.map(|part| f64::from(part) / 255.0);
+            let _ = writeln!(
+                content,
+                "{red:.3} {green:.3} {blue:.3} RG {red:.3} {green:.3} {blue:.3} rg"
+            );
+        }
         match &item.figure {
             Figure::Line { from, to } => {
                 let ((x1, y1), (x2, y2)) = (place(*from), place(*to));

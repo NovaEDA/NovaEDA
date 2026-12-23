@@ -11,8 +11,9 @@ use crate::{Anchor, Drawing, Figure};
 const MARGIN: i64 = 5_000_000;
 
 fn mm(length: i64) -> String {
-    let text = format_mm(length);
-    text.strip_suffix("mm").unwrap_or(&text).to_string()
+    let mut text = format_mm(length);
+    text.truncate(text.len() - "mm".len());
+    text
 }
 
 fn escape(text: &str) -> String {
@@ -56,9 +57,15 @@ pub fn to_svg(drawing: &Drawing) -> String {
          font-family=\"Helvetica, Arial, sans-serif\">\n"
     );
     let at = |point: Point| (mm(point.x), mm(point.y));
+    // Figures of one layer mostly follow one another.
+    let mut last_layer = None;
+    let mut color = String::new();
     for item in &drawing.items {
-        let [red, green, blue] = item.layer.color();
-        let color = format!("#{red:02x}{green:02x}{blue:02x}");
+        if last_layer != Some(item.layer) {
+            last_layer = Some(item.layer);
+            let [red, green, blue] = item.layer.color();
+            color = format!("#{red:02x}{green:02x}{blue:02x}");
+        }
         // Writing to a string cannot fail.
         let _ = match &item.figure {
             Figure::Line { from, to } => {
