@@ -1,0 +1,200 @@
+use nova_parser::parser::kicad::import_kicad_sym_str;
+use nova_parser::parser::sym_parser::{
+    Direction, Entry, LinkKind, Pin, PinKind, Shape, SymbolInfo, serialize_sym,
+};
+
+/// Written as KiCad 8 writes its libraries.
+const LIBRARY: &str = r##"(kicad_symbol_lib
+	(version 20231120)
+	(generator "kicad_symbol_editor")
+	(symbol "R"
+		(pin_numbers hide)
+		(pin_names (offset 0))
+		(in_bom yes)
+		(property "Reference" "R" (at 2.032 0 90) (effects (font (size 1.27 1.27))))
+		(property "Value" "R" (at 0 0 90))
+		(property "Footprint" "Resistor_SMD:R_0603" (at 0 0 0))
+		(property "Datasheet" "https://example.com/r.pdf" (at 0 0 0))
+		(property "Description" "Resistor" (at 0 0 0))
+		(property "ki_keywords" "res resistor res" (at 0 0 0))
+		(property "ki_fp_filters" "R_*" (at 0 0 0))
+		(property "Tolerance" "1%" (at 0 0 0))
+		(symbol "R_0_1"
+			(rectangle (start -1.016 -2.54) (end 1.016 2.54)
+				(stroke (width 0.254) (type default)) (fill (type none))))
+		(symbol "R_1_1"
+			(pin passive line (at 0 3.81 270) (length 1.27)
+				(name "~" (effects (font (size 1.27 1.27))))
+				(number "1" (effects (font (size 1.27 1.27)))))
+			(pin passive line (at 0 -3.81 90) (length 1.27)
+				(name "~") (number "2"))))
+	(symbol "R/Small"
+		(extends "R")
+		(property "Description" "Small resistor" (at 0 0 0)))
+	(symbol "Dual"
+		(property "Reference" "U" (at 0 0 0))
+		(property "Datasheet" "~" (at 0 0 0))
+		(symbol "Dual_0_1"
+			(polyline (pts (xy -2.54 2.54) (xy 2.54 0) (xy -2.54 -2.54))))
+		(symbol "Dual_1_1"
+			(pin input line (at -5.08 0 0) (length 2.54) (name "~{RESET}") (number "1"))
+			(pin open_collector line (at 5.08 0 180) (length 2.54) (name "OUT") (number "2")))
+		(symbol "Dual_1_2"
+			(pin input line (at 0 0 0) (length 2.54) (name "other") (number "9")))
+		(symbol "Dual_2_1"
+			(pin input line (at -5.08 0 0) (length 2.54) (name "IN") (number "3"))
+			(pin no_connect line (at 5.08 0 180) (length 2.54) (name "NC") (number "4")))
+		(symbol "Dual_3_1"
+			(pin power_in line (at 0 5.08 270) (length 2.54) (hide yes) (name "VCC") (number "8"))))
+	(symbol "Curves"
+		(property "Reference" "X" (at 0 0 0))
+		(symbol "Curves_1_1"
+			(circle (center 0 0) (radius 2.54))
+			(arc (start -2.54 0) (mid 0 2.54) (end 2.54 0))
+			(bezier (pts (xy 0 0) (xy 1 1) (xy 2 1) (xy 3 0)))
+			(text "hello" (at 0 0 0))
+			(pin passive line (at 0 0 0) (length 0) (name "A") (number "1"))))
+	(symbol "VCC"
+		(power)
+		(property "Reference" "#PWR" (at 0 0 0))
+		(symbol "VCC_1_1"
+			(pin power_in line (at 0 0 90) (length 0) (name "VCC") (number "1")))))
+"##;
+
+const MM: i64 = 1_000_000;
+
+fn symbol<'a>(entries: &'a [Entry], name: &str) -> &'a SymbolInfo {
+    entries
+        .iter()
+        .find_map(|entry| match entry {
+            Entry::Symbol(symbol) if symbol.name == name => Some(symbol),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no symbol {name}"))
+}
+
+fn pins(symbol: &SymbolInfo) -> Vec<&Pin> {
+    (symbol.shapes.iter())
+        .filter_map(|shape| match shape {
+            Shape::Pin(pin) => Some(pin),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn takes_over_the_drawing_and_properties() {
+    let imported = import_kicad_sym_str(LIBRARY, "kicad").unwrap();
+    assert_eq!(imported.library.name, "kicad");
+    let resistor = symbol(&imported.library.entries, "R");
+    assert_eq!(resistor.prefix.as_deref(), Some("R"));
+    assert_eq!(resistor.about.as_deref(), Some("Resistor"));
+    assert_eq!(resistor.tags, ["res", "resistor"]);
+    // Nova has no footprint of that name yet, so it is only kept as a note.
+    assert_eq!(resistor.footprint, None);
+    let fields: Vec<_> = (resistor.fields.iter())
+        .map(|field| (field.name.as_str(), field.value.as_str()))
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            ("kicad-footprint", "Resistor_SMD:R_0603"),
+            ("Tolerance", "1%")
+        ]
+    );
+    assert_eq!(resistor.links[0].kind, LinkKind::Datasheet);
+    assert_eq!(resistor.links[0].target, "https://example.com/r.pdf");
+
+    // `y` grows upward in KiCad and downward in Nova.
+    let Shape::Box { from, to } = resistor.shapes[0] else {
+        panic!("{:?}", resistor.shapes[0]);
+    };
+    assert_eq!((from.y, to.y), (2_540_000, -2_540_000));
+    let first = pins(resistor)[0];
+    assert_eq!((first.at.y, first.toward), (-3_810_000, Direction::Down));
+    assert_eq!(first.name, None);
+    assert_eq!(first.length, 1_270_000);
+}
+
+#[test]
+fn a_derived_symbol_has_the_drawing_of_its_parent() {
+    let imported = import_kicad_sym_str(LIBRARY, "kicad").unwrap();
+    let parent = symbol(&imported.library.entries, "R");
+    let small = symbol(&imported.library.entries, "R_Small");
+    assert_eq!(small.shapes, parent.shapes);
+    assert_eq!(small.about.as_deref(), Some("Small resistor"));
+    assert_eq!(small.prefix.as_deref(), Some("R"));
+}
+
+#[test]
+fn puts_the_units_of_a_part_side_by_side() {
+    let imported = import_kicad_sym_str(LIBRARY, "kicad").unwrap();
+    let dual = symbol(&imported.library.entries, "Dual");
+    let found = pins(dual);
+    let numbers: Vec<_> = found.iter().map(|pin| pin.number.as_str()).collect();
+    // The other drawing style of unit 1 is left out.
+    assert_eq!(numbers, ["1", "2", "3", "4", "8"]);
+    assert_eq!(found[0].name.as_deref(), Some("/RESET"));
+    let kinds: Vec<_> = found.iter().map(|pin| pin.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            PinKind::Input,
+            PinKind::OpenDrain,
+            PinKind::Input,
+            PinKind::Unconnected,
+            PinKind::PowerIn
+        ]
+    );
+    // Each unit is to the right of the one before, on the pin grid.
+    assert!(found[2].at.x > found[1].at.x);
+    for pin in &found {
+        assert_eq!((pin.at.x % 1_270_000, pin.at.y % 1_270_000), (0, 0));
+    }
+    // The shared drawing of two strokes is in each of the three units.
+    let strokes = (dual.shapes.iter())
+        .filter(|shape| matches!(shape, Shape::Stroke { .. }))
+        .count();
+    assert_eq!(strokes, 6);
+    assert!(dual.links.is_empty());
+}
+
+#[test]
+fn draws_curves_as_straight_pieces() {
+    let imported = import_kicad_sym_str(LIBRARY, "kicad").unwrap();
+    let curves = symbol(&imported.library.entries, "Curves");
+    let ends: Vec<_> = (curves.shapes.iter())
+        .filter_map(|shape| match *shape {
+            Shape::Stroke { from, to } => Some((from, to)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ends.len(), 16 + 8 + 8);
+    // The circle closes.
+    assert_eq!(ends[0].0, ends[15].1);
+    // The arc goes through its middle point, which is above the center.
+    let arc = &ends[16..24];
+    assert_eq!((arc[0].0.x, arc[0].0.y), (-254 * MM / 100, 0));
+    assert_eq!((arc[3].1.x, arc[3].1.y), (0, -254 * MM / 100));
+    assert_eq!((arc[7].1.x, arc[7].1.y), (254 * MM / 100, 0));
+}
+
+#[test]
+fn leaves_power_symbols_to_labels_and_writes_a_valid_library() {
+    let imported = import_kicad_sym_str(LIBRARY, "kicad").unwrap();
+    assert_eq!(imported.skipped, ["VCC"]);
+    assert_eq!(imported.library.entries.len(), 4);
+    serialize_sym(&imported.library).unwrap();
+}
+
+#[test]
+fn refuses_what_is_not_a_kicad_library() {
+    for text in [
+        "(symbols \"a\" (format 1))",
+        "(kicad_symbol_lib (symbol \"A\" (extends \"B\")))",
+        "(kicad_symbol_lib (symbol \"A\" (symbol \"A_1_1\" (rectangle (start x 0) (end 0 0)))))",
+    ] {
+        assert!(import_kicad_sym_str(text, "a").is_err(), "{text}");
+    }
+    assert!(import_kicad_sym_str("(kicad_symbol_lib)", "a/b").is_err());
+}
