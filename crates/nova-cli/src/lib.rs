@@ -3,6 +3,7 @@
 //! Each command is a module. It does its work through the Nova libraries and
 //! returns an `Outcome`, which is printed here.
 
+mod check;
 mod git;
 mod new;
 
@@ -46,6 +47,16 @@ enum Command {
         /// Do not set the folder up for git.
         #[arg(long)]
         no_git: bool,
+    },
+
+    /// Look for mistakes in files and in the design.
+    Check {
+        /// A project folder, or one file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Only check how the files are written.
+        #[arg(long)]
+        syntax: bool,
     },
 
     /// Use git with a project.
@@ -98,8 +109,15 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
     }
     match &cli.command {
         Command::New { name, no_git } => new::run(name, !no_git, cli.verbose),
+        Command::Check { path, syntax } => check::run(path, *syntax, cli.verbose),
         Command::Git(GitCommand::Init) => git::init(cli.verbose),
     }
+}
+
+/// A number with its noun, which takes an `s` unless there is one of it.
+fn count(number: usize, noun: &str) -> String {
+    let s = if number == 1 { "" } else { "s" };
+    format!("{number} {noun}{s}")
 }
 
 fn print(cli: &Cli, outcome: &Outcome) -> io::Result<()> {
