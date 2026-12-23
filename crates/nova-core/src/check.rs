@@ -1,0 +1,263 @@
+//! Looking for mistakes in a design that is written correctly.
+//!
+//! The parsers reject text that is not a Nova file. [`check_design`] looks at
+//! what a well-formed design says, and [`check_libraries`] at whether parts and
+//! their footprints go together. Electrical and manufacturing rules are not
+//! checked here; they belong to the schematic and layout editors.
+
+use std::collections::{BTreeMap, HashSet};
+
+use crate::reference::natural_cmp;
+use crate::{Footprint, Id, Libraries, Project, Shape, SymbolInfo};
+
+/// The kinds of mistakes [`check_design`] and [`check_libraries`] find.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FindingKind {
+    /// Two symbols, or two parts, have the same reference.
+    DuplicateReference,
+    /// A wire or track ends where it starts.
+    ZeroLength,
+    /// A track is zero wide or less.
+    NonPositiveWidth,
+    /// A symbol names a library symbol that no library has.
+    MissingLibrarySymbol,
+    /// A part, or a symbol of a library, names a footprint that no library
+    /// has.
+    MissingFootprint,
+    /// A part belongs to a symbol that is not on the schematic.
+    MissingSymbol,
+    /// A symbol has a pin that its footprint has no land for.
+    PinWithoutLand,
+    /// A footprint has a land that the symbol using it has no pin for.
+    LandWithoutPin,
+}
+
+/// One mistake in a design.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    /// The kind of mistake.
+    pub kind: FindingKind,
+    /// The objects it is about, for an editor to select.
+    pub ids: Vec<Id>,
+    /// What is wrong, to show to the user.
+    pub message: String,
+}
+
+/// Finds the mistakes in a design. The order is the same every time: the
+/// schematic first, then the board.
+///
+/// A reference that is empty or ends in `?` is not numbered yet and may be used
+/// more than once. A symbol that names no library symbol, or a part that names
+/// no footprint, is not a mistake.
+///
+/// # Examples
+///
+/// ```
+/// use nova_core::{Project, check_design};
+///
+/// assert!(check_design(&Project::default()).is_empty());
+/// ```
+pub fn check_design(project: &Project) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    check_schematic(project, &mut findings);
+    check_board(project, &mut findings);
+    findings
+}
+
+/// Finds the symbols whose pins do not go with the lands of their footprint.
+/// The order is the same every time: symbol libraries first, then modules.
+///
+/// A symbol that names no footprint is not looked at. The findings are about no
+/// object, so they have no IDs.
+///
+/// # Examples
+///
+/// ```
+/// use nova_core::{Libraries, check_libraries};
+///
+/// assert!(check_libraries(&Libraries::default()).is_empty());
+/// ```
+pub fn check_libraries(libraries: &Libraries) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    let files = (libraries.symbols.iter()).map(|library| (&library.name, library, None));
+    let modules = (libraries.modules.modules.iter())
+        .map(|module| (&module.name, &module.symbols, Some(&module.footprint)));
+    for (name, library, own) in files.chain(modules) {
+        for (path, symbol) in library.resolve_all() {
+            let part = format!("{name}/{path}");
+            check_part(libraries, &part, &symbol, own, &mut findings);
+        }
+    }
+    findings
+}
+
+/// Checks one symbol against its footprint. `own` is that of its module.
+fn check_part(
+    libraries: &Libraries,
+    part: &str,
+    symbol: &SymbolInfo,
+    own: Option<&Footprint>,
+    findings: &mut Vec<Finding>,
+) {
+    let Some(wanted) = &symbol.footprint else {
+        return;
+    };
+    let mut report = |kind, message: String| {
+        findings.push(Finding {
+            kind,
+            ids: Vec::new(),
+            message: format!("{part}: {message}"),
+        });
+    };
+    let modules = libraries.modules.modules.iter();
+    let footprint = (own.into_iter())
+        .chain(&libraries.footprints)
+        .chain(modules.map(|module| &module.footprint))
+        .find(|footprint| footprint.name == *wanted);
+    let Some(footprint) = footprint else {
+        let message = format!("no footprint {wanted:?} in the libraries");
+        return report(FindingKind::MissingFootprint, message);
+    };
+
+    let pins: Vec<&str> = (symbol.shapes.iter())
+        .filter_map(|shape| match shape {
+            Shape::Pin(pin) => Some(pin.number.as_str()),
+            _ => None,
+        })
+        .collect();
+    // Several lands may share a number, which is then looked at once.
+    let mut lands: Vec<&str> = Vec::new();
+    for land in &footprint.lands {
+        if !lands.contains(&land.number.as_str()) {
+            lands.push(&land.number);
+        }
+    }
+    for pin in pins.iter().filter(|pin| !lands.contains(pin)) {
+        let message = format!("pin {pin} has no land on footprint {wanted:?}");
+        report(FindingKind::PinWithoutLand, message);
+    }
+    for land in lands.iter().filter(|land| !pins.contains(land)) {
+        let message = format!("land {land} of footprint {wanted:?} has no pin");
+        report(FindingKind::LandWithoutPin, message);
+    }
+}
+
+fn check_schematic(project: &Project, findings: &mut Vec<Finding>) {
+    let schematic = &project.schematic;
+    let references = schematic.symbols.iter();
+    check_references(
+        references.map(|(id, symbol)| (*id, symbol.reference.as_str())),
+        "symbols",
+        findings,
+    );
+
+    let known = library_symbols(&project.libraries);
+    for (id, symbol) in &schematic.symbols {
+        if let Some(lib) = &symbol.lib
+            && !known.contains(lib)
+        {
+            let message = format!("no symbol {lib:?} in the libraries");
+            let kind = FindingKind::MissingLibrarySymbol;
+            findings.push(finding(kind, *id, &symbol.reference, message));
+        }
+    }
+    for (id, wire) in &schematic.wires {
+        if wire.from == wire.to {
+            let message = "a wire has no length";
+            findings.push(finding(FindingKind::ZeroLength, *id, "", message));
+        }
+    }
+}
+
+fn check_board(project: &Project, findings: &mut Vec<Finding>) {
+    let board = &project.board;
+    let references = board.parts.iter();
+    check_references(
+        references.map(|(id, part)| (*id, part.reference.as_str())),
+        "parts",
+        findings,
+    );
+
+    let libraries = &project.libraries;
+    let modules = libraries.modules.modules.iter();
+    let footprints: HashSet<&str> = (libraries.footprints.iter())
+        .chain(modules.map(|module| &module.footprint))
+        .map(|footprint| footprint.name.as_str())
+        .collect();
+    for (id, part) in &board.parts {
+        let symbols = &project.schematic.symbols;
+        if part.symbol.is_some_and(|id| !symbols.contains_key(&id)) {
+            let message = "its symbol is not on the schematic";
+            let kind = FindingKind::MissingSymbol;
+            findings.push(finding(kind, *id, &part.reference, message));
+        }
+        if let Some(name) = &part.footprint
+            && !footprints.contains(name.as_str())
+        {
+            let message = format!("no footprint {name:?} in the libraries");
+            let kind = FindingKind::MissingFootprint;
+            findings.push(finding(kind, *id, &part.reference, message));
+        }
+    }
+    for (id, track) in &board.tracks {
+        if track.from == track.to {
+            let message = "a track has no length";
+            findings.push(finding(FindingKind::ZeroLength, *id, "", message));
+        }
+        if track.width <= 0 {
+            let message = "a track has a width that is not more than zero";
+            findings.push(finding(FindingKind::NonPositiveWidth, *id, "", message));
+        }
+    }
+}
+
+/// A finding about one object. The message starts with the object's reference,
+/// if it has one.
+fn finding(kind: FindingKind, id: Id, reference: &str, message: impl Into<String>) -> Finding {
+    let message = message.into();
+    Finding {
+        kind,
+        ids: vec![id],
+        message: match reference {
+            "" => message,
+            _ => format!("{reference}: {message}"),
+        },
+    }
+}
+
+/// Reports each reference that several of the objects have, in the order
+/// people count: `R2` before `R10`.
+fn check_references<'a>(
+    objects: impl Iterator<Item = (Id, &'a str)>,
+    what: &str,
+    findings: &mut Vec<Finding>,
+) {
+    // A sorted map, so that the order does not change from one run to another.
+    let mut users = BTreeMap::<&str, Vec<Id>>::new();
+    for (id, reference) in objects {
+        if !reference.is_empty() && !reference.ends_with('?') {
+            users.entry(reference).or_default().push(id);
+        }
+    }
+    let mut shared: Vec<_> = users.into_iter().filter(|(_, ids)| ids.len() > 1).collect();
+    shared.sort_by(|(a, _), (b, _)| natural_cmp(a, b));
+    findings.extend(shared.into_iter().map(|(reference, ids)| Finding {
+        kind: FindingKind::DuplicateReference,
+        message: format!("reference {reference} is used by {} {what}", ids.len()),
+        ids,
+    }));
+}
+
+/// The names of all symbols as `:lib` gives them: the library or module, then
+/// the path of the symbol inside it.
+fn library_symbols(libraries: &Libraries) -> HashSet<String> {
+    let files = (libraries.symbols.iter()).map(|library| (&library.name, library));
+    let modules = (libraries.modules.modules.iter()).map(|module| (&module.name, &module.symbols));
+    let mut names = HashSet::new();
+    for (name, library) in files.chain(modules) {
+        library.for_each_footprint(&mut |path, _| {
+            names.insert(format!("{name}/{}", path.join("/")));
+        });
+    }
+    names
+}

@@ -10,13 +10,16 @@
 //! | `edit` | Commands that change a design, with undo and redo |
 //!
 //! [`units`] and [`reference`](mod@reference) are helpers that all of them use.
+//! [`check_design`] finds mistakes in a design.
 
+mod check;
 mod edit;
 mod library;
 mod model;
 pub mod reference;
 pub mod units;
 
+pub use check::{Finding, FindingKind, check_design, check_libraries};
 pub use edit::{Command, CommandError, History, Object};
 pub use library::{
     Area, Direction, Entry, Field, Footprint, Group, Ink, Land, LandKind, LandShape, Link,

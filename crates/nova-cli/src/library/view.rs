@@ -1,0 +1,248 @@
+//! `nova lib list`, `search` and `show`.
+
+use std::path::Path;
+
+use nova_core::units::format_mm;
+use nova_core::{Footprint, Land};
+use nova_parser::parser::sexpr::Keyword;
+use serde_json::{Value, json};
+
+use super::{Catalog, Part};
+use crate::{Outcome, cell, count, labeled, point_json, point_text, table};
+
+/// Lists every part and footprint.
+pub(crate) fn list(path: &Path) -> Result<Outcome, String> {
+    let catalog = Catalog::load(path)?;
+    let summary = format!(
+        "{}, {}",
+        count(catalog.parts.len(), "part"),
+        count(catalog.footprints.len(), "footprint")
+    );
+    Ok(rows(&catalog, summary))
+}
+
+/// Lists the parts and footprints that have `query` in their name, which
+/// includes their groups, in their description or in a tag.
+pub(crate) fn search(query: &str, path: &Path) -> Result<Outcome, String> {
+    let mut catalog = Catalog::load(path)?;
+    let query = query.to_lowercase();
+    let matches = |text: &str| text.to_lowercase().contains(&query);
+    catalog.parts.retain(|part| {
+        matches(&part.name)
+            || part.info.about.as_deref().is_some_and(matches)
+            || part.info.tags.iter().any(|tag| matches(tag))
+    });
+    catalog.footprints.retain(|(_, footprint)| {
+        matches(&footprint.name) || footprint.about.as_deref().is_some_and(matches)
+    });
+    let found = catalog.parts.len() + catalog.footprints.len();
+    Ok(rows(&catalog, count(found, "result")))
+}
+
+/// Shows all about the parts and footprints called `name`.
+pub(crate) fn show(name: &str, path: &Path) -> Result<Outcome, String> {
+    let mut catalog = Catalog::load(path)?;
+    catalog.parts.retain(|part| part.name == name);
+    catalog
+        .footprints
+        .retain(|(_, footprint)| footprint.name == name);
+    if catalog.parts.is_empty() && catalog.footprints.is_empty() {
+        return Err(format!("no part or footprint named {name:?}"));
+    }
+
+    let parts = catalog.parts.iter().map(part_lines);
+    let footprints = catalog
+        .footprints
+        .iter()
+        .map(|(file, footprint)| footprint_lines(file, footprint));
+    let blocks: Vec<_> = parts.chain(footprints).collect();
+    Ok(Outcome {
+        lines: blocks.join(&String::new()),
+        summary: String::new(),
+        json: json!({
+            "parts": catalog.parts.iter().map(part_json).collect::<Vec<_>>(),
+            "footprints": (catalog.footprints.iter())
+                .map(|(file, footprint)| footprint_json(file, footprint))
+                .collect::<Vec<_>>(),
+        }),
+        found: false,
+    })
+}
+
+/// One line for each part, then one for each footprint.
+fn rows(catalog: &Catalog, summary: String) -> Outcome {
+    let parts: Vec<_> = (catalog.parts.iter())
+        .map(|part| {
+            vec![
+                part.name.clone(),
+                cell(part.info.footprint.as_deref()),
+                part.info.about.clone().unwrap_or_default(),
+            ]
+        })
+        .collect();
+    // The file tells footprints of the same name apart.
+    let footprints: Vec<_> = (catalog.footprints.iter())
+        .map(|(file, footprint)| {
+            let file = file.file_name().unwrap_or_default().to_string_lossy();
+            vec![
+                "footprint".to_string(),
+                footprint.name.clone(),
+                cell(footprint.about.as_deref()),
+                file.into_owned(),
+            ]
+        })
+        .collect();
+    let mut lines = table(&parts);
+    lines.extend(table(&footprints));
+
+    Outcome {
+        lines,
+        summary,
+        json: json!({
+            "parts": catalog.parts.iter().map(|part| json!({
+                "name": part.name,
+                "footprint": part.info.footprint,
+                "about": part.info.about,
+                "tags": part.info.tags,
+                "file": part.file.display().to_string(),
+            })).collect::<Vec<_>>(),
+            "footprints": catalog.footprints.iter().map(|(file, footprint)| json!({
+                "name": footprint.name,
+                "about": footprint.about,
+                "file": file.display().to_string(),
+            })).collect::<Vec<_>>(),
+        }),
+        found: false,
+    }
+}
+
+/// A word of the files without the `:` some start with.
+fn word(value: impl Keyword) -> &'static str {
+    value.as_str().trim_start_matches(':')
+}
+
+fn part_lines(part: &Part) -> Vec<String> {
+    let info = &part.info;
+    let mut lines = vec![labeled("name", &part.name)];
+    for (label, value) in [
+        ("prefix", &info.prefix),
+        ("about", &info.about),
+        ("footprint", &info.footprint),
+    ] {
+        lines.extend(value.iter().map(|value| labeled(label, value)));
+    }
+    if !info.tags.is_empty() {
+        lines.push(labeled("tags", &info.tags.join(", ")));
+    }
+    if let Some(order) = &info.order {
+        lines.push(labeled("order", &format!("{} {}", order.maker, order.code)));
+    }
+    for field in &info.fields {
+        let text = format!("{} = {}", field.name, field.value);
+        lines.push(labeled("field", &text));
+    }
+    for link in &info.links {
+        let text = match &link.about {
+            Some(about) => format!("{} ({about})", link.target),
+            None => link.target.clone(),
+        };
+        lines.push(labeled(word(link.kind), &text));
+    }
+    for pin in pins(part) {
+        let name = pin.name.as_deref().map(|name| format!(" {name}"));
+        let name = name.unwrap_or_default();
+        let text = format!("{} {}{name}", pin.number, word(pin.kind));
+        lines.push(labeled("pin", &text));
+    }
+    lines.push(labeled("file", &part.file.display().to_string()));
+    lines
+}
+
+fn part_json(part: &Part) -> Value {
+    let info = &part.info;
+    json!({
+        "name": part.name,
+        "prefix": info.prefix,
+        "about": info.about,
+        "footprint": info.footprint,
+        "tags": info.tags,
+        "order": info.order.as_ref().map(|order| json!({
+            "maker": order.maker,
+            "code": order.code,
+        })),
+        "fields": info.fields.iter().map(|field| json!({
+            "name": field.name,
+            "value": field.value,
+        })).collect::<Vec<_>>(),
+        "links": info.links.iter().map(|link| json!({
+            "kind": word(link.kind),
+            "target": link.target,
+            "about": link.about,
+        })).collect::<Vec<_>>(),
+        "pins": pins(part).map(|pin| json!({
+            "number": pin.number,
+            "kind": word(pin.kind),
+            "name": pin.name,
+        })).collect::<Vec<_>>(),
+        "file": part.file.display().to_string(),
+    })
+}
+
+fn pins(part: &Part) -> impl Iterator<Item = &nova_core::Pin> {
+    part.info.shapes.iter().filter_map(|shape| match shape {
+        nova_core::Shape::Pin(pin) => Some(pin),
+        _ => None,
+    })
+}
+
+fn footprint_lines(file: &Path, footprint: &Footprint) -> Vec<String> {
+    let mut lines = vec![labeled("name", &footprint.name)];
+    lines.extend(footprint.about.iter().map(|text| labeled("about", text)));
+    lines.extend(
+        footprint
+            .lands
+            .iter()
+            .map(|land| labeled("land", &land_text(land))),
+    );
+    if let Some(area) = footprint.keepout {
+        let text = format!("{} to {}", point_text(area.from), point_text(area.to));
+        lines.push(labeled("keepout", &text));
+    }
+    lines.extend(footprint.solid.iter().map(|path| labeled("solid", path)));
+    lines.push(labeled("file", &file.display().to_string()));
+    lines
+}
+
+/// Such as `1 smd rect at 0mm 0mm size 0.8mm 0.95mm`.
+fn land_text(land: &Land) -> String {
+    let drill = land
+        .drill
+        .map(|drill| format!(" drill {}", format_mm(drill)));
+    format!(
+        "{} {} {} at {} size {} {}{}",
+        land.number,
+        word(land.kind),
+        word(land.shape),
+        point_text(land.at),
+        format_mm(land.size.width),
+        format_mm(land.size.height),
+        drill.unwrap_or_default()
+    )
+}
+
+fn footprint_json(file: &Path, footprint: &Footprint) -> Value {
+    json!({
+        "name": footprint.name,
+        "about": footprint.about,
+        "lands": footprint.lands.iter().map(|land| json!({
+            "number": land.number,
+            "kind": word(land.kind),
+            "shape": word(land.shape),
+            "at": point_json(land.at),
+            "size": [format_mm(land.size.width), format_mm(land.size.height)],
+            "drill": land.drill.map(format_mm),
+        })).collect::<Vec<_>>(),
+        "solid": footprint.solid,
+        "file": file.display().to_string(),
+    })
+}

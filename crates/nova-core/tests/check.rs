@@ -1,0 +1,210 @@
+use nova_core::{
+    Entry, Finding, FindingKind, Footprint, Group, Id, Module, Part, PlacedSymbol, Point, Project,
+    Side, SymbolInfo, SymbolLibrary, Track, Wire, check_design,
+};
+
+fn id(number: u128) -> Id {
+    Id::from_u128(number)
+}
+
+fn at(x: i64, y: i64) -> Point {
+    Point { x, y }
+}
+
+/// A library holding the symbol `Resistor/0603`.
+fn resistors(name: &str) -> SymbolLibrary {
+    let named = |name: &str| SymbolInfo {
+        name: name.into(),
+        ..SymbolInfo::default()
+    };
+    SymbolLibrary {
+        name: name.into(),
+        entries: vec![Entry::Group(Group {
+            info: named("Resistor"),
+            entries: vec![Entry::Symbol(named("0603"))],
+        })],
+    }
+}
+
+fn footprint(name: &str) -> Footprint {
+    Footprint {
+        name: name.into(),
+        about: None,
+        lands: Vec::new(),
+        ink: Vec::new(),
+        keepout: None,
+        solid: None,
+    }
+}
+
+/// The symbol library `basic`, the module `R_0603` and the footprint `R_0402`.
+fn project() -> Project {
+    let mut project = Project::default();
+    project.libraries.symbols.push(resistors("basic"));
+    project.libraries.footprints.push(footprint("R_0402"));
+    project.libraries.modules.modules.push(Module {
+        name: "R_0603".into(),
+        symbols: resistors("inside"),
+        footprint: footprint("R_0603"),
+    });
+    project
+}
+
+fn add_symbol(project: &mut Project, number: u128, reference: &str, lib: Option<&str>) {
+    let symbol = PlacedSymbol {
+        lib: lib.map(Into::into),
+        reference: reference.into(),
+        value: String::new(),
+        at: at(0, 0),
+        turn: 0,
+    };
+    project.schematic.symbols.insert(id(number), symbol);
+}
+
+fn add_part(
+    project: &mut Project,
+    number: u128,
+    reference: &str,
+    symbol: Option<u128>,
+    footprint: Option<&str>,
+) {
+    let part = Part {
+        symbol: symbol.map(id),
+        footprint: footprint.map(Into::into),
+        reference: reference.into(),
+        at: at(0, 0),
+        turn: 0,
+        side: Side::Top,
+    };
+    project.board.parts.insert(id(number), part);
+}
+
+fn add_wire(project: &mut Project, number: u128, to: Point) {
+    let wire = Wire { from: at(0, 0), to };
+    project.schematic.wires.insert(id(number), wire);
+}
+
+fn add_track(project: &mut Project, number: u128, to: Point, width: i64) {
+    let track = Track {
+        from: at(0, 0),
+        to,
+        width,
+        side: Side::Top,
+    };
+    project.board.tracks.insert(id(number), track);
+}
+
+/// The findings without their messages.
+fn found(findings: &[Finding]) -> Vec<(FindingKind, Vec<Id>)> {
+    findings
+        .iter()
+        .map(|finding| (finding.kind, finding.ids.clone()))
+        .collect()
+}
+
+fn messages(findings: &[Finding]) -> Vec<&str> {
+    findings.iter().map(|f| f.message.as_str()).collect()
+}
+
+#[test]
+fn a_correct_design_has_no_findings() {
+    assert!(check_design(&Project::default()).is_empty());
+
+    let mut project = project();
+    add_symbol(&mut project, 1, "R1", Some("basic/Resistor/0603"));
+    add_symbol(&mut project, 2, "R2", Some("R_0603/Resistor/0603"));
+    add_symbol(&mut project, 3, "R3", None);
+    // A part has the reference of its symbol.
+    add_part(&mut project, 4, "R1", Some(1), Some("R_0402"));
+    add_part(&mut project, 5, "R2", Some(2), Some("R_0603"));
+    add_part(&mut project, 6, "H1", None, None);
+    add_wire(&mut project, 7, at(1, 0));
+    add_track(&mut project, 8, at(0, 1), 1);
+    assert_eq!(check_design(&project), []);
+}
+
+#[test]
+fn finds_references_used_more_than_once() {
+    let mut project = Project::default();
+    let symbols = [
+        "R10", "R2", "R1", "R2", "R10", "R2", "R1", "R?", "R?", "", "",
+    ];
+    for (number, reference) in symbols.iter().enumerate() {
+        add_symbol(&mut project, number as u128, reference, None);
+    }
+    add_part(&mut project, 100, "C1", None, None);
+    add_part(&mut project, 101, "C1", None, None);
+
+    let findings = check_design(&project);
+    assert_eq!(
+        messages(&findings),
+        [
+            "reference R1 is used by 2 symbols",
+            "reference R2 is used by 3 symbols",
+            "reference R10 is used by 2 symbols",
+            "reference C1 is used by 2 parts",
+        ]
+    );
+    assert_eq!(findings[1].kind, FindingKind::DuplicateReference);
+    assert_eq!(findings[1].ids, [id(1), id(3), id(5)]);
+}
+
+#[test]
+fn finds_what_points_at_nothing() {
+    let mut project = project();
+    add_symbol(&mut project, 1, "R1", Some("basic/Resistor/9999"));
+    add_symbol(&mut project, 2, "R2", Some("nothing/Resistor/0603"));
+    // A group is not a symbol, and a library alone is not one either.
+    add_symbol(&mut project, 3, "R3", Some("basic/Resistor"));
+    add_symbol(&mut project, 4, "R4", Some("basic"));
+    // The library inside a module goes by the name of the module.
+    add_symbol(&mut project, 5, "R5", Some("inside/Resistor/0603"));
+    add_part(&mut project, 6, "R1", Some(99), Some("R_0201"));
+
+    let findings = check_design(&project);
+    use FindingKind::{MissingFootprint, MissingLibrarySymbol, MissingSymbol};
+    assert_eq!(
+        found(&findings),
+        [
+            (MissingLibrarySymbol, vec![id(1)]),
+            (MissingLibrarySymbol, vec![id(2)]),
+            (MissingLibrarySymbol, vec![id(3)]),
+            (MissingLibrarySymbol, vec![id(4)]),
+            (MissingLibrarySymbol, vec![id(5)]),
+            (MissingSymbol, vec![id(6)]),
+            (MissingFootprint, vec![id(6)]),
+        ]
+    );
+    assert_eq!(
+        findings[0].message,
+        "R1: no symbol \"basic/Resistor/9999\" in the libraries"
+    );
+    assert_eq!(
+        findings[5].message,
+        "R1: its symbol is not on the schematic"
+    );
+    assert_eq!(
+        findings[6].message,
+        "R1: no footprint \"R_0201\" in the libraries"
+    );
+}
+
+#[test]
+fn finds_lines_without_length_or_width() {
+    let mut project = Project::default();
+    add_wire(&mut project, 1, at(0, 0));
+    add_track(&mut project, 2, at(0, 0), 1);
+    add_track(&mut project, 3, at(1, 0), 0);
+    add_track(&mut project, 4, at(1, 0), -1);
+
+    use FindingKind::{NonPositiveWidth, ZeroLength};
+    assert_eq!(
+        found(&check_design(&project)),
+        [
+            (ZeroLength, vec![id(1)]),
+            (ZeroLength, vec![id(2)]),
+            (NonPositiveWidth, vec![id(3)]),
+            (NonPositiveWidth, vec![id(4)]),
+        ]
+    );
+}
