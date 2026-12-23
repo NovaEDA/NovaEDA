@@ -133,6 +133,13 @@ enum SchCommand {
         #[arg(default_value = ".")]
         path: PathBuf,
     },
+
+    /// List which pins are connected.
+    Nets {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -295,6 +302,7 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Migrate { path } => migrate::run(path),
         Command::Git(GitCommand::Init) => git::init(cli.verbose),
         Command::Sch(SchCommand::List { path }) => sch::list(path),
+        Command::Sch(SchCommand::Nets { path }) => sch::nets(path),
         Command::Pcb(PcbCommand::List { path }) => pcb::list(path),
         Command::Export(ExportCommand::Bom { path, output }) => {
             export::bom(path, output.as_deref())
