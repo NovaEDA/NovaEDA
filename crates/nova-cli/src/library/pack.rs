@@ -69,7 +69,8 @@ pub(crate) fn unpack(file: &Path, output: &Path) -> Result<Outcome, String> {
     for module in &modules {
         // The name comes from the file, so it must not lead out of the folder.
         let name = &module.name;
-        if !is_valid_file_name(name) {
+        // On Windows `C:x` is a file on another drive, and `a:x` part of `a`.
+        if !is_valid_file_name(name) || name.contains(':') {
             return Err(format!("module {name:?} cannot be used as a file name"));
         }
         // Some file systems do not tell the cases apart.

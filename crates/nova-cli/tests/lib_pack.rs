@@ -166,8 +166,8 @@ fn modules(names: &[&str]) -> String {
 
 #[test]
 fn a_module_cannot_choose_where_it_is_written() {
-    // `\` separates folders on Windows.
-    for name in ["..\\escape", ".."] {
+    // `\` separates folders on Windows, and `C:` there names another drive.
+    for name in ["..\\escape", "..", "C:escape", "a:b"] {
         let dir = TempDir::new();
         dir.write("a.nva_mod", &modules(&[name]));
         let run = dir.nova(&["lib", "unpack", "a.nva_mod", "-o", "un"]);
