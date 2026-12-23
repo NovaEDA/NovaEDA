@@ -216,6 +216,13 @@ enum LibCommand {
         #[arg(default_value = ".")]
         path: PathBuf,
     },
+
+    /// Create a library file with one part to start from.
+    New {
+        kind: library::make::Kind,
+        /// Name of the library and of its file.
+        name: String,
+    },
 }
 
 /// What a command did.
@@ -284,6 +291,7 @@ fn lib_command(command: &LibCommand) -> Result<Outcome, String> {
         LibCommand::Show { name, path } => view::show(name, path),
         LibCommand::Datasheet { name, path, print } => datasheet::run(name, path, *print),
         LibCommand::Check { path } => library::check::run(path),
+        LibCommand::New { kind, name } => library::make::run(*kind, name),
     }
 }
 

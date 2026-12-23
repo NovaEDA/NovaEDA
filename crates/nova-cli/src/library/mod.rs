@@ -2,6 +2,7 @@
 
 pub(crate) mod check;
 pub(crate) mod datasheet;
+pub(crate) mod make;
 pub(crate) mod view;
 
 use std::path::{Path, PathBuf};
