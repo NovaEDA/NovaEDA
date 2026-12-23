@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use nova_core::{LabelKind, Point, Wire};
+use nova_core::{Groups, LabelKind, Point, Wire};
 
 use super::names::{plain_name, scoped};
 use super::{children, find, word};
@@ -143,48 +143,30 @@ impl Buses {
 
     /// Adds which names are one net because their buses are joined.
     pub(super) fn finish(self, same_nets: &mut Vec<[NetName; 2]>) {
-        // Which wires and names are one bus.
-        let mut groups: Vec<usize> = (0..self.wires.len()).collect();
-        let mut merge = |a: usize, b: usize| {
-            let (a, b) = (groups[a], groups[b]);
-            groups
-                .iter_mut()
-                .filter(|group| **group == b)
-                .for_each(|group| *group = a);
-        };
-        for (index, wire) in self.wires.iter().enumerate() {
-            for (other_index, other) in self.wires[..index].iter().enumerate() {
-                let touches = [wire.from, wire.to].iter().any(|end| other.contains(*end))
-                    || [other.from, other.to].iter().any(|end| wire.contains(*end));
-                if touches {
-                    merge(other_index, index);
+        // The wires are numbered first, then the names.
+        let first_name = self.wires.len();
+        let mut groups = Groups::new(first_name + self.names.len());
+        let places = self.names.iter().enumerate();
+        groups.join_touching(
+            &self.wires,
+            places.map(|(index, (at, _))| (*at, first_name + index)),
+        );
+        // The members of the first name of each bus, also by their own names.
+        let mut buses: HashMap<usize, (&[NetName], HashMap<&str, &NetName>)> = HashMap::new();
+        for (index, (_, members)) in self.names.iter().enumerate() {
+            let Some((first, by_name)) = buses.get(&groups.of(first_name + index)) else {
+                let mut by_name = HashMap::new();
+                for member in members {
+                    by_name.entry(own_name(member)).or_insert(member);
                 }
-            }
-        }
-        let bus_of = |at: Point| {
-            let index = self.wires.iter().position(|wire| wire.contains(at));
-            index.map(|index| groups[index])
-        };
-        for (index, (at, members)) in self.names.iter().enumerate() {
-            let first = self.names[..index].iter().find(|(other, _)| {
-                other == at || (bus_of(*at).is_some() && bus_of(*other) == bus_of(*at))
-            });
-            let Some((_, first)) = first else {
+                buses.insert(groups.of(first_name + index), (members, by_name));
                 continue;
             };
             // Members are the same by name, and else by their place in the bus.
-            let own = |(name, _): &NetName| {
-                name.rsplit(['/', '.'])
-                    .next()
-                    .unwrap_or_default()
-                    .to_string()
-            };
-            let has_names = members
-                .iter()
-                .all(|member| first.iter().any(|other| own(other) == own(member)));
+            let has_names = (members.iter()).all(|member| by_name.contains_key(own_name(member)));
             for (place, member) in members.iter().enumerate() {
                 let other = match has_names {
-                    true => first.iter().find(|other| own(other) == own(member)),
+                    true => by_name.get(own_name(member)).copied(),
                     false => first.get(place),
                 };
                 if let Some(other) = other {
@@ -201,4 +183,9 @@ fn numbered(name: &str) -> Option<(&str, usize, usize)> {
     let (from, to) = range.split_once("..")?;
     let (from, to): (usize, usize) = (from.trim().parse().ok()?, to.trim().parse().ok()?);
     Some((name, from.min(to), from.max(to)))
+}
+
+/// The name of a net without the sheets and buses it is in.
+fn own_name((name, _): &NetName) -> &str {
+    name.rsplit(['/', '.']).next().unwrap_or_default()
 }

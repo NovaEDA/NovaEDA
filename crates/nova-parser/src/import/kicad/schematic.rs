@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use nova_core::{Id, NoConnect, PinKind, Point, Project, Shape, Wire};
+use nova_core::{Id, NoConnect, PinKind, Point, PointIndex, Project, Shape, Wire};
 
 use super::board::{id_of, read_footprint, short_name};
 use super::buses::Buses;
@@ -512,17 +512,14 @@ impl Reader<'_> {
             })
         });
         let wire_ends = (page.wires.iter()).flat_map(|(_, wire)| [wire.from, wire.to]);
-        let ends: HashSet<Point> = wire_ends.chain(pins).collect();
+        let mut ends: HashSet<Point> = wire_ends.chain(pins).collect();
+        for junction in junctions {
+            ends.remove(junction);
+        }
+        let ends = PointIndex::new(ends.into_iter().map(|end| (end, ())));
         for (_, wire) in &page.wires {
-            for &end in &ends {
-                if end != wire.from
-                    && end != wire.to
-                    && wire.contains(end)
-                    && !junctions.contains(&end)
-                {
-                    self.touching += 1;
-                }
-            }
+            let inside = (ends.on(wire)).filter(|(end, _)| *end != wire.from && *end != wire.to);
+            self.touching += inside.count();
         }
     }
 }

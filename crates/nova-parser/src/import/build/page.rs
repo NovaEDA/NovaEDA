@@ -2,7 +2,9 @@
 
 use std::collections::HashSet;
 
-use nova_core::{Direction, Id, LabelKind, NoConnect, Pin, PlacedSymbol, Point, Shape, Wire};
+use nova_core::{
+    Direction, Id, LabelKind, NoConnect, Pin, PlacedSymbol, Point, PointIndex, Shape, Wire,
+};
 
 use super::Ids;
 
@@ -210,20 +212,25 @@ impl Page {
     /// Divides wires where a junction joins two that only cross. Where
     /// something ends on a wire, it is joined without that.
     pub(crate) fn join_at(&mut self, junctions: &[Point], ids: &mut Ids) {
-        let mut ends: HashSet<(i64, i64)> = (self.wires.iter())
+        let mut ends: HashSet<Point> = (self.wires.iter())
             .flat_map(|(_, wire)| [wire.from, wire.to])
-            .map(|end| (end.x, end.y))
             .collect();
-        for &at in junctions {
-            if ends.contains(&(at.x, at.y)) {
-                continue;
+        let junctions = PointIndex::new(junctions.iter().map(|at| (*at, ())));
+        for index in 0..self.wires.len() {
+            let wire = self.wires[index].1;
+            let mut cuts: Vec<Point> = (junctions.on(&wire).map(|(at, ())| at))
+                .filter(|at| ends.insert(*at))
+                .collect();
+            cuts.sort_by_key(|at| {
+                let (x, y) = (at.x.abs_diff(wire.from.x), at.y.abs_diff(wire.from.y));
+                u128::from(x) + u128::from(y)
+            });
+            let mut last = index;
+            for at in cuts {
+                let to = std::mem::replace(&mut self.wires[last].1.to, at);
+                last = self.wires.len();
+                self.wires.push((ids.take(None), Wire { from: at, to }));
             }
-            let Some(index) = self.wires.iter().position(|(_, wire)| wire.contains(at)) else {
-                continue;
-            };
-            let to = std::mem::replace(&mut self.wires[index].1.to, at);
-            self.wires.push((ids.take(None), Wire { from: at, to }));
-            ends.insert((at.x, at.y));
         }
     }
 }

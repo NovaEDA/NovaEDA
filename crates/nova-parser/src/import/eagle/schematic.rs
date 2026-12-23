@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nova_core::{Id, LabelKind, Point, Project, Shape, Wire, nets};
+use nova_core::{Groups, Id, LabelKind, Point, Project, Shape, Wire, nets};
 
 use super::library::{Device, Gate, Libraries, Role};
 use super::{Wrong, Xml, children, members, place, spot, text, without_bars};
@@ -452,51 +452,38 @@ fn distance(a: Point, b: Point) -> u64 {
 /// Divides a segment into what hangs together in Nova. Each of the pins is
 /// with whether it is the sign of a supply.
 fn pieces(page: usize, wires: &[Wire], pins: &[(Point, bool)]) -> Vec<Piece> {
-    // Each pin is a wire without a length.
-    let single = |(at, _): &(Point, bool)| Wire { from: *at, to: *at };
-    let all: Vec<Wire> = wires
-        .iter()
-        .copied()
-        .chain(pins.iter().map(single))
-        .collect();
-    let mut piece_of: Vec<Option<usize>> = vec![None; all.len()];
-    let mut pieces = Vec::new();
-    for start in 0..all.len() {
-        if piece_of[start].is_some() {
-            continue;
+    // The wires are numbered first, then the pins.
+    let mut groups = Groups::new(wires.len() + pins.len());
+    let places = pins.iter().enumerate();
+    groups.join_touching(
+        wires,
+        places.map(|(number, (at, _))| (*at, wires.len() + number)),
+    );
+    let mut pieces: Vec<Piece> = Vec::new();
+    let mut numbers: HashMap<usize, usize> = HashMap::new();
+    for item in 0..wires.len() + pins.len() {
+        let number = *numbers.entry(groups.of(item)).or_insert(pieces.len());
+        if number == pieces.len() {
+            pieces.push(Piece {
+                page,
+                spots: Vec::new(),
+                supplies: Vec::new(),
+                labels: Vec::new(),
+            });
         }
-        let mut piece = Piece {
-            page,
-            spots: Vec::new(),
-            supplies: Vec::new(),
-            labels: Vec::new(),
-        };
-        let mut open = vec![start];
-        piece_of[start] = Some(pieces.len());
-        while let Some(index) = open.pop() {
-            let own = all[index];
-            match index.checked_sub(wires.len()) {
-                None => piece.spots.extend([own.from, own.to]),
-                Some(pin) if pins[pin].1 => piece.supplies.push(own.from),
-                Some(_) => {}
-            }
-            for (other_index, other) in all.iter().enumerate() {
-                if piece_of[other_index].is_none() && touch(&own, other) {
-                    piece_of[other_index] = Some(pieces.len());
-                    open.push(other_index);
+        let piece = &mut pieces[number];
+        match item.checked_sub(wires.len()) {
+            None => piece.spots.extend([wires[item].from, wires[item].to]),
+            Some(pin) => {
+                let (at, is_supply) = pins[pin];
+                if is_supply {
+                    piece.supplies.push(at);
+                }
+                if piece.spots.is_empty() {
+                    piece.spots.push(at);
                 }
             }
         }
-        if piece.spots.is_empty() {
-            piece.spots.push(all[start].from);
-        }
-        pieces.push(piece);
     }
     pieces
-}
-
-/// Whether one of the two ends on the other.
-fn touch(a: &Wire, b: &Wire) -> bool {
-    let is_on = |wire: &Wire, at: Point| at == wire.from || at == wire.to || wire.contains(at);
-    is_on(a, b.from) || is_on(a, b.to) || is_on(b, a.from) || is_on(b, a.to)
 }
