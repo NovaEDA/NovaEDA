@@ -199,6 +199,12 @@ pub fn parse_fp_str(text: &str) -> Result<Footprint, FileError> {
 /// Returns [`FileError::Invalid`] if the text could not be read back as the
 /// same footprint, for example a through-hole land without a drill.
 pub fn serialize_fp(footprint: &Footprint) -> Result<String, FileError> {
+    check_written(fp_text(footprint), footprint, parse_fp_str)
+}
+
+/// The text of a footprint, without checking that it reads back. Only for a
+/// caller that checks the file the text goes into.
+pub(crate) fn fp_text(footprint: &Footprint) -> String {
     let mut items = vec![
         Node::string(&footprint.name),
         Node::list("format", [Node::atom(sexpr::FORMAT.to_string())]),
@@ -219,8 +225,7 @@ pub fn serialize_fp(footprint: &Footprint) -> Result<String, FileError> {
         items.push(Node::list("solid", [Node::string(solid)]));
     }
 
-    let text = sexpr::write(&Node::list("footprint", items));
-    check_written(text, footprint, parse_fp_str)
+    sexpr::write(&Node::list("footprint", items))
 }
 
 /// Saves a footprint, replacing the file in one step.

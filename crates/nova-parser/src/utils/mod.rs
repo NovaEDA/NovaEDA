@@ -9,6 +9,7 @@
 //! | [`reference`](mod@reference) | Numbering and sorting parts such as `R1`, `R2`, `R10` |
 
 pub mod fs;
+pub(crate) mod parallel;
 pub mod path;
 pub mod reference;
 pub mod text;

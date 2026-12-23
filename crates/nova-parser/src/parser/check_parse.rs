@@ -10,32 +10,24 @@
 //! | `.nva_pcb` | As [`parse_pcb_str`] reads it |
 //! | `.nva_sym` | As [`parse_sym_str`] reads it |
 //! | `.nva_fp` | As [`parse_fp_str`] reads it |
-//! | `.nva_mod` | The JSON, each `sym` and `fp` inside, and that they belong together |
+//! | `.nva_mod` | As [`parse_mod_str`] reads it, including each `sym` and `fp` inside |
 //!
 //! Only the form of each file is checked, not the design: a missing document,
 //! a wire that connects nothing or a reference used twice is not reported.
 //! The lock file `.nva_lck` has no format yet.
 
-use std::collections::HashSet;
 use std::fmt;
 use std::io;
-use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
-
-use semver::Version;
-use serde::Deserialize;
 
 use crate::parser::fp_parser::parse_fp_str;
+use crate::parser::mod_parser::{ModError, parse_mod_str};
 use crate::parser::pcb_parser::parse_pcb_str;
 use crate::parser::prj_parser::{ProjectError, parse_prj_str};
 use crate::parser::sch_parser::parse_sch_str;
 use crate::parser::sexpr::FileError;
 use crate::parser::sym_parser::parse_sym_str;
-
-/// The major version of the `.nva_mod` format that is understood.
-const MODULE_FORMAT: u64 = 1;
+use crate::utils::parallel;
 
 /// The kinds of Nova files that can be checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -222,49 +214,11 @@ pub fn check_dir(path: impl AsRef<Path>) -> Report {
     }
     report.checked.sort();
     report.skipped.sort();
-    report.problems.extend(check_all(&report.checked));
-    report
-}
-
-/// Checks the files, several at a time. The problems are in the order of
-/// `files`.
-fn check_all(files: &[PathBuf]) -> Vec<Problem> {
-    let next = AtomicUsize::new(0);
-    // Each worker takes the next file that no other has taken, so that one
-    // large file does not hold up the rest.
-    let work = || {
-        let mut found = Vec::new();
-        loop {
-            let index = next.fetch_add(1, Ordering::Relaxed);
-            let Some(file) = files.get(index) else {
-                return found;
-            };
-            found.push((index, check_file(file).problems));
-        }
-    };
-    let workers = thread::available_parallelism()
-        .map_or(1, NonZeroUsize::get)
-        .min(files.len());
-    let mut found = thread::scope(|scope| {
-        // This thread is one of the workers. A thread that cannot be started
-        // is done without.
-        let others: Vec<_> = (1..workers)
-            .filter_map(|_| thread::Builder::new().spawn_scoped(scope, work).ok())
-            .collect();
-        let mut found = work();
-        for other in others {
-            match other.join() {
-                Ok(theirs) => found.extend(theirs),
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
-        found
+    let problems = parallel::map(&report.checked, usize::MAX, |file| {
+        check_file(file).problems
     });
-    found.sort_by_key(|(index, _)| *index);
-    found
-        .into_iter()
-        .flat_map(|(_, problems)| problems)
-        .collect()
+    report.problems.extend(problems.into_iter().flatten());
+    report
 }
 
 fn has_nova_extension(path: &Path) -> bool {
@@ -320,91 +274,16 @@ fn position(text: &str, offset: usize) -> (usize, usize) {
     (line, before[line_start..].chars().count() + 1)
 }
 
-/// The contents of a `.nva_mod` file.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ModuleFile {
-    format_version: Version,
-    modules: Vec<Module>,
-}
-
-/// One part: a symbol library and its footprint, as lines of text.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Module {
-    name: String,
-    sym: Vec<String>,
-    fp: Vec<String>,
-}
-
 fn check_module(path: &Path, text: &str) -> Vec<Problem> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let unsupported = |version: &Version| {
-        let message = format!("Unsupported module format version: {version}");
-        vec![Problem::new(path, message)]
-    };
-    let file: ModuleFile = match serde_json::from_str(text) {
-        Ok(file) => file,
-        Err(error) => {
-            // A newer format may not match at all; its version explains more.
-            let version = serde_json::from_str::<serde_json::Value>(text)
-                .ok()
-                .and_then(|value| Version::parse(value.get("format_version")?.as_str()?).ok());
-            return match version {
-                Some(version) if version.major != MODULE_FORMAT => unsupported(&version),
-                _ => vec![json_problem(path, &error)],
-            };
+    match parse_mod_str(text) {
+        Ok(_) => Vec::new(),
+        Err(ModError::Parse(error)) => {
+            vec![Problem::at(path, error.line, error.column, error.message)]
         }
-    };
-    if file.format_version.major != MODULE_FORMAT {
-        return unsupported(&file.format_version);
+        Err(ModError::Modules(messages)) => messages
+            .into_iter()
+            .map(|message| Problem::new(path, message))
+            .collect(),
+        Err(error) => vec![Problem::new(path, error.to_string())],
     }
-
-    let mut problems = Vec::new();
-    let mut names = HashSet::new();
-    for module in &file.modules {
-        let name = module.name.as_str();
-        let mut report = |message: String| {
-            let message = format!("module \"{name}\": {message}");
-            problems.push(Problem::new(path, message));
-        };
-        if !names.insert(name) {
-            report("the name is used twice".to_string());
-        }
-        // A line of an error is the number of the string in the list.
-        match parse_fp_str(&module.fp.join("\n")) {
-            Ok(footprint) if footprint.name != name => {
-                let found = footprint.name;
-                report(format!("the footprint in `fp` is named \"{found}\""));
-            }
-            Ok(_) => {}
-            Err(error) => report(format!("`fp`: {error}")),
-        }
-        match parse_sym_str(&module.sym.join("\n")) {
-            Ok(library) => {
-                let symbols = library.resolve_all();
-                if symbols.is_empty() {
-                    report("`sym` has no symbol".to_string());
-                }
-                for (symbol, info) in symbols {
-                    if info.footprint.as_deref() != Some(name) {
-                        report(format!(
-                            "symbol {symbol} in `sym` does not name the footprint \"{name}\""
-                        ));
-                    }
-                }
-            }
-            Err(error) => report(format!("`sym`: {error}")),
-        }
-    }
-    problems
-}
-
-fn json_problem(path: &Path, error: &serde_json::Error) -> Problem {
-    let text = error.to_string();
-    // The place is kept apart from the message.
-    let message = text
-        .rsplit_once(" at line ")
-        .map_or(text.as_str(), |(message, _)| message);
-    Problem::at(path, error.line(), error.column(), message)
 }

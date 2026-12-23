@@ -255,6 +255,16 @@ impl SymbolLibrary {
         collect(&self.entries, "", &mut Vec::new(), &mut all);
         all
     }
+
+    /// Calls `visit` for every symbol, in file order, with the names leading to
+    /// it and the footprint [`SymbolLibrary::resolve`] would give it. Unlike
+    /// [`SymbolLibrary::resolve_all`], nothing is copied.
+    pub(crate) fn for_each_footprint<'a>(
+        &'a self,
+        visit: &mut impl FnMut(&[&'a str], Option<&'a str>),
+    ) {
+        walk_footprints(&self.entries, None, &mut Vec::new(), visit);
+    }
 }
 
 impl Entry {
@@ -264,6 +274,26 @@ impl Entry {
             Entry::Group(group) => &group.info,
             Entry::Symbol(info) => info,
         }
+    }
+}
+
+/// The work of [`SymbolLibrary::for_each_footprint`] below `entries`, which
+/// take over `footprint` from the groups named by `path`.
+fn walk_footprints<'a>(
+    entries: &'a [Entry],
+    footprint: Option<&'a str>,
+    path: &mut Vec<&'a str>,
+    visit: &mut impl FnMut(&[&'a str], Option<&'a str>),
+) {
+    for entry in entries {
+        let info = entry.info();
+        let footprint = info.footprint.as_deref().or(footprint);
+        path.push(&info.name);
+        match entry {
+            Entry::Symbol(_) => visit(path, footprint),
+            Entry::Group(group) => walk_footprints(&group.entries, footprint, path, visit),
+        }
+        path.pop();
     }
 }
 
@@ -382,13 +412,18 @@ pub fn parse_sym_str(text: &str) -> Result<SymbolLibrary, FileError> {
 /// Returns [`FileError::Invalid`] if the text could not be read back as the
 /// same library, for example because of an absolute link path.
 pub fn serialize_sym(library: &SymbolLibrary) -> Result<String, FileError> {
+    check_written(sym_text(library), library, parse_sym_str)
+}
+
+/// The text of a library, without checking that it reads back. Only for a
+/// caller that checks the file the text goes into.
+pub(crate) fn sym_text(library: &SymbolLibrary) -> String {
     let mut items = vec![
         Node::string(&library.name),
         Node::list("format", [Node::atom(sexpr::FORMAT.to_string())]),
     ];
     items.extend(library.entries.iter().map(entry_node));
-    let text = sexpr::write(&Node::list("symbols", items));
-    check_written(text, library, parse_sym_str)
+    sexpr::write(&Node::list("symbols", items))
 }
 
 /// Saves a library, replacing the file in one step.
