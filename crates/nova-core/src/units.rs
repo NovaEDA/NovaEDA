@@ -14,8 +14,6 @@
 //! Files always use `mm`. [`parse_length`] also reads `mil` and `in`, for
 //! values typed by the user.
 
-use std::fmt::Write;
-
 /// A position in a design file, in nanometers.
 ///
 /// `x` grows to the right and `y` grows downward.
@@ -53,7 +51,7 @@ const FULL_TURN: i128 = 360_000;
 /// # Examples
 ///
 /// ```
-/// use nova_parser::utils::units::parse_mm;
+/// use nova_core::units::parse_mm;
 ///
 /// assert_eq!(parse_mm("0.825mm"), Some(825_000));
 /// assert_eq!(parse_mm("-1.48mm"), Some(-1_480_000));
@@ -73,7 +71,7 @@ pub fn parse_mm(text: &str) -> Option<i64> {
 /// # Examples
 ///
 /// ```
-/// use nova_parser::utils::units::format_mm;
+/// use nova_core::units::format_mm;
 ///
 /// assert_eq!(format_mm(25_400_000), "25.4mm");
 /// assert_eq!(format_mm(-500_000), "-0.5mm");
@@ -99,7 +97,7 @@ pub fn format_mm(nanometers: i64) -> String {
 /// # Examples
 ///
 /// ```
-/// use nova_parser::utils::units::parse_length;
+/// use nova_core::units::parse_length;
 ///
 /// // The same length in all three units.
 /// assert_eq!(parse_length("2.54mm"), Some(2_540_000));
@@ -131,7 +129,7 @@ pub fn parse_length(text: &str) -> Option<i64> {
 /// # Examples
 ///
 /// ```
-/// use nova_parser::utils::units::parse_deg;
+/// use nova_core::units::parse_deg;
 ///
 /// assert_eq!(parse_deg("90deg"), Some(90_000));
 /// assert_eq!(parse_deg("360deg"), None);
@@ -153,7 +151,7 @@ pub fn parse_deg(text: &str) -> Option<u32> {
 /// # Examples
 ///
 /// ```
-/// use nova_parser::utils::units::format_deg;
+/// use nova_core::units::format_deg;
 ///
 /// assert_eq!(format_deg(90_000), "90deg");
 /// assert_eq!(format_deg(22_500), "22.5deg");
@@ -196,21 +194,47 @@ fn parse_fixed(number: &str, decimals: u32) -> Option<i128> {
 
 /// The inverse of [`parse_fixed`], in the shortest form, followed by `unit`.
 ///
-/// Files hold many coordinates, so the text is built in a single allocation.
+/// Files hold many coordinates, so the digits are written by hand, which takes
+/// a fraction of the time of `write!`, into a single allocation.
 fn format_fixed(negative: bool, magnitude: u64, decimals: u32, unit: &str) -> String {
+    // Enough for the longest value, `-9223372036854.775808`. The digits are
+    // made from the last one, so it is filled from the end.
+    let mut number = [0_u8; 24];
+    let mut start = number.len();
+    let mut put = |character| {
+        start -= 1;
+        number[start] = character;
+    };
+    let digit = |value: u64| b'0' + (value % 10) as u8;
+
     let scale = 10_u64.pow(decimals);
-    let (whole, fraction) = (magnitude / scale, magnitude % scale);
-    // Enough for the longest value, `-9223372036854.775808mm`.
-    let mut text = String::with_capacity(24);
-    if negative {
-        text.push('-');
-    }
-    // Writing to a `String` cannot fail.
-    let _ = write!(text, "{whole}");
+    let (mut whole, mut fraction) = (magnitude / scale, magnitude % scale);
     if fraction != 0 {
-        let _ = write!(text, ".{fraction:0width$}", width = decimals as usize);
-        text.truncate(text.trim_end_matches('0').len());
+        let mut places = decimals;
+        while fraction.is_multiple_of(10) {
+            fraction /= 10;
+            places -= 1;
+        }
+        for _ in 0..places {
+            put(digit(fraction));
+            fraction /= 10;
+        }
+        put(b'.');
     }
+    loop {
+        put(digit(whole));
+        whole /= 10;
+        if whole == 0 {
+            break;
+        }
+    }
+    if negative {
+        put(b'-');
+    }
+
+    let number = &number[start..];
+    let mut text = String::with_capacity(number.len() + unit.len());
+    text.extend(number.iter().copied().map(char::from));
     text.push_str(unit);
     text
 }

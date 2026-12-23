@@ -11,6 +11,6 @@
 pub mod fs;
 pub(crate) mod parallel;
 pub mod path;
-pub mod reference;
 pub mod text;
-pub mod units;
+
+pub use nova_core::{reference, units};

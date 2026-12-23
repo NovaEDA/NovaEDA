@@ -18,7 +18,7 @@ use std::cmp::Ordering;
 /// # Examples
 ///
 /// ```
-/// use nova_parser::utils::reference::split_reference;
+/// use nova_core::reference::split_reference;
 ///
 /// assert_eq!(split_reference("R12"), Some(("R", 12)));
 /// assert_eq!(split_reference("R?"), None); // not numbered yet
@@ -47,7 +47,7 @@ pub fn split_reference(reference: &str) -> Option<(&str, u32)> {
 /// # Examples
 ///
 /// ```
-/// use nova_parser::utils::reference::next_reference;
+/// use nova_core::reference::next_reference;
 ///
 /// assert_eq!(next_reference("R", ["R1", "R2", "R4", "C7"]), "R3");
 /// assert_eq!(next_reference("D", []), "D1");
@@ -89,7 +89,7 @@ pub fn next_reference<'a>(prefix: &str, used: impl IntoIterator<Item = &'a str>)
 /// # Examples
 ///
 /// ```
-/// use nova_parser::utils::reference::natural_cmp;
+/// use nova_core::reference::natural_cmp;
 ///
 /// let mut names = ["R10", "R2", "R1"];
 /// names.sort_by(|a, b| natural_cmp(a, b));
