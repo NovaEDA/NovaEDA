@@ -198,7 +198,7 @@ enum LibCommand {
 
     /// Open the data sheet of a part.
     ///
-    /// Web addresses and pdf, txt, md, png and jpg files are opened.
+    /// Web addresses, and pdf, png, jpg, txt and md files, are opened.
     Datasheet {
         /// Such as `basic/Resistor/0603`.
         name: String,
