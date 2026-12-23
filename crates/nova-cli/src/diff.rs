@@ -166,9 +166,14 @@ fn design(
     let project = parse_prj_str(&text).map_err(|error| format!("{manifest}: {error}"))?;
     let documents = &project.documents;
     let read = |path: &Path| {
-        // Git wants `/` on every system.
+        // Git wants `/` on every system. The path is taken apart by the rules
+        // of this one: elsewhere than on Windows a `\` is a letter of a name,
+        // and must not become a separator that was never checked.
         let path = path.strip_prefix(".").unwrap_or(path);
-        let path = path.to_string_lossy().replace('\\', "/");
+        let names: Vec<_> = (path.components())
+            .map(|name| name.as_os_str().to_string_lossy())
+            .collect();
+        let path = names.join("/");
         read(&path).map(|text| text.map(|text| (path, text)))
     };
     let mut design = Design::default();

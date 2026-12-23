@@ -103,3 +103,18 @@ fn says_what_is_wrong_with_a_revision() {
     assert_eq!(run.code, 2);
     assert!(run.stderr.contains("git"), "{}", run.stderr);
 }
+
+/// On these systems `\\` is a letter of a file name and not a separator.
+#[cfg(unix)]
+#[test]
+fn a_document_name_cannot_lead_out_of_the_project() {
+    let repository = Repository::with_resistor();
+    common::write_schematic(&repository.dir, "outside.nva_sch");
+    let manifest = repository.dir.read("blink/blink.nva_prj");
+    let tricky = manifest.replace("blink.nva_sch", "..\\\\outside.nva_sch");
+    assert_ne!(manifest, tricky);
+    repository.dir.write("blink/blink.nva_prj", &tricky);
+    let run = repository.nova(&["diff"]);
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    assert!(run.stderr.contains("No such file"), "{}", run.stderr);
+}
