@@ -3,7 +3,9 @@
 use std::path::Path;
 
 use nova_parser::parser::prj_parser::create_prj;
+use nova_parser::utils::fs::write_replacing;
 use nova_parser::utils::path::is_valid_file_name;
+use nova_schematic::DEFAULT_SYMBOLS;
 use serde_json::json;
 
 use crate::{Outcome, git};
@@ -20,6 +22,9 @@ pub(crate) fn run(name: &str, with_git: bool, verbose: bool) -> Result<Outcome, 
         return Err(format!("{name} already exists"));
     }
     let project = create_prj(folder, name).map_err(|error| error.to_string())?;
+    let symbols = folder.join("lib").join("std.nva_sym");
+    write_replacing(&symbols, DEFAULT_SYMBOLS)
+        .map_err(|error| format!("{}: {error}", symbols.display()))?;
 
     // The project is there by now; git not working does not undo that.
     let git = with_git
@@ -35,6 +40,7 @@ pub(crate) fn run(name: &str, with_git: bool, verbose: bool) -> Result<Outcome, 
             lines.push(folder.join(path).display().to_string());
         }
         lines.push(project.manifest_path().display().to_string());
+        lines.push(symbols.display().to_string());
     }
     Ok(Outcome {
         lines,

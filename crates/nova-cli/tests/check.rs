@@ -24,7 +24,7 @@ fn a_new_project_has_no_problems() {
     let dir = project();
     let run = dir.nova(&["check", "blink"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    assert_eq!(run.stdout, "no problems in 3 files\n");
+    assert_eq!(run.stdout, "no problems in 4 files\n");
 
     // The folder to look at is the current one unless another is named.
     let run = dir.nova(&["-C", "blink", "check", "--quiet"]);
@@ -104,7 +104,7 @@ fn tells_the_result_as_json() {
     let run = dir.nova(&["check", "blink", "--json"]);
     assert_eq!(run.code, 1, "{}", run.stderr);
     let json: serde_json::Value = serde_json::from_str(&run.stdout).unwrap();
-    assert_eq!(json["files"], 3);
+    assert_eq!(json["files"], 4);
     assert_eq!(json["problems"].as_array().unwrap().len(), 0);
     assert_eq!(json["findings"][0]["kind"], "duplicate-reference");
     assert_eq!(json["findings"][0]["ids"].as_array().unwrap().len(), 2);

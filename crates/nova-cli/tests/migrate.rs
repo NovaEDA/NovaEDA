@@ -18,7 +18,7 @@ fn files_in_the_current_format_are_left_as_they_are() {
 
     let run = dir.nova(&["migrate", "blink"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    assert_eq!(run.stdout, "3 files checked, nothing to migrate\n");
+    assert_eq!(run.stdout, "4 files checked, nothing to migrate\n");
     assert_eq!(read(), before);
 }
 
