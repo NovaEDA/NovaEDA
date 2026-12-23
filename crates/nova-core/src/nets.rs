@@ -1,9 +1,9 @@
 //! Which pins and wires of the schematic are joined together.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use crate::reference::natural_cmp;
-use crate::{Id, Label, Pin, PinKind, Point, Project, Shape, SymbolInfo, Wire};
+use crate::{Groups, Id, Label, Pin, PinKind, Point, Project, Shape, SymbolInfo, Wire};
 
 /// A pin of a symbol on the schematic.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,52 +66,28 @@ pub struct Net {
 /// assert_eq!(nets(&project).len(), 1);
 /// ```
 pub fn nets(project: &Project) -> Vec<Net> {
-    let wires: Vec<(&Id, &Wire)> = project.schematic.wires.iter().collect();
+    let wires: Vec<Wire> = project.schematic.wires.values().copied().collect();
     let labels: Vec<(&Id, &Label)> = project.schematic.labels.iter().collect();
     let pins = placed_pins(project);
     // The wires are numbered first, then the labels, then the pins.
     let first_pin = wires.len() + labels.len();
-    let mut parents: Vec<usize> = (0..first_pin + pins.len()).collect();
-
-    // Every point where something ends, with one of the things ending there.
-    let mut ends: BTreeMap<(i64, i64), usize> = BTreeMap::new();
-    let wire_ends = (wires.iter().enumerate())
-        .flat_map(|(item, (_, wire))| [(item, wire.from), (item, wire.to)]);
+    let mut groups = Groups::new(first_pin + pins.len());
     let label_ends =
-        (labels.iter().enumerate()).map(|(number, (_, label))| (wires.len() + number, label.at));
+        (labels.iter().enumerate()).map(|(number, (_, label))| (label.at, wires.len() + number));
     let pin_ends = (pins.iter().enumerate())
-        .filter_map(|(number, placed)| Some((first_pin + number, placed.at?)));
-    for (item, point) in wire_ends.chain(label_ends).chain(pin_ends) {
-        let first = *ends.entry((point.x, point.y)).or_insert(item);
-        join(&mut parents, first, item);
-    }
+        .filter_map(|(number, placed)| Some((placed.at?, first_pin + number)));
+    groups.join_touching(&wires, label_ends.chain(pin_ends));
     let mut named: HashMap<&str, usize> = HashMap::new();
     for (number, (_, label)) in labels.iter().enumerate() {
         let item = wires.len() + number;
         let first = *named.entry(&label.name).or_insert(item);
-        join(&mut parents, first, item);
-    }
-
-    // A wire also joins what ends in its middle.
-    for (item, (_, wire)) in wires.iter().enumerate() {
-        let (a, b) = (wire.from, wire.to);
-        // The points are sorted by `x`, then `y`, so this range holds all
-        // that are within the wire's bounds.
-        let low = (a.x.min(b.x), a.y.min(b.y));
-        let high = (a.x.max(b.x), a.y.max(b.y));
-        for (&(x, y), &other) in ends.range(low..=high) {
-            if wire.contains(Point { x, y }) {
-                join(&mut parents, item, other);
-            }
-        }
+        groups.join(first, item);
     }
 
     let mut nets: Vec<Net> = Vec::new();
     let mut numbers: HashMap<usize, usize> = HashMap::new();
     let mut net_of = |item: usize, nets: &mut Vec<Net>| {
-        let number = *numbers
-            .entry(root(&mut parents, item))
-            .or_insert(nets.len());
+        let number = *numbers.entry(groups.of(item)).or_insert(nets.len());
         if number == nets.len() {
             nets.push(Net::default());
         }
@@ -122,9 +98,9 @@ pub fn nets(project: &Project) -> Vec<Net> {
         let net = net_of(first_pin + number, &mut nets);
         nets[net].pins.push(placed.pin);
     }
-    for (item, (id, _)) in wires.iter().enumerate() {
+    for (item, id) in project.schematic.wires.keys().enumerate() {
         let net = net_of(item, &mut nets);
-        nets[net].wires.push(**id);
+        nets[net].wires.push(*id);
     }
     for (number, (id, label)) in labels.iter().enumerate() {
         let net = net_of(wires.len() + number, &mut nets);
@@ -180,19 +156,4 @@ pub(crate) fn placed_pins(project: &Project) -> Vec<PlacedPin> {
         }
     }
     pins
-}
-
-/// The item that stands for everything joined to `item`.
-fn root(parents: &mut [usize], mut item: usize) -> usize {
-    while parents[item] != item {
-        parents[item] = parents[parents[item]];
-        item = parents[item];
-    }
-    item
-}
-
-/// Joins the groups of two items.
-fn join(parents: &mut [usize], a: usize, b: usize) {
-    let (a, b) = (root(parents, a), root(parents, b));
-    parents[b] = a;
 }

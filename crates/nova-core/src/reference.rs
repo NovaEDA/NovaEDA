@@ -6,6 +6,7 @@
 //! order people expect.
 
 use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
 
 /// Splits a designator into its prefix and number.
 ///
@@ -73,6 +74,75 @@ pub fn next_reference<'a>(prefix: &str, used: impl IntoIterator<Item = &'a str>)
         }
     }
     format!("{prefix}{free}")
+}
+
+/// The designators of a design, to hand out many new ones.
+///
+/// It gives the same ones as calling [`next_reference`] for each, but does
+/// not look through the whole design every time.
+///
+/// # Examples
+///
+/// ```
+/// use nova_core::reference::FreeReferences;
+///
+/// let mut free = FreeReferences::new(["R1", "R3"]);
+/// assert_eq!(free.take("R"), "R2");
+/// assert_eq!(free.take("R"), "R4");
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct FreeReferences {
+    used: HashSet<String>,
+    /// The numbers in use with each prefix.
+    numbers: HashMap<String, HashSet<u32>>,
+    /// The number to try next for each prefix. All below it are in use.
+    next: HashMap<String, u64>,
+}
+
+impl FreeReferences {
+    /// Starts with the designators that are in use.
+    pub fn new<'a>(used: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut free = FreeReferences::default();
+        for reference in used {
+            free.add(reference);
+        }
+        free
+    }
+
+    /// Marks a designator as used. Returns whether it was free.
+    pub fn add(&mut self, reference: &str) -> bool {
+        if self.used.contains(reference) {
+            return false;
+        }
+        self.used.insert(reference.to_string());
+        if let Some((prefix, number)) = split_reference(reference) {
+            match self.numbers.get_mut(prefix) {
+                Some(numbers) => numbers.insert(number),
+                None => {
+                    let numbers = HashSet::from([number]);
+                    self.numbers.insert(prefix.to_string(), numbers).is_none()
+                }
+            };
+        }
+        true
+    }
+
+    /// Hands out the first free designator that starts with `prefix`.
+    pub fn take(&mut self, prefix: &str) -> String {
+        let mut number = self.next.get(prefix).copied().unwrap_or(1);
+        loop {
+            let reference = format!("{prefix}{number}");
+            number += 1;
+            // `R007` takes the number 7, although `R7` is another text.
+            let is_taken = split_reference(&reference).is_some_and(|(prefix, number)| {
+                (self.numbers.get(prefix)).is_some_and(|numbers| numbers.contains(&number))
+            });
+            if !is_taken && self.add(&reference) {
+                self.next.insert(prefix.to_string(), number);
+                return reference;
+            }
+        }
+    }
 }
 
 /// Compares two names, treating runs of digits as numbers.

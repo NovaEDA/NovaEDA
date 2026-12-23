@@ -18,6 +18,7 @@
 mod annotate;
 mod check;
 mod compare;
+mod connect;
 mod edit;
 mod erc;
 mod library;
@@ -32,6 +33,7 @@ pub use compare::{
     Change, ChangeKind, Conflict, Merged, PropertyChange, diff_boards, diff_schematics,
     merge_boards, merge_schematics,
 };
+pub use connect::{Groups, PointIndex};
 pub use edit::{Command, CommandError, History, Object};
 pub use erc::{erc, netlist_errors};
 pub use library::{
