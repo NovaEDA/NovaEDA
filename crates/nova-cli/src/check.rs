@@ -82,7 +82,7 @@ pub(crate) fn problem_json(problem: &Problem) -> Value {
     })
 }
 
-fn finding_json(finding: &Finding) -> Value {
+pub(crate) fn finding_json(finding: &Finding) -> Value {
     let kind = match finding.kind {
         FindingKind::DuplicateReference => "duplicate-reference",
         FindingKind::ZeroLength => "zero-length",

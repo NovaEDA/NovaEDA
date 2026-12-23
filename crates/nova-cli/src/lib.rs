@@ -209,6 +209,13 @@ enum LibCommand {
         #[arg(long)]
         print: bool,
     },
+
+    /// Look for names used twice and pins that do not go with lands.
+    Check {
+        /// A project, a folder of libraries or one library file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
 }
 
 /// What a command did.
@@ -276,6 +283,7 @@ fn lib_command(command: &LibCommand) -> Result<Outcome, String> {
         LibCommand::Search { query, path } => view::search(query, path),
         LibCommand::Show { name, path } => view::show(name, path),
         LibCommand::Datasheet { name, path, print } => datasheet::run(name, path, *print),
+        LibCommand::Check { path } => library::check::run(path),
     }
 }
 
