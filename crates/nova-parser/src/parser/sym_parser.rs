@@ -455,11 +455,9 @@ fn definition(mut form: Form, is_group: bool) -> Result<Group, ParseError> {
             }
             "link" => info.links.push(link(&mut item)?),
             "order" => {
-                let [maker] = item.required(":maker")?;
-                let [code] = item.required(":code")?;
                 let order = Order {
-                    maker: maker.as_string()?,
-                    code: code.as_string()?,
+                    maker: item.required_string(":maker")?,
+                    code: item.required_string(":code")?,
                 };
                 set_once(&mut info.order, order, node)?;
             }
@@ -526,13 +524,7 @@ fn pin(item: &mut Form) -> Result<Pin, ParseError> {
         return Err(length_node.error("a pin length must not be negative"));
     }
 
-    let [toward_node] = item.required(":toward")?;
-    let word = toward_node.as_atom()?;
-    let toward = Direction::ALL
-        .iter()
-        .copied()
-        .find(|d| d.as_str() == word)
-        .ok_or_else(|| toward_node.error("`:toward` is one of up, down, left, right"))?;
+    let toward = item.word(":toward")?;
 
     Ok(Pin {
         number,
@@ -544,14 +536,14 @@ fn pin(item: &mut Form) -> Result<Pin, ParseError> {
     })
 }
 
-fn entry_node(entry: &Entry) -> Node {
+fn entry_node(entry: &Entry) -> Node<'_> {
     match entry {
         Entry::Group(group) => definition_node("group", &group.info, &group.entries),
         Entry::Symbol(info) => definition_node("symbol", info, &[]),
     }
 }
 
-fn definition_node(word: &str, info: &SymbolInfo, entries: &[Entry]) -> Node {
+fn definition_node<'a>(word: &'a str, info: &'a SymbolInfo, entries: &'a [Entry]) -> Node<'a> {
     let mut items = vec![Node::string(&info.name)];
     for (label, value) in [
         (":prefix", &info.prefix),
@@ -593,32 +585,21 @@ fn definition_node(word: &str, info: &SymbolInfo, entries: &[Entry]) -> Node {
     Node::list(word, items)
 }
 
-fn shape_node(shape: &Shape) -> Node {
-    let line = |word, from: &Point, to: &Point| {
-        Node::list(
-            word,
-            [
-                Node::atom(":from"),
-                Node::length(from.x),
-                Node::length(from.y),
-                Node::atom(":to"),
-                Node::length(to.x),
-                Node::length(to.y),
-            ],
-        )
+fn shape_node(shape: &Shape) -> Node<'_> {
+    let line = |word: &'static str, from, to| {
+        let ends = [Node::point(":from", from), Node::point(":to", to)];
+        Node::list(word, ends.into_iter().flatten())
     };
     match shape {
-        Shape::Box { from, to } => line("box", from, to),
-        Shape::Stroke { from, to } => line("stroke", from, to),
+        Shape::Box { from, to } => line("box", *from, *to),
+        Shape::Stroke { from, to } => line("stroke", *from, *to),
         Shape::Pin(pin) => {
             let mut parts = vec![Node::atom(&pin.number), Node::atom(pin.kind.as_str())];
             if let Some(name) = &pin.name {
                 parts.extend([Node::atom(":name"), Node::string(name)]);
             }
+            parts.extend(Node::point(":at", pin.at));
             parts.extend([
-                Node::atom(":at"),
-                Node::length(pin.at.x),
-                Node::length(pin.at.y),
                 Node::atom(":len"),
                 Node::length(pin.length),
                 Node::atom(":toward"),

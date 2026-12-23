@@ -1,0 +1,118 @@
+use std::fs;
+
+use nova_parser::parser::sch_parser::{
+    Schematic, parse_sch, parse_sch_str, save_sch, serialize_sch,
+};
+use nova_parser::parser::sexpr::FileError;
+use nova_parser::utils::units::Point;
+use uuid::Uuid;
+
+const EXAMPLE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../example/files/demo-sch.nva_sch"
+);
+const ID1: &str = "11111111-1111-4111-8111-111111111111";
+const ID2: &str = "22222222-2222-4222-8222-222222222222";
+
+fn id(text: &str) -> Uuid {
+    text.parse().unwrap()
+}
+
+fn symbol(id: &str) -> String {
+    format!("(symbol \"{id}\" :ref \"R1\" :value \"1k\" :at 0mm 0mm :turn 90deg)")
+}
+
+fn wire(id: &str) -> String {
+    format!("(wire \"{id}\" :from 0mm 0mm :to 1mm 0mm)")
+}
+
+fn schematic(body: &str) -> String {
+    format!("(schematic\n  (format 1)\n  {body})\n")
+}
+
+#[test]
+fn reads_the_example() {
+    let schematic = parse_sch(EXAMPLE).unwrap();
+    assert_eq!((schematic.symbols.len(), schematic.wires.len()), (2, 1));
+    let r1 = &schematic.symbols[&id(ID1)];
+    assert_eq!(r1.lib.as_deref(), Some("R_0603/Resistor/0603"));
+    assert_eq!((r1.reference.as_str(), r1.value.as_str()), ("R1", "330"));
+    assert_eq!(
+        r1.at,
+        Point {
+            x: 25_400_000,
+            y: 25_400_000
+        }
+    );
+    assert_eq!(r1.turn, 0);
+    let wire = schematic.wires.values().next().unwrap();
+    assert_eq!(wire.to.y, 36_830_000);
+}
+
+#[test]
+fn writes_the_example_back_byte_for_byte() {
+    let text = fs::read_to_string(EXAMPLE).unwrap();
+    assert_eq!(serialize_sch(&parse_sch_str(&text).unwrap()).unwrap(), text);
+}
+
+#[test]
+fn writes_an_empty_schematic_like_a_new_project() {
+    let text = serialize_sch(&Schematic::default()).unwrap();
+    assert_eq!(text, "(schematic\n  (format 1))\n");
+}
+
+#[test]
+fn saves_each_kind_in_id_order() {
+    let text = schematic(&format!(
+        "{} {} {}",
+        wire(ID1),
+        symbol(ID2),
+        symbol(ID1).replace(ID1, "00000000-0000-4000-8000-000000000000")
+    ));
+    let saved = serialize_sch(&parse_sch_str(&text).unwrap()).unwrap();
+    let positions: Vec<_> = ["00000000", "22222222", "11111111"]
+        .iter()
+        .map(|start| saved.find(start).unwrap())
+        .collect();
+    assert!(positions.is_sorted(), "symbols first, then wires: {saved}");
+}
+
+#[test]
+fn rejects_mistakes() {
+    for (body, expected) in [
+        (format!("{} {}", symbol(ID1), symbol(ID1)), "used twice"),
+        (format!("{} {}", symbol(ID1), wire(ID1)), "used twice"),
+        (symbol("R1"), "UUID"),
+        (symbol(ID1).replace(":ref \"R1\"", ""), "needs `:ref`"),
+        (symbol(ID1).replace("90deg", "360deg"), "angle"),
+        (symbol(ID1).replace("\"1k\"", "1k"), "quotes"),
+        (wire(ID1).replace(":to", ":too"), "needs `:to`"),
+        (
+            wire(ID1).replace("1mm 0mm", "1mm 0mm :width 1mm"),
+            "unexpected `:width`",
+        ),
+        ("(label \"a\")".into(), "unknown"),
+    ] {
+        match parse_sch_str(&schematic(&body)) {
+            Err(FileError::Parse(error)) => {
+                assert_eq!(error.line, 3, "{body}: {error}");
+                assert!(error.message.contains(expected), "{body}: {error}");
+            }
+            other => panic!("{body}: {other:?}"),
+        }
+    }
+    assert!(parse_sch_str("(board (format 1))").is_err());
+    assert!(matches!(
+        parse_sch_str("(schematic (format 9))"),
+        Err(FileError::UnsupportedVersion(_))
+    ));
+}
+
+#[test]
+fn saves_and_reloads() {
+    let path = std::env::temp_dir().join(format!("nova-{}.nva_sch", Uuid::new_v4()));
+    let schematic = parse_sch(EXAMPLE).unwrap();
+    save_sch(&path, &schematic).unwrap();
+    assert_eq!(parse_sch(&path).unwrap(), schematic);
+    fs::remove_file(path).unwrap();
+}

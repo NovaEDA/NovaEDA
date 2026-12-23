@@ -28,10 +28,15 @@
 //! on has its own line, indented two more spaces. The same tree therefore
 //! always gives the same text, which keeps version control diffs small.
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::collections::btree_map::{Entry, VacantEntry};
 use std::io;
 
+use uuid::Uuid;
+
 use crate::utils::text::{quote_into, unquote};
-use crate::utils::units::{Point, format_mm, parse_mm};
+use crate::utils::units::{Point, format_deg, format_mm, parse_deg, parse_mm};
 
 /// The deepest allowed nesting of lists. It keeps a damaged or hostile file
 /// from exhausting the stack.
@@ -41,41 +46,44 @@ pub const MAX_DEPTH: usize = 64;
 pub const FORMAT: u32 = 1;
 
 /// What a [`Node`] holds.
+///
+/// Text is borrowed where possible: from the file that was read, or from the
+/// data being saved. Only a string with escapes needs memory of its own.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Value {
+pub enum Value<'a> {
     /// Unquoted text, such as `land`, `:at` or `0.8mm`.
-    Atom(String),
+    Atom(Cow<'a, str>),
     /// A quoted string, with its escapes already resolved.
-    Str(String),
+    Str(Cow<'a, str>),
     /// The items between `(` and `)`.
-    List(Vec<Node>),
+    List(Vec<Node<'a>>),
 }
 
 /// One expression, with the place where it starts in the file.
 ///
 /// Two nodes are equal if their values are equal, wherever they stand.
 #[derive(Debug, Clone)]
-pub struct Node {
+pub struct Node<'a> {
     /// What the node holds.
-    pub value: Value,
+    pub value: Value<'a>,
     /// Line number, from 1. It is 0 for a node built by the program.
     pub line: usize,
     /// Column in characters, from 1. It is 0 for a node built by the program.
     pub column: usize,
 }
 
-impl PartialEq for Node {
+impl PartialEq for Node<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.value == other.value
     }
 }
 
-impl Node {
+impl<'a> Node<'a> {
     fn is_list(&self) -> bool {
         matches!(self.value, Value::List(_))
     }
 
-    fn built(value: Value) -> Self {
+    fn built(value: Value<'a>) -> Self {
         Node {
             value,
             line: 0,
@@ -84,12 +92,12 @@ impl Node {
     }
 
     /// An unquoted word. It is written as given.
-    pub fn atom(text: impl Into<String>) -> Self {
+    pub fn atom(text: impl Into<Cow<'a, str>>) -> Self {
         Self::built(Value::Atom(text.into()))
     }
 
     /// A quoted string.
-    pub fn string(text: impl Into<String>) -> Self {
+    pub fn string(text: impl Into<Cow<'a, str>>) -> Self {
         Self::built(Value::Str(text.into()))
     }
 
@@ -98,9 +106,25 @@ impl Node {
         Self::atom(format_mm(nanometers))
     }
 
+    /// An angle in millidegrees, written like `90deg`.
+    pub fn angle(millidegrees: u32) -> Self {
+        Self::atom(format_deg(millidegrees))
+    }
+
+    /// A label and a position, such as `:at 1mm 2mm`.
+    pub fn point(label: &'a str, point: Point) -> [Node<'a>; 3] {
+        [
+            Self::atom(label),
+            Self::length(point.x),
+            Self::length(point.y),
+        ]
+    }
+
     /// A list that starts with the word `name`.
-    pub fn list(name: &str, items: impl IntoIterator<Item = Node>) -> Self {
-        let mut all = vec![Self::atom(name)];
+    pub fn list(name: &'a str, items: impl IntoIterator<Item = Node<'a>>) -> Self {
+        let items = items.into_iter();
+        let mut all = Vec::with_capacity(1 + items.size_hint().0);
+        all.push(Self::atom(name));
         all.extend(items);
         Self::built(Value::List(all))
     }
@@ -132,8 +156,13 @@ impl Node {
     ///
     /// Returns [`ParseError`] if the node is an atom or a list.
     pub fn as_string(&self) -> Result<String, ParseError> {
+        self.quoted().map(str::to_string)
+    }
+
+    /// Like [`Node::as_string`], without copying.
+    fn quoted(&self) -> Result<&str, ParseError> {
         match &self.value {
-            Value::Str(text) => Ok(text.clone()),
+            Value::Str(text) => Ok(text),
             _ => Err(self.error("expected a string in quotes")),
         }
     }
@@ -146,6 +175,38 @@ impl Node {
     pub fn as_length(&self) -> Result<i64, ParseError> {
         parse_mm(self.as_atom()?)
             .ok_or_else(|| self.error("expected a length such as `1.27mm`, at most 6 decimals"))
+    }
+
+    /// A length that must be more than zero, such as a width.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] if the node is not such a length.
+    pub fn as_positive_length(&self) -> Result<i64, ParseError> {
+        let length = self.as_length()?;
+        if length <= 0 {
+            return Err(self.error("this length must be more than zero"));
+        }
+        Ok(length)
+    }
+
+    /// An angle such as `90deg`, in millidegrees.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] if the node is not an angle below `360deg`.
+    pub fn as_angle(&self) -> Result<u32, ParseError> {
+        parse_deg(self.as_atom()?)
+            .ok_or_else(|| self.error("expected an angle from `0deg` to below `360deg`"))
+    }
+
+    /// The identifier of an object: a UUID in quotes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] if the node is not a string holding a UUID.
+    pub fn as_id(&self) -> Result<Uuid, ParseError> {
+        Uuid::parse_str(self.quoted()?).map_err(|_| self.error("expected an ID, which is a UUID"))
     }
 }
 
@@ -200,7 +261,7 @@ pub enum FileError {
 /// assert_eq!(write(&node), "(solid \"r.step\")\n");
 /// # Ok::<(), nova_parser::parser::sexpr::ParseError>(())
 /// ```
-pub fn parse(text: &str) -> Result<Node, ParseError> {
+pub fn parse(text: &str) -> Result<Node<'_>, ParseError> {
     let mut reader = Reader {
         rest: text.strip_prefix('\u{feff}').unwrap_or(text),
         line: 1,
@@ -226,7 +287,7 @@ struct Reader<'a> {
     column: usize,
     /// Items of the lists that are still open, the innermost last. Shared, so
     /// that a list is allocated once, when it is complete.
-    items: Vec<Node>,
+    items: Vec<Node<'a>>,
 }
 
 impl<'a> Reader<'a> {
@@ -234,7 +295,12 @@ impl<'a> Reader<'a> {
     fn take(&mut self, bytes: usize) -> &'a str {
         let (taken, rest) = self.rest.split_at(bytes);
         self.rest = rest;
-        self.column += taken.chars().count();
+        // Nearly all text is ASCII, where bytes are characters.
+        self.column += if taken.is_ascii() {
+            taken.len()
+        } else {
+            taken.chars().count()
+        };
         taken
     }
 
@@ -264,7 +330,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn node(&mut self, depth: usize) -> Result<Node, ParseError> {
+    fn node(&mut self, depth: usize) -> Result<Node<'a>, ParseError> {
         let (line, column) = (self.line, self.column);
         let value = match self.rest.bytes().next() {
             None => return Err(self.error("expected an expression")),
@@ -297,7 +363,7 @@ impl<'a> Reader<'a> {
                 // Takes exactly the room this list needs.
                 Value::List(self.items.drain(start..).collect())
             }
-            Some(_) => Value::Atom(self.atom()),
+            Some(_) => Value::Atom(Cow::Borrowed(self.atom())),
         };
         Ok(Node {
             value,
@@ -306,19 +372,20 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn atom(&mut self) -> String {
+    fn atom(&mut self) -> &'a str {
         let end = self
             .rest
             .find(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '"'))
             .unwrap_or(self.rest.len());
-        self.take(end).to_string()
+        self.take(end)
     }
 
-    fn string(&mut self) -> Result<String, ParseError> {
+    fn string(&mut self) -> Result<Cow<'a, str>, ParseError> {
         // Find the closing quote. Looking at bytes is enough, because no byte
         // of a longer character equals `"`, `\` or a line break.
         let bytes = self.rest.as_bytes();
         let mut end = 1;
+        let mut escaped = false;
         loop {
             match bytes.get(end) {
                 None | Some(b'\n' | b'\r') => {
@@ -326,13 +393,22 @@ impl<'a> Reader<'a> {
                 }
                 Some(b'"') => break,
                 // A line break after a backslash still ends the line.
-                Some(b'\\') if !matches!(bytes.get(end + 1), Some(b'\n' | b'\r')) => end += 2,
+                Some(b'\\') if !matches!(bytes.get(end + 1), Some(b'\n' | b'\r')) => {
+                    escaped = true;
+                    end += 2;
+                }
                 Some(_) => end += 1,
             }
         }
-        let text = unquote(&self.rest[..=end])
-            .ok_or_else(|| self.error(r#"unknown escape; use \", \\, \n, \t or \r"#))?;
-        self.take(end + 1);
+        let text = if escaped {
+            let text = unquote(&self.rest[..=end])
+                .ok_or_else(|| self.error(r#"unknown escape; use \", \\, \n, \t or \r"#))?;
+            self.take(end + 1);
+            Cow::Owned(text)
+        } else {
+            // Without escapes the string is the text between the quotes.
+            Cow::Borrowed(&self.take(end + 1)[1..end])
+        };
         Ok(text)
     }
 }
@@ -415,15 +491,15 @@ pub(crate) use keywords;
 /// reports anything that was not taken. A misspelled label is therefore an
 /// error, never silently dropped when the file is saved again.
 pub struct Form<'a> {
-    node: &'a Node,
+    node: &'a Node<'a>,
     name: &'a str,
-    values: &'a [Node],
+    values: &'a [Node<'a>],
     labels: Vec<Labelled<'a>>,
-    lists: &'a [Node],
+    lists: &'a [Node<'a>],
 }
 
 /// A label, its word, and the values that follow it.
-type Labelled<'a> = (&'a Node, &'a str, &'a [Node]);
+type Labelled<'a> = (&'a Node<'a>, &'a str, &'a [Node<'a>]);
 
 impl<'a> Form<'a> {
     /// Splits a list that starts with a word.
@@ -432,7 +508,7 @@ impl<'a> Form<'a> {
     ///
     /// Returns [`ParseError`] if `node` is not such a list, a label is given
     /// twice, or a value follows an inner list.
-    pub fn new(node: &'a Node) -> Result<Self, ParseError> {
+    pub fn new(node: &'a Node<'a>) -> Result<Self, ParseError> {
         let Value::List(items) = &node.value else {
             return Err(node.error("expected a list"));
         };
@@ -449,7 +525,8 @@ impl<'a> Form<'a> {
         let first_label = plain.iter().position(is_label).unwrap_or(plain.len());
         let (values, mut remaining) = plain.split_at(first_label);
 
-        let mut labels: Vec<Labelled> = Vec::new();
+        let count = remaining.iter().filter(|item| is_label(item)).count();
+        let mut labels: Vec<Labelled> = Vec::with_capacity(count);
         while let Some((label, after)) = remaining.split_first() {
             let word = label.as_atom()?;
             if labels.iter().any(|(_, seen, _)| *seen == word) {
@@ -486,7 +563,7 @@ impl<'a> Form<'a> {
     /// # Errors
     ///
     /// Returns [`ParseError`] if no value is left.
-    pub fn value(&mut self, what: &str) -> Result<&'a Node, ParseError> {
+    pub fn value(&mut self, what: &str) -> Result<&'a Node<'a>, ParseError> {
         let Some((first, others)) = self.values.split_first() else {
             return Err(self.error(format!("`{}` needs {what}", self.name)));
         };
@@ -495,7 +572,7 @@ impl<'a> Form<'a> {
     }
 
     /// Takes all unlabelled values that are left.
-    pub fn rest(&mut self) -> &'a [Node] {
+    pub fn rest(&mut self) -> &'a [Node<'a>] {
         std::mem::take(&mut self.values)
     }
 
@@ -507,7 +584,7 @@ impl<'a> Form<'a> {
     pub fn optional<const N: usize>(
         &mut self,
         label: &str,
-    ) -> Result<Option<&'a [Node; N]>, ParseError> {
+    ) -> Result<Option<&'a [Node<'a>; N]>, ParseError> {
         let Some(index) = self.labels.iter().position(|(_, name, _)| *name == label) else {
             return Ok(None);
         };
@@ -523,7 +600,10 @@ impl<'a> Form<'a> {
     ///
     /// Returns [`ParseError`] if the label is missing or has another number of
     /// values.
-    pub fn required<const N: usize>(&mut self, label: &str) -> Result<&'a [Node; N], ParseError> {
+    pub fn required<const N: usize>(
+        &mut self,
+        label: &str,
+    ) -> Result<&'a [Node<'a>; N], ParseError> {
         self.optional(label)?
             .ok_or_else(|| self.error(format!("`{}` needs `{label}`", self.name)))
     }
@@ -537,6 +617,36 @@ impl<'a> Form<'a> {
         self.optional::<1>(label)?
             .map(|[value]| value.as_string())
             .transpose()
+    }
+
+    /// Takes a label that must give a string, such as `:ref "R1"`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] if the label is missing or not followed by one
+    /// string.
+    pub fn required_string(&mut self, label: &str) -> Result<String, ParseError> {
+        let [value] = self.required(label)?;
+        value.as_string()
+    }
+
+    /// Takes a label followed by a word of the set `K`, such as `:side top`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] if the label is missing or not followed by one of
+    /// the words.
+    pub fn word<K: Keyword>(&mut self, label: &str) -> Result<K, ParseError> {
+        let [node] = self.required(label)?;
+        let text = node.as_atom()?;
+        K::ALL
+            .iter()
+            .copied()
+            .find(|k| k.as_str() == text)
+            .ok_or_else(|| {
+                let words: Vec<_> = K::ALL.iter().map(|k| k.as_str()).collect();
+                node.error(format!("`{label}` is one of {}", words.join(", ")))
+            })
     }
 
     /// Takes a label that gives a position, such as `:at 1mm 2mm`.
@@ -574,7 +684,7 @@ impl<'a> Form<'a> {
     /// # Errors
     ///
     /// Returns [`ParseError`] if a value or label was not taken.
-    pub fn finish(self) -> Result<&'a [Node], ParseError> {
+    pub fn finish(self) -> Result<&'a [Node<'a>], ParseError> {
         if let Some(value) = self.values.first() {
             return Err(value.error(format!("unexpected value in `{}`", self.name)));
         }
@@ -603,9 +713,9 @@ impl<'a> Form<'a> {
 /// The version is checked before anything else is interpreted, so that a newer
 /// file is reported as such and not as a mistake.
 pub(crate) fn open_file<'a>(
-    root: &'a Node,
+    root: &'a Node<'a>,
     name: &str,
-) -> Result<(Form<'a>, Vec<&'a Node>), FileError> {
+) -> Result<(Form<'a>, Vec<&'a Node<'a>>), FileError> {
     let mut form = Form::new(root)?;
     if form.name != name {
         let found = form.name;
@@ -635,6 +745,20 @@ pub(crate) fn set_once<T>(slot: &mut Option<T>, value: T, node: &Node) -> Result
     match slot.replace(value) {
         Some(_) => Err(node.error("this may be given only once")),
         None => Ok(()),
+    }
+}
+
+/// The place in `map` for an object whose ID is given by `node`. `taken` says
+/// whether the ID is already used by another kind of object.
+pub(crate) fn vacant_id<'m, V>(
+    map: &'m mut BTreeMap<Uuid, V>,
+    node: &Node,
+    taken: impl FnOnce(&Uuid) -> bool,
+) -> Result<VacantEntry<'m, Uuid, V>, ParseError> {
+    let id = node.as_id()?;
+    match map.entry(id) {
+        Entry::Vacant(slot) if !taken(&id) => Ok(slot),
+        _ => Err(node.error(format!("the ID {id} is used twice"))),
     }
 }
 

@@ -168,7 +168,7 @@ pub fn parse_fp_str(text: &str) -> Result<Footprint, FileError> {
                 let from = item.point(":from")?;
                 let to = item.point(":to")?;
                 let [width] = item.required(":width")?;
-                let width = positive(width)?;
+                let width = width.as_positive_length()?;
                 footprint.ink.push(Ink { from, to, width });
             }
             "keepout" => {
@@ -235,15 +235,6 @@ pub fn save_fp(path: impl AsRef<Path>, footprint: &Footprint) -> Result<(), File
     Ok(())
 }
 
-/// A length that must be more than zero.
-fn positive(node: &Node) -> Result<i64, ParseError> {
-    let length = node.as_length()?;
-    if length <= 0 {
-        return Err(node.error("this length must be more than zero"));
-    }
-    Ok(length)
-}
-
 fn land(item: &mut Form) -> Result<Land, ParseError> {
     let number = item.value("a number")?.as_atom()?.to_string();
     let kind = item.flag()?;
@@ -251,12 +242,12 @@ fn land(item: &mut Form) -> Result<Land, ParseError> {
     let at = item.point(":at")?;
     let [width, height] = item.required(":size")?;
     let size = Size {
-        width: positive(width)?,
-        height: positive(height)?,
+        width: width.as_positive_length()?,
+        height: height.as_positive_length()?,
     };
     let drill = item
         .optional::<1>(":drill")?
-        .map(|[node]| positive(node))
+        .map(|[node]| node.as_positive_length())
         .transpose()?;
     match (kind, drill) {
         (LandKind::Thru, None) => Err(item.error("a `:thru` land needs `:drill`")),
@@ -272,18 +263,18 @@ fn land(item: &mut Form) -> Result<Land, ParseError> {
     }
 }
 
-fn land_node(land: &Land) -> Node {
+fn land_node(land: &Land) -> Node<'_> {
     let mut parts = vec![
         Node::atom(&land.number),
         Node::atom(land.kind.as_str()),
         Node::atom(land.shape.as_str()),
-        Node::atom(":at"),
-        Node::length(land.at.x),
-        Node::length(land.at.y),
+    ];
+    parts.extend(Node::point(":at", land.at));
+    parts.extend([
         Node::atom(":size"),
         Node::length(land.size.width),
         Node::length(land.size.height),
-    ];
+    ]);
     if let Some(drill) = land.drill {
         parts.extend([Node::atom(":drill"), Node::length(drill)]);
     }
@@ -291,13 +282,6 @@ fn land_node(land: &Land) -> Node {
 }
 
 /// `:from x y :to x y`
-fn corners(from: Point, to: Point) -> Vec<Node> {
-    vec![
-        Node::atom(":from"),
-        Node::length(from.x),
-        Node::length(from.y),
-        Node::atom(":to"),
-        Node::length(to.x),
-        Node::length(to.y),
-    ]
+fn corners(from: Point, to: Point) -> Vec<Node<'static>> {
+    [Node::point(":from", from), Node::point(":to", to)].concat()
 }
