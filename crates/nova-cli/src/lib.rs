@@ -8,6 +8,7 @@ mod diff;
 mod export;
 mod fmt;
 mod git;
+mod import;
 mod info;
 mod library;
 mod migrate;
@@ -55,6 +56,24 @@ enum Command {
     New {
         /// Name of the project and of its folder.
         name: String,
+        /// Do not set the folder up for git.
+        #[arg(long)]
+        no_git: bool,
+    },
+
+    /// Make a project of a design of another program.
+    ///
+    /// Files of KiCad 6 and of EAGLE 6 and newer are read: `.kicad_pro`,
+    /// `.kicad_sch`, `.kicad_pcb`, `.sch` and `.brd`. The schematic and the
+    /// board are both taken over if they are beside each other. What Nova has
+    /// no place for is left out and listed.
+    Import {
+        /// A file of the design, or a folder with one KiCad project.
+        file: PathBuf,
+        /// Name of the project and of its folder. Left out, it is that of the
+        /// design.
+        #[arg(long)]
+        name: Option<String>,
         /// Do not set the folder up for git.
         #[arg(long)]
         no_git: bool,
@@ -405,6 +424,7 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
     }
     match &cli.command {
         Command::New { name, no_git } => new::run(name, !no_git, cli.verbose),
+        Command::Import { file, name, no_git } => import::run(file, name.as_deref(), !no_git),
         Command::Check { path, syntax } => check::run(path, *syntax, cli.verbose),
         Command::Info { path } => info::run(path, cli.verbose),
         Command::Fmt { path, check } => fmt::run(path, *check),
