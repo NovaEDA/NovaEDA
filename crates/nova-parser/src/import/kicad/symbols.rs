@@ -12,14 +12,17 @@
 //! - `/` in a symbol name becomes `_`.
 
 use std::collections::{HashMap, HashSet};
-use std::f64::consts::PI;
 use std::path::Path;
 
 use nova_core::{
     Direction, Entry, Field, Link, LinkKind, Pin, PinKind, Point, Shape, SymbolInfo, SymbolLibrary,
 };
 
-use crate::parser::sexpr::{self, FileError, Node, ParseError, Value};
+use super::{children, find, is_yes, list, number, pair, points, word};
+use crate::import::build::schematic::{add_strokes, upward_point as point};
+use crate::import::build::{Room, clean, clean_number, unused};
+use crate::import::curves;
+use crate::parser::sexpr::{self, FileError, Node, ParseError};
 use crate::parser::sym_parser::serialize_sym;
 use crate::utils::path::is_url;
 
@@ -61,7 +64,7 @@ pub fn import_kicad_sym(path: impl AsRef<Path>, name: &str) -> Result<Imported, 
 /// # Examples
 ///
 /// ```
-/// use nova_parser::parser::kicad::import_kicad_sym_str;
+/// use nova_parser::import::kicad::import_kicad_sym_str;
 ///
 /// let text = r#"(kicad_symbol_lib (symbol "R"))"#;
 /// let imported = import_kicad_sym_str(text, "mine")?;
@@ -90,6 +93,7 @@ pub fn import_kicad_sym_str(text: &str, name: &str) -> Result<Imported, FileErro
         .map(|(_, name, rest)| (name.as_str(), *rest))
         .collect();
 
+    let mut room = Room::default();
     let mut entries = Vec::new();
     let mut skipped = Vec::new();
     let mut names = HashSet::new();
@@ -111,18 +115,7 @@ pub fn import_kicad_sym_str(text: &str, name: &str) -> Result<Imported, FileErro
 
         let mut properties: Vec<(&str, &str)> = Vec::new();
         for (_, ancestor) in family.iter().rev() {
-            for (_, property) in children(ancestor, "property") {
-                let (Some(key), Some(value)) = (
-                    property.first().and_then(word),
-                    property.get(1).and_then(word),
-                ) else {
-                    continue;
-                };
-                match properties.iter_mut().find(|(known, _)| *known == key) {
-                    Some(known) => known.1 = value,
-                    None => properties.push((key, value)),
-                }
-            }
+            add_properties(&mut properties, ancestor);
         }
         let is_power = family.iter().any(|(_, rest)| find(rest, "power").is_some())
             || properties
@@ -138,7 +131,7 @@ pub fn import_kicad_sym_str(text: &str, name: &str) -> Result<Imported, FileErro
         let mut info = info_of(&properties);
         info.name = unused(&mut names, &name.replace('/', "_"));
         if let Some((base, rest)) = drawn {
-            info.shapes = shapes(base, rest)?;
+            info.shapes = shapes(base, rest, &mut room)?;
         }
         entries.push(Entry::Symbol(info));
     }
@@ -152,60 +145,23 @@ pub fn import_kicad_sym_str(text: &str, name: &str) -> Result<Imported, FileErro
     Ok(Imported { library, skipped })
 }
 
-/// The first word of a list and what follows it.
-fn list<'a, 'b>(node: &'b Node<'a>) -> Option<(&'b str, &'b [Node<'a>])> {
-    let Value::List(items) = &node.value else {
-        return None;
-    };
-    let (first, rest) = items.split_first()?;
-    Some((first.as_atom().ok()?, rest))
-}
-
-/// The text of a word or a string.
-fn word<'b>(node: &'b Node) -> Option<&'b str> {
-    match &node.value {
-        Value::Atom(text) | Value::Str(text) => Some(text),
-        Value::List(_) => None,
+/// Adds the properties of a symbol to those it takes over.
+pub(super) fn add_properties<'b>(properties: &mut Vec<(&'b str, &'b str)>, items: &'b [Node]) {
+    for (_, property) in children(items, "property") {
+        let mut words = property.iter().filter_map(word);
+        let (Some(key), Some(value)) = (words.next(), words.next()) else {
+            continue;
+        };
+        match properties.iter_mut().find(|(known, _)| *known == key) {
+            Some(known) => known.1 = value,
+            None => properties.push((key, value)),
+        }
     }
-}
-
-/// The lists among `items` that start with `name`.
-fn children<'a, 'b>(
-    items: &'b [Node<'a>],
-    name: &'static str,
-) -> impl Iterator<Item = (&'b Node<'a>, &'b [Node<'a>])> {
-    items.iter().filter_map(move |node| match list(node) {
-        Some((found, rest)) if found == name => Some((node, rest)),
-        _ => None,
-    })
-}
-
-fn find<'a, 'b>(items: &'b [Node<'a>], name: &'static str) -> Option<&'b [Node<'a>]> {
-    children(items, name).next().map(|(_, rest)| rest)
-}
-
-/// The name, or the name with a number that makes it new.
-fn unused(names: &mut HashSet<String>, name: &str) -> String {
-    let name = if name.is_empty() { "unnamed" } else { name };
-    let mut candidate = name.to_string();
-    let mut number = 1;
-    while !names.insert(candidate.clone()) {
-        number += 1;
-        candidate = format!("{name}_{number}");
-    }
-    candidate
-}
-
-/// Text on one line, without characters that no file holds.
-fn clean(text: &str) -> String {
-    text.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect()
 }
 
 /// What the properties say about a symbol. The name and the drawing are left
 /// to the caller.
-fn info_of(properties: &[(&str, &str)]) -> SymbolInfo {
+pub(super) fn info_of(properties: &[(&str, &str)]) -> SymbolInfo {
     let mut info = SymbolInfo::default();
     let mut fields = HashSet::new();
     for &(key, value) in properties {
@@ -250,51 +206,25 @@ fn info_of(properties: &[(&str, &str)]) -> SymbolInfo {
     info
 }
 
-/// The drawing of a symbol, from its parts named `<base>_<unit>_<style>`.
-fn shapes(base: &str, items: &[Node]) -> Result<Vec<Shape>, ParseError> {
-    // By unit; unit 0 belongs to all of them.
-    let mut units: Vec<(u32, Vec<Shape>)> = Vec::new();
-    for (node, rest) in children(items, "symbol") {
-        let name = rest.first().and_then(word).unwrap_or_default();
-        let numbers = (name.strip_prefix(base))
-            .and_then(|end| end.strip_prefix('_'))
-            .and_then(|end| end.split_once('_'))
-            .and_then(|(unit, style)| Some((unit.parse().ok()?, style.parse::<u32>().ok()?)));
-        let Some((unit, style)) = numbers else {
-            return Err(node.error(format!("cannot tell which part of {base:?} {name:?} is")));
-        };
-        if style > 1 {
-            continue;
-        }
-        let index = match units.iter().position(|(known, _)| *known == unit) {
-            Some(index) => index,
-            None => {
-                units.push((unit, Vec::new()));
-                units.len() - 1
-            }
-        };
-        for item in &rest[1..] {
-            add_shapes(item, &mut units[index].1)?;
-        }
-    }
-    units.sort_by_key(|(unit, _)| *unit);
-
-    let common = match units.first() {
-        Some((0, _)) => units.remove(0).1,
-        _ => Vec::new(),
-    };
+/// The drawing of a symbol, its units side by side.
+fn shapes(base: &str, items: &[Node], room: &mut Room) -> Result<Vec<Shape>, ParseError> {
+    let Drawing { common, mut units } = drawing(base, items, 1, room)?;
     if units.is_empty() {
-        units.push((1, Vec::new()));
+        units.push((1, UnitDrawing::default()));
     }
     let mut all = Vec::new();
     let mut pins = HashSet::new();
     let mut right: Option<i64> = None;
     for (index, (_, own)) in units.into_iter().enumerate() {
         // Shared pins are there once; the shared drawing is in every unit.
-        let shared = (common.iter())
+        if let Some(node) = items.first() {
+            room.take_shapes(&common.shapes)
+                .map_err(|why| node.error(why))?;
+        }
+        let shared = (common.shapes.iter())
             .filter(|shape| index == 0 || !matches!(shape, Shape::Pin(_)))
             .cloned();
-        let mut unit: Vec<Shape> = shared.chain(own).collect();
+        let mut unit: Vec<Shape> = shared.chain(own.shapes).collect();
         let Some((low, high)) = span(&unit) else {
             continue;
         };
@@ -313,6 +243,63 @@ fn shapes(base: &str, items: &[Node]) -> Result<Vec<Shape>, ParseError> {
         all.extend(unit);
     }
     Ok(all)
+}
+
+/// What a symbol draws, by unit.
+pub(super) struct Drawing {
+    /// What belongs to every unit.
+    pub(super) common: UnitDrawing,
+    /// The units with something of their own, in order.
+    pub(super) units: Vec<(u32, UnitDrawing)>,
+}
+
+#[derive(Default)]
+pub(super) struct UnitDrawing {
+    pub(super) shapes: Vec<Shape>,
+    /// Where hidden supply pins are, and their names. In KiCad such a pin is
+    /// on the global net of its name, whatever the sheet shows.
+    pub(super) supplies: Vec<(Point, String)>,
+}
+
+/// Reads the drawing of a symbol from its parts named
+/// `<base>_<unit>_<style>`. `style` is 1, or 2 for the second way that some
+/// symbols are drawn.
+pub(super) fn drawing(
+    base: &str,
+    items: &[Node],
+    style: u32,
+    room: &mut Room,
+) -> Result<Drawing, ParseError> {
+    let mut units: Vec<(u32, UnitDrawing)> = Vec::new();
+    for (node, rest) in children(items, "symbol") {
+        let name = rest.first().and_then(word).unwrap_or_default();
+        let numbers = (name.strip_prefix(base))
+            .and_then(|end| end.strip_prefix('_'))
+            .and_then(|end| end.split_once('_'))
+            .and_then(|(unit, style)| Some((unit.parse().ok()?, style.parse::<u32>().ok()?)));
+        let Some((unit, own_style)) = numbers else {
+            return Err(node.error(format!("cannot tell which part of {base:?} {name:?} is")));
+        };
+        if own_style != 0 && own_style != style {
+            continue;
+        }
+        let index = match units.iter().position(|(known, _)| *known == unit) {
+            Some(index) => index,
+            None => {
+                units.push((unit, UnitDrawing::default()));
+                units.len() - 1
+            }
+        };
+        for item in &rest[1..] {
+            add_shapes(item, &mut units[index].1, room)?;
+        }
+    }
+    units.sort_by_key(|(unit, _)| *unit);
+    let common = match units.first() {
+        Some((0, _)) => units.remove(0).1,
+        _ => UnitDrawing::default(),
+    };
+    Ok(Drawing { common, units })
 }
 
 /// The least and greatest `x` of a drawing.
@@ -340,50 +327,14 @@ fn move_right(shape: &mut Shape, by: i64) {
     }
 }
 
-/// A number of millimeters.
-fn number(node: &Node) -> Result<f64, ParseError> {
-    word(node)
-        .and_then(|text| text.parse::<f64>().ok())
-        // Far beyond any drawing, and safely within an `i64` in nanometers.
-        .filter(|value| value.is_finite() && value.abs() < 1e6)
-        .ok_or_else(|| node.error("expected a number"))
-}
-
-/// The two numbers of a list such as `(start 1 2)`.
-fn pair(node: &Node, items: &[Node], name: &'static str) -> Result<(f64, f64), ParseError> {
-    match find(items, name) {
-        Some([x, y, ..]) => Ok((number(x)?, number(y)?)),
-        _ => Err(node.error(format!("needs `{name}` with two numbers"))),
-    }
-}
-
-/// A KiCad position in Nova's coordinates, where `y` grows downward.
-fn point((x, y): (f64, f64)) -> Point {
-    let nanometers = |value: f64| (value * 1e6).round() as i64;
-    Point {
-        x: nanometers(x),
-        y: nanometers(-y),
-    }
-}
-
-fn add_strokes(shapes: &mut Vec<Shape>, points: impl IntoIterator<Item = (f64, f64)>) {
-    let mut last = None;
-    for next in points.into_iter().map(point) {
-        if let Some(from) = last
-            && from != next
-        {
-            shapes.push(Shape::Stroke { from, to: next });
-        }
-        last = Some(next);
-    }
-}
-
 /// Adds what one item of a symbol's part draws. Text and unknown items draw
 /// nothing.
-fn add_shapes(node: &Node, shapes: &mut Vec<Shape>) -> Result<(), ParseError> {
+fn add_shapes(node: &Node, drawing: &mut UnitDrawing, room: &mut Room) -> Result<(), ParseError> {
     let Some((name, items)) = list(node) else {
         return Ok(());
     };
+    let shapes = &mut drawing.shapes;
+    let known = shapes.len();
     match name {
         "rectangle" => shapes.push(Shape::Box {
             from: point(pair(node, items, "start")?),
@@ -396,94 +347,77 @@ fn add_shapes(node: &Node, shapes: &mut Vec<Shape>) -> Result<(), ParseError> {
                 Some([radius, ..]) => number(radius)?,
                 _ => return Err(node.error("a circle needs `radius`")),
             };
-            add_strokes(shapes, arc_points(center, radius, 0.0, 2.0 * PI, 16));
+            add_strokes(shapes, curves::circle(center, radius));
         }
         "arc" => {
-            let start = pair(node, items, "start")?;
-            let middle = pair(node, items, "mid")?;
-            let end = pair(node, items, "end")?;
-            match circle_through(start, middle, end) {
-                Some((center, radius)) => {
-                    let angle = |(x, y): (f64, f64)| (y - center.1).atan2(x - center.0);
-                    let turn = |to: (f64, f64)| (angle(to) - angle(start)).rem_euclid(2.0 * PI);
-                    // Counter-clockwise, unless the middle is then not passed.
-                    let mut sweep = turn(end);
-                    if turn(middle) > sweep {
-                        sweep -= 2.0 * PI;
-                    }
-                    let pieces = ((sweep.abs() / (PI / 8.0)).ceil() as usize).max(2);
-                    let curve = arc_points(center, radius, angle(start), sweep, pieces);
-                    add_strokes(shapes, curve);
-                }
-                None => add_strokes(shapes, [start, middle, end]),
-            }
+            let [start, middle, end] = ["start", "mid", "end"].map(|name| pair(node, items, name));
+            add_strokes(shapes, curves::arc(start?, middle?, end?));
         }
         "bezier" => {
-            let controls = points(node, items)?;
-            let [a, b, c, d] = controls[..] else {
-                return Err(node.error("a curve needs four points"));
-            };
-            add_strokes(
-                shapes,
-                (0..=8).map(|step| {
-                    let t = f64::from(step) / 8.0;
-                    let s = 1.0 - t;
-                    let mix = |a: f64, b: f64, c: f64, d: f64| {
-                        s * s * s * a + 3.0 * s * s * t * b + 3.0 * s * t * t * c + t * t * t * d
-                    };
-                    (mix(a.0, b.0, c.0, d.0), mix(a.1, b.1, c.1, d.1))
-                }),
-            );
+            let controls = <[_; 4]>::try_from(points(node, items)?);
+            let controls = controls.map_err(|_| node.error("a curve needs four points"))?;
+            add_strokes(shapes, curves::bezier(controls));
         }
         "pin" => {
             if let Some(pin) = pin(node, items)? {
-                shapes.push(Shape::Pin(pin));
+                let is_hidden =
+                    (items.iter()).any(|item| word(item) == Some("hide")) || is_yes(items, "hide");
+                if let (PinKind::PowerIn, true, Some(name)) = (pin.kind, is_hidden, &pin.name) {
+                    drawing.supplies.push((pin.at, name.clone()));
+                }
+                // Several pins at one point can be written as one.
+                let numbers = stacked(&pin.number);
+                let name = pin.name.as_deref().unwrap_or_default();
+                room.take(numbers.len(), name.len())
+                    .map_err(|why| node.error(why))?;
+                shapes.extend(numbers.into_iter().map(|number| {
+                    Shape::Pin(Pin {
+                        number,
+                        ..pin.clone()
+                    })
+                }));
             }
         }
         _ => {}
     }
-    Ok(())
+    room.take_shapes(&shapes[known..])
+        .map_err(|why| node.error(why))
 }
 
-/// The points of a `(pts (xy 1 2) …)` list.
-fn points(node: &Node, items: &[Node]) -> Result<Vec<(f64, f64)>, ParseError> {
-    let list = find(items, "pts").ok_or_else(|| node.error("needs `pts`"))?;
-    children(list, "xy")
-        .map(|(node, rest)| match rest {
-            [x, y] => Ok((number(x)?, number(y)?)),
-            _ => Err(node.error("a point needs two numbers")),
-        })
-        .collect()
-}
-
-fn arc_points(
-    center: (f64, f64),
-    radius: f64,
-    start: f64,
-    sweep: f64,
-    pieces: usize,
-) -> impl Iterator<Item = (f64, f64)> {
-    (0..=pieces).map(move |piece| {
-        let angle = start + sweep * piece as f64 / pieces as f64;
-        (
-            center.0 + radius * angle.cos(),
-            center.1 + radius * angle.sin(),
-        )
-    })
-}
-
-/// The center and radius of the circle through three points, unless they are
-/// on one line.
-fn circle_through(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> Option<((f64, f64), f64)> {
-    let d = 2.0 * (a.0 * (b.1 - c.1) + b.0 * (c.1 - a.1) + c.0 * (a.1 - b.1));
-    if d.abs() < 1e-9 {
-        return None;
+/// The numbers of pins written as one, such as `[1-3,8]`.
+pub(super) fn stacked(number: &str) -> Vec<String> {
+    /// More pins than any part has.
+    const MOST: usize = 10_000;
+    /// More letters than are in front of any number, each of which gets them.
+    const MOST_LETTERS: usize = 100;
+    let whole = vec![number.to_string()];
+    let Some(inside) = (number.strip_prefix('[')).and_then(|rest| rest.strip_suffix(']')) else {
+        return whole;
+    };
+    let mut numbers = Vec::new();
+    for item in inside.split(',').map(|item| item.trim_matches([' ', '_'])) {
+        let Some((from, to)) = item.split_once('-') else {
+            numbers.push(item.to_string());
+            continue;
+        };
+        // Both ends have the same letters in front, such as `A1-A4`.
+        let letters = from.trim_end_matches(|c: char| c.is_ascii_digit());
+        let ends = (to.strip_prefix(letters))
+            .filter(|_| letters.len() <= MOST_LETTERS)
+            .and_then(|to| Some((from[letters.len()..].parse::<u32>().ok()?, to.parse().ok()?)));
+        match ends {
+            Some((from, to))
+                if from <= to && numbers.len().saturating_add((to - from) as usize) < MOST =>
+            {
+                numbers.extend((from..=to).map(|number| format!("{letters}{number}")));
+            }
+            _ => return whole,
+        }
     }
-    let square = |p: (f64, f64)| p.0 * p.0 + p.1 * p.1;
-    let (a2, b2, c2) = (square(a), square(b), square(c));
-    let x = (a2 * (b.1 - c.1) + b2 * (c.1 - a.1) + c2 * (a.1 - b.1)) / d;
-    let y = (a2 * (c.0 - b.0) + b2 * (a.0 - c.0) + c2 * (b.0 - a.0)) / d;
-    Some(((x, y), (a.0 - x).hypot(a.1 - y)))
+    if numbers.iter().any(String::is_empty) {
+        return whole;
+    }
+    numbers
 }
 
 /// Reads `(pin <type> <shape> (at x y angle) (length l) (name n) (number n))`.
@@ -521,14 +455,7 @@ fn pin(node: &Node, items: &[Node]) -> Result<Option<Pin>, ParseError> {
             .and_then(|rest| rest.first())
             .and_then(word)
     };
-    // A number is written without quotes in a Nova file.
-    let number: String = (clean(text("number").unwrap_or_default()).chars())
-        .map(|c| match c {
-            '(' | ')' | '"' => '_',
-            _ if c.is_whitespace() => '_',
-            _ => c,
-        })
-        .collect();
+    let number = clean_number(text("number").unwrap_or_default());
     if number.is_empty() {
         return Ok(None);
     }
@@ -545,7 +472,7 @@ fn pin(node: &Node, items: &[Node]) -> Result<Option<Pin>, ParseError> {
 }
 
 /// KiCad draws a bar over `~{RESET}`; here it is written `/RESET`.
-fn without_overbars(name: &str) -> String {
+pub(super) fn without_overbars(name: &str) -> String {
     let mut text = String::with_capacity(name.len());
     let mut rest = name.chars().peekable();
     // For each open brace, whether it started a bar.

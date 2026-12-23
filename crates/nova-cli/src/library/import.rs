@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use nova_parser::parser::kicad::import_kicad_sym;
+use nova_parser::import::kicad::import_kicad_sym;
 use nova_parser::parser::sym_parser::serialize_sym;
 use nova_parser::utils::fs::write_new;
 use serde_json::json;

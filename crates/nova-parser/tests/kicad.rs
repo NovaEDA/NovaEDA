@@ -1,4 +1,4 @@
-use nova_parser::parser::kicad::import_kicad_sym_str;
+use nova_parser::import::kicad::import_kicad_sym_str;
 use nova_parser::parser::sym_parser::{
     Direction, Entry, LinkKind, Pin, PinKind, Shape, SymbolInfo, serialize_sym,
 };
@@ -197,4 +197,33 @@ fn refuses_what_is_not_a_kicad_library() {
         assert!(import_kicad_sym_str(text, "a").is_err(), "{text}");
     }
     assert!(import_kicad_sym_str("(kicad_symbol_lib)", "a/b").is_err());
+}
+
+#[test]
+fn pins_written_as_one_have_a_limit() {
+    let library = |number: &str| {
+        let text = format!(
+            "(kicad_symbol_lib (symbol \"A\" (property \"Reference\" \"U\") (symbol \"A_1_1\" \
+             (pin passive line (at 0 0 0) (length 1) (name \"N\") (number \"{number}\")))))"
+        );
+        let library = import_kicad_sym_str(&text, "test").unwrap().library;
+        let Entry::Symbol(symbol) = &library.entries[0] else {
+            panic!("not a symbol");
+        };
+        symbol.shapes.len()
+    };
+    assert_eq!(library("[1-3,A7-A8,9]"), 6);
+    // No part has so many, whether in one range or in several.
+    assert_eq!(library("[1-20000]"), 1);
+    assert_eq!(library("[1-9000,10001-19000,20001-29000]"), 1);
+    let long = "A".repeat(5000);
+    assert_eq!(library(&format!("[{long}1-{long}9999]")), 1);
+
+    let pin = "(pin passive line (at 0 0 0) (length 1) (name \"N\") (number \"[1-9999]\"))";
+    let text = format!(
+        "(kicad_symbol_lib (symbol \"A\" (property \"Reference\" \"U\") (symbol \"A_1_1\" {})))",
+        pin.repeat(200)
+    );
+    let message = import_kicad_sym_str(&text, "test").unwrap_err().to_string();
+    assert!(message.contains("too large"), "{message}");
 }
