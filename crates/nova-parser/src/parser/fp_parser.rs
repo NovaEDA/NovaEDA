@@ -22,90 +22,21 @@ use crate::utils::fs::write_replacing;
 use crate::utils::path::check_stored_path;
 use crate::utils::units::Point;
 
+pub use nova_core::{Area, Footprint, Ink, Land, LandKind, LandShape, Size};
+
 keywords! {
-    /// How a land is mounted.
     LandKind {
-        /// Soldered on the surface.
         Smd => ":smd",
-        /// Soldered in a drilled hole.
         Thru => ":thru",
     }
 }
 
 keywords! {
-    /// The outline of a land.
     LandShape {
-        /// A rectangle.
         Rect => ":rect",
-        /// A circle, or an ellipse if the two sizes differ.
         Circle => ":circle",
-        /// A rectangle with round ends.
         Oval => ":oval",
     }
-}
-
-/// The contents of one `.nva_fp` file.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Footprint {
-    /// Name that symbols refer to, not empty and without `/`.
-    pub name: String,
-    /// Short description.
-    pub about: Option<String>,
-    /// Copper areas the pins are soldered to.
-    pub lands: Vec<Land>,
-    /// Lines printed on the board.
-    pub ink: Vec<Ink>,
-    /// The area the part occupies, which other parts must stay out of.
-    pub keepout: Option<Area>,
-    /// Path of the 3D model, relative to the footprint's folder, with `/`.
-    pub solid: Option<String>,
-}
-
-/// A copper area for one pin.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Land {
-    /// Matches the number of a symbol pin. Several lands may share a number,
-    /// for a pad made of several pieces.
-    pub number: String,
-    /// Surface or through-hole.
-    pub kind: LandKind,
-    /// Outline.
-    pub shape: LandShape,
-    /// Center.
-    pub at: Point,
-    /// Width and height, both more than zero.
-    pub size: Size,
-    /// Hole diameter in nanometers. Present exactly for [`LandKind::Thru`].
-    pub drill: Option<i64>,
-}
-
-/// Width and height in nanometers.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Size {
-    /// Extent along `x`.
-    pub width: i64,
-    /// Extent along `y`.
-    pub height: i64,
-}
-
-/// A printed line.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Ink {
-    /// Start of the line.
-    pub from: Point,
-    /// End of the line.
-    pub to: Point,
-    /// Line width in nanometers, more than zero.
-    pub width: i64,
-}
-
-/// A rectangle between two corners.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Area {
-    /// One corner.
-    pub from: Point,
-    /// The opposite corner.
-    pub to: Point,
 }
 
 /// Reads a footprint file.

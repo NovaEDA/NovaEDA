@@ -458,6 +458,18 @@ pub trait Keyword: Copy + 'static {
 
 /// Declares an enum whose variants are written as fixed words.
 macro_rules! keywords {
+    // For an enum declared elsewhere: only its words.
+    ($name:ident { $($variant:ident => $text:literal,)+ }) => {
+        impl $crate::parser::sexpr::Keyword for $name {
+            const ALL: &'static [Self] = &[$(Self::$variant,)+];
+
+            fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $text,)+
+                }
+            }
+        }
+    };
     ($(#[$meta:meta])* $name:ident { $($(#[$doc:meta])* $variant:ident => $text:literal,)+ }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]

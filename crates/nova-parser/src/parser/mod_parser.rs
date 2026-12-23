@@ -30,11 +30,13 @@ use std::path::Path;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
-use crate::parser::fp_parser::{Footprint, fp_text, parse_fp_str};
+use crate::parser::fp_parser::{fp_text, parse_fp_str};
 use crate::parser::sexpr::ParseError;
-use crate::parser::sym_parser::{SymbolInfo, SymbolLibrary, parse_sym_str, sym_text};
+use crate::parser::sym_parser::{parse_sym_str, sym_text};
 use crate::utils::fs::write_replacing;
 use crate::utils::parallel;
+
+pub use nova_core::{Module, ModuleLibrary};
 
 /// The format version written by this program.
 const CURRENT_FORMAT: Version = Version::new(1, 0, 0);
@@ -45,24 +47,6 @@ const BYTES_PER_THREAD: usize = 32 * 1024;
 
 /// Likewise for writing, where the size of the text is not yet known.
 const MODULES_PER_THREAD: usize = 8;
-
-/// The contents of one `.nva_mod` file. Module names are unique within it.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ModuleLibrary {
-    /// The modules, in file order.
-    pub modules: Vec<Module>,
-}
-
-/// One part.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Module {
-    /// Name of the part and of its footprint. It is not empty and has no `/`.
-    pub name: String,
-    /// The symbols, from `sym`.
-    pub symbols: SymbolLibrary,
-    /// The footprint, from `fp`.
-    pub footprint: Footprint,
-}
 
 /// Errors of reading and saving a `.nva_mod` file.
 #[derive(Debug, thiserror::Error)]
@@ -86,19 +70,6 @@ pub enum ModError {
     /// The data to save would not make a readable file.
     #[error("Cannot save: {0}")]
     Invalid(String),
-}
-
-impl ModuleLibrary {
-    /// Looks up a symbol by the name a schematic gives in `:lib`, such as
-    /// `R_0603/Resistor/0603`: the module, then the path inside its symbols.
-    ///
-    /// Returns the module, which holds the footprint, and the symbol with what
-    /// it takes over from its groups.
-    pub fn resolve(&self, lib: &str) -> Option<(&Module, SymbolInfo)> {
-        let (name, path) = lib.split_once('/')?;
-        let module = self.modules.iter().find(|module| module.name == name)?;
-        Some((module, module.symbols.resolve(path)?))
-    }
 }
 
 /// The JSON of a file.
