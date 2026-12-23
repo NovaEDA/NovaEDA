@@ -9,6 +9,7 @@ mod git;
 mod info;
 mod migrate;
 mod new;
+mod pcb;
 mod sch;
 
 use std::io::{self, Write};
@@ -99,6 +100,10 @@ enum Command {
     /// Work with the schematic of a project.
     #[command(subcommand)]
     Sch(SchCommand),
+
+    /// Work with the board of a project.
+    #[command(subcommand)]
+    Pcb(PcbCommand),
 }
 
 #[derive(Debug, Subcommand)]
@@ -110,6 +115,16 @@ enum GitCommand {
 #[derive(Debug, Subcommand)]
 enum SchCommand {
     /// List the symbols.
+    List {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum PcbCommand {
+    /// List the parts and tracks.
     List {
         /// A project folder or project file.
         #[arg(default_value = ".")]
@@ -164,6 +179,7 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Migrate { path } => migrate::run(path),
         Command::Git(GitCommand::Init) => git::init(cli.verbose),
         Command::Sch(SchCommand::List { path }) => sch::list(path),
+        Command::Pcb(PcbCommand::List { path }) => pcb::list(path),
     }
 }
 
