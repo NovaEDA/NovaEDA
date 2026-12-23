@@ -2,7 +2,9 @@
 //!
 //! Design files are valuable, so Nova never writes over one in place. Use
 //! [`write_new`] to create a file, and [`write_replacing`] to save over one.
+//! [`try_lock`] keeps two programs from saving over each other.
 
+use std::fs::{File, TryLockError};
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -64,4 +66,45 @@ pub fn write_replacing(path: &Path, text: &str) -> io::Result<()> {
         let _ = std::fs::remove_file(&temporary);
     }
     result
+}
+
+/// A lock held on a file, given up when dropped.
+#[derive(Debug)]
+pub struct Lock {
+    _file: File,
+}
+
+/// Locks the file at `path`, such as the `.nva_lck` file of a project, if no
+/// one else holds it. The file is created if it is not there, and stays.
+///
+/// The lock only keeps out those who ask for it. The system gives it up when
+/// the program ends, so none is left behind by a crash.
+///
+/// # Errors
+///
+/// Returns the error of creating or locking the file.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use nova_parser::utils::fs::try_lock;
+///
+/// let Some(_open) = try_lock(Path::new("demo.nva_lck"))? else {
+///     println!("the project is open in another program");
+///     return Ok(());
+/// };
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn try_lock(path: &Path) -> io::Result<Option<Lock>> {
+    let file = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(Lock { _file: file })),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
 }

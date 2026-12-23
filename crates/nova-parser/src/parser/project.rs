@@ -171,6 +171,20 @@ pub fn open_project(path: impl AsRef<Path>) -> Result<Opened, OpenError> {
     Ok(Opened { project, file })
 }
 
+/// Where the lock of a project is: beside its `.nva_prj` file, with the
+/// extension `.nva_lck`. `path` is as for [`open_project`].
+///
+/// Lock it with [`try_lock`](crate::utils::fs::try_lock) before changing the
+/// project, so that two programs do not save over each other.
+///
+/// # Errors
+///
+/// Returns [`OpenError`] if the folder does not hold exactly one `.nva_prj`
+/// file.
+pub fn lock_path(path: impl AsRef<Path>) -> Result<PathBuf, OpenError> {
+    Ok(project_file(path.as_ref())?.with_extension("nva_lck"))
+}
+
 /// Reads libraries alone, without the design that uses them.
 ///
 /// `path` is a project, as for [`open_project`], and then its library folders
