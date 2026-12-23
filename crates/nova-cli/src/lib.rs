@@ -148,6 +148,18 @@ enum ExportCommand {
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
     },
+
+    /// Where the parts are on the board, as CSV.
+    ///
+    /// The positions are those of the board file, where `y` grows downward.
+    Pos {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The file to write. It is printed if left out.
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
 }
 
 /// What a command did.
@@ -200,6 +212,9 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Pcb(PcbCommand::List { path }) => pcb::list(path),
         Command::Export(ExportCommand::Bom { path, output }) => {
             export::bom(path, output.as_deref())
+        }
+        Command::Export(ExportCommand::Pos { path, output }) => {
+            export::pos(path, output.as_deref())
         }
     }
 }

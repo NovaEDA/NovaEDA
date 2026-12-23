@@ -4,9 +4,11 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use nova_core::reference::natural_cmp;
+use nova_core::units::{format_deg, format_mm};
 use nova_parser::utils::fs::write_replacing;
 use serde_json::{Value, json};
 
+use crate::pcb::side_name;
 use crate::{Outcome, count, open};
 
 /// The bill of materials: one line for each part to buy, with the references of
@@ -68,6 +70,49 @@ pub(crate) fn bom(path: &Path, output: Option<&Path>) -> Result<Outcome, String>
         })).collect::<Vec<_>>(),
     });
     emit(&rows, output, &wrote, json)
+}
+
+/// Where each part of the board is, for placing them. The positions are those
+/// of the board file, where `y` grows downward.
+pub(crate) fn pos(path: &Path, output: Option<&Path>) -> Result<Outcome, String> {
+    let project = open(path)?;
+    let mut parts: Vec<_> = project.board.parts.values().collect();
+    parts.sort_by(|a, b| natural_cmp(&a.reference, &b.reference));
+
+    let header = "Reference,Value,Footprint,X (mm),Y (mm),Rotation (deg),Side";
+    let mut rows = vec![header.split(',').map(str::to_string).collect()];
+    let number = |text: String, unit: &str| text.trim_end_matches(unit).to_string();
+    let mut listed = Vec::new();
+    for part in &parts {
+        let value = (part.symbol)
+            .and_then(|id| project.schematic.symbols.get(&id))
+            .map_or("", |symbol| symbol.value.as_str());
+        let footprint = part.footprint.as_deref().unwrap_or_default();
+        let x = number(format_mm(part.at.x), "mm");
+        let y = number(format_mm(part.at.y), "mm");
+        let turn = number(format_deg(part.turn), "deg");
+        let side = side_name(part.side);
+        listed.push(json!({
+            "reference": part.reference,
+            "value": value,
+            "footprint": part.footprint,
+            "x_mm": x,
+            "y_mm": y,
+            "rotation_deg": turn,
+            "side": side,
+        }));
+        rows.push(vec![
+            part.reference.clone(),
+            value.to_string(),
+            footprint.to_string(),
+            x,
+            y,
+            turn,
+            side.to_string(),
+        ]);
+    }
+    let wrote = count(parts.len(), "part");
+    emit(&rows, output, &wrote, json!({ "parts": listed }))
 }
 
 /// Writes a table as CSV to `output`, or prints it if no file is named.
