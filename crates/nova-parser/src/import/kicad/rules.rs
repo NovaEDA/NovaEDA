@@ -6,6 +6,7 @@
 use nova_core::{NetClass, Rules};
 use serde_json::Value;
 
+use super::names::board_net_name;
 use super::{children, find, word};
 use crate::import::build::{clean, length};
 use crate::parser::sexpr::{Node, ParseError};
@@ -56,7 +57,7 @@ pub(super) fn read(text: &str) -> Option<Rules> {
         let nets = class["nets"].as_array().into_iter().flatten();
         rules.classes.push(NetClass {
             name: name(class),
-            nets: nets.filter_map(Value::as_str).map(clean).collect(),
+            nets: nets.filter_map(Value::as_str).map(board_net_name).collect(),
             sizes,
         });
     }
@@ -65,7 +66,7 @@ pub(super) fn read(text: &str) -> Option<Rules> {
         let class = clean(class.as_str().unwrap_or_default());
         let found = rules.classes.iter_mut().find(|known| known.name == class);
         if let Some(found) = found {
-            found.nets.push(clean(net));
+            found.nets.push(board_net_name(net));
         }
     };
     for pattern in settings["netclass_patterns"]
@@ -123,7 +124,7 @@ pub(super) fn add_classes<'n>(
         let nets = children(items, "add_net").filter_map(|(_, rest)| word(rest.first()?));
         rules.classes.push(NetClass {
             name,
-            nets: nets.map(clean).collect(),
+            nets: nets.map(board_net_name).collect(),
             sizes,
         });
     }

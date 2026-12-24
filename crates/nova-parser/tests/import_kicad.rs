@@ -551,7 +551,7 @@ fn takes_over_the_copper_of_a_board() {
         parts.find(|part| part.reference == reference).unwrap()
     };
     // A pin that is not connected has a net of its own in KiCad.
-    let nets = [("1", "GND"), ("3", "/A")];
+    let nets = [("1", "GND"), ("3", "A")];
     for reference in ["U1", "U2"] {
         let nets = nets.map(|(land, net)| (land.to_string(), net.to_string()));
         assert_eq!(part(reference).nets, nets.into(), "{reference}");
@@ -561,7 +561,7 @@ fn takes_over_the_copper_of_a_board() {
         at: mm(1.0, 1.0),
         size: 600_000,
         drill: 300_000,
-        net: net("/A"),
+        net: net("A"),
         ..Via::default()
     };
     // Without a hole in the file it is that of the class.
@@ -580,7 +580,7 @@ fn takes_over_the_copper_of_a_board() {
         .map(|track| (track.layer, track.net.clone()))
         .collect();
     tracks.sort();
-    assert_eq!(tracks, [(Layer::Top, None), (Layer::Inner(2), net("/A"))]);
+    assert_eq!(tracks, [(Layer::Top, None), (Layer::Inner(2), net("A"))]);
 
     let zone = |rank, clearance| {
         let mut zones = board.zones.values();
@@ -667,7 +667,7 @@ fn takes_over_what_is_drawn_on_a_board() {
     assert_eq!((&ink.shape, ink.width), (&InkShape::Text(text), 200_000));
     assert_eq!(drawn(Plane::Note).ink.width, 100_000);
     let copper = drawn(Plane::Copper(Layer::Inner(1)));
-    assert_eq!((copper.net.as_deref(), copper.ink.width), (Some("/A"), 0));
+    assert_eq!((copper.net.as_deref(), copper.ink.width), (Some("A"), 0));
     assert_eq!(board.drawings.len(), 3);
 }
 
@@ -704,7 +704,7 @@ fn takes_over_the_rules_of_a_project() {
         },
         NetClass {
             name: "Slow".into(),
-            nets: vec!["/A".into()],
+            nets: vec!["A".into()],
             sizes: sizes(200_000, 300_000, 650_000, 350_000),
         },
     ];

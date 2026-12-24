@@ -8,6 +8,7 @@ use nova_core::{
 };
 
 use super::footprints::{Seen, angle, footprint, layer, pen, short_name};
+use super::names::board_net_name;
 use super::{children, curve, effects, find, is_filled, list, number, pair, rules, word};
 use crate::import::build::board::{Footprints, add_tracks, caption, cut};
 use crate::import::build::{
@@ -160,7 +161,7 @@ impl Reader<'_> {
             return Ok(None);
         };
         (self.footprints.room.take_texts([name])).map_err(|why| node.error(why))?;
-        Ok(Some(clean(name)))
+        Ok(Some(board_net_name(name)))
     }
 
     /// The layers of copper that a thing is on.
