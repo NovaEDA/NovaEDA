@@ -391,3 +391,19 @@ fn copies_that_are_called_as_their_first_are_numbered() {
     assert_eq!(symbols[&copy].reference, "R3");
     assert_eq!(annotate(&design.project, false), []);
 }
+
+#[test]
+fn a_name_with_its_sheet_is_no_other_name() {
+    let mut design = Design::new();
+    let filter = design.sheet("Filter");
+    design.on(filter);
+    design.resistor("R1", (0, 0));
+    design.resistor("R2", (10, 0));
+    design.wire((0, -2), (10, -2));
+    design.label("Filter/IN", LabelKind::Power, (5, -2));
+    design.label("IN", LabelKind::Signal, (0, -2));
+    assert_eq!(design.erc(FindingKind::NetNameConflict), [""; 0]);
+    design.label("OUT", LabelKind::Signal, (6, -2));
+    let said = ["net Filter/IN is also named OUT"];
+    assert_eq!(design.erc(FindingKind::NetNameConflict), said);
+}

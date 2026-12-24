@@ -302,7 +302,10 @@ fn check_labels(
         let is_first = *firsts.entry(Some(other.sheet)).or_insert(name) == name;
         let is_global = other.kind.is_global();
         let is_shared = !is_global || *firsts.entry(None).or_insert(name) == name;
-        if (!is_first || !is_shared) && name != net.name && told.insert(name) {
+        // The net can be called as here, with the sheet before it.
+        let is_same = (net.name.strip_suffix(name))
+            .is_some_and(|before| before.is_empty() || before.ends_with('/'));
+        if (!is_first || !is_shared) && !is_same && told.insert(name) {
             let message = format!("net {} is also named {}", net.name, other.name);
             findings.push(finding(FindingKind::NetNameConflict, id, "", message));
         }
