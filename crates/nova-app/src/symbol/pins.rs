@@ -44,6 +44,8 @@ impl PinTable {
 
     pub(crate) fn show(&mut self, ctx: &egui::Context, texts: &Texts) -> Typed {
         self.take_pasted(ctx);
+        // A list that is open takes the keys itself, and is closed by them.
+        let has_list = Popup::is_any_open(ctx);
         let words = &texts.symbol;
         let modal = egui::Modal::new(egui::Id::unique("pins"));
         let shown = modal.show(ctx, |ui| {
@@ -67,8 +69,7 @@ impl PinTable {
             .inner
         });
         let (so, cancel) = shown.inner;
-        // An open list takes the keys itself.
-        let has_key = |key| !Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(key));
+        let has_key = |key| !has_list && ctx.input(|i| i.key_pressed(key));
         if cancel || has_key(Key::Escape) {
             Typed::Nothing
         } else if so || has_key(Key::Enter) {

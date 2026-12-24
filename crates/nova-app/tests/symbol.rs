@@ -770,6 +770,30 @@ fn the_pins_of_a_symbol_are_typed_in_a_table() {
     assert_eq!(drawing(&window).steps().position(), 2);
 }
 
+#[test]
+fn keys_in_a_list_of_the_table_leave_it_open() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    new_symbol(&mut window);
+    button(&mut window, "Edit pins…");
+    button(&mut window, "New pin");
+    for key in [Key::Escape, Key::Enter] {
+        (window.get_by_role_and_label(Role::ComboBox, "Type")).click();
+        window.run();
+        assert!(window.query_by_label("Open drain").is_some());
+        press(&mut window, key);
+        assert!(is_dialog_open(&window), "{key:?}");
+        if window.query_by_label("Open drain").is_some() {
+            press(&mut window, Key::Escape);
+        }
+        assert!(is_dialog_open(&window) && window.query_by_label("Open drain").is_none());
+    }
+    // Without a list in the way they close it.
+    press(&mut window, Key::Escape);
+    assert!(!is_dialog_open(&window));
+    assert!(drawing(&window).shapes().is_empty());
+}
+
 /// Makes a footprint with one pad.
 fn new_footprint(window: &mut Window, name: &str) {
     menu(window, "Design", "New footprint…");
