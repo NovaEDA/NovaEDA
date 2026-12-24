@@ -274,6 +274,7 @@ fn boards_are_merged_like_schematics() {
     let mut theirs = base.clone();
     let theirs_part = theirs.parts.get_mut(&id(1)).unwrap();
     theirs_part.at = mm(3, 3);
+    theirs_part.locked = true;
     theirs_part.nets.insert("1".into(), "GND".into());
     theirs.layers = 4;
     theirs.rules.limits.width = 1;
@@ -286,6 +287,7 @@ fn boards_are_merged_like_schematics() {
     let merged_part = &merged.design.parts[&id(1)];
     assert_eq!(merged_part.footprint.as_deref(), Some("R_0402"));
     assert_eq!((merged_part.at, merged_part.nets.len()), (mm(3, 3), 1));
+    assert!(merged_part.locked);
     assert_eq!((merged.design.layers, merged.design.vias.len()), (4, 2));
     assert_eq!(merged.design.rules, theirs.rules);
 

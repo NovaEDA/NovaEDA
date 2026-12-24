@@ -385,6 +385,7 @@ impl Compared for Part {
             ("side", Some(side_text(self.side).to_string())),
             ("caption", self.caption.map(caption_text)),
             ("nets", nets_text(&self.nets)),
+            ("locked", self.locked.then(|| "yes".to_string())),
         ]
     }
 
@@ -436,6 +437,12 @@ impl Compared for Part {
             |nets| nets_text(nets).unwrap_or("none".to_string()),
             messages,
         );
+        // Of two that differ one has changed it.
+        let locked = match base {
+            Some(base) if base.locked == self.locked => theirs.locked,
+            Some(_) => self.locked,
+            None => self.locked || theirs.locked,
+        };
         Part {
             symbol,
             footprint,
@@ -445,6 +452,7 @@ impl Compared for Part {
             side,
             caption,
             nets,
+            locked,
         }
     }
 }

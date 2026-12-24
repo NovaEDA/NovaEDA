@@ -15,9 +15,11 @@
 //! schematic connects, [`erc()`] checks its electrical rules and [`annotate()`]
 //! numbers its parts. [`bom()`] and [`positions()`] list them for those who buy
 //! and place them. [`diff_schematics`] and [`merge_schematics`] compare
-//! designs and put the changes of two people together.
+//! designs and put the changes of two people together. [`arrange()`] lines
+//! things up.
 
 mod annotate;
+mod arrange;
 mod check;
 mod compare;
 mod connect;
@@ -36,6 +38,7 @@ mod text;
 pub mod units;
 
 pub use annotate::{annotate, annotation_commands};
+pub use arrange::{Arrangement, arrange};
 pub use check::{Finding, FindingKind, check_board, check_design, check_libraries};
 pub use compare::{
     Change, ChangeKind, Conflict, Merged, PropertyChange, diff_boards, diff_schematics,

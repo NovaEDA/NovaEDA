@@ -200,6 +200,8 @@ pub struct Part {
     pub caption: Option<Caption>,
     /// The nets that its lands belong to, by the numbers of the lands.
     pub nets: BTreeMap<String, String>,
+    /// Whether it is to stay where it is.
+    pub locked: bool,
 }
 
 /// How the reference of a part is printed beside it. It is placed as in the
