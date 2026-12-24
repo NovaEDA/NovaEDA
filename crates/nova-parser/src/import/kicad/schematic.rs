@@ -452,7 +452,8 @@ impl Reader<'_> {
             self.notes
                 .say(format!("the schematic does not have the symbol {key}"));
         }
-        let footprint = footprint.map(|name| self.footprint(&name));
+        let footprint = footprint.map(|name| self.footprint(&name)).transpose();
+        let footprint = footprint.map_err(|why| node.error(why))?;
         self.parts.push(Part {
             id,
             group: match lib_id.split_once(':') {
@@ -478,9 +479,9 @@ impl Reader<'_> {
 
     /// The Nova name of a footprint. If the board does not have it, it is
     /// taken from the libraries of the project.
-    fn footprint(&mut self, full_name: &str) -> String {
+    fn footprint(&mut self, full_name: &str) -> Result<String, &'static str> {
         if let Some(name) = self.footprints.name_of(full_name) {
-            return name.to_string();
+            return Ok(name.to_string());
         }
         let file = full_name.split_once(':').and_then(|(library, name)| {
             // A name from the file must not lead anywhere else.
@@ -488,16 +489,21 @@ impl Reader<'_> {
             let folder = self.libraries.get(library).filter(|_| is_plain)?;
             Some(folder.join(format!("{name}.kicad_mod")))
         });
-        let found = file.and_then(|file| {
+        let text = file.and_then(|file| {
             self.look_where(&std::fs::canonicalize(&file).ok()?, &file);
-            let text = std::fs::read_to_string(&file).ok()?;
-            let name = short_name(full_name);
-            read_footprint(&text, name, &mut Notes::default()).ok()
+            std::fs::read_to_string(&file).ok()
         });
-        match found {
-            Some(footprint) => self.footprints.add(full_name, footprint),
-            None => short_name(full_name),
-        }
+        let name = short_name(full_name);
+        let Some(text) = text else {
+            return Ok(name);
+        };
+        // A file is read again for each name that its library has.
+        let room = &mut self.footprints.room;
+        room.take(1, text.len())?;
+        Ok(match read_footprint(&text, name.clone(), room) {
+            Ok(footprint) => self.footprints.add(full_name, footprint),
+            Err(_) => name,
+        })
     }
 
     /// Tells the user about a file that is not in the folder of the design.

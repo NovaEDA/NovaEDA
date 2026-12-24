@@ -589,6 +589,32 @@ fn footprint_folders_are_relative_to_the_project() {
 }
 
 #[test]
+fn a_footprint_is_not_copied_for_every_name_of_its_library() {
+    let dir = TempDir::new();
+    let text = "(fp_text user \"x\" (at 0 0) (layer \"F.SilkS\"))".repeat(5000);
+    dir.write(
+        "Mine.pretty/ONE.kicad_mod",
+        &format!("(footprint \"ONE\" {text})"),
+    );
+    let names = 0..1000;
+    let table: String = (names.clone())
+        .map(|i| format!("(lib (name \"L{i}\") (uri \"${{KIPRJMOD}}/Mine.pretty\"))"))
+        .collect();
+    dir.write("fp-lib-table", &format!("(fp_lib_table {table})"));
+    let parts: String = names
+        .map(|i| {
+            let footprint = format!("(property \"Footprint\" \"L{i}:ONE\") (property \"Value\"");
+            symbol("Device:R", "R1", "", "50 50 0", "").replace("(property \"Value\"", &footprint)
+        })
+        .collect();
+    let path = dir.write("a.kicad_sch", &sheet(&parts));
+    let Err(error) = import_design(path) else {
+        panic!("nothing is wrong");
+    };
+    assert!(error.message.contains("too large"), "{error}");
+}
+
+#[test]
 fn sheets_are_relative_to_the_sheet_they_are_in() {
     let dir = TempDir::new();
     let child = dir.write("shared/child.kicad_sch", &sheet(""));

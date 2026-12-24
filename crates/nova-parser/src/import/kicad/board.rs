@@ -88,7 +88,7 @@ pub(super) fn read(
 pub(super) fn read_footprint(
     text: &str,
     name: String,
-    notes: &mut Notes,
+    room: &mut Room,
 ) -> Result<Footprint, FileError> {
     let root = sexpr::parse(text)?;
     let Some(("footprint" | "module", items)) = list(&root) else {
@@ -98,7 +98,7 @@ pub(super) fn read_footprint(
         side: Side::Top,
         angle: 0,
     };
-    Ok(footprint(name, items, seen, &mut Room::default(), notes)?)
+    Ok(footprint(name, items, seen, room, &mut Notes::default())?)
 }
 
 /// The ID of a thing, which had another name before KiCad 8.
