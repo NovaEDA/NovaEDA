@@ -1244,7 +1244,9 @@ fn a_small_file_cannot_fill_the_memory() {
     let dir = TempDir::new();
     let fails = |text: &str| {
         dir.write("a.kicad_sch", text);
-        let error = import_design(dir.0.join("a.kicad_sch")).unwrap_err();
+        let Err(error) = import_design(dir.0.join("a.kicad_sch")) else {
+            panic!("nothing is wrong");
+        };
         assert!(error.message.contains("too large"), "{error}");
     };
     let start = "(kicad_sch (version 20231120) (lib_symbols (symbol \"x:A\" (symbol \"A_1_1\"";
@@ -1264,7 +1266,12 @@ fn a_small_file_cannot_fill_the_memory() {
     let texts = format!("(text \"{}\" (at 0 0 0))", "a".repeat(1_000_000));
     dir.write("child.kicad_sch", &sheet(&texts));
     let uses = (0..200).map(|i| sub_sheet(&format!("S{i}"), "child.kicad_sch", i, "IN", "0 0"));
-    fails(&sheet(&uses.collect::<String>()));
+    let uses = sheet(&uses.collect::<String>());
+    fails(&uses);
+    // Figures take more room than what is written about them.
+    let boxes = "(rectangle (start 0 0) (end 1 1))".repeat(3000);
+    dir.write("child.kicad_sch", &sheet(&boxes));
+    fails(&uses);
 }
 
 #[test]

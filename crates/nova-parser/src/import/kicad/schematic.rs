@@ -287,6 +287,7 @@ impl Reader<'_> {
                 "image" => self.notes.left_out(PICTURE),
                 _ => {
                     let inks = drawn(node, name, items)?;
+                    (self.room.take_inks(&inks, size_of::<Id>())).map_err(|why| node.error(why))?;
                     page.draw(inks, id_of(items), &mut self.ids);
                 }
             }

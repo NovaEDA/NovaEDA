@@ -6,7 +6,7 @@ pub(super) mod schematic;
 
 use std::collections::HashSet;
 
-use nova_core::{Corner, Id, Point, Shape};
+use nova_core::{Corner, Id, Ink, InkShape, Point, Shape};
 
 use super::curves::Spot;
 
@@ -94,6 +94,21 @@ impl Room {
                 }
                 Shape::Text(text) => self.take_texts([text.text.as_str()])?,
                 Shape::Polygon { contour, .. } => {
+                    self.take(contour.corners.len(), size_of::<Corner>())?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes room for what is drawn, each with `size` bytes more.
+    pub(super) fn take_inks(&mut self, inks: &[Ink], size: usize) -> Result<(), &'static str> {
+        self.take(inks.len(), size_of::<Ink>() + size)?;
+        for ink in inks {
+            match &ink.shape {
+                InkShape::Text(text) => self.take(1, text.text.len())?,
+                InkShape::Polygon { contour, .. } => {
                     self.take(contour.corners.len(), size_of::<Corner>())?;
                 }
                 _ => {}

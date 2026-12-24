@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use nova_core::{
-    Barred, Board, Drawing, Ink, InkShape, Joint, Keepout, Layer, Part, Plane, Side, Track, Via,
-    Zone,
+    Barred, Board, Drawing, Id, Ink, InkShape, Joint, Keepout, Layer, Part, Plane, Side, Track,
+    Via, Zone,
 };
 
 use super::dimensions::{self, Measured};
@@ -400,8 +400,8 @@ impl Reader<'_> {
             _ => None,
         };
         let mut wanted = id_of(items);
-        let size = size_of::<Drawing>() + net.as_ref().map_or(0, String::len);
-        (self.footprints.room.take(inks.len(), size)).map_err(|why| node.error(why))?;
+        let size = size_of::<Id>() + net.as_ref().map_or(0, String::len);
+        (self.footprints.room.take_inks(&inks, size)).map_err(|why| node.error(why))?;
         for ink in inks {
             let net = net.clone();
             let drawing = Drawing { plane, net, ink };
