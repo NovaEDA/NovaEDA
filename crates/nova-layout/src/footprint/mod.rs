@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use nova_core::{Area, Footprint, Land, LandKind, LandShape, Point, Steps, next_pin_number, snap};
 
-use crate::{Mark, Place, area_of};
+use crate::{Film, Mark, Place, area_of};
 
 use piece::{add, get, ids, marks_of, put};
 
@@ -298,7 +298,9 @@ impl FootprintEditor {
     /// that before the area of the part, and small ones before large ones.
     pub fn hit(&self, point: Point, tolerance: i64) -> Option<PieceId> {
         let near = |marks: &[Mark]| {
-            let marks = marks.iter().filter(|mark| mark.film != crate::Film::Number);
+            let marks = marks
+                .iter()
+                .filter(|mark| !matches!(mark.film, Film::Number(_)));
             marks
                 .map(|mark| mark.distance(point))
                 .fold(f64::INFINITY, f64::min)

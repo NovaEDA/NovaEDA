@@ -9,13 +9,22 @@ use crate::Blob;
 use crate::shape::grown;
 
 /// How wide lines without a width are shown.
-const THIN: i64 = 50_000;
+pub(crate) const THIN: i64 = 50_000;
+
+/// A full turn in millidegrees.
+pub(crate) const FULL_TURN: u32 = 360_000;
 
 /// What a mark is on, which says how it is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Film {
     /// A layer of copper.
     Copper(Layer),
+    /// What the zones on a layer of copper are filled with.
+    Fill(Layer),
+    /// The lines around the zones on a layer of copper.
+    Zone(Layer),
+    /// The areas of a layer of copper that something has to stay out of.
+    Barred(Layer),
     /// The copper around a hole, which is on every layer.
     Thru,
     /// A drilled hole.
@@ -24,8 +33,29 @@ pub enum Film {
     Ink(Side),
     /// The area that a part takes on a side.
     Courtyard(Side),
-    /// The number of a land.
-    Number,
+    /// What is only drawn for the reader.
+    Note,
+    /// The lines that the board is cut along.
+    Edge,
+    /// The lines between copper that is still to be connected.
+    Air,
+    /// The numbers and the nets of lands on a layer of copper, or of those on
+    /// every layer.
+    Number(Option<Layer>),
+}
+
+impl Film {
+    /// The film that this one is shown or hidden with.
+    pub fn shown_with(self) -> Film {
+        match self {
+            Film::Fill(layer)
+            | Film::Zone(layer)
+            | Film::Barred(layer)
+            | Film::Number(Some(layer)) => Film::Copper(layer),
+            Film::Number(None) => Film::Thru,
+            film => film,
+        }
+    }
 }
 
 /// A form to show.
@@ -60,7 +90,18 @@ pub struct Mark {
 impl Mark {
     /// The rectangle around it.
     pub fn area(&self) -> Area {
-        match &self.figure {
+        self.figure.area()
+    }
+
+    /// How far a point is from it, which is nothing for one that is on it.
+    pub fn distance(&self, point: Point) -> f64 {
+        self.figure.distance(point)
+    }
+}
+
+impl Figure {
+    fn area(&self) -> Area {
+        match self {
             Figure::Blob(blob) => blob.area(),
             Figure::Path { points, width, .. } => {
                 let area = Area::around(points.iter().copied()).unwrap_or_default();
@@ -70,9 +111,8 @@ impl Mark {
         }
     }
 
-    /// How far a point is from it, which is nothing for one that is on it.
-    pub fn distance(&self, point: Point) -> f64 {
-        match &self.figure {
+    fn distance(&self, point: Point) -> f64 {
+        match self {
             Figure::Blob(blob) => blob.distance(point),
             Figure::Path {
                 points,
@@ -130,7 +170,22 @@ impl Place {
         beside(self.at, self.turn, x, point.y)
     }
 
-    fn text(&self, text: &Text) -> Text {
+    /// Where a point of the board is in the footprint.
+    pub fn point_in(&self, point: Point) -> Point {
+        let x = point.x.saturating_sub(self.at.x);
+        let y = point.y.saturating_sub(self.at.y);
+        let back = (FULL_TURN - self.turn % FULL_TURN) % FULL_TURN;
+        let point = beside(Point::default(), back, x, y);
+        match self.side {
+            Side::Top => point,
+            Side::Bottom => Point {
+                x: point.x.saturating_neg(),
+                y: point.y,
+            },
+        }
+    }
+
+    pub(crate) fn text(&self, text: &Text) -> Text {
         let mut text = text.turned(self.turn, self.side == Side::Bottom);
         text.at = self.point(text.at);
         text
@@ -239,12 +294,16 @@ pub(crate) fn land_marks(pad: &Land, place: &Place) -> Vec<Mark> {
         film: Film::Drill,
         figure: Figure::Blob(drill(pad.at, pad.turn, size, place)),
     }));
-    marks.push(number_mark(&pad.number, area));
+    let layer = match film {
+        Film::Copper(layer) => Some(layer),
+        _ => None,
+    };
+    marks.push(number_mark(&pad.number, area, Film::Number(layer)));
     marks
 }
 
 /// The number of a land, as large as fits into it, along its longer side.
-fn number_mark(number: &str, area: Area) -> Mark {
+pub(crate) fn number_mark(number: &str, area: Area, film: Film) -> Mark {
     let (width, height) = (area.to.x - area.from.x, area.to.y - area.from.y);
     let (long, short) = (width.max(height), width.min(height));
     let letters = number.chars().count().max(1) as i64;
@@ -263,7 +322,7 @@ fn number_mark(number: &str, area: Area) -> Mark {
         ..Text::default()
     };
     Mark {
-        film: Film::Number,
+        film,
         figure: Figure::Text(text),
     }
 }

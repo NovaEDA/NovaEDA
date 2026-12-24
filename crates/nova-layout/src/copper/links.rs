@@ -21,7 +21,7 @@ pub struct Air {
 }
 
 /// Which copper of the same net is connected.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Links {
     /// The group of each piece of copper, and then of each island.
     groups: Vec<u32>,
