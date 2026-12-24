@@ -175,7 +175,7 @@ impl Drawing {
     }
 }
 
-fn around<'a>(items: impl Iterator<Item = &'a Item>) -> Option<(Point, Point)> {
+pub(crate) fn around<'a>(items: impl Iterator<Item = &'a Item>) -> Option<(Point, Point)> {
     items
         .map(|item| item.figure.bounds())
         .reduce(|(low, high), (a, b)| {
@@ -332,89 +332,102 @@ pub fn symbol_items(
     items: &mut Vec<Item>,
 ) {
     let first = items.len();
-    // The texts of the pins, each with its pin.
     let mut texts = Vec::new();
     match info {
         Some(info) => {
             let mut pins = 0;
             for shape in &info.shapes {
-                match shape {
-                    Shape::Box { from, to } => {
-                        let corners = [
-                            *from,
-                            Point { x: to.x, y: from.y },
-                            *to,
-                            Point { x: from.x, y: to.y },
-                        ]
-                        .map(|corner| shown(symbol, corner));
-                        for index in 0..4 {
-                            let figure = Figure::Line {
-                                from: corners[index],
-                                to: corners[(index + 1) % 4],
-                            };
-                            push(items, id, Layer::Symbol, figure);
-                        }
-                    }
-                    Shape::Stroke { from, to } => {
-                        let figure = Figure::Line {
-                            from: shown(symbol, *from),
-                            to: shown(symbol, *to),
-                        };
-                        push(items, id, Layer::Symbol, figure);
-                    }
-                    Shape::Pin(pin) => {
-                        let (x, y) = match pin.toward {
-                            Direction::Up => (0, -1),
-                            Direction::Down => (0, 1),
-                            Direction::Left => (-1, 0),
-                            Direction::Right => (1, 0),
-                        };
-                        let body = offset(pin.at, x * pin.length, y * pin.length);
-                        let (end, body) = (shown(symbol, pin.at), shown(symbol, body));
-                        let figure = Figure::Line {
-                            from: end,
-                            to: body,
-                        };
-                        items.push(Item {
-                            id,
-                            pin: Some(pins),
-                            layer: Layer::Pin,
-                            figure,
-                        });
-                        let own = pin_texts(end, body, &pin.number, pin.name.as_deref());
-                        texts.extend(own.into_iter().map(|figure| (Some(pins), figure)));
-                        pins += 1;
-                    }
-                }
+                shape_items(shape, pins, symbol, id, items, &mut texts);
+                pins += usize::from(matches!(shape, Shape::Pin(_)));
             }
         }
         None => {
             let half = 2 * MM + MM / 2;
             let corners = [(-half, -half), (half, -half), (half, half), (-half, half)]
                 .map(|(x, y)| offset(symbol.at, x, y));
-            for index in 0..4 {
-                let figure = Figure::Line {
-                    from: corners[index],
-                    to: corners[(index + 1) % 4],
-                };
-                push(items, id, Layer::Symbol, figure);
-            }
+            outline(corners, id, items);
             let name = symbol.lib.clone().unwrap_or_else(|| "?".to_string());
             let name = text_figure(symbol.at, name, PIN_TEXT, Anchor::Middle);
-            texts.push((None, name));
+            push(&mut texts, id, Layer::PinText, name);
         }
     }
-
     // The reference and value are put clear of the lines.
     let body = around(items[first..].iter());
-    for (pin, figure) in texts {
-        items.push(Item {
-            id,
-            pin,
-            layer: Layer::PinText,
-            figure,
-        });
+    items.append(&mut texts);
+    title_items(symbol, id, body, items);
+}
+
+/// Adds the lines of one shape of a symbol to `items`, and what is written at
+/// a pin to `texts`. `pin` is which pin it is, if it is one.
+pub(crate) fn shape_items(
+    shape: &Shape,
+    pin: usize,
+    symbol: &PlacedSymbol,
+    id: Option<Id>,
+    items: &mut Vec<Item>,
+    texts: &mut Vec<Item>,
+) {
+    match shape {
+        Shape::Box { from, to } => {
+            let corners = [
+                *from,
+                Point { x: to.x, y: from.y },
+                *to,
+                Point { x: from.x, y: to.y },
+            ];
+            outline(corners.map(|corner| shown(symbol, corner)), id, items);
+        }
+        Shape::Stroke { from, to } => {
+            let figure = Figure::Line {
+                from: shown(symbol, *from),
+                to: shown(symbol, *to),
+            };
+            push(items, id, Layer::Symbol, figure);
+        }
+        Shape::Pin(info) => {
+            let (x, y) = match info.toward {
+                Direction::Up => (0, -1),
+                Direction::Down => (0, 1),
+                Direction::Left => (-1, 0),
+                Direction::Right => (1, 0),
+            };
+            let body = offset(info.at, x * info.length, y * info.length);
+            let (end, body) = (shown(symbol, info.at), shown(symbol, body));
+            let of_pin = |layer, figure| Item {
+                id,
+                pin: Some(pin),
+                layer,
+                figure,
+            };
+            let line = Figure::Line {
+                from: end,
+                to: body,
+            };
+            items.push(of_pin(Layer::Pin, line));
+            let written = pin_texts(end, body, &info.number, info.name.as_deref());
+            texts.extend((written.into_iter()).map(|figure| of_pin(Layer::PinText, figure)));
+        }
     }
+}
+
+/// Adds the four lines between the corners of the body of a symbol.
+fn outline(corners: [Point; 4], id: Option<Id>, items: &mut Vec<Item>) {
+    for index in 0..4 {
+        let figure = Figure::Line {
+            from: corners[index],
+            to: corners[(index + 1) % 4],
+        };
+        push(items, id, Layer::Symbol, figure);
+    }
+}
+
+/// Adds the reference and value of a symbol, clear of what is within `body`.
+pub(crate) fn title_items(
+    symbol: &PlacedSymbol,
+    id: Option<Id>,
+    body: Option<(Point, Point)>,
+    items: &mut Vec<Item>,
+) {
     let (low, high) = body.unwrap_or((symbol.at, symbol.at));
     let (wide, tall) = (high.x - low.x, high.y - low.y);
     let gap = MM / 2;

@@ -1,4 +1,4 @@
-use nova_core::{Id, LabelKind, Point, Project, nets};
+use nova_core::{Id, LabelKind, Point, Project, Shape, SymbolLibrary, nets};
 use nova_parser::parser::sym_parser::parse_sym_str;
 use nova_schematic::{DEFAULT_SYMBOLS, Editor, GRID, Tool, snap};
 
@@ -51,6 +51,39 @@ fn connected(editor: &Editor) -> Vec<String> {
 
 fn last_step(editor: &Editor) -> String {
     editor.history().undo_names().next().unwrap().to_string()
+}
+
+#[test]
+fn a_changed_library_shows_on_the_sheet_and_is_no_step() {
+    let mut editor = editor();
+    let id = place(&mut editor, g(0, 0));
+    editor.mark_saved();
+    editor.select([id]);
+    editor.highlight_at(g(0, 3), 0);
+    let revision = editor.revision();
+
+    let mut library = editor.project().libraries.symbols[0].clone();
+    let mut symbol = library.get("Passive/R").unwrap().clone();
+    for shape in &mut symbol.shapes {
+        if let Shape::Pin(pin) = shape {
+            pin.at.y *= 2;
+        }
+    }
+    library.put("Passive", symbol).unwrap();
+    editor.set_library(library);
+    assert!(editor.is_connection(g(0, 6)) && !editor.is_connection(g(0, 3)));
+    assert_ne!(editor.revision(), revision);
+    assert!(editor.highlight().is_some() && editor.selection().contains(&id));
+    assert!(!editor.is_changed());
+    assert_eq!(editor.history().position(), 1);
+
+    // One of another name is added.
+    let mine = SymbolLibrary {
+        name: "mine".into(),
+        entries: Vec::new(),
+    };
+    editor.set_library(mine);
+    assert_eq!(editor.project().libraries.symbols.len(), 2);
 }
 
 #[test]
