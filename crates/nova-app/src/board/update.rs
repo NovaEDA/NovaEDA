@@ -97,7 +97,7 @@ impl Updating {
             .show_rows(ui, height, lines, |ui, rows| {
                 for row in rows {
                     match changes.get(row) {
-                        Some(change) => ui.label(change),
+                        Some(change) => ui.label(&change.what),
                         None => {
                             let color = ui.visuals().warn_fg_color;
                             ui.colored_label(color, &problems[row - changes.len()])

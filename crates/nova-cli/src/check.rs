@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use nova_core::{Finding, FindingKind, check_design};
+use nova_core::{Finding, check_design};
 use nova_parser::parser::check_parse::{self, Problem, Report};
 use nova_parser::parser::project::open_project;
 use serde_json::{Value, json};
@@ -83,26 +83,6 @@ pub(crate) fn problem_json(problem: &Problem) -> Value {
 }
 
 pub(crate) fn finding_json(finding: &Finding) -> Value {
-    let kind = match finding.kind {
-        FindingKind::DuplicateReference => "duplicate-reference",
-        FindingKind::ZeroLength => "zero-length",
-        FindingKind::NonPositiveWidth => "non-positive-width",
-        FindingKind::MissingLayer => "missing-layer",
-        FindingKind::MissingLibrarySymbol => "missing-library-symbol",
-        FindingKind::MissingFootprint => "missing-footprint",
-        FindingKind::MissingSymbol => "missing-symbol",
-        FindingKind::PinWithoutLand => "pin-without-land",
-        FindingKind::LandWithoutPin => "land-without-pin",
-        FindingKind::UnsupportedTurn => "unsupported-turn",
-        FindingKind::UnnumberedReference => "unnumbered-reference",
-        FindingKind::PinNotConnected => "pin-not-connected",
-        FindingKind::NoConnectConnected => "no-connect-connected",
-        FindingKind::StrayNoConnect => "stray-no-connect",
-        FindingKind::LabelConnectsNothing => "label-connects-nothing",
-        FindingKind::NetNameConflict => "net-name-conflict",
-        FindingKind::OutputConflict => "output-conflict",
-        FindingKind::PowerNotDriven => "power-not-driven",
-    };
     let ids: Vec<_> = finding.ids.iter().map(ToString::to_string).collect();
-    json!({ "kind": kind, "ids": ids, "message": finding.message })
+    json!({ "kind": finding.kind.name(), "ids": ids, "message": finding.message })
 }
