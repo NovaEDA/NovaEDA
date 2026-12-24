@@ -11,7 +11,6 @@
 
 pub mod fs;
 pub mod open;
-pub(crate) mod parallel;
 pub mod path;
 pub mod text;
 

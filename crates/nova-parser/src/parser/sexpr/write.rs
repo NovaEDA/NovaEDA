@@ -1,7 +1,8 @@
 //! Turning a tree into text.
 
+use nova_core::parallel;
+
 use super::{FORMAT, FileError, Node, Value};
-use crate::utils::parallel;
 use crate::utils::text::quote_into;
 
 /// Writes a tree in the fixed layout described in the [module](super) text,

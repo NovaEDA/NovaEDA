@@ -27,6 +27,7 @@ use std::collections::HashSet;
 use std::io;
 use std::path::Path;
 
+use nova_core::parallel;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
@@ -34,7 +35,6 @@ use crate::parser::fp_parser::{fp_text, parse_fp_str};
 use crate::parser::sexpr::ParseError;
 use crate::parser::sym_parser::{parse_sym_str, sym_text};
 use crate::utils::fs::write_replacing;
-use crate::utils::parallel;
 
 pub use nova_core::{Module, ModuleLibrary};
 
