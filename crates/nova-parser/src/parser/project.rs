@@ -206,7 +206,25 @@ pub fn lock_path(path: impl AsRef<Path>) -> Result<PathBuf, OpenError> {
 /// ```
 pub fn load_libraries(path: impl AsRef<Path>) -> Result<Vec<LibraryFile>, OpenError> {
     let mut problems = Vec::new();
-    let files = find_libraries(path.as_ref(), &mut problems)?;
+    let found = read_libraries(path.as_ref(), &mut problems)?;
+    if problems.is_empty() {
+        Ok(found)
+    } else {
+        Err(OpenError { problems })
+    }
+}
+
+/// Reads libraries as [`load_libraries`] does, but leaves out what has a
+/// problem.
+///
+/// # Errors
+///
+/// Returns [`OpenError`] if `path` cannot be read or holds no libraries.
+pub(crate) fn read_libraries(
+    path: &Path,
+    problems: &mut Vec<Problem>,
+) -> Result<Vec<LibraryFile>, OpenError> {
+    let files = find_libraries(path, problems)?;
     let read = parallel::map(&files, usize::MAX, |(kind, file)| read_file(*kind, file));
 
     let mut found = Vec::new();
@@ -214,7 +232,7 @@ pub fn load_libraries(path: impl AsRef<Path>) -> Result<Vec<LibraryFile>, OpenEr
     for ((_, file), content) in files.iter().zip(read) {
         match content {
             Ok(Content::Library(library)) => {
-                let kept = keep_new(library, file, &mut names, &mut problems);
+                let kept = keep_new(library, file, &mut names, problems);
                 found.extend(kept.map(|library| LibraryFile {
                     path: file.clone(),
                     library,
@@ -225,11 +243,29 @@ pub fn load_libraries(path: impl AsRef<Path>) -> Result<Vec<LibraryFile>, OpenEr
             Err(wrong) => problems.extend(wrong),
         }
     }
-    if problems.is_empty() {
-        Ok(found)
-    } else {
-        Err(OpenError { problems })
-    }
+    Ok(found)
+}
+
+/// Where the libraries of a project are, and new ones go.
+pub(crate) struct LibraryFolders {
+    /// The folder of the project.
+    pub root: PathBuf,
+    /// The first folder for symbols.
+    pub symbols: Option<PathBuf>,
+    /// The first folder for footprints.
+    pub footprints: Option<PathBuf>,
+}
+
+/// The library folders of a project, which is named as for [`open_project`].
+pub(crate) fn library_folders(path: &Path) -> Result<LibraryFolders, OpenError> {
+    let file = read_project(path)?;
+    let first = |folders: &[PathBuf]| Some(below(file.root(), folders.first()?));
+    let folders = &file.manifest().libraries;
+    Ok(LibraryFolders {
+        root: file.root().to_path_buf(),
+        symbols: first(&folders.symbols),
+        footprints: first(&folders.footprints),
+    })
 }
 
 /// The library files `path` stands for.

@@ -7,6 +7,7 @@ pub mod mod_parser;
 pub mod netlist;
 pub mod check_parse;
 pub mod project;
+pub mod shelf;
 pub mod sexpr;
 
 mod figures;

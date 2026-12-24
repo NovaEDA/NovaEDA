@@ -2,11 +2,12 @@
 //!
 //! Design files are valuable, so Nova never writes over one in place. Use
 //! [`write_new`] to create a file, and [`write_replacing`] to save over one.
-//! [`try_lock`] keeps two programs from saving over each other.
+//! [`try_lock`] keeps two programs from saving over each other, and
+//! [`check_inside`] keeps a project from reaching out of its folder.
 
 use std::fs::{File, TryLockError};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Component, Path};
 
 use uuid::Uuid;
 
@@ -106,5 +107,37 @@ pub fn try_lock(path: &Path) -> io::Result<Option<Lock>> {
         Ok(()) => Ok(Some(Lock { _file: file })),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+/// Checks that a file, which may be yet to be made, is in a folder. The error
+/// is what to tell the user.
+///
+/// A project of someone else may name any folder for its libraries, or have a
+/// link to one. Those can be read, but nothing may be written there. Unlike
+/// [`is_inside_folder`](crate::utils::path::is_inside_folder), this looks at
+/// what is on disk, and follows links.
+///
+/// # Errors
+///
+/// Returns an error if the file is somewhere else, or if the folder does not
+/// exist.
+pub fn check_inside(file: &Path, folder: &Path) -> Result<(), String> {
+    let root = std::path::absolute(folder).ok();
+    let root = root.and_then(|folder| folder.canonicalize().ok());
+    // Links are followed as far as there is something; the rest of the path
+    // must not lead back up.
+    let path = std::path::absolute(file).unwrap_or_default();
+    let known = (path.ancestors()).find(|path| path.symlink_metadata().is_ok());
+    let is_plain = known
+        .and_then(|known| path.strip_prefix(known).ok())
+        .is_some_and(|rest| rest.components().all(|part| part != Component::ParentDir));
+    let real = known.and_then(|known| known.canonicalize().ok());
+    match (root, real) {
+        (Some(root), Some(real)) if is_plain && real.starts_with(&root) => Ok(()),
+        _ => Err(format!(
+            "{}: outside of the project, where nothing is written",
+            file.display()
+        )),
     }
 }
