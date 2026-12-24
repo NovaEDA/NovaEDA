@@ -26,6 +26,7 @@ pub(crate) fn run(path: &Path, verbose: bool) -> Result<Outcome, String> {
     let rows = [
         ("name", project.name.clone()),
         ("id", project.id.to_string()),
+        ("sheets", schematic.sheets.len().to_string()),
         ("symbols", schematic.symbols.len().to_string()),
         ("wires", schematic.wires.len().to_string()),
         ("parts", board.parts.len().to_string()),
@@ -64,6 +65,7 @@ pub(crate) fn run(path: &Path, verbose: bool) -> Result<Outcome, String> {
         json: json!({
             "name": project.name,
             "id": project.id.to_string(),
+            "sheets": schematic.sheets.len(),
             "symbols": schematic.symbols.len(),
             "wires": schematic.wires.len(),
             "parts": board.parts.len(),

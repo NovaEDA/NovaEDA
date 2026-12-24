@@ -6,8 +6,7 @@ use nova_core::reference::natural_cmp;
 use nova_core::units::format_deg;
 use nova_core::{FindingKind, History, check_design};
 use nova_parser::parser::pcb_parser::save_pcb;
-use nova_parser::parser::project::{lock_path, open_project};
-use nova_parser::parser::sch_parser::save_sch;
+use nova_parser::parser::project::{lock_path, open_project, save_schematic};
 use nova_parser::utils::fs::try_lock;
 use serde_json::json;
 
@@ -20,15 +19,20 @@ pub(crate) fn list(path: &Path) -> Result<Outcome, String> {
     let mut symbols: Vec<_> = schematic.symbols.iter().collect();
     symbols.sort_by(|(_, a), (_, b)| natural_cmp(&a.reference, &b.reference));
 
+    let title = |id| schematic.sheet(id).map(|sheet| sheet.title());
+    // One sheet needs no name.
+    let has_sheets = schematic.sheets.len() > 1;
     let rows: Vec<_> = (symbols.iter())
         .map(|(_, symbol)| {
-            vec![
+            let sheet = has_sheets.then(|| cell(title(symbol.sheet)));
+            let cells = [
                 cell(Some(&symbol.reference)),
                 cell(Some(&symbol.value)),
                 cell(symbol.lib.as_deref()),
                 point_text(symbol.at),
                 format_deg(symbol.turn),
-            ]
+            ];
+            cells.into_iter().chain(sheet).collect()
         })
         .collect();
     let wires = schematic.wires.len();
@@ -43,6 +47,7 @@ pub(crate) fn list(path: &Path) -> Result<Outcome, String> {
                 "value": symbol.value,
                 "lib": symbol.lib,
                 "footprint": symbol.footprint,
+                "sheet": title(symbol.sheet),
                 "at": point_json(symbol.at),
                 "turn": format_deg(symbol.turn),
                 "flip": symbol.flip,
@@ -155,8 +160,8 @@ pub(crate) fn annotate(path: &Path, all: bool) -> Result<Outcome, String> {
         .map_err(|error| error.to_string())?;
     let shown = |path: &Path, error| format!("{}: {error}", path.display());
     if !renamed.is_empty() {
-        let file = opened.schematic_path();
-        save_sch(&file, &opened.project.schematic).map_err(|error| shown(&file, error))?;
+        save_schematic(&mut opened.file, &opened.project.schematic)
+            .map_err(|problem| problem.to_string())?;
     }
     if opened.project.board != board {
         let file = opened.board_path();

@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use nova_core::Project;
 use nova_core::units::{format_deg, format_mm};
+use nova_core::{Project, Sheet};
 use nova_layout::Level;
 use nova_layout::fab::{Content, Fabrication, bom_csv, pack, positions_csv};
 use nova_parser::parser::netlist::{listed_nets, serialize_netlist};
@@ -15,10 +15,17 @@ use crate::check::finding_json;
 use crate::pcb::side_name;
 use crate::{Outcome, count, open};
 
-/// Draws the schematic as an SVG picture.
-pub(crate) fn svg(path: &Path, output: Option<&Path>) -> Result<Outcome, String> {
+/// Draws a sheet of the schematic as an SVG picture, the first one if there is
+/// no name.
+pub(crate) fn svg(
+    path: &Path,
+    name: Option<&str>,
+    output: Option<&Path>,
+) -> Result<Outcome, String> {
     let project = open(path)?;
-    let text = to_svg(&draw(&project));
+    let sheets = &project.schematic.sheets;
+    let sheet = find_sheet(sheets, name)?;
+    let text = to_svg(&draw(&project, sheet.id));
     let Some(output) = output else {
         return Ok(Outcome {
             lines: text.lines().map(str::to_string).collect(),
@@ -27,13 +34,40 @@ pub(crate) fn svg(path: &Path, output: Option<&Path>) -> Result<Outcome, String>
             found: false,
         });
     };
-    picture(output, &text, project.schematic.symbols.len())
+    let mut outcome = picture(
+        output,
+        &text,
+        project.schematic.page(sheet.id).symbols.len(),
+    )?;
+    if sheets.len() > 1 {
+        outcome.summary += &format!(", sheet {} of {}", sheet.title(), sheets.len());
+    }
+    Ok(outcome)
 }
 
-/// Draws the schematic on a page.
+/// The sheet of this name, whatever its case, or the first one.
+fn find_sheet<'a>(sheets: &'a [Sheet], name: Option<&str>) -> Result<&'a Sheet, String> {
+    let wanted = name.map(str::to_lowercase);
+    let mut sheets_named = (sheets.iter()).filter(|sheet| {
+        wanted
+            .as_ref()
+            .is_none_or(|it| *it == sheet.title().to_lowercase())
+    });
+    sheets_named.next().ok_or_else(|| {
+        let titles: Vec<&str> = sheets.iter().map(Sheet::title).collect();
+        let name = name.unwrap_or_default();
+        format!("there is no sheet {name:?}, only {}", titles.join(", "))
+    })
+}
+
+/// Draws the schematic, each sheet on a page.
 pub(crate) fn pdf(path: &Path, output: &Path) -> Result<Outcome, String> {
     let project = open(path)?;
-    let text = to_pdf(&draw(&project));
+    let sheets = project.schematic.sheets.iter();
+    let drawings: Vec<_> = sheets
+        .map(|sheet| (sheet.title(), draw(&project, sheet.id)))
+        .collect();
+    let text = to_pdf(&drawings);
     picture(output, &text, project.schematic.symbols.len())
 }
 

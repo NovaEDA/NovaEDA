@@ -20,12 +20,14 @@ pub(crate) fn run(file: &Path, name: Option<&str>, with_git: bool) -> Result<Out
     let git = with_git && set_up_git(folder);
 
     let (schematic, board) = (&design.project.schematic, &design.project.board);
+    let sheets = schematic.sheets.len();
     let symbols = schematic.symbols.len();
     let wires = schematic.wires.len();
     let (parts, tracks) = (board.parts.len(), board.tracks.len());
     Ok(Outcome {
         summary: format!(
-            "created {name}: {}, {}, {}, {}",
+            "created {name}: {}, {}, {}, {}, {}",
+            count(sheets, "sheet"),
             count(symbols, "symbol"),
             count(wires, "wire"),
             count(parts, "part"),
@@ -35,6 +37,7 @@ pub(crate) fn run(file: &Path, name: Option<&str>, with_git: bool) -> Result<Out
             "name": name,
             "folder": folder,
             "git": git,
+            "sheets": sheets,
             "symbols": symbols,
             "wires": wires,
             "parts": parts,

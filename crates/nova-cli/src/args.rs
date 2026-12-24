@@ -239,17 +239,20 @@ pub(crate) enum PcbCommand {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum ExportCommand {
-    /// The schematic as an SVG picture.
+    /// A sheet of the schematic as an SVG picture.
     Svg {
         /// A project folder or project file.
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// The name of the sheet. It is the first one if left out.
+        #[arg(long, value_name = "NAME")]
+        sheet: Option<String>,
         /// The file to write. It is printed if left out.
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
     },
 
-    /// The schematic on an A4 page, for printing.
+    /// The schematic for printing, each sheet on an A4 page.
     Pdf {
         /// A project folder or project file.
         #[arg(default_value = ".")]

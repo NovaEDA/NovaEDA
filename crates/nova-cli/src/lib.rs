@@ -71,9 +71,11 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Erc { path } => sch::erc(path),
         Command::Drc { path, errors } => pcb::drc(path, *errors),
         Command::Pcb(PcbCommand::List { path }) => pcb::list(path),
-        Command::Export(ExportCommand::Svg { path, output }) => {
-            export::svg(path, output.as_deref())
-        }
+        Command::Export(ExportCommand::Svg {
+            path,
+            sheet,
+            output,
+        }) => export::svg(path, sheet.as_deref(), output.as_deref()),
         Command::Export(ExportCommand::Pdf { path, output }) => export::pdf(path, output),
         Command::Export(ExportCommand::Netlist { path, output }) => {
             export::netlist(path, output.as_deref())

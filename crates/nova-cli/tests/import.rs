@@ -29,7 +29,7 @@ fn makes_a_project_of_a_kicad_design() {
     assert_eq!(
         run.stdout,
         "left out 1 picture: a Nova design has only lines and texts\n\
-         created blink: 1 symbol, 1 wire, 0 parts, 0 tracks\n"
+         created blink: 1 sheet, 1 symbol, 1 wire, 0 parts, 0 tracks\n"
     );
     let project = open_project(dir.path("blink")).unwrap().project;
     assert_eq!(project.name, "blink");
