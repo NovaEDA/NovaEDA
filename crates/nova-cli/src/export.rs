@@ -77,10 +77,9 @@ fn count_symbols(project: &Project) -> usize {
 pub(crate) fn pdf(path: &Path, output: &Path) -> Result<Outcome, String> {
     let project = open(path)?;
     let places = places(&project.schematic);
-    let drawings: Vec<_> = (places.iter())
-        .map(|(place, title)| (title.as_str(), draw(&project, place)))
-        .collect();
-    let text = to_pdf(&drawings);
+    let drawings = places.iter();
+    let drawings = drawings.map(|(place, title)| (title, draw(&project, place)));
+    let text = to_pdf(drawings).map_err(|error| error.to_string())?;
     picture(output, &text, count_symbols(&project))
 }
 
