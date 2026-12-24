@@ -143,7 +143,7 @@ pub fn open_project(path: impl AsRef<Path>) -> Result<Opened, OpenError> {
     for ((_, file), content) in files.iter().zip(read) {
         match content {
             Ok(Content::Schematic(content)) => schematic = content,
-            Ok(Content::Board(content)) => board = content,
+            Ok(Content::Board(content)) => board = *content,
             Ok(Content::Library(library)) => {
                 match keep_new(library, file, &mut names, &mut problems) {
                     Some(Library::Symbols(library)) => libraries.symbols.push(library),
@@ -360,7 +360,7 @@ pub fn project_file(path: impl AsRef<Path>) -> Result<PathBuf, OpenError> {
 /// The contents of one file of a project.
 enum Content {
     Schematic(Schematic),
-    Board(Board),
+    Board(Box<Board>),
     Library(Library),
 }
 
@@ -369,7 +369,9 @@ fn read_file(kind: FileKind, file: &Path) -> Result<Content, Vec<Problem>> {
     let problems = |error| file_problems(file, error);
     match kind {
         FileKind::Schematic => parse_sch(file).map(Content::Schematic).map_err(problems),
-        FileKind::Board => parse_pcb(file).map(Content::Board).map_err(problems),
+        FileKind::Board => (parse_pcb(file).map(Box::new))
+            .map(Content::Board)
+            .map_err(problems),
         FileKind::SymbolLibrary => parse_sym(file)
             .map(|library| Content::Library(Library::Symbols(library)))
             .map_err(problems),
