@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use nova_core::{CustomRule, Kind, LandKind, Layer, Project, Quantity, Span, Which};
 
-use super::conditions::{self, AREAS, Asked, CLASSES, Case, NETS, Names, PAD_TYPES, PADS};
+use super::conditions::{self, AREAS, Asked, CLASSES, Case, NETS, Names, PAD_TYPES, PADS, Work};
 use super::{children, find, list, word};
 use crate::import::build::{Notes, Room, clean, length};
 use crate::parser::sexpr::{self, Node, ParseError};
@@ -29,6 +29,7 @@ pub(super) fn read(
     text: &str,
     project: &Project,
     kinds: &HashMap<&str, &str>,
+    room: &mut Room,
     notes: &mut Notes,
 ) -> Result<Vec<CustomRule>, ParseError> {
     // The file is no single list, and has lines that are only for reading.
@@ -41,10 +42,12 @@ pub(super) fn read(
     let text = format!("(rules {}\n)", lines.collect::<Vec<_>>().join("\n"));
     let root = sexpr::parse(&text)?;
     let items = list(&root).map_or(&[][..], |(_, items)| items);
-    let reader = Reader {
+    let mut reader = Reader {
         project,
         kinds,
         layers: project.board.copper().collect(),
+        room,
+        work: Work::default(),
     };
     let mut found: Vec<Vec<CustomRule>> = Vec::new();
     for (_, items) in children(items, "rule") {
@@ -58,28 +61,32 @@ pub(super) fn read(
     Ok(found.into_iter().rev().flatten().collect())
 }
 
-/// Takes room for rules, which can have the same names many times.
-pub(super) fn take_room(rules: &[CustomRule], room: &mut Room) -> Result<(), &'static str> {
-    room.take(rules.len(), size_of::<CustomRule>())?;
-    for rule in rules {
-        for which in [&rule.one, &rule.other] {
-            let names = [&which.nets, &which.classes, &which.parts, &which.areas];
-            room.take_texts(names.into_iter().flatten().map(String::as_str))?;
-        }
-    }
-    Ok(())
-}
+/// What is said about a rule that would take too much of the memory.
+const TOO_MANY: &str = "it has too many names";
+
+/// How many parts and pads a rule can name. Every piece of copper is compared
+/// to all of them.
+const MOST_NAMES: usize = 10_000;
 
 struct Reader<'p> {
     project: &'p Project,
     kinds: &'p HashMap<&'p str, &'p str>,
     layers: Vec<Layer>,
+    /// What the names of all rules can take, as a few words can stand for very
+    /// many of them.
+    room: &'p mut Room,
+    work: Work,
 }
 
 impl Reader<'_> {
+    fn take_texts<'t>(&mut self, texts: impl IntoIterator<Item = &'t str>) -> Result<(), String> {
+        let taken = self.room.take_texts(texts);
+        taken.map_err(|_| TOO_MANY.to_string())
+    }
+
     /// The rules that one of KiCad becomes, or why it becomes none.
     fn rule(
-        &self,
+        &mut self,
         name: &str,
         items: &[Node],
         notes: &mut Notes,
@@ -110,7 +117,7 @@ impl Reader<'_> {
             return Err("it is for no layer of copper".to_string());
         }
         let cases = match find(items, "condition").and_then(|rest| word(rest.first()?)) {
-            Some(condition) => conditions::read(condition, &self.layers)?,
+            Some(condition) => conditions::read(condition, &self.layers, &mut self.work)?,
             None => vec![Case::default()],
         };
 
@@ -124,7 +131,8 @@ impl Reader<'_> {
                     continue;
                 }
                 // Between two things it is the same the other way round.
-                if known.iter().any(|known| **known == case.turned()) {
+                self.work.take(known.len())?;
+                if known.iter().any(|known| known.is_turned(case)) {
                     continue;
                 }
                 known.push(case);
@@ -141,6 +149,7 @@ impl Reader<'_> {
                     true => BTreeSet::new(),
                     false => layers,
                 };
+                self.work.take(rules.len())?;
                 let same = rules
                     .iter_mut()
                     .find(|rule| (&rule.one, &rule.other, &rule.layers) == (&one, &other, &layers));
@@ -186,7 +195,7 @@ impl Reader<'_> {
 
     /// What is asked for in the words of Nova. `None` if there is nothing like
     /// it.
-    fn which(&self, asked: &Asked, quantity: Quantity) -> Result<Option<Which>, String> {
+    fn which(&mut self, asked: &Asked, quantity: Quantity) -> Result<Option<Which>, String> {
         let is_about_holes = matches!(
             quantity,
             Quantity::Drill | Quantity::HoleGap | Quantity::HoleClearance
@@ -210,7 +219,13 @@ impl Reader<'_> {
         if kinds.is_empty() {
             return Ok(None);
         }
+        if parts.any.len() + parts.not.len() > MOST_NAMES {
+            return Err(TOO_MANY.to_string());
+        }
         let is_all = kinds.len() == Kind::ALL.len() - usize::from(!is_about_holes);
+        for names in [NETS, CLASSES, AREAS].map(|what| &asked.names[what]) {
+            self.take_texts(names.any.iter().chain(&names.not).map(String::as_str))?;
+        }
         Ok(Some(Which {
             kinds: if is_all { BTreeSet::new() } else { kinds },
             nets: patterns(&asked.names[NETS]),
@@ -222,10 +237,13 @@ impl Reader<'_> {
 
     /// The parts that are asked for, or their pads. Kinds of footprints and
     /// pads are looked up on the board, as rules in Nova do not know them.
-    fn parts(&self, asked: &Asked, quantity: Quantity) -> Result<Option<Names>, String> {
+    fn parts(&mut self, asked: &Asked, quantity: Quantity) -> Result<Option<Names>, String> {
         let [_, _, parts, pads, types, footprints, _] = &asked.names;
         let mut parts = parts.clone();
         if !footprints.is_empty() {
+            let count = self.project.board.parts.len();
+            self.work
+                .take(count * (footprints.steps() + parts.steps()))?;
             let all = self.project.board.parts.values();
             let of_kind = all.filter(|part| {
                 let kind = part
@@ -234,12 +252,13 @@ impl Reader<'_> {
                     .and_then(|name| self.kinds.get(name));
                 footprints.has(kind.unwrap_or(&"")) && parts.has(&part.reference)
             });
-            let names: BTreeSet<String> = of_kind.map(|part| part.reference.clone()).collect();
+            let names: BTreeSet<&str> = of_kind.map(|part| &*part.reference).collect();
             if names.is_empty() {
                 return Ok(None);
             }
+            self.take_texts(names.iter().copied())?;
             parts = Names {
-                any: names.into_iter().collect(),
+                any: names.into_iter().map(String::from).collect(),
                 not: Vec::new(),
             };
         }
@@ -250,7 +269,7 @@ impl Reader<'_> {
         );
         let (is_smd, is_thru) = (types.has("SMD"), types.has("Through-hole"));
         if types.is_empty() || (is_smd && is_thru) || (is_of_hole && is_thru) {
-            return Ok(Some(with_pads(parts, pads)));
+            return self.with_pads(parts, pads).map(Some);
         }
         if !is_smd && !is_thru {
             return Ok(None);
@@ -261,19 +280,23 @@ impl Reader<'_> {
     /// The pads of some parts that are all on the surface, or that all go
     /// through the board.
     fn pads_of_type(
-        &self,
+        &mut self,
         parts: Names,
         pads: &Names,
         is_smd: bool,
     ) -> Result<Option<Names>, String> {
         let (mut found, mut is_all) = (Vec::new(), true);
+        self.work
+            .take(self.project.board.parts.len() * parts.steps())?;
         let all = self.project.board.parts.values();
         for part in all.filter(|part| parts.has(&part.reference)) {
             let footprint = part.footprint.as_deref();
             let footprint = footprint.and_then(|name| self.project.libraries.footprint(name));
             // Whether there are some that are wanted and some that are not.
             let mut numbers: BTreeMap<&str, [bool; 2]> = BTreeMap::new();
-            for land in footprint.into_iter().flat_map(|footprint| &footprint.lands) {
+            let lands = footprint.map_or(&[][..], |footprint| &footprint.lands);
+            self.work.take(lands.len() * pads.steps())?;
+            for land in lands {
                 if pads.has(&land.number) {
                     let is_wanted = (land.kind == LandKind::Smd) == is_smd;
                     numbers.entry(&land.number).or_default()[usize::from(is_wanted)] = true;
@@ -287,7 +310,13 @@ impl Reader<'_> {
                             "pad {number} of {reference} has a hole only in some places"
                         ));
                     }
-                    [false, true] => found.push(format!("{}.{number}", part.reference)),
+                    [false, true] => {
+                        let name = format!("{}.{number}", part.reference);
+                        if found.len() == MOST_NAMES || self.room.take_texts([&*name]).is_err() {
+                            return Err(TOO_MANY.to_string());
+                        }
+                        found.push(name);
+                    }
                     _ => is_all = false,
                 }
             }
@@ -297,38 +326,41 @@ impl Reader<'_> {
         }
         // They need no list if they are all alike.
         if is_all && !parts.any.is_empty() {
-            return Ok(Some(with_pads(parts, pads)));
+            return self.with_pads(parts, pads).map(Some);
         }
         Ok(Some(Names {
             any: found,
             not: Vec::new(),
         }))
     }
-}
 
-/// The names of the pads of some parts.
-fn with_pads(parts: Names, pads: &Names) -> Names {
-    let any = match parts.any.is_empty() {
-        true => vec!["*".to_string()],
-        false => parts.any.clone(),
-    };
-    let of_all = |pads: &[String]| -> Vec<String> {
-        let names = any.iter().flat_map(|part| {
-            let names = pads.iter();
-            names.map(move |pad| format!("{part}.{pad}"))
-        });
-        names.collect()
-    };
-    let not = [parts.not, of_all(&pads.not)].concat();
-    match pads.any.is_empty() {
-        true => Names {
-            any: parts.any,
-            not,
-        },
-        false => Names {
-            any: of_all(&pads.any),
-            not,
-        },
+    /// The names of the pads of some parts.
+    fn with_pads(&mut self, parts: Names, pads: &Names) -> Result<Names, String> {
+        let any = match parts.any.is_empty() {
+            true => vec!["*".to_string()],
+            false => parts.any.clone(),
+        };
+        // Every one of them is named with every pad.
+        let length = |names: &[String]| names.iter().map(String::len).sum::<usize>();
+        let count = pads.any.len() + pads.not.len();
+        let texts = any.len() * (length(&pads.any) + length(&pads.not)) + count * length(&any);
+        if any.len() * count > MOST_NAMES || self.room.take(texts, 1).is_err() {
+            return Err(TOO_MANY.to_string());
+        }
+        self.take_texts(parts.any.iter().chain(&parts.not).map(String::as_str))?;
+        let of_all = |pads: &[String]| -> Vec<String> {
+            let names = any.iter().flat_map(|part| {
+                let names = pads.iter();
+                names.map(move |pad| format!("{part}.{pad}"))
+            });
+            names.collect()
+        };
+        let not = [parts.not, of_all(&pads.not)].concat();
+        let any = match pads.any.is_empty() {
+            true => parts.any,
+            false => of_all(&pads.any),
+        };
+        Ok(Names { any, not })
     }
 }
 

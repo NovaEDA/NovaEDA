@@ -20,14 +20,38 @@ pub(super) const PAD_TYPES: usize = 4;
 pub(super) const FOOTPRINTS: usize = 5;
 pub(super) const AREAS: usize = 6;
 
-/// How many cases and how many names a condition can have.
+/// How many names a condition can have for one thing.
 const MOST: usize = 1000;
+
+/// How long a name can be.
+const LONGEST: usize = 250;
+
+/// How many cases a condition can have.
+const MOST_CASES: usize = 200;
 
 /// How deep parentheses can be in each other.
 const DEEPEST: usize = 100;
 
-const TOO_MUCH: &str = "its condition is too long";
+pub(super) const TOO_MUCH: &str = "its condition is too long";
 const ENDS: &str = "its condition ends too early";
+
+/// How many names can still be compared for the conditions of a file. Without
+/// a limit a small file could take forever.
+#[derive(Debug)]
+pub(super) struct Work(usize);
+
+impl Default for Work {
+    fn default() -> Self {
+        Work(4_000_000)
+    }
+}
+
+impl Work {
+    pub(super) fn take(&mut self, steps: usize) -> Result<(), String> {
+        self.0 = self.0.checked_sub(steps).ok_or(TOO_MUCH)?;
+        Ok(())
+    }
+}
 
 /// Names of which one has to be right, or any if there are none, and names
 /// that may not be right. Each can have a `*` or a `?` in it.
@@ -54,9 +78,11 @@ pub(super) struct Case {
 }
 
 impl Names {
-    /// Whether a name is one of them.
+    /// Whether a name is one of them. One that is longer than any that can be
+    /// asked for is not.
     pub(super) fn has(&self, name: &str) -> bool {
-        let is_in = |names: &[String]| names.iter().any(|known| is_name_like(known, name));
+        let is_like = |known: &String| name.len() <= LONGEST && is_name_like(known, name);
+        let is_in = |names: &[String]| names.iter().any(is_like);
         (self.any.is_empty() || is_in(&self.any)) && !is_in(&self.not)
     }
 
@@ -64,18 +90,34 @@ impl Names {
         self.any.is_empty() && self.not.is_empty()
     }
 
+    fn len(&self) -> usize {
+        self.any.len() + self.not.len()
+    }
+
+    /// How much work it is to compare it to a name.
+    pub(super) fn steps(&self) -> usize {
+        let letters = self.any.iter().chain(&self.not).map(String::len);
+        1 + self.len() + letters.sum::<usize>()
+    }
+
     /// What is right for both, or `None` if nothing is.
-    fn meet(&self, other: &Names) -> Result<Option<Names>, String> {
+    fn meet(&self, other: &Names, work: &mut Work) -> Result<Option<Names>, String> {
+        // Two patterns are compared letter by letter.
+        let letters = |names: &[String]| names.iter().map(String::len).sum::<usize>();
+        work.take(1 + self.any.len() * other.any.len() + self.len() + other.len())?;
+        work.take(letters(&self.any) * letters(&other.any) / 64)?;
         let mut any = Vec::new();
         match (&*self.any, &*other.any) {
             (one, []) | ([], one) => any.extend_from_slice(one),
             (ones, others) => {
-                if ones.len().saturating_mul(others.len()) > MOST * 10 {
-                    return Err(TOO_MUCH.to_string());
-                }
+                let mut seen = BTreeSet::new();
                 for one in ones {
                     for other in others {
-                        any.extend(like_both(one, other)?);
+                        let both = like_both(one, other)?;
+                        any.extend(both.filter(|name| seen.insert(name.clone())));
+                        if any.len() > MOST {
+                            return Err(TOO_MUCH.to_string());
+                        }
                     }
                 }
                 if any.is_empty() {
@@ -150,7 +192,7 @@ fn like_both(one: &str, other: &str) -> Result<Option<String>, String> {
 }
 
 impl Asked {
-    fn meet(&self, other: &Asked) -> Result<Option<Asked>, String> {
+    fn meet(&self, other: &Asked, work: &mut Work) -> Result<Option<Asked>, String> {
         let Some(kinds) = common(&self.kinds, &other.kinds) else {
             return Ok(None);
         };
@@ -159,7 +201,7 @@ impl Asked {
             ..Asked::default()
         };
         for (number, names) in both.names.iter_mut().enumerate() {
-            let Some(found) = self.names[number].meet(&other.names[number])? else {
+            let Some(found) = self.names[number].meet(&other.names[number], work)? else {
                 return Ok(None);
             };
             *names = found;
@@ -207,10 +249,14 @@ fn joined<T: Ord + Clone>(
 }
 
 impl Case {
-    fn meet(&self, other: &Case) -> Result<Option<Case>, String> {
-        let (one, two) = (self.one.meet(&other.one)?, self.other.meet(&other.other)?);
-        let layers = common(&self.layers, &other.layers);
-        let (Some(one), Some(two), Some(layers)) = (one, two, layers) else {
+    fn meet(&self, other: &Case, work: &mut Work) -> Result<Option<Case>, String> {
+        let Some(layers) = common(&self.layers, &other.layers) else {
+            return Ok(None);
+        };
+        let Some(one) = self.one.meet(&other.one, work)? else {
+            return Ok(None);
+        };
+        let Some(two) = self.other.meet(&other.other, work)? else {
             return Ok(None);
         };
         Ok(Some(Case {
@@ -235,8 +281,19 @@ impl Case {
         })
     }
 
+    /// How many names it has.
+    fn len(&self) -> usize {
+        let names = self.one.names.iter().chain(&self.other.names);
+        names.map(Names::len).sum()
+    }
+
+    /// Whether it is the same with the two things the other way round.
+    pub(super) fn is_turned(&self, other: &Case) -> bool {
+        (&self.one, &self.other, &self.layers) == (&other.other, &other.one, &other.layers)
+    }
+
     /// The same with the two things the other way round.
-    pub(super) fn turned(&self) -> Case {
+    fn turned(&self) -> Case {
         Case {
             one: self.other.clone(),
             other: self.one.clone(),
@@ -246,15 +303,21 @@ impl Case {
 }
 
 /// Puts a case to the others, or together with one of them.
-fn add(cases: &mut Vec<Case>, mut case: Case) -> Result<(), String> {
-    while let Some((number, joined)) =
-        (cases.iter().enumerate()).find_map(|(number, known)| Some((number, known.join(&case)?)))
-    {
+fn add(cases: &mut Vec<Case>, mut case: Case, work: &mut Work) -> Result<(), String> {
+    loop {
+        let names = cases.iter().map(|known| 1 + known.len() + case.len());
+        work.take(names.sum())?;
+        let mut known = cases.iter().enumerate();
+        let Some((number, joined)) =
+            known.find_map(|(number, known)| Some((number, known.join(&case)?)))
+        else {
+            break;
+        };
         cases.remove(number);
         case = joined;
     }
     cases.push(case);
-    match cases.len() > MOST {
+    match cases.len() > MOST_CASES {
         true => Err(TOO_MUCH.to_string()),
         false => Ok(()),
     }
@@ -262,13 +325,13 @@ fn add(cases: &mut Vec<Case>, mut case: Case) -> Result<(), String> {
 
 /// The cases of a condition for a board with these layers. If Nova has no word
 /// for something in it, the error says for what.
-pub(super) fn read(text: &str, layers: &[Layer]) -> Result<Vec<Case>, String> {
+pub(super) fn read(text: &str, layers: &[Layer], work: &mut Work) -> Result<Vec<Case>, String> {
     let mut reader = Reader {
         words: words(text)?.into_iter().peekable(),
     };
     let condition = reader.any(0)?;
     match reader.words.next() {
-        None => cases(&condition, true, layers),
+        None => cases(&condition, true, layers, work),
         Some(word) => Err(format!("its condition has a `{}` too much", word.text())),
     }
 }
@@ -305,6 +368,9 @@ fn words(text: &str) -> Result<Vec<Word>, String> {
         let is_of_name = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
         if let Some(quoted) = rest.strip_prefix('\'') {
             let (inside, after) = quoted.split_once('\'').ok_or(ENDS)?;
+            if inside.len() > LONGEST {
+                return Err(TOO_MUCH.to_string());
+            }
             words.push(Word::Text(inside.to_string()));
             rest = after;
         } else if is_of_name(first) {
@@ -409,9 +475,14 @@ impl Reader {
 }
 
 /// The cases in which a condition is right, or in which it is not.
-fn cases(condition: &Condition, is: bool, layers: &[Layer]) -> Result<Vec<Case>, String> {
+fn cases(
+    condition: &Condition,
+    is: bool,
+    layers: &[Layer],
+    work: &mut Work,
+) -> Result<Vec<Case>, String> {
     let (parts, is_all) = match condition {
-        Condition::Not(inside) => return cases(inside, !is, layers),
+        Condition::Not(inside) => return cases(inside, !is, layers, work),
         Condition::Is(name, value) => return property(name, value, is, layers),
         Condition::Call(name, values) => return call(name, values, is, layers),
         // Not all of them are right if one of them is not.
@@ -422,12 +493,13 @@ fn cases(condition: &Condition, is: bool, layers: &[Layer]) -> Result<Vec<Case>,
     if is_all {
         found.push(Case::default());
         for part in parts {
-            let others = cases(part, is, layers)?;
+            let others = cases(part, is, layers, work)?;
             let mut both = Vec::new();
             for one in &found {
                 for other in &others {
-                    if let Some(case) = one.meet(other)? {
-                        add(&mut both, case)?;
+                    work.take(1)?;
+                    if let Some(case) = one.meet(other, work)? {
+                        add(&mut both, case, work)?;
                     }
                 }
             }
@@ -435,8 +507,8 @@ fn cases(condition: &Condition, is: bool, layers: &[Layer]) -> Result<Vec<Case>,
         }
     } else {
         for part in parts {
-            for case in cases(part, is, layers)? {
-                add(&mut found, case)?;
+            for case in cases(part, is, layers, work)? {
+                add(&mut found, case, work)?;
             }
         }
     }
@@ -601,7 +673,7 @@ mod tests {
     const LAYERS: [Layer; 3] = [Layer::Top, Layer::Inner(1), Layer::Bottom];
 
     fn read(text: &str) -> Vec<Case> {
-        super::read(text, &LAYERS).unwrap()
+        super::read(text, &LAYERS, &mut Work::default()).unwrap()
     }
 
     fn any(case: &Case, what: usize) -> Vec<&str> {
@@ -630,6 +702,16 @@ mod tests {
             assert_eq!(like_both(other, one).unwrap(), found);
         }
         assert!(like_both("*_P", "USB*").is_err());
+    }
+
+    #[test]
+    fn names_that_are_too_long_are_none_of_them() {
+        let names = Names {
+            any: vec!["*a".to_string()],
+            not: Vec::new(),
+        };
+        assert!(names.has(&"a".repeat(LONGEST)));
+        assert!(!names.has(&"a".repeat(LONGEST + 1)));
     }
 
     #[test]
@@ -665,8 +747,45 @@ mod tests {
     }
 
     #[test]
+    fn a_file_cannot_ask_for_endless_work() {
+        let any = |start: &str| {
+            let all = (0..300).map(|number| format!("A.NetName == '{start}{number}'"));
+            format!("({})", all.collect::<Vec<_>>().join(" || "))
+        };
+        // Nothing comes of it, but every name is compared to every other one.
+        let vain = format!("{} && {}", any("a"), any("b"));
+        let mut work = Work::default();
+        let mut results = (0..10_000).map(|_| super::read(&vain, &LAYERS, &mut work));
+        assert_eq!(results.next(), Some(Ok(Vec::new())));
+        assert_eq!(results.find_map(Result::err).as_deref(), Some(TOO_MUCH));
+        let long = format!("A.NetName == '{}'", "*a".repeat(LONGEST));
+        let error = super::read(&long, &LAYERS, &mut Work::default());
+        assert_eq!(error.unwrap_err(), TOO_MUCH);
+        // Putting a name to many others looks at all of them.
+        let mut work = Work::default();
+        let one = any("a");
+        let mut results = (0..10_000).map(|_| super::read(&one, &LAYERS, &mut work));
+        let count = results.position(|result| result.is_err()).unwrap();
+        assert!(count < 4_000_000 / (300 * 300 / 2), "{count}");
+        // A few long patterns are as much work as many short ones.
+        let patterns = |end: char| {
+            let all = (0..300).map(|number| {
+                let name = "*a".repeat(LONGEST / 2 - 4);
+                format!("A.NetName == '{name}{number}{end}'")
+            });
+            format!("({})", all.collect::<Vec<_>>().join(" || "))
+        };
+        let slow = format!("{} && {}", patterns('b'), patterns('c'));
+        let error = super::read(&slow, &LAYERS, &mut Work::default());
+        assert_eq!(error.unwrap_err(), TOO_MUCH);
+    }
+
+    #[test]
     fn what_nova_cannot_ask_for_is_said() {
-        let error = |text: &str| super::read(text, &LAYERS).unwrap_err();
+        let error = |text: &str| {
+            let read = super::read(text, &LAYERS, &mut Work::default());
+            read.unwrap_err()
+        };
         assert_eq!(error("A.Width > 1mm"), "Nova cannot ask for `A.Width`");
         assert_eq!(
             error("AB.isCoupledDiffPair()"),
@@ -685,15 +804,10 @@ mod tests {
         );
         let deep = "(".repeat(100_000);
         assert_eq!(error(&deep), TOO_MUCH);
-        let either = |side: char| {
-            let kinds = ["X", "Y"].map(|name| format!("{side}.NetClass == '{name}' && "));
-            kinds.join("")
-        };
-        assert!(either('A').len() > 10);
         // Every pair of these is another case.
         let pairs =
-            (0..40).map(|number| format!("(A.NetName == '*{number}' || B.NetName == '*{number}')"));
-        let long = pairs.collect::<Vec<_>>().join(" && ");
-        assert!(super::read(&long, &LAYERS).is_err());
+            (0..300).map(|number| format!("A.NetName == 'X{number}' && B.NetName == 'Y{number}'"));
+        let long = pairs.collect::<Vec<_>>().join(" || ");
+        assert_eq!(error(&long), TOO_MUCH);
     }
 }

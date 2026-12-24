@@ -85,12 +85,8 @@ pub(super) fn import(file: &Path) -> Result<ImportedDesign, ImportError> {
             .iter()
             .map(|(name, kind)| (&**name, &**kind))
             .collect();
-        match custom_rules::read(&read(&rules)?, &project, &kinds, &mut notes) {
-            Ok(found) => {
-                let taken = custom_rules::take_room(&found, &mut room);
-                taken.map_err(|why| ImportError::new(&rules, why))?;
-                project.board.rules.custom = found;
-            }
+        match custom_rules::read(&read(&rules)?, &project, &kinds, &mut room, &mut notes) {
+            Ok(found) => project.board.rules.custom = found,
             Err(error) => {
                 let name = rules.file_name().unwrap_or_default().to_string_lossy();
                 notes.say(format!("the rules in {name} cannot be read: {error}"));

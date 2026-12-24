@@ -1294,6 +1294,38 @@ const CHIPS: &str = r#"(kicad_pcb (version 20240108)
     (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))))
 )"#;
 
+/// Such as `(A.Reference == 'R0' || A.Reference == 'R1')`.
+fn any_of(what: &str, start: &str, count: usize) -> String {
+    let all = (0..count).map(|number| format!("{what} == '{start}{number}'"));
+    format!("({})", all.collect::<Vec<_>>().join(" || "))
+}
+
+#[test]
+fn rules_cannot_fill_the_memory() {
+    let parts = any_of("A.Reference", "a-long-name-of-a-part-", 900);
+    let pads = any_of("A.Pad_Number", "a-long-name-of-a-pad-", 900);
+    let few = any_of("A.Pad_Number", "", 2);
+    let (rules, notes) = custom_rules(&format!(
+        r#"(rule many (condition "{parts} && {pads}") (constraint clearance (min 1mm)))
+        (rule few (condition "A.Reference == 'U1' && {few}") (constraint clearance (min 1mm)))"#
+    ));
+    assert_eq!(rules.len(), 1, "{notes}");
+    assert!(
+        notes.contains("the rule \"many\" was left out: it has too many names"),
+        "{notes}"
+    );
+}
+
+#[test]
+fn rules_cannot_take_forever() {
+    let kinds = any_of("A.Library_Link", "*a*b*c", 900);
+    let wants = "(constraint clearance (min 1mm))".repeat(1_000);
+    let rule = format!(r#"(rule many (condition "{kinds}") {wants})"#);
+    let (rules, notes) = custom_rules(&rule.repeat(3));
+    assert!(rules.is_empty());
+    assert!(notes.contains("its condition is too long"), "{notes}");
+}
+
 /// The rules that come of a text in a `.kicad_dru` file, as they are written
 /// in a board, and what is said about them.
 fn custom_rules(text: &str) -> (Vec<String>, String) {
