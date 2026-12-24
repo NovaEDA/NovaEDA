@@ -35,7 +35,8 @@ pub struct Which {
     pub nets: Vec<String>,
     /// The names of the classes of their nets.
     pub classes: Vec<String>,
-    /// The references of the parts they belong to.
+    /// The references of the parts they belong to. With a dot and a number
+    /// after it, such as `U3.17`, it is only that pad.
     pub parts: Vec<String>,
     /// The names of the areas they are in.
     pub areas: Vec<String>,
@@ -198,6 +199,8 @@ pub struct Thing<'t> {
     pub class: Option<&'t str>,
     /// The reference of the part it belongs to.
     pub part: Option<&'t str>,
+    /// Its number, if it is a pad.
+    pub pad: Option<&'t str>,
     /// The names of the areas it is in.
     pub areas: Vec<&'t str>,
 }
@@ -220,6 +223,7 @@ impl Which {
     ///     net: Some(net),
     ///     class: None,
     ///     part: None,
+    ///     pad: None,
     ///     areas: vec![],
     /// };
     /// let which = Which {
@@ -234,8 +238,24 @@ impl Which {
         (self.kinds.is_empty() || self.kinds.contains(&thing.kind))
             && is_called(&self.nets, thing.net.as_slice())
             && is_called(&self.classes, thing.class.as_slice())
-            && is_called(&self.parts, thing.part.as_slice())
+            && self.has_part(thing)
             && is_called(&self.areas, &thing.areas)
+    }
+}
+
+impl Which {
+    /// Whether this names single pads of parts.
+    pub fn is_about_pads(&self) -> bool {
+        self.parts.iter().any(|part| part.contains('.'))
+    }
+
+    fn has_part(&self, thing: &Thing) -> bool {
+        match (thing.part, thing.pad) {
+            (Some(part), Some(pad)) if self.is_about_pads() => {
+                is_called(&self.parts, &[part, &format!("{part}.{pad}")])
+            }
+            (part, _) => is_called(&self.parts, part.as_slice()),
+        }
     }
 }
 
@@ -278,6 +298,7 @@ mod tests {
             net: Some("VBUS"),
             class: Some("power"),
             part: Some("U3"),
+            pad: Some("17"),
             areas: vec!["left", "BGA"],
         }
     }
@@ -343,6 +364,32 @@ mod tests {
             ..Which::default()
         };
         assert!(!outside.has(&thing()));
+    }
+
+    #[test]
+    fn a_pad_is_named_with_its_part() {
+        let with = |parts: &[&str]| Which {
+            parts: names(parts),
+            ..Which::default()
+        };
+        for (parts, has) in [
+            (&["U3.17"][..], true),
+            (&["U3.1"], false),
+            (&["*.17"], true),
+            (&["U3"], true),
+            (&["U3", "!U3.17"], false),
+            (&["U3", "!U3.1"], true),
+        ] {
+            assert_eq!(with(parts).has(&thing()), has, "{parts:?}");
+        }
+        assert!(with(&["U3.17"]).is_about_pads() && !with(&["U3"]).is_about_pads());
+        // A hole of a part is no pad of it.
+        let hole = Thing {
+            kind: Kind::Hole,
+            pad: None,
+            ..thing()
+        };
+        assert!(!with(&["U3.17"]).has(&hole) && with(&["U3"]).has(&hole));
     }
 
     #[test]
