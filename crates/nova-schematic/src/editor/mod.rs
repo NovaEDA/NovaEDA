@@ -8,7 +8,8 @@ mod transform;
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Command, CommandError, Footprint, History, Id, Object, Point, Project, SymbolLibrary,
+    Alike, Command, CommandError, Footprint, History, Id, Object, PlacedSymbol, Point, Project,
+    SymbolLibrary, nets,
 };
 
 use crate::pick::Index;
@@ -164,6 +165,33 @@ impl Editor {
             .copied()
             .collect();
         self.select(ids);
+    }
+
+    /// Selects everything that has the same value, footprint or net as
+    /// something that is selected.
+    pub fn select_alike(&mut self, how: Alike) {
+        let schematic = &self.project.schematic;
+        let mut alike = self.selection.clone();
+        if how == Alike::Net {
+            for net in nets(&self.project) {
+                let lines = net.wires.iter().chain(&net.labels);
+                if lines.clone().any(|id| self.selection.contains(id)) {
+                    alike.extend(lines);
+                }
+            }
+            return self.select(alike);
+        }
+        let of = |symbol: &PlacedSymbol| match how {
+            Alike::Footprint => symbol.footprint.clone(),
+            _ => Some(symbol.value.clone()).filter(|value| !value.is_empty()),
+        };
+        let selected = self.selection.iter();
+        let selected = selected.filter_map(|id| of(schematic.symbols.get(id)?));
+        let meant: BTreeSet<String> = selected.collect();
+        let symbols = schematic.symbols.iter();
+        let same = symbols.filter(|(_, symbol)| of(symbol).is_some_and(|it| meant.contains(&it)));
+        alike.extend(same.map(|(id, _)| id));
+        self.select(alike);
     }
 
     /// A copy of the object on the schematic with this ID.

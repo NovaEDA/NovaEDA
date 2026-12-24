@@ -1,5 +1,6 @@
 use nova_core::{
-    Arrangement, Command, Footprint, Id, LabelKind, Point, Project, Shape, SymbolLibrary, nets,
+    Alike, Arrangement, Command, Footprint, Id, LabelKind, Point, Project, Shape, SymbolLibrary,
+    nets,
 };
 use nova_parser::parser::sym_parser::parse_sym_str;
 use nova_schematic::{DEFAULT_SYMBOLS, Editor, GRID, Tool, snap};
@@ -74,6 +75,37 @@ fn steps_on_the_board_are_in_the_same_history() {
     editor.undo();
     assert_eq!(editor.project().board.layers, 2);
     assert!(!editor.is_changed());
+}
+
+#[test]
+fn all_that_is_alike_is_selected() {
+    let mut editor = editor();
+    let ids = [g(0, 0), g(0, 20), g(0, 40)].map(|at| place(&mut editor, at));
+    editor.set_value(ids[0], "10k").unwrap();
+    editor.set_value(ids[2], "10k").unwrap();
+    editor.set_footprint(ids[0], Some("R_0603".into())).unwrap();
+    editor.set_footprint(ids[1], Some("R_0603".into())).unwrap();
+    editor.select([ids[0]]);
+    editor.select_alike(Alike::Value);
+    assert_eq!(*editor.selection(), [ids[0], ids[2]].into());
+    editor.select([ids[0]]);
+    editor.select_alike(Alike::Footprint);
+    assert_eq!(*editor.selection(), [ids[0], ids[1]].into());
+
+    // Two pieces of a wire, and one of another net.
+    let near = GRID / 2;
+    editor.set_tool(Tool::Wire { from: None });
+    for at in [g(20, 0), g(25, 0), g(25, 5)] {
+        editor.click(at, near, false).unwrap();
+    }
+    editor.set_tool(Tool::Wire { from: None });
+    editor.click(g(20, 9), near, false).unwrap();
+    editor.click(g(25, 9), near, false).unwrap();
+    editor.set_tool(Tool::Select);
+    editor.click(g(22, 0), near, false).unwrap();
+    assert_eq!(editor.selection().len(), 1);
+    editor.select_alike(Alike::Net);
+    assert_eq!(editor.selection().len(), 2);
 }
 
 #[test]
