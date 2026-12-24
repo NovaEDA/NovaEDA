@@ -18,7 +18,7 @@ use crate::{Bore, Island, Owner, fill};
 
 pub use pack::{PackError, pack, unpack};
 pub use picture::{Form, Picture, Piece, Role, Sheet};
-pub use read::{Plot, PlotKind, Plotted, ReadError, read_plot};
+pub use read::{Allowance, Plot, PlotKind, Plotted, ReadError, read_plot, read_plot_within};
 pub use tables::{bom_csv, positions_csv};
 
 /// Holes that are drilled at once.

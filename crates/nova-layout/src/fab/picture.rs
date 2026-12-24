@@ -1,5 +1,6 @@
 //! The pictures that a board is made from, as shapes.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use nova_core::{
@@ -83,23 +84,17 @@ impl Form {
     }
 
     /// Lines that go around all of it. They can overlap.
-    pub(super) fn lines(&self) -> Vec<Vec<Point>> {
-        let around = |blob: &Blob| blob.outlines(1_000.0, false);
-        let drawn = |points: &[Point], width: i64| {
-            let ways = points.windows(2).filter(|ends| ends[0] != ends[1]);
-            let lines: Vec<_> = ways
-                .flat_map(|ends| around(&Blob::line(ends[0], ends[1], width)))
-                .collect();
-            match points.first() {
-                Some(only) if lines.is_empty() => around(&Blob::dot(*only, width / 2)),
-                _ => lines,
-            }
-        };
+    pub(super) fn lines(&self) -> Box<dyn Iterator<Item = Vec<Point>> + '_> {
+        let around = |blob: &Blob| blob.outlines(1_000.0, false).into_iter();
+        // One after the other, as all of them together can be very many.
+        let drawn = |points, width| strokes(points, width).flat_map(move |blob| around(&blob));
         match self {
-            Form::Flash(blob) => around(blob),
-            Form::Line { points, width } => drawn(points, *width),
-            Form::Area(island) => vec![one_line(island)],
-            Form::Around { contour, width } => drawn(&closed(contour.points()), *width),
+            Form::Flash(blob) => Box::new(around(blob)),
+            Form::Line { points, width } => Box::new(drawn(points.into(), *width)),
+            Form::Area(island) => Box::new(std::iter::once(one_line(island))),
+            Form::Around { contour, width } => {
+                Box::new(drawn(closed(contour.points()).into(), *width))
+            }
         }
     }
 
@@ -119,6 +114,17 @@ impl Form {
             Form::Around { contour, width } => on_line(&closed(contour.points()), *width),
         }
     }
+}
+
+/// What a round pen leaves on each straight way between points.
+fn strokes(points: Cow<'_, [Point]>, width: i64) -> impl Iterator<Item = Blob> + '_ {
+    let is_dot = points.windows(2).all(|ends| ends[0] == ends[1]);
+    let dot = points.first().copied().filter(|_| is_dot);
+    let dot = dot.map(|only| Blob::dot(only, width / 2));
+    let ways = (1..points.len()).map(move |at| (points[at - 1], points[at]));
+    let ways = ways.filter(|(from, to)| from != to);
+    dot.into_iter()
+        .chain(ways.map(move |(from, to)| Blob::line(from, to, width)))
 }
 
 /// A piece of a picture.

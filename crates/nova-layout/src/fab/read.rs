@@ -4,6 +4,8 @@ mod drill;
 mod gerber;
 mod macros;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use nova_core::{Layer, Point, Side};
 use thiserror::Error;
 
@@ -11,9 +13,37 @@ use super::{Form, Sheet};
 use crate::Island;
 use crate::shape::Clip;
 
-/// The most points that all pieces of a file may have, those that are made
-/// on the way counted too. A few lines can ask for any number of them.
-const MOST: usize = 20_000_000;
+/// How much may be made of files that are opened together, counted in points.
+/// A few lines of a file can ask for any number of them.
+#[derive(Debug)]
+pub struct Allowance(AtomicUsize);
+
+impl Default for Allowance {
+    /// More than any real board needs.
+    fn default() -> Self {
+        Allowance::new(20_000_000)
+    }
+}
+
+impl Allowance {
+    /// This many points, or steps of work.
+    pub fn new(most: usize) -> Self {
+        Allowance(AtomicUsize::new(most))
+    }
+
+    /// Takes some of it. Returns whether there was that much; if not, nothing
+    /// is left.
+    pub fn spend(&self, much: usize) -> bool {
+        let rest = |left: usize| Some(left.saturating_sub(much));
+        let before = (self.0).try_update(Ordering::Relaxed, Ordering::Relaxed, rest);
+        before.is_ok_and(|before| before >= much && before > 0)
+    }
+
+    /// Whether nothing is left.
+    fn is_spent(&self) -> bool {
+        self.0.load(Ordering::Relaxed) == 0
+    }
+}
 
 /// What is said if there are more.
 const TOO_MUCH: &str = "there is too much in it";
@@ -73,32 +103,29 @@ impl Plot {
     /// The areas that all pieces together cover, unless there is so much that
     /// this would take very long.
     pub fn islands(&self) -> Option<Vec<Island>> {
-        self.islands_within(MOST)
+        self.islands_within(&Allowance::default())
     }
 
-    fn islands_within(&self, most: usize) -> Option<Vec<Island>> {
+    /// The same for one of several files, which share what is allowed.
+    pub fn islands_within(&self, allowance: &Allowance) -> Option<Vec<Island>> {
         let pieces = self.pieces.iter();
         together(
             pieces.map(|piece| (!piece.is_clear, piece.form.lines())),
-            most,
+            allowance,
         )
     }
 }
 
 /// Puts together pieces, given by the lines around each, of which some are
-/// taken away from those before them. Gives up if more than `most` points have
-/// to be looked at for that.
-fn together(
-    pieces: impl Iterator<Item = (bool, Vec<Vec<Point>>)>,
-    most: usize,
+/// taken away from those before them. Gives up if more points have to be looked
+/// at for that than are allowed.
+fn together<L: IntoIterator<Item = Vec<Point>>>(
+    pieces: impl Iterator<Item = (bool, L)>,
+    allowance: &Allowance,
 ) -> Option<Vec<Island>> {
     let mut pieces = pieces.peekable();
     let mut islands: Vec<Island> = Vec::new();
-    let mut looked_at = 0;
-    let mut count = |line: &Vec<Point>| {
-        looked_at += line.len();
-        (looked_at <= most).then_some(())
-    };
+    let count = |line: &Vec<Point>| allowance.spend(line.len()).then_some(());
     while let Some(&(is_there, _)) = pieces.peek() {
         // What is there so far, and then all that is alike.
         let mut clip = Clip::default();
@@ -123,16 +150,17 @@ fn together(
 /// Reads a Gerber file or an Excellon file with holes. What it is for is known
 /// by its name if it does not say so.
 pub fn read_plot(name: &str, text: &str) -> Result<Plot, ReadError> {
-    read_within(name, text, MOST)
+    read_plot_within(name, text, &Allowance::default())
 }
 
-fn read_within(name: &str, text: &str, most: usize) -> Result<Plot, ReadError> {
+/// The same for one of several files, which share what is allowed.
+pub fn read_plot_within(name: &str, text: &str, allowance: &Allowance) -> Result<Plot, ReadError> {
     let has = |part: &str| text.contains(part);
     if has("%FS") || has("%AD") || has("%MO") {
-        return gerber::read(name, text, most);
+        return gerber::read(name, text, allowance);
     }
     if text.lines().any(|line| line.trim() == "M48") {
-        return drill::read(text, most);
+        return drill::read(text, allowance);
     }
     Err(ReadError {
         line: 1,
@@ -327,7 +355,7 @@ mod tests {
 
     /// Reads a file that may not have much in it.
     fn read(name: &str, text: &str) -> Result<Plot, ReadError> {
-        read_within(name, text, 100_000)
+        read_plot_within(name, text, &Allowance::new(100_000))
     }
 
     #[test]
@@ -444,13 +472,13 @@ mod tests {
             text += &format!("%LPD*%\nX{x}000000Y0D03*\n%LPC*%\nX{x}000000Y500000D03*\n");
         }
         let plot = read("a.gtl", &(text + "M02*\n")).unwrap();
-        assert!(plot.islands_within(10_000).is_none());
+        assert!(plot.islands_within(&Allowance::new(10_000)).is_none());
         assert_eq!(plot.islands().unwrap().len(), 300);
 
         // What is round has many corners, and more of them the larger it is.
         let large = "%ADD11C,9000000*%\nD11*\nX0Y0D03*\n";
         let plot = read("a.gtl", &format!("{HEAD}{large}M02*\n")).unwrap();
-        assert!(plot.islands_within(100).is_none());
+        assert!(plot.islands_within(&Allowance::new(100)).is_none());
     }
 
     #[test]
@@ -462,5 +490,16 @@ mod tests {
         }
         let error = read("a.gtl", &(text + "M02*\n")).unwrap_err();
         assert!(error.what.contains("too much"), "{error}");
+    }
+
+    #[test]
+    fn files_that_are_opened_together_share_what_is_allowed() {
+        let text = format!("{HEAD}{}M02*\n", "X0Y0D03*\n".repeat(100));
+        let allowance = Allowance::new(500);
+        let count = (0..100).filter(|_| read_plot_within("a.gtl", &text, &allowance).is_ok());
+        assert!((1..5).contains(&count.count()));
+        let holes = format!("M48\nMETRIC\nT1C1\n%\nT1\n{}M30\n", "X1Y1\n".repeat(400));
+        assert!(read_plot_within("a.drl", &holes, &Allowance::new(500)).is_err());
+        assert!(read_plot_within("a.drl", &holes, &Allowance::new(5_000)).is_ok());
     }
 }

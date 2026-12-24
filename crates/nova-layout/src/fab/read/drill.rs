@@ -5,12 +5,13 @@ use std::collections::{BTreeSet, HashMap};
 use nova_core::Point;
 
 use super::{
-    Digits, INCH, MM, Plot, PlotKind, Plotted, ReadError, TOO_MUCH, kind_of, length, words,
+    Allowance, Digits, INCH, MM, Plot, PlotKind, Plotted, ReadError, TOO_MUCH, kind_of, length,
+    weight, words,
 };
 use crate::Blob;
 use crate::fab::Form;
 
-struct Reader {
+struct Reader<'a> {
     unit: f64,
     digits: Digits,
     is_relative: bool,
@@ -26,14 +27,14 @@ struct Reader {
     /// What is milled, while the tool is down.
     line: Option<Vec<Point>>,
     pieces: Vec<Plotted>,
-    /// How many there may be.
-    most: usize,
+    /// How much may still be made.
+    allowance: &'a Allowance,
     is_plated: Option<bool>,
     kind: Option<PlotKind>,
     notes: BTreeSet<String>,
 }
 
-pub(super) fn read(text: &str, most: usize) -> Result<Plot, ReadError> {
+pub(super) fn read(text: &str, allowance: &Allowance) -> Result<Plot, ReadError> {
     let mut reader = Reader {
         unit: MM,
         digits: Digits {
@@ -49,7 +50,7 @@ pub(super) fn read(text: &str, most: usize) -> Result<Plot, ReadError> {
         is_route: false,
         line: None,
         pieces: Vec::new(),
-        most,
+        allowance,
         is_plated: None,
         kind: None,
         notes: BTreeSet::new(),
@@ -75,7 +76,7 @@ pub(super) fn read(text: &str, most: usize) -> Result<Plot, ReadError> {
     })
 }
 
-impl Reader {
+impl Reader<'_> {
     /// Reads a line. Returns whether it is the end.
     fn line(&mut self, line: &str) -> Result<bool, String> {
         if let Some(comment) = line.strip_prefix(';') {
@@ -274,10 +275,10 @@ impl Reader {
 
     fn add(&mut self, form: Form) -> Result<(), String> {
         let is_clear = false;
-        self.pieces.push(Plotted { form, is_clear });
-        match self.pieces.len() > self.most {
-            true => Err(TOO_MUCH.to_string()),
-            false => Ok(()),
+        if !self.allowance.spend(weight(&form)) {
+            return Err(TOO_MUCH.to_string());
         }
+        self.pieces.push(Plotted { form, is_clear });
+        Ok(())
     }
 }

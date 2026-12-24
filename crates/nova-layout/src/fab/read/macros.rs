@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use nova_core::{Point, beside};
 
-use super::{MOST, TOO_MUCH, length, together};
+use super::{Allowance, TOO_MUCH, length, together};
 use crate::{Blob, Island};
 
 /// How far sums can be inside of each other.
@@ -30,23 +30,27 @@ pub(super) struct Stamp {
 
 impl Stamp {
     /// Puts together pieces, of which some are taken away from those before.
-    pub(super) fn new(pieces: Pieces) -> Self {
+    pub(super) fn new(pieces: Pieces, allowance: &Allowance) -> Result<Self, String> {
         if pieces.iter().all(|(is_there, _)| *is_there) {
             let blobs = pieces.into_iter().map(|(_, blob)| blob).collect();
             let islands = Vec::new();
-            return Stamp { blobs, islands };
+            return Ok(Stamp { blobs, islands });
         }
         let lines = |(is_there, blob): (bool, Blob)| (is_there, blob.outlines(1_000.0, false));
-        // How much it may be was looked at before.
-        let islands = together(pieces.into_iter().map(lines), MOST).unwrap_or_default();
+        let islands = together(pieces.into_iter().map(lines), allowance).ok_or(TOO_MUCH)?;
         let blobs = Vec::new();
-        Stamp { blobs, islands }
+        Ok(Stamp { blobs, islands })
     }
 }
 
 /// Makes the pieces of a macro with these sizes. `unit` is how many nanometers
 /// one has. The error says which statement is wrong.
-pub(super) fn stamp(own: &Macro, sizes: &[f64], unit: f64) -> Result<Pieces, String> {
+pub(super) fn stamp(
+    own: &Macro,
+    sizes: &[f64],
+    unit: f64,
+    allowance: &Allowance,
+) -> Result<Pieces, String> {
     let mut known: HashMap<usize, f64> = (sizes.iter().enumerate())
         .map(|(at, size)| (at + 1, *size))
         .collect();
@@ -59,7 +63,10 @@ pub(super) fn stamp(own: &Macro, sizes: &[f64], unit: f64) -> Result<Pieces, Str
         if pieces.len() > MOST_PIECES {
             return Err(TOO_MUCH.to_string());
         }
-        let wrong = || format!("{statement} makes no sense");
+        let wrong = || match allowance.is_spent() {
+            true => TOO_MUCH.to_string(),
+            false => format!("{statement} makes no sense"),
+        };
         if let Some((name, sum)) = statement.split_once('=') {
             let name = name.trim().strip_prefix('$');
             let name = name.and_then(|name| name.parse().ok()).ok_or_else(wrong)?;
@@ -69,12 +76,12 @@ pub(super) fn stamp(own: &Macro, sizes: &[f64], unit: f64) -> Result<Pieces, Str
         }
         let values = statement.split(',').map(|part| value(part, &known));
         let values: Vec<f64> = values.collect::<Option<_>>().ok_or_else(wrong)?;
-        primitive(&values, unit, &mut pieces).ok_or_else(wrong)?;
+        primitive(&values, unit, &mut pieces, allowance).ok_or_else(wrong)?;
     }
     Ok(pieces)
 }
 
-fn primitive(values: &[f64], unit: f64, pieces: &mut Pieces) -> Option<()> {
+fn primitive(values: &[f64], unit: f64, pieces: &mut Pieces, allowance: &Allowance) -> Option<()> {
     let (code, values) = values.split_first()?;
     let of = |at: usize| values.get(at).copied();
     let or_none = |at: usize| of(at).unwrap_or(0.0);
@@ -180,7 +187,7 @@ fn primitive(values: &[f64], unit: f64, pieces: &mut Pieces) -> Option<()> {
             for (width, height) in [(outer, gap), (gap, outer)] {
                 own.push((false, polygon(&around(x, y, width, height), turn)?));
             }
-            for island in Stamp::new(own).islands {
+            for island in Stamp::new(own, allowance).ok()?.islands {
                 pieces.push((true, Blob::polygon(super::super::one_line(&island))));
             }
         }

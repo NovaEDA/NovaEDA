@@ -7,8 +7,8 @@ use nova_core::{Point, arc_points, beside};
 
 use super::macros::{Macro, Pieces, Stamp, regular, stamp};
 use super::{
-    Digits, INCH, MM, Plot, PlotKind, Plotted, ReadError, TOO_MUCH, hull, kind_by_name, kind_of,
-    length, near, weight, words,
+    Allowance, Digits, INCH, MM, Plot, PlotKind, Plotted, ReadError, TOO_MUCH, hull, kind_by_name,
+    kind_of, length, near, weight, words,
 };
 use crate::fab::Form;
 use crate::{Blob, Island};
@@ -60,7 +60,7 @@ struct Change {
     scale: f64,
 }
 
-struct Reader {
+struct Reader<'a> {
     unit: f64,
     digits: Option<(Digits, Digits)>,
     is_relative: bool,
@@ -79,15 +79,13 @@ struct Reader {
     is_area: bool,
     /// What is collected, the innermost last.
     open: Vec<(Until, Vec<Plotted>)>,
-    /// How much was made so far, also of what is not in the picture.
-    made: usize,
-    /// How much there may be.
-    most: usize,
+    /// How much may still be made, also of what is not in the picture.
+    allowance: &'a Allowance,
     kind: Option<PlotKind>,
     notes: BTreeSet<String>,
 }
 
-pub(super) fn read(name: &str, text: &str, most: usize) -> Result<Plot, ReadError> {
+pub(super) fn read(name: &str, text: &str, allowance: &Allowance) -> Result<Plot, ReadError> {
     let mut reader = Reader {
         unit: MM,
         digits: None,
@@ -108,8 +106,7 @@ pub(super) fn read(name: &str, text: &str, most: usize) -> Result<Plot, ReadErro
         line: Vec::new(),
         is_area: false,
         open: vec![(Until::End, Vec::new())],
-        made: 0,
-        most,
+        allowance,
         kind: None,
         notes: BTreeSet::new(),
     };
@@ -164,7 +161,7 @@ pub(super) fn read(name: &str, text: &str, most: usize) -> Result<Plot, ReadErro
     })
 }
 
-impl Reader {
+impl Reader<'_> {
     /// What stands between two `%`.
     fn extended(&mut self, statements: &[String]) -> Result<(), String> {
         if let Some((first, rest)) = statements.split_first()
@@ -326,7 +323,7 @@ impl Reader {
                 let own = Rc::clone(own.ok_or_else(|| format!("there is no aperture {name}"))?);
                 // Also what comes to nothing has to be worked out.
                 self.made(own.iter().map(|statement| 50 + statement.len()).sum())?;
-                stamp(&own, &sizes, self.unit)
+                stamp(&own, &sizes, self.unit, self.allowance)
                     .map_err(|what| format!("the aperture {name}: {what}"))?
             }
         };
@@ -335,7 +332,7 @@ impl Reader {
         let points: usize = pieces.iter().map(|(_, blob)| 1 + blob.core.len()).sum();
         let changes = pieces.windows(2).filter(|two| two[0].0 != two[1].0).count();
         self.made(points.saturating_mul(1 + 50 * changes))?;
-        let stamp = Tool::Stamp(Stamp::new(pieces));
+        let stamp = Tool::Stamp(Stamp::new(pieces, self.allowance)?);
         self.tools.insert(number, Rc::new(stamp));
         Ok(())
     }
@@ -440,10 +437,9 @@ impl Reader {
 
     /// Counts what is made, and stops if it is too much.
     fn made(&mut self, much: usize) -> Result<(), String> {
-        self.made = self.made.saturating_add(much);
-        match self.made > self.most {
-            true => Err(TOO_MUCH.to_string()),
-            false => Ok(()),
+        match self.allowance.spend(much) {
+            true => Ok(()),
+            false => Err(TOO_MUCH.to_string()),
         }
     }
 
