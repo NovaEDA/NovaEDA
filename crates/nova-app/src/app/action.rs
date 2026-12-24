@@ -11,7 +11,7 @@ use nova_schematic::{Editor, SymbolTool, Tool};
 use super::{Dialog, Export, NovaApp};
 use crate::board::ToolKind;
 use crate::canvas::Gesture;
-use crate::chooser::Chooser;
+use crate::chooser::{Chooser, Purpose};
 use crate::keys::Place;
 use crate::panels::Part;
 
@@ -320,8 +320,8 @@ impl NovaApp {
             }
             Action::ChooseSymbol => {
                 self.commit_fields();
-                let chooser =
-                    Chooser::of_symbols(Rc::clone(&self.catalog), self.last_symbol.clone());
+                let catalog = self.symbol_catalog();
+                let chooser = Chooser::new(catalog, Purpose::Place, self.last_symbol.clone());
                 self.dialog = Some(Dialog::Choose(chooser));
             }
             Action::Annotate => self.edit(|editor| editor.annotate(false)),

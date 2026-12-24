@@ -5,6 +5,7 @@ mod files;
 mod link;
 mod page;
 mod rescue;
+mod standard;
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -35,6 +36,7 @@ pub(crate) use files::is_design_file;
 use link::Picked;
 pub(crate) use link::parts_of;
 pub(crate) use page::Page;
+use standard::Standard;
 
 /// A question or message that is in the way until answered.
 #[derive(Debug)]
@@ -122,8 +124,10 @@ pub struct NovaApp {
     pub(crate) dialog: Option<Dialog>,
     /// What the rules check found, and the state of the design then.
     pub(crate) findings: Option<(u64, Vec<Finding>)>,
-    /// The symbols that can be placed.
-    pub(crate) catalog: Rc<[Choice]>,
+    /// The library that every project can take parts from.
+    pub(crate) standard: Standard,
+    /// The symbols that can be placed, once they were listed.
+    pub(crate) catalog: Option<Rc<[Choice]>>,
     /// The library symbol that was placed last.
     pub(crate) last_symbol: Option<String>,
     /// The name the label tool places.
@@ -171,7 +175,8 @@ impl NovaApp {
             message: error.unwrap_or_default(),
             dialog: None,
             findings: None,
-            catalog: Rc::default(),
+            standard: Standard::default(),
+            catalog: None,
             last_symbol: None,
             label_name: String::new(),
             focus_label: false,

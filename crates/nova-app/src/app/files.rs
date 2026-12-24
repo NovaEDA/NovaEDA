@@ -10,7 +10,6 @@ use nova_schematic::{to_pdf, to_svg};
 use super::{Dialog, Fields, NovaApp};
 use crate::Document;
 use crate::canvas::{Gesture, View};
-use crate::chooser::catalog;
 
 /// What a schematic can be written as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +83,7 @@ impl NovaApp {
     fn adopt(&mut self, document: Document) {
         self.close_document();
         self.recent.add(document.manifest());
-        self.catalog = catalog(&document.editor.project().libraries).into();
+        self.catalog = None;
         self.last_symbol = None;
         self.message = self.texts.files.opened.replace("{name}", document.name());
         if document.lost().is_some() {

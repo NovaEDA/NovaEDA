@@ -10,7 +10,7 @@ use nova_schematic::{SymbolEditor, SymbolTool};
 
 use crate::app::{Action, Dialog, NovaApp, Page};
 use crate::canvas::View;
-use crate::chooser::{Chooser, Purpose, catalog};
+use crate::chooser::{Chooser, Purpose};
 use crate::keys::Deed;
 use crate::language::Texts;
 use crate::panels::{Target, ToolButton, Values};
@@ -168,7 +168,7 @@ impl NovaApp {
         page.editor.mark_saved();
         let lib = page.lib();
         self.message = self.texts.files.saved.replace("{name}", &lib);
-        self.catalog = catalog(&document.editor.project().libraries).into();
+        self.catalog = None;
         self.last_symbol = Some(lib);
         true
     }
@@ -224,9 +224,8 @@ impl NovaApp {
                 .filter_map(|id| editor.project().schematic.symbols.get(id))
                 .find_map(|part| part.footprint.clone()),
         };
-        let libraries = &editor.project().libraries;
-        let purpose = Purpose::TakeFootprint;
-        let chooser = Chooser::of_footprints(libraries, purpose, chosen, &self.texts);
+        let catalog = self.footprint_catalog();
+        let chooser = Chooser::new(catalog, Purpose::TakeFootprint, chosen);
         self.dialog = Some(Dialog::Choose(chooser));
     }
 

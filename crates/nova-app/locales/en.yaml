@@ -389,6 +389,8 @@ symbols:
   search: Search
   nothing: Nothing found
   footprint: "Footprint {name}"
+  standard: Standard library
+  left_out: "Left out of the standard library, {count} in all: {problem}"
 
 # The popup with everything about one symbol.
 details:

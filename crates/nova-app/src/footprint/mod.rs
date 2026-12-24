@@ -6,7 +6,7 @@ mod make;
 mod panels;
 
 use nova_core::{Footprint, LandKind, PenKind};
-use nova_layout::{FootprintEditor, FootprintTool, PieceId, packages};
+use nova_layout::{FootprintEditor, FootprintTool, PieceId};
 
 use crate::app::{Action, Dialog, NovaApp, Page};
 use crate::canvas::View;
@@ -63,7 +63,7 @@ impl NovaApp {
         }
     }
 
-    fn footprint(&self, name: &str) -> Option<&Footprint> {
+    pub(crate) fn footprint(&self, name: &str) -> Option<&Footprint> {
         self.editor()?.project().libraries.footprint(name)
     }
 
@@ -113,9 +113,8 @@ impl NovaApp {
             (Some(only), None) => symbols.get(only).and_then(|part| part.footprint.clone()),
             _ => None,
         };
-        let libraries = &editor.project().libraries;
-        let purpose = Purpose::DrawFootprint;
-        let chooser = Chooser::of_footprints(libraries, purpose, chosen, &self.texts);
+        let catalog = self.footprint_catalog();
+        let chooser = Chooser::new(catalog, Purpose::DrawFootprint, chosen);
         self.dialog = Some(Dialog::Choose(chooser));
     }
 
@@ -128,22 +127,6 @@ impl NovaApp {
             return Err(self.texts.files.no_project.clone());
         };
         document.check_footprint(name)
-    }
-
-    /// Adds a footprint that comes with the program to the project, unless
-    /// there is one of its name. Returns whether it is there.
-    pub(crate) fn bring_footprint(&mut self, name: &str) -> bool {
-        if self.footprint(name).is_some() {
-            return true;
-        }
-        let (Some(footprint), Some(document)) = (packages::find(name), &mut self.document) else {
-            return false;
-        };
-        if let Err(error) = document.save_footprint(footprint.clone(), None) {
-            self.report(error);
-            return false;
-        }
-        true
     }
 
     /// Opens a new footprint of the name the user gave, or saves the open one

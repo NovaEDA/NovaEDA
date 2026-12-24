@@ -2,17 +2,18 @@
 
 mod copies;
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use nova_core::{Board, Footprint, SymbolInfo, SymbolLibrary};
 use nova_parser::import::{import_design, save_design};
 use nova_parser::parser::fp_parser::{save_fp, serialize_fp};
 use nova_parser::parser::pcb_parser::save_pcb;
 use nova_parser::parser::prj_parser::create_prj;
-use nova_parser::parser::project::{Library, load_libraries, lock_path, open_project};
+use nova_parser::parser::project::{Library, LibraryFile, load_libraries, lock_path, open_project};
 use nova_parser::parser::sch_parser::save_sch;
+use nova_parser::parser::shelf::Shelf;
 use nova_parser::parser::sym_parser::{parse_sym, save_sym, serialize_sym};
-use nova_parser::utils::fs::{Lock, try_lock, write_new, write_replacing};
+use nova_parser::utils::fs::{Lock, check_inside, try_lock, write_new, write_replacing};
 use nova_parser::utils::path::is_valid_file_name;
 use nova_schematic::{DEFAULT_SYMBOLS, Editor};
 
@@ -232,23 +233,7 @@ impl Document {
     /// project. A project of someone else may name any folder for its
     /// libraries, or have a link to one: those are read, but not written to.
     fn check_inside(&self, file: &Path) -> Result<(), String> {
-        let root = std::path::absolute(&self.manifest).ok();
-        let root = root.and_then(|manifest| manifest.parent()?.canonicalize().ok());
-        // Links are followed as far as there is something; the rest of the
-        // path must not lead back up.
-        let path = std::path::absolute(file).unwrap_or_default();
-        let known = (path.ancestors()).find(|path| path.symlink_metadata().is_ok());
-        let is_plain = known
-            .and_then(|known| path.strip_prefix(known).ok())
-            .is_some_and(|rest| rest.components().all(|part| part != Component::ParentDir));
-        let real = known.and_then(|known| known.canonicalize().ok());
-        match (root, real) {
-            (Some(root), Some(real)) if is_plain && real.starts_with(&root) => Ok(()),
-            _ => Err(format!(
-                "{}: outside of the project, where nothing is written",
-                file.display()
-            )),
-        }
+        check_inside(file, self.folder())
     }
 
     /// The folder of the library or module with this name, which the links in
@@ -347,6 +332,27 @@ impl Document {
         Ok(())
     }
 
+    /// Copies a symbol or a footprint of the standard library into the project,
+    /// with what belongs to it, as [`Shelf::take`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns what to tell the user: why it cannot be copied.
+    pub fn take(&mut self, name: &str, shelf: &Shelf) -> Result<(), String> {
+        for file in shelf.take(name, &self.manifest)? {
+            (self.libraries).retain(|place| place.file != file.path);
+            self.libraries.extend(places_in(&file));
+            match file.library {
+                Library::Symbols(library) => self.editor.set_library(library),
+                Library::Footprint(footprint) => self.editor.set_library_footprint(footprint),
+                Library::Modules(modules) => {
+                    (modules.into_iter()).for_each(|module| self.editor.set_library_module(module));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The name of the project.
     pub fn name(&self) -> &str {
         &self.editor.project().name
@@ -365,24 +371,24 @@ impl Document {
 
 /// Where each library of a project is.
 fn library_places(project: &Path) -> Result<Vec<LibraryPlace>, String> {
-    let mut places = Vec::new();
-    for found in load_libraries(project).map_err(|error| error.to_string())? {
-        let mut add = |name, kind| {
-            places.push(LibraryPlace {
-                name,
-                file: found.path.clone(),
-                kind,
-            });
-        };
-        match found.library {
-            Library::Symbols(library) => add(library.name, LibraryKind::Symbols),
-            Library::Modules(modules) => {
-                (modules.into_iter()).for_each(|module| add(module.name, LibraryKind::Module));
-            }
-            Library::Footprint(footprint) => add(footprint.name, LibraryKind::Footprint),
-        }
+    let files = load_libraries(project).map_err(|error| error.to_string())?;
+    Ok(files.iter().flat_map(places_in).collect())
+}
+
+/// The libraries in a file.
+fn places_in(file: &LibraryFile) -> Vec<LibraryPlace> {
+    let place = |name: &str, kind| LibraryPlace {
+        name: name.to_string(),
+        file: file.path.clone(),
+        kind,
+    };
+    match &file.library {
+        Library::Symbols(library) => vec![place(&library.name, LibraryKind::Symbols)],
+        Library::Modules(modules) => (modules.iter())
+            .map(|module| place(&module.name, LibraryKind::Module))
+            .collect(),
+        Library::Footprint(footprint) => vec![place(&footprint.name, LibraryKind::Footprint)],
     }
-    Ok(places)
 }
 
 /// The name of a project in a folder that is yet to be made.

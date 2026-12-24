@@ -7,7 +7,7 @@ use nova_schematic::Tool;
 
 use crate::app::{Action, Dialog, NovaApp};
 use crate::board::{Fabricated, SetUp, Updated};
-use crate::chooser::{Chosen, Purpose};
+use crate::chooser::{Chosen, Purpose, Stock};
 use crate::details::Answer;
 use crate::footprint::Made;
 use crate::language::Texts;
@@ -78,7 +78,8 @@ impl NovaApp {
                 let purpose = chooser.purpose();
                 let of_footprints = purpose != Purpose::Place;
                 let colors = &self.settings.colors;
-                match chooser.show(ctx, &texts, libraries, colors) {
+                let stock = Stock::new(libraries, self.standard.shelf());
+                match chooser.show(ctx, &texts, &stock, colors) {
                     Chosen::Open => self.dialog = Some(Dialog::Choose(chooser)),
                     Chosen::Nothing => {}
                     Chosen::This(name) if purpose == Purpose::TakeFootprint => {
@@ -88,11 +89,14 @@ impl NovaApp {
                     }
                     Chosen::New if of_footprints => self.ask_for_new_footprint(),
                     Chosen::This(name) | Chosen::Draw(name) if of_footprints => {
-                        if self.bring_footprint(&name) {
+                        if !self.is_fixed(&name) && self.bring_footprint(&name) {
                             self.edit_footprint(&name);
                         }
                     }
                     Chosen::This(lib) => {
+                        if !self.bring_symbol(&lib) {
+                            return;
+                        }
                         self.last_symbol = Some(lib.clone());
                         let tool = Tool::Place {
                             lib,
@@ -101,7 +105,11 @@ impl NovaApp {
                         };
                         self.perform(Action::Tool(tool), ctx);
                     }
-                    Chosen::Draw(lib) => self.edit_symbol(&lib),
+                    Chosen::Draw(lib) => {
+                        if !self.is_fixed(&lib) && self.bring_symbol(&lib) {
+                            self.edit_symbol(&lib);
+                        }
+                    }
                     Chosen::New => self.ask_for_new_symbol(),
                 }
             }
