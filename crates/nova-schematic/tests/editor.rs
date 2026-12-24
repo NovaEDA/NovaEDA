@@ -1,4 +1,4 @@
-use nova_core::{Id, LabelKind, Point, Project, Shape, SymbolLibrary, nets};
+use nova_core::{Footprint, Id, LabelKind, Point, Project, Shape, SymbolLibrary, nets};
 use nova_parser::parser::sym_parser::parse_sym_str;
 use nova_schematic::{DEFAULT_SYMBOLS, Editor, GRID, Tool, snap};
 
@@ -84,6 +84,22 @@ fn a_changed_library_shows_on_the_sheet_and_is_no_step() {
     };
     editor.set_library(mine);
     assert_eq!(editor.project().libraries.symbols.len(), 2);
+}
+
+#[test]
+fn a_changed_footprint_takes_the_place_of_the_one_of_its_name() {
+    let mut editor = editor();
+    let footprint = |about: &str| Footprint {
+        name: "R_0603".into(),
+        about: Some(about.into()),
+        ..Footprint::default()
+    };
+    for about in ["first", "second"] {
+        editor.set_library_footprint(footprint(about));
+        let known = &editor.project().libraries.footprints;
+        assert_eq!(known[..], [footprint(about)]);
+    }
+    assert!(!editor.is_changed());
 }
 
 #[test]

@@ -7,7 +7,9 @@ mod transform;
 
 use std::collections::BTreeSet;
 
-use nova_core::{Command, CommandError, History, Id, Object, Point, Project, SymbolLibrary};
+use nova_core::{
+    Command, CommandError, Footprint, History, Id, Object, Point, Project, SymbolLibrary,
+};
 
 use crate::pick::Index;
 use crate::{Drawing, Highlight, Tool, draw};
@@ -120,6 +122,20 @@ impl Editor {
         {
             Some(known) => *known = library,
             None => libraries.push(library),
+        }
+        self.changed();
+    }
+
+    /// Uses a footprint in the place of the one of its name, or beside the
+    /// others. This is not a step either.
+    pub fn set_library_footprint(&mut self, footprint: Footprint) {
+        let footprints = &mut self.project.libraries.footprints;
+        match footprints
+            .iter_mut()
+            .find(|known| known.name == footprint.name)
+        {
+            Some(known) => *known = footprint,
+            None => footprints.push(footprint),
         }
         self.changed();
     }
