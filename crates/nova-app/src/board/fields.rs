@@ -109,6 +109,7 @@ pub(super) fn rows_of(project: &Project, item: BoardItem, texts: &Texts) -> Rows
             rows.angle(&texts.values.turn, part.turn);
             side_row(&mut rows, part.side, words);
             rows.flag(&words.print_reference, part.caption.is_some());
+            rows.flag(&words.locked, part.locked);
         }
         Some(Object::Track(track)) => {
             net_row(&mut rows, &track.net, texts);
@@ -311,6 +312,7 @@ fn read(
                     (true, Some(caption)) => Some(caption),
                     (true, None) => Some(caption_of(project, &part)),
                 },
+                locked: form.flag(),
                 ..part
             };
             Object::Part(part)

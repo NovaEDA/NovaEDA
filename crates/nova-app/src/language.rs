@@ -67,6 +67,8 @@ texts! {
         new_project, untitled, open_project, project, import, importable, export, opened, saved,
         wrote, save_changes, left_out, no_project, over_design, not_written, copied,
     }
+    ruler: RulerTexts { measure, result }
+    arrange: ArrangeTexts { title, left, center, right, top, middle, bottom, across, down }
     find: FindTexts { ask, title, what, hint, found, select_all, net }
     lost: LostTexts {
         title, closed, one_change, changes, kept, moment, minutes, hours, days, recover,
@@ -94,7 +96,7 @@ texts! {
         part, track, via, zone, keepout, cut, many, side, layer, on_layer, from_layer, to_layer,
         print_reference, clearance, least_width, pads, solid, thermal, apart, gap, spoke, rank,
         no_tracks, no_vias, no_pads, no_fill, no_parts, no_layer, same_layer, wide_hole, no_rank,
-        route, add_via, add_hole, draw_as, print, a_note, track_width, by_rules, route_keys,
+        lock, locked, held, all_held, route, add_via, add_hole, draw_as, print, a_note, track_width, by_rules, route_keys,
     }
     update: UpdateTexts {
         ask, title, removes, keeps_footprints, nothing, one, many, update,

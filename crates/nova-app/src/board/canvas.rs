@@ -16,6 +16,7 @@ use crate::canvas::{
     Areas, BOARD, Drawn, Gesture, SELECTED, View, follow_pointer, mark_color, paint_area,
     paint_dark_grid, paint_figure, paint_ring, shift_of, surface,
 };
+use crate::language::Texts;
 
 /// What cannot be where the pointer is.
 const CLASH: Color32 = Color32::from_rgb(0xff, 0x6a, 0xf0);
@@ -47,9 +48,18 @@ impl NovaApp {
             .hover_pos()
             .map(|position| page.view.to_sheet(position));
         let view = page.view;
+        if let Some(ruler) = &mut self.ruler {
+            let project = document.editor.project();
+            let spot = |at| page.editor.spot(project, at, view.reach());
+            let cursor = ruler.follow(ui, &response, &view, spot);
+            page.paint(&painter, Gesture::None);
+            self.paint_ruler(ui, &response, &view, cursor);
+            return;
+        }
         let mut laid = Laid {
             design: &mut document.editor,
             page,
+            texts: &self.texts,
         };
         if let Err(error) = follow_pointer(ui, &response, &view, &mut laid, &mut self.gesture) {
             self.message = error;
@@ -85,6 +95,7 @@ impl NovaApp {
 struct Laid<'a> {
     design: &'a mut Editor,
     page: &'a mut BoardPage,
+    texts: &'a Texts,
 }
 
 impl Drawn for Laid<'_> {
@@ -124,6 +135,9 @@ impl Drawn for Laid<'_> {
     }
 
     fn move_selection(&mut self, by: Point) -> Result<(), String> {
+        if self.page.editor.is_all_held() && by != Point::default() {
+            return Err(self.page.held(self.texts));
+        }
         let change = |board: &mut BoardEditor, project: &_| board.move_selection(project, by);
         self.page.change(self.design, change)
     }
@@ -145,6 +159,13 @@ impl BoardPage {
         let seen = view.seen();
         let shift = shift_of(gesture, editor.grid());
         let selection = editor.selection();
+        // The reference of a locked part stays with it.
+        let is_held = |item: BoardItem| match item {
+            BoardItem::Caption(id) if selection.contains(&BoardItem::Object(id)) => {
+                editor.is_held(BoardItem::Object(id))
+            }
+            item => editor.is_held(item),
+        };
         let mut above = Vec::new();
         let net = editor.highlighted();
         // How strong the colors are of what is not of the net.
@@ -195,7 +216,8 @@ impl BoardPage {
             for air in &scene.air {
                 // The lines go along with what is dragged.
                 let end = |at: Point, owner: Owner| {
-                    let by = match selection.contains(&BoardItem::Object(owner.id())) {
+                    let item = BoardItem::Object(owner.id());
+                    let by = match selection.contains(&item) && !is_held(item) {
                         true => shift,
                         false => Point::default(),
                     };
@@ -205,8 +227,13 @@ impl BoardPage {
                 painter.line_segment(ends, stroke);
             }
         }
-        for BoardMark { mark, .. } in above {
-            paint_figure(painter, view, mark, shift, mark_color(mark.film, true));
+        for BoardMark { item, mark, .. } in above {
+            let by = if is_held(*item) {
+                Point::default()
+            } else {
+                shift
+            };
+            paint_figure(painter, view, mark, by, mark_color(mark.film, true));
         }
         if let Gesture::Box { from, to } = gesture {
             paint_area(painter, view, from, to);

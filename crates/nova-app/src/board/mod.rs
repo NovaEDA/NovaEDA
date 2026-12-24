@@ -212,9 +212,16 @@ impl NovaApp {
             Action::SetWidth(width) => page.editor.set_width(*width),
             Action::Bend => page.editor.bend_otherwise(),
             Action::Finish => self.change_board(BoardEditor::finish),
+            Action::Rotate | Action::Flip | Action::Delete if page.editor.is_all_held() => {
+                self.message = page.held(&self.texts);
+            }
             Action::Rotate => self.change_board(BoardEditor::rotate),
             Action::Flip => self.change_board(BoardEditor::flip),
             Action::Delete => self.change_board(|board, project| board.delete_selection(project)),
+            Action::Arrange(how) => {
+                self.change_board(|board, project| board.arrange(project, *how));
+            }
+            Action::Lock => self.change_board(|board, project| board.toggle_lock(project)),
             Action::SelectAll => page.editor.select_all(),
             Action::Cancel => {
                 // What is being dragged is put back first.
@@ -266,6 +273,14 @@ impl BoardPage {
 
     pub(crate) fn editor_mut(&mut self) -> &mut BoardEditor {
         &mut self.editor
+    }
+
+    /// Says that what is selected is locked.
+    fn held(&self, texts: &Texts) -> String {
+        match self.editor.selection().len() {
+            1 => texts.board.held.clone(),
+            _ => texts.board.all_held.clone(),
+        }
     }
 
     /// Looks at the design as it is now.

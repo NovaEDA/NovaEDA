@@ -143,6 +143,7 @@ impl NovaApp {
             (Key::Enter, Action::Finish),
             // What is under the pointer, without the tool of this key.
             (Key::Backtick, Action::Highlight),
+            (Key::K, Action::Lock),
         ];
         let tools = TOOLS.iter().filter_map(|(key, kind)| {
             // Escape does more than to put the tool away.
@@ -159,11 +160,12 @@ impl NovaApp {
             return;
         };
         let texts = &self.texts;
-        let present = ToolKind::of(page.editor.tool());
+        let present = (!self.is_measuring()).then(|| ToolKind::of(page.editor.tool()));
         ui.add_space(4.0);
         ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
             for (key, kind) in TOOLS {
                 if kind == ToolKind::Pen(PenKind::Line) {
+                    self.measure_button(ui, actions);
                     ui.separator();
                     let title = ui.label(&texts.board.draw_as).id;
                     ComboBox::from_id_salt("drawn")
@@ -180,7 +182,7 @@ impl NovaApp {
                         .response
                         .labelled_by(title);
                 }
-                let button = Button::selectable(kind == present, kind.name(texts));
+                let button = Button::selectable(Some(kind) == present, kind.name(texts));
                 let button = ui.add_enabled(kind.can_draw(page.drawn_as), button);
                 if button.on_hover_text(key).clicked() {
                     actions.push(Action::BoardTool(kind));

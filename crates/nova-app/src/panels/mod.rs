@@ -16,7 +16,7 @@ pub(crate) use target::{Target, Targeted};
 use std::rc::Rc;
 
 use eframe::egui::{self, Button, Key, KeyboardShortcut, Modifiers};
-use nova_core::LabelKind;
+use nova_core::{Arrangement, LabelKind};
 use nova_schematic::Tool;
 
 use crate::app::{Action, Export, NovaApp, Page};
@@ -185,6 +185,14 @@ impl NovaApp {
                 ui.separator();
                 entry(ui, actions, &texts.rotate, "R", Action::Rotate);
                 entry(ui, actions, &texts.flip, "F", Action::Flip);
+                self.arrange_menu(ui, actions);
+                if on_board {
+                    let lock = &self.texts.board.lock;
+                    entry(ui, actions, lock, "K", Action::Lock);
+                }
+                ui.separator();
+                let measure = &self.texts.ruler.measure;
+                entry(ui, actions, measure, "M", Action::Measure);
             });
             ui.menu_button(&texts.view, |ui| {
                 zoom(ui, actions);
@@ -226,6 +234,49 @@ impl NovaApp {
                 entry(ui, actions, &texts.edit_footprint, "", action);
             });
         });
+    }
+
+    /// The ways to line up what is selected.
+    pub(crate) fn arrange_menu(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let texts = &self.texts.arrange;
+        ui.menu_button(&texts.title, |ui| {
+            for how in Arrangement::ALL {
+                if how == Arrangement::Top || how == Arrangement::Across {
+                    ui.separator();
+                }
+                let name = match how {
+                    Arrangement::Left => &texts.left,
+                    Arrangement::Center => &texts.center,
+                    Arrangement::Right => &texts.right,
+                    Arrangement::Top => &texts.top,
+                    Arrangement::Middle => &texts.middle,
+                    Arrangement::Bottom => &texts.bottom,
+                    Arrangement::Across => &texts.across,
+                    Arrangement::Down => &texts.down,
+                };
+                let is_enough = self.selected_count() >= how.least();
+                ui.add_enabled_ui(is_enough, |ui| {
+                    entry(ui, actions, name, "", Action::Arrange(how));
+                });
+            }
+        });
+    }
+
+    /// How many things are selected of what is worked on.
+    fn selected_count(&self) -> usize {
+        match (&self.page, self.board_page()) {
+            (Some(page), _) => page.selected_count(),
+            (None, Some(board)) => board.editor().selection().len(),
+            (None, None) => self.editor().map_or(0, |editor| editor.selection().len()),
+        }
+    }
+
+    /// The button that takes the ruler in hand, in a column of tools.
+    pub(crate) fn measure_button(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let button = Button::selectable(self.is_measuring(), &self.texts.ruler.measure);
+        if ui.add(button).on_hover_text("M").clicked() {
+            actions.push(Action::Measure);
+        }
     }
 
     /// The library symbol of the only part that is selected.
@@ -342,7 +393,8 @@ impl NovaApp {
                 (&texts.no_connect, "Q", Tool::NoConnect),
                 (&texts.highlight, "`", Tool::Highlight),
             ] {
-                let mut button = ui.selectable_label(is_same_tool(&choice, tool), name);
+                let is_present = !self.is_measuring() && is_same_tool(&choice, tool);
+                let mut button = ui.selectable_label(is_present, name);
                 if !key.is_empty() {
                     button = button.on_hover_text(key);
                 }
@@ -354,6 +406,7 @@ impl NovaApp {
                     });
                 }
             }
+            self.measure_button(ui, actions);
         });
     }
 
@@ -415,7 +468,11 @@ impl NovaApp {
                 ));
                 ui.separator();
             }
-            ui.label(&self.message);
+            let measured = self
+                .ruler
+                .as_ref()
+                .and_then(|ruler| ruler.result(&self.texts));
+            ui.label(measured.as_ref().unwrap_or(&self.message));
         });
     }
 }

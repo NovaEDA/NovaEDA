@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use eframe::egui::{self, Event, Key, KeyboardShortcut, Modifiers, Popup, ViewportCommand};
-use nova_core::{Id, LabelKind, Layer, Point};
+use nova_core::{Arrangement, Id, LabelKind, Layer, Point};
 use nova_layout::{DrawnAs, Film, FootprintTool, PieceId};
 use nova_schematic::{Editor, SymbolTool, Tool};
 
@@ -49,6 +49,12 @@ pub(crate) enum Action {
     Find,
     Rotate,
     Flip,
+    /// Lines up what is selected, or spreads it evenly.
+    Arrange(Arrangement),
+    /// Locks the selected parts of the board, or lets them go.
+    Lock,
+    /// Takes the ruler in hand, or puts it away.
+    Measure,
     Cancel,
     Tool(Tool),
     ChooseSymbol,
@@ -149,7 +155,8 @@ impl NovaApp {
         if action == Action::Cancel && !is_covered && self.finder.take().is_some() {
             return;
         }
-        if self.perform_on_plots(&action)
+        if self.perform_on_ruler(&action)
+            || self.perform_on_plots(&action)
             || self.perform_on_page(&action)
             || self.perform_on_board(&action)
         {
@@ -258,6 +265,7 @@ impl NovaApp {
             Action::Delete => self.edit(Editor::delete_selection),
             Action::Rotate => self.edit(Editor::rotate),
             Action::Flip => self.edit(Editor::flip),
+            Action::Arrange(how) => self.edit(|editor| editor.arrange_selection(how)),
             Action::SelectAll => {
                 if let Some(editor) = self.editor_mut() {
                     editor.select_all();
@@ -341,6 +349,8 @@ impl NovaApp {
             Action::PickFootprint => self.pick_footprint(),
             // About a symbol, a footprint or the board, which is not open.
             Action::SaveAs
+            | Action::Lock
+            | Action::Measure
             | Action::ClosePage
             | Action::SymbolTool(_)
             | Action::SelectShape(_)
@@ -435,6 +445,7 @@ impl NovaApp {
                     (none, Key::Home, Action::ZoomToFit),
                     (none, Key::R, Action::Rotate),
                     (none, Key::F, Action::Flip),
+                    (none, Key::M, Action::Measure),
                 ],
             );
         }

@@ -28,11 +28,13 @@ impl NovaApp {
                 ui.add_space(4.0);
                 ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
                     for tool in self.page_tools() {
-                        let button = ui.selectable_label(tool.is_present, tool.name);
+                        let is_present = tool.is_present && !self.is_measuring();
+                        let button = ui.selectable_label(is_present, tool.name);
                         if button.on_hover_text(tool.key).clicked() {
                             actions.push(tool.action);
                         }
                     }
+                    self.measure_button(ui, actions);
                 });
             });
         let is_symbol = matches!(self.page, Some(Page::Symbol(_)));

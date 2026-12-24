@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use eframe::egui::{self, Color32, Rect, Stroke};
-use nova_core::{Pen, Point};
+use nova_core::{Pen, Point, snap};
 use nova_schematic::{FINE_GRID, GRID, SymbolEditor, SymbolTool};
 
 use crate::app::{NovaApp, Page};
@@ -22,6 +22,16 @@ impl NovaApp {
         };
         let response = surface(ui, &self.texts.symbol.canvas, view, || editor.bounds());
         self.cursor = response.hover_pos().map(|position| view.to_sheet(position));
+        if let Some(ruler) = &mut self.ruler {
+            let spot = |at| snap(at, FINE_GRID);
+            let cursor = ruler.follow(ui, &response, view, spot);
+            let view = *view;
+            self.cursor = None;
+            self.paint_symbol(ui, response.rect);
+            self.paint_ruler(ui, &response, &view, cursor);
+            self.cursor = cursor;
+            return;
+        }
         if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.gesture) {
             self.message = error;
         }

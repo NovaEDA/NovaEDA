@@ -255,6 +255,7 @@ impl NovaApp {
                         actions.push(action);
                     }
                 }
+                self.measure_button(ui, actions);
             });
         });
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
@@ -321,6 +322,11 @@ impl NovaApp {
         paint_dark_grid(&painter, view, GRID);
         for plot in page.plots.iter_mut().filter(|plot| plot.is_shown) {
             plot.areas.paint(&painter, view, color(plot.kind));
+        }
+        if let Some(ruler) = &mut self.ruler {
+            let view = page.view;
+            let cursor = ruler.follow(ui, &response, &view, |at| at);
+            self.paint_ruler(ui, &response, &view, cursor);
         }
     }
 }

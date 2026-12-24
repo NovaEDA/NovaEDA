@@ -149,6 +149,24 @@ files:
   # What another program gets when it pastes objects of Nova.
   copied: "{count} objects copied in Nova"
 
+# Measuring how far things are apart.
+ruler:
+  measure: Measure
+  # The angle is counter-clockwise from the right.
+  result: "{length} mm, x {x} mm, y {y} mm, {angle}°"
+
+# Lining up what is selected.
+arrange:
+  title: Align
+  left: Left edges
+  center: Centers in a column
+  right: Right edges
+  top: Top edges
+  middle: Centers in a row
+  bottom: Bottom edges
+  across: Spread horizontally
+  down: Spread vertically
+
 # The window in which parts and nets are looked for.
 find:
   ask: Find…
@@ -423,6 +441,10 @@ board:
   same_layer: A via goes from one layer to another
   wide_hole: The hole has to be narrower than the copper around it
   no_rank: "{text}: not a whole number"
+  lock: Lock or unlock
+  locked: Locked
+  held: This part is locked
+  all_held: These parts are locked
   # The tools.
   route: Route
   add_via: Add via

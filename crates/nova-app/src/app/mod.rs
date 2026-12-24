@@ -23,6 +23,7 @@ use crate::details::Details;
 use crate::find::Finder;
 use crate::panels::{Repeat, Target};
 use crate::plots::PlotPage;
+use crate::ruler::Ruler;
 use crate::symbol::PinTable;
 use crate::{Document, Recent, Texts};
 
@@ -135,6 +136,8 @@ pub struct NovaApp {
     pub(crate) picked_pin: Option<NetPin>,
     /// What is looked for, while the window for that is open.
     pub(crate) finder: Option<Finder>,
+    /// What the pointer measures with, instead of what it does else.
+    pub(crate) ruler: Option<Ruler>,
 }
 
 impl NovaApp {
@@ -167,6 +170,7 @@ impl NovaApp {
             linked: Picked::default(),
             picked_pin: None,
             finder: None,
+            ruler: None,
         }
     }
 

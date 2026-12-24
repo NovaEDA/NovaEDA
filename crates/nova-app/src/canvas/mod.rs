@@ -234,6 +234,13 @@ impl NovaApp {
         }
         let view = &self.view;
         self.cursor = response.hover_pos().map(|position| view.to_sheet(position));
+        if let Some(ruler) = &mut self.ruler {
+            let spot = |at| editor.connect_point(at, view.reach());
+            let cursor = ruler.follow(ui, &response, view, spot);
+            self.paint(ui, response.rect, None);
+            self.paint_ruler(ui, &response, &self.view, cursor);
+            return;
+        }
         if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.gesture) {
             self.message = error;
         }

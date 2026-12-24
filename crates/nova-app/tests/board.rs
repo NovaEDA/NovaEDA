@@ -1085,6 +1085,45 @@ fn parts_and_nets_of_the_board_are_found() {
 }
 
 #[test]
+fn a_locked_part_cannot_be_dragged_away() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    click(&mut window, mm(10, 10));
+    press(&mut window, Key::K);
+    assert_eq!(last_step(&window), Some("Lock R1"));
+    let (from, to) = (screen(&window, mm(10, 10)), screen(&window, mm(15, 14)));
+    drag(&mut window, from, to);
+    assert_eq!(part(&window, ONE).at, mm(10, 10));
+    assert!(shows(&window, "This part is locked"));
+    press(&mut window, Key::R);
+    assert_eq!(last_step(&window), Some("Lock R1"));
+
+    window
+        .get_by_role_and_label(Role::CheckBox, "Locked")
+        .click();
+    window.run();
+    assert!(!part(&window, ONE).locked);
+    drag(&mut window, from, to);
+    assert_ne!(part(&window, ONE).at, mm(10, 10));
+}
+
+#[test]
+fn a_distance_on_the_board_goes_from_pad_to_pad() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Measure");
+    for pad in [mm(12, 10), mm(28, 10)] {
+        let near = screen(&window, pad) + Vec2::new(2.0, 1.0);
+        click_at(&mut window, near);
+    }
+    assert!(shows(&window, "16 mm, x 16 mm, y 0 mm, 0\u{b0}"));
+    assert!(selected(&window).is_empty());
+    button(&mut window, "Select");
+    click(&mut window, mm(10, 10));
+    assert_eq!(selected(&window), [item(ONE)]);
+}
+
+#[test]
 fn a_pad_leads_to_its_pin() {
     let dir = TempDir::new();
     let (mut window, [first, _]) = linked(&dir);

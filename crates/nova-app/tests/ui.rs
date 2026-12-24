@@ -10,7 +10,7 @@ use common::{KICAD_SHEET, TempDir};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use eframe::egui::{self, Key, Modifiers, Role};
+use eframe::egui::{self, Key, Modifiers, Pos2, Role};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nova_app::{Export, NovaApp};
 use nova_core::{Id, LabelKind, Point};
@@ -477,6 +477,68 @@ fn parts_and_nets_are_found_and_gone_to() {
     press(&mut window, Key::Escape);
     assert!(window.query_by_label("Look for").is_none());
     assert_eq!(highlighted(&window), Some("R2_IN"));
+}
+
+#[test]
+fn a_distance_is_measured_by_two_clicks_or_a_drag() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let steps = window.state().editor().unwrap().history().len();
+    press(&mut window, Key::M);
+    let (from, to) = (screen(&window, g(0, 0)), screen(&window, g(4, -3)));
+    click_at(&mut window, from);
+    click_at(&mut window, to);
+    // Four and three steps of the grid are five.
+    assert!(shows(&window, "6.35 mm, x 5.08 mm, y 3.81 mm, 36.9\u{b0}"));
+    drag(&mut window, from, screen_right(from, to));
+    assert!(shows(&window, "5.08 mm, x 5.08 mm, y 0 mm, 0\u{b0}"));
+
+    // Escape first takes away what was measured, and then the ruler.
+    press(&mut window, Key::Escape);
+    assert!(!shows(&window, "5.08 mm, x 5.08 mm, y 0 mm, 0\u{b0}"));
+    click_at(&mut window, from);
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::Escape);
+    let resistor = place(&mut window, g(4, -3));
+    window.run();
+    click_at(&mut window, to);
+    let editor = window.state().editor().unwrap();
+    assert!(editor.selection().contains(&resistor));
+    assert_eq!(
+        editor.history().len(),
+        steps + 1,
+        "measuring changes nothing"
+    );
+
+    press(&mut window, Key::M);
+    press(&mut window, Key::W);
+    click_at(&mut window, from);
+    let editor = window.state().editor().unwrap();
+    assert!(matches!(editor.tool(), Tool::Wire { from: Some(_) }));
+}
+
+/// As far right as `to`, and as high as `from`.
+fn screen_right(from: Pos2, to: Pos2) -> Pos2 {
+    Pos2::new(to.x, from.y)
+}
+
+#[test]
+fn symbols_are_lined_up_by_the_menu() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let ids = [g(0, 0), g(10, 2), g(30, 5)].map(|at| place(&mut window, at));
+    window.state_mut().editor_mut().unwrap().select(ids);
+    window.run();
+    for name in ["Top edges", "Spread horizontally"] {
+        window.get_by_label("Edit").click();
+        window.run();
+        window.get_by_role_and_label(Role::Button, "Align").click();
+        window.run();
+        window.get_by_label(name).click();
+        window.run();
+    }
+    let symbols = &window.state().editor().unwrap().project().schematic.symbols;
+    assert_eq!(ids.map(|id| symbols[&id].at), [g(0, 0), g(15, 0), g(30, 0)]);
 }
 
 #[test]

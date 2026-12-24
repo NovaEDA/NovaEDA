@@ -58,6 +58,11 @@ impl Page {
         with_editor!(self, editor => editor.steps().is_changed())
     }
 
+    /// How many of its pieces are selected.
+    pub(crate) fn selected_count(&self) -> usize {
+        with_editor!(self, editor => editor.selection().len())
+    }
+
     /// The names of its steps in the order they were taken, and how many of
     /// them are in effect.
     pub(crate) fn steps(&self) -> (Vec<&str>, usize) {
@@ -177,6 +182,7 @@ impl NovaApp {
             Action::SelectAll => with_editor!(page, editor => editor.select_all()),
             Action::Rotate => with_editor!(page, editor => editor.rotate()),
             Action::Flip => with_editor!(page, editor => editor.flip()),
+            Action::Arrange(how) => with_editor!(page, editor => editor.arrange(*how)),
             Action::Cancel => match std::mem::take(&mut self.gesture) {
                 Gesture::None | Gesture::Draw => with_editor!(page, editor => editor.cancel()),
                 // What is being dragged is put back first.

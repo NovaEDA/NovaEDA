@@ -23,6 +23,16 @@ impl NovaApp {
         let bounds = || editor.area().map(|area| (area.from, area.to));
         let response = surface(ui, &self.texts.footprint.canvas, view, bounds);
         self.cursor = response.hover_pos().map(|position| view.to_sheet(position));
+        if let Some(ruler) = &mut self.ruler {
+            let spot = |at| editor.spot(at, view.reach());
+            let cursor = ruler.follow(ui, &response, view, spot);
+            let view = *view;
+            self.cursor = None;
+            self.paint_footprint(ui, response.rect);
+            self.paint_ruler(ui, &response, &view, cursor);
+            self.cursor = cursor;
+            return;
+        }
         if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.gesture) {
             self.message = error;
         }

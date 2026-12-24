@@ -15,6 +15,7 @@ mod footprint;
 mod language;
 mod panels;
 mod plots;
+mod ruler;
 mod symbol;
 
 pub use app::{Export, NovaApp};
