@@ -132,7 +132,7 @@ impl Reader<'_> {
                 None => Ok(()),
             },
             "via" => self.via(node, items),
-            "zone" => self.zone(node, items),
+            "zone" => self.zone(node, items, false),
             "gr_text_box" | "table" | "dimension" | "image" => {
                 self.notes.left_out(ODD_DRAWING);
                 Ok(())
@@ -234,7 +234,8 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn zone(&mut self, node: &Node, items: &[Node]) -> Result<(), ParseError> {
+    /// Reads a zone, which can be one of a part.
+    fn zone(&mut self, node: &Node, items: &[Node], of_part: bool) -> Result<(), ParseError> {
         let attributes = find(items, "attr").unwrap_or_default();
         if find(attributes, "teardrop").is_some() {
             self.notes.left_out(("teardrop", "Nova has none"));
@@ -266,7 +267,9 @@ impl Reader<'_> {
                 let rule = find(keepout, name).and_then(<[Node]>::first);
                 rule.and_then(word) == Some("not_allowed")
             };
-            let barred = barred.into_iter().filter(|(name, _)| is_barred(name));
+            // That of a part bars all others, but would bar the part as well.
+            let barred = (barred.into_iter())
+                .filter(|(name, barred)| is_barred(name) && !(of_part && *barred == Barred::Parts));
             let keepout = Keepout {
                 contour,
                 layers,
@@ -376,7 +379,7 @@ impl Reader<'_> {
                     }
                 }
                 // Its corners are where they are on the board.
-                "zone" => self.zone(node, items)?,
+                "zone" => self.zone(node, items, true)?,
                 // Before KiCad 8 the reference was a text of the drawing.
                 "property" | "fp_text" => {
                     let is_reference = items.first().and_then(word);
