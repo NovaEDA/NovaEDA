@@ -16,6 +16,7 @@ impl NovaApp {
             ui.heading(&self.texts.properties.title);
             self.properties(ui, actions);
             ui.separator();
+            self.net_list(ui, actions);
             self.findings_list(ui, actions);
             self.history_list(ui, actions);
         });
@@ -130,6 +131,38 @@ impl NovaApp {
             fields.name = label.name;
             fields.kind = label.kind;
         }
+    }
+
+    /// The pins that the highlighted net joins. A click on one shows it.
+    fn net_list(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let Some(editor) = self.editor() else {
+            return;
+        };
+        let Some(net) = editor.highlight().map(|shown| shown.net()) else {
+            return;
+        };
+        let symbols = &editor.project().schematic.symbols;
+        let title = self.texts.net.title.replace("{name}", &net.name);
+        egui::CollapsingHeader::new(title)
+            .id_salt("net")
+            .default_open(true)
+            .show(ui, |ui| {
+                if net.pins.is_empty() {
+                    ui.weak(&self.texts.net.no_pins);
+                }
+                ScrollArea::vertical()
+                    .id_salt("net-pins")
+                    .max_height(200.0)
+                    .show_rows(ui, 18.0, net.pins.len(), |ui, rows| {
+                        for pin in &net.pins[rows] {
+                            let reference = &symbols[&pin.symbol].reference;
+                            let name = format!("{reference}.{}", pin.number);
+                            if ui.add(Button::new(name).frame(false)).clicked() {
+                                actions.push(Action::Show(vec![pin.symbol]));
+                            }
+                        }
+                    });
+            });
     }
 
     fn findings_list(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {

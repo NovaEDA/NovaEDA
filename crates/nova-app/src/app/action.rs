@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use eframe::egui::{self, Event, Key, KeyboardShortcut, Modifiers, ViewportCommand};
+use eframe::egui::{self, Event, Key, KeyboardShortcut, Modifiers, Popup, ViewportCommand};
 use nova_core::{Id, LabelKind, Point};
 use nova_schematic::{Editor, Tool};
 
@@ -43,6 +43,8 @@ pub(crate) enum Action {
     ZoomToFit,
     /// Goes to where this many steps were taken.
     GoTo(usize),
+    /// Highlights the net under the pointer.
+    Highlight,
     /// Selects and shows what a finding is about.
     Show(Vec<Id>),
     /// Opens a link of a library symbol: the symbol and the target.
@@ -206,6 +208,13 @@ impl NovaApp {
                     self.findings = checked;
                 }
             }
+            Action::Highlight => {
+                let reach = self.view.reach();
+                let cursor = self.cursor;
+                if let (Some(editor), Some(at)) = (self.editor_mut(), cursor) {
+                    editor.highlight_at(at, reach);
+                }
+            }
             Action::ZoomIn => self.view.zoom(1.25),
             Action::ZoomOut => self.view.zoom(0.8),
             Action::ZoomToFit => self.view.fit_pending = true,
@@ -247,7 +256,8 @@ impl NovaApp {
 
     /// Turns keys into actions. Keys typed into a text field are left to it.
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.dialog.is_some() {
+        // An open popup or menu takes the keys itself.
+        if self.dialog.is_some() || Popup::is_any_open(ctx) {
             return;
         }
         const COMMAND: Modifiers = Modifiers::COMMAND;
@@ -299,6 +309,7 @@ impl NovaApp {
                     (none, Key::W, Action::Tool(Tool::Wire { from: None })),
                     (none, Key::L, label(LabelKind::Signal)),
                     (none, Key::Q, Action::Tool(Tool::NoConnect)),
+                    (none, Key::Backtick, Action::Highlight),
                     (none, Key::R, Action::Rotate),
                     (none, Key::F, Action::Flip),
                     (none, Key::P, Action::ChooseSymbol),

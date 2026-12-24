@@ -47,7 +47,7 @@ texts! {
         rotate, flip, view, zoom_in, zoom_out, zoom_to_fit, design, number, check,
     }
     welcome: Welcome { new, open, import, recent }
-    tools: Tools { select, symbol, wire, label, power, ground, no_connect }
+    tools: Tools { select, symbol, wire, label, power, ground, no_connect, highlight }
     sheet: Sheet { name }
     actions: Actions {
         undo, undo_history, redo, redo_history, rotate, flip, number, check, fit, net_name,
@@ -58,6 +58,7 @@ texts! {
         no_connect, open_data_sheet,
     }
     problems: Problems { title, none, one, many }
+    net: NetTexts { title, no_pins }
     history: History { title, opened }
     files: Files {
         new_project, untitled, open_project, project, import, importable, export, opened, saved,

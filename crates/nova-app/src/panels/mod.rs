@@ -156,6 +156,7 @@ impl NovaApp {
                 (&texts.power, "", label(LabelKind::Power)),
                 (&texts.ground, "", label(LabelKind::Ground)),
                 (&texts.no_connect, "Q", Tool::NoConnect),
+                (&texts.highlight, "`", Tool::Highlight),
             ] {
                 let mut button = ui.selectable_label(is_same_tool(&choice, tool), name);
                 if !key.is_empty() {

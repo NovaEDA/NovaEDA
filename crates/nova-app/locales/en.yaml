@@ -53,6 +53,7 @@ tools:
   power: Power
   ground: Ground
   no_connect: No connect
+  highlight: Highlight
 
 # What a screen reader calls the sheet.
 sheet:
@@ -101,6 +102,11 @@ problems:
   none: No problems found
   one: 1 problem found
   many: "{count} problems found"
+
+# The highlighted net.
+net:
+  title: "Net {name}"
+  no_pins: It joins no pins
 
 history:
   title: History

@@ -220,6 +220,7 @@ fn the_tools_are_in_a_column_left_of_the_sheet() {
         "Power",
         "Ground",
         "No connect",
+        "Highlight",
     ];
     let rects = names.map(|name| window.get_by_label(name).rect());
     for (name, rect) in names.iter().zip(&rects) {
@@ -553,6 +554,68 @@ fn the_history_names_every_step_and_goes_back_to_it() {
     assert_eq!(symbols(&window), 2);
 }
 
+/// Two resistors with their lower pins joined.
+fn divider(window: &mut Window) {
+    place(window, g(0, 0));
+    place(window, g(10, 0));
+    let editor = window.state_mut().editor_mut().unwrap();
+    for (from, to) in [
+        (g(0, 3), g(0, 6)),
+        (g(0, 6), g(10, 6)),
+        (g(10, 6), g(10, 3)),
+    ] {
+        editor.add_wire(from, to).unwrap();
+    }
+    window.run();
+}
+
+fn highlighted(window: &Window) -> Option<&str> {
+    let shown = window.state().editor().unwrap().highlight()?;
+    Some(&shown.net().name)
+}
+
+#[test]
+fn a_key_highlights_the_net_under_the_pointer() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    divider(&mut window);
+    let wire = screen(&window, g(5, 6));
+    window.hover_at(wire);
+    window.run();
+    press(&mut window, Key::Backtick);
+    assert_eq!(highlighted(&window), Some("N_R1_2"));
+    // Its pins are listed on the right, and lead to their symbols.
+    assert!(shows(&window, "Net N_R1_2"));
+    button(&mut window, "R2.2");
+    let editor = window.state().editor().unwrap();
+    let selected = editor.selection().iter().next().unwrap();
+    let symbol = &editor.project().schematic.symbols[selected];
+    assert_eq!(symbol.reference, "R2");
+    assert!(highlighted(&window).is_some());
+
+    press(&mut window, Key::Escape);
+    assert_eq!(highlighted(&window), None);
+    assert!(!shows(&window, "Net N_R1_2"));
+}
+
+#[test]
+fn a_tool_highlights_one_net_after_the_other() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    divider(&mut window);
+    button(&mut window, "Highlight");
+    assert_eq!(tool(&window), Tool::Highlight);
+    let (wire, pin) = (screen(&window, g(5, 6)), screen(&window, g(10, -3)));
+    click_at(&mut window, wire);
+    assert_eq!(highlighted(&window), Some("N_R1_2"));
+    click_at(&mut window, pin);
+    assert_eq!(highlighted(&window), Some("N_R2_1"));
+    // Beside everything there is no net.
+    let empty = screen(&window, g(5, -8));
+    click_at(&mut window, empty);
+    assert_eq!(highlighted(&window), None);
+}
+
 /// The widgets with this text that are in the popup below the arrows, and not
 /// in the panel on the right.
 fn in_popup(window: &Window, label: &str) -> Option<egui::Rect> {
@@ -592,6 +655,19 @@ fn an_arrow_beside_undo_and_redo_opens_the_history() {
         assert_eq!(symbols(&window), count);
     }
     assert_eq!(in_popup(&window, "Opened"), None);
+}
+
+#[test]
+fn escape_closes_the_history_and_nothing_else() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let id = place(&mut window, g(10, 0));
+    window.state_mut().editor_mut().unwrap().select([id]);
+    button(&mut window, "Undo history");
+    assert!(in_popup(&window, "Opened").is_some());
+    press(&mut window, Key::Escape);
+    assert_eq!(in_popup(&window, "Opened"), None);
+    assert!(window.state().editor().unwrap().selection().contains(&id));
 }
 
 #[test]
@@ -690,6 +766,11 @@ fn pictures_of_the_window() {
     button(&mut window, "Undo history");
     write(&mut window, "history.png");
     press(&mut window, Key::Escape);
+    let wire = screen(&window, g(8, 4));
+    window.hover_at(wire);
+    window.run();
+    press(&mut window, Key::Backtick);
+    write(&mut window, "highlight.png");
     double_click(&mut window, g(8, -4));
     write(&mut window, "details.png");
     button(&mut window, "Cancel");

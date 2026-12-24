@@ -19,6 +19,9 @@ const REACH: f64 = 6.0;
 /// The color of what is selected.
 const SELECTED: Color32 = Color32::from_rgb(0xd9, 0x77, 0x06);
 
+/// The color of the net that is highlighted.
+const HIGHLIGHTED: Color32 = Color32::from_rgb(0xd4, 0x00, 0xd4);
+
 /// Which part of the sheet is shown, and how large.
 #[derive(Debug)]
 pub(crate) struct View {
@@ -114,9 +117,9 @@ impl View {
         view
     }
 
-    /// How far in the sheet `points` of the screen are.
-    fn length(&self, points: f64) -> i64 {
-        (points / self.scale) as i64
+    /// How near in the sheet a click must be.
+    pub(crate) fn reach(&self) -> i64 {
+        (REACH / self.scale) as i64
     }
 }
 
@@ -161,7 +164,7 @@ impl NovaApp {
 
         let view = &self.view;
         self.cursor = response.hover_pos().map(|position| view.to_sheet(position));
-        let tolerance = view.length(REACH);
+        let tolerance = view.reach();
         let pointer = response.interact_pointer_pos().map(|p| view.to_sheet(p));
         let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
         let mut error = None;
@@ -247,18 +250,19 @@ impl NovaApp {
             Gesture::Move { from, to } => Some(delta(from, to)),
             _ => None,
         };
-        for item in &editor.drawing().items {
+        for (number, item) in editor.drawing().items.iter().enumerate() {
             let selected = item.id.is_some_and(|id| editor.selection().contains(&id));
-            let color = if selected {
-                SELECTED
-            } else {
-                color_of(item, 255)
+            let highlighted = editor.highlight().is_some_and(|net| net.contains(number));
+            let color = match (selected, highlighted) {
+                (true, _) => SELECTED,
+                (false, true) => HIGHLIGHTED,
+                (false, false) => color_of(item, 255),
             };
             let by = shift.filter(|_| selected).unwrap_or_default();
-            paint_item(&painter, view, item, by, color, selected);
+            paint_item(&painter, view, item, by, color, selected || highlighted);
         }
         if let Some(cursor) = self.cursor {
-            let tolerance = view.length(REACH);
+            let tolerance = view.reach();
             for item in editor.preview(cursor, tolerance) {
                 let color = color_of(&item, 140);
                 paint_item(&painter, view, &item, Point::default(), color, false);
