@@ -318,7 +318,7 @@ impl BoardEditor {
         let (items, areas): (Vec<BoardItem>, Vec<Area>) = framed.unzip();
         let mut moves = arrange(&areas, how);
         let held = items.iter().position(|item| self.is_held(*item));
-        let is_spread = matches!(how, Arrangement::Across | Arrangement::Down);
+        let is_spread = how.least() > 2;
         if let Some(held) = held.filter(|_| !is_spread) {
             let by = moves[held];
             for point in &mut moves {
@@ -332,8 +332,7 @@ impl BoardEditor {
         let moves = moves.filter(|(item, by)| *by != Point::default() && !self.is_held(*item));
         let commands =
             moves.filter_map(|(item, by)| item::changed(&project.board, item, Change::Move(by)));
-        let verb = if is_spread { "Spread" } else { "Align" };
-        self.step(verb, project, commands.collect())
+        self.step(how.verb(), project, commands.collect())
     }
 
     /// Whether an item is a part that is locked, and stays where it is.
