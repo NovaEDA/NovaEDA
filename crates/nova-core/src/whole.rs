@@ -412,6 +412,14 @@ impl<'a> Renaming<'a> {
         }
     }
 
+    /// Whether a symbol, by its ID in the whole design, is only called as the
+    /// one that it is a copy of.
+    pub(crate) fn is_copy(&self, id: Id) -> bool {
+        self.places.get(&id).is_some_and(|(path, origin)| {
+            !self.owners.contains(&id) && own_reference(self.schematic, path, *origin).is_none()
+        })
+    }
+
     /// Gives a symbol, by its ID in the whole design, another reference.
     pub fn set(&mut self, id: Id, reference: &str) {
         let Some((path, origin)) = self.places.get(&id) else {
@@ -476,12 +484,7 @@ pub fn number_copies(project: &Project, before: &Schematic) -> Vec<Command> {
     let sheets = whole.schematic.sheets.iter().enumerate();
     let places: HashMap<Id, usize> = sheets.map(|(place, sheet)| (sheet.id, place)).collect();
     let mut waiting: Vec<_> = (symbols.iter())
-        .filter(|(id, _)| {
-            let Some((path, origin)) = renaming.places.get(id) else {
-                return false;
-            };
-            !renaming.owners.contains(id) && own_reference(schematic, path, *origin).is_none()
-        })
+        .filter(|(id, _)| renaming.is_copy(**id))
         .collect();
     waiting.sort_by_key(|(id, symbol)| (places.get(&symbol.sheet), symbol.at.y, symbol.at.x, **id));
     for (id, symbol) in waiting {

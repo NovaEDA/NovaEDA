@@ -376,3 +376,18 @@ fn a_new_copy_does_not_rename_the_old_one() {
     };
     assert_eq!((*id, block.references[&vec![part]].as_str()), (above, "R2"));
 }
+
+#[test]
+fn copies_that_are_called_as_their_first_are_numbered() {
+    let (mut design, [left, right], inside) = channels();
+    let changes = annotate(&design.project, false);
+    let copy = id_in(&[right], inside);
+    assert_eq!(changes, [(copy, "R3".to_string())]);
+    let commands = annotation_commands(&design.project, false);
+    apply(&mut design, commands);
+    let whole = whole(&design.project.schematic);
+    let symbols = &whole.schematic.symbols;
+    assert_eq!(symbols[&id_in(&[left], inside)].reference, "R2");
+    assert_eq!(symbols[&copy].reference, "R3");
+    assert_eq!(annotate(&design.project, false), []);
+}

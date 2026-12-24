@@ -6,8 +6,9 @@ use crate::reference::FreeReferences;
 use crate::{Command, Id, Object, Part, PlacedSymbol, Project, Renaming, whole};
 
 /// The references to give to the symbols that have no number yet, such as
-/// `R?`, or with `all` to every symbol. Only the ones that change are
-/// returned; the project is not changed. The IDs are those of the [whole
+/// `R?`, or with `all` to every symbol. A symbol on a sheet that is used
+/// several times has none either as long as it is only called as the first of
+/// its copies. Only the ones that change are returned; the project is not changed. The IDs are those of the [whole
 /// design](whole()), as a symbol has a reference for each time its sheet is
 /// used.
 ///
@@ -23,15 +24,19 @@ use crate::{Command, Id, Object, Part, PlacedSymbol, Project, Renaming, whole};
 /// assert!(annotate(&Project::default(), false).is_empty());
 /// ```
 pub fn annotate(project: &Project, all: bool) -> Vec<(Id, String)> {
-    let unnumbered = |symbol: &PlacedSymbol| {
-        all || symbol.reference.is_empty() || symbol.reference.ends_with('?')
+    let renaming = Renaming::new(&project.schematic);
+    let unnumbered = |id: Id, symbol: &PlacedSymbol| {
+        let is_open = symbol.reference.is_empty() || symbol.reference.ends_with('?');
+        all || is_open || renaming.is_copy(id)
     };
     let whole = whole(&project.schematic);
     let symbols = &whole.schematic.symbols;
-    let numbered = symbols.values().filter(|symbol| !unnumbered(symbol));
-    let mut free = FreeReferences::new(numbered.map(|symbol| symbol.reference.as_str()));
+    let numbered = symbols
+        .iter()
+        .filter(|(id, symbol)| !unnumbered(**id, symbol));
+    let mut free = FreeReferences::new(numbered.map(|(_, symbol)| symbol.reference.as_str()));
     let mut waiting: Vec<_> = (symbols.iter())
-        .filter(|(_, symbol)| unnumbered(symbol))
+        .filter(|(id, symbol)| unnumbered(**id, symbol))
         .collect();
     let sheets = whole.schematic.sheets.iter().enumerate();
     let places: HashMap<Id, usize> = sheets.map(|(place, sheet)| (sheet.id, place)).collect();
