@@ -9,7 +9,7 @@ use nova_core::{
 
 use super::room::Planned;
 use super::{BoardEditor, Step};
-use crate::{Blob, Copper, Figure, Film, Layers, Mark, Owner};
+use crate::{Blob, Copper, Figure, Film, Layers, Mark, Owner, track_mark};
 
 /// A track that is being led from place to place, with the vias on its way.
 #[derive(Debug, Clone, PartialEq)]
@@ -93,7 +93,7 @@ impl Route {
     }
 }
 
-fn delta(from: Point, to: Point) -> Point {
+pub(super) fn delta(from: Point, to: Point) -> Point {
     Point {
         x: to.x.saturating_sub(from.x).max(-i64::MAX),
         y: to.y.saturating_sub(from.y).max(-i64::MAX),
@@ -114,7 +114,7 @@ fn goes_on(before: &Track, track: &Track) -> bool {
 /// Where a way from one point to another bends, so that one part goes along
 /// the grid and the other halfway between. It is the first part that goes
 /// along the grid if `straight_first`.
-fn bend(from: Point, to: Point, straight_first: bool) -> Option<Point> {
+pub(super) fn bend(from: Point, to: Point, straight_first: bool) -> Option<Point> {
     let Point { x, y } = delta(from, to);
     let slanted = x.abs().min(y.abs());
     if slanted == 0 || x.abs() == y.abs() {
@@ -416,10 +416,8 @@ impl BoardEditor {
 
     /// What is shown of a route.
     pub(super) fn route_marks(&self, project: &Project, route: &Route) -> Vec<Mark> {
-        let tracks = route.tracks().into_iter().map(|track| Mark {
-            film: Film::Copper(track.layer),
-            figure: Figure::Blob(Blob::line(track.from, track.to, track.width)),
-        });
+        let tracks = route.tracks().into_iter();
+        let tracks = tracks.map(|track| track_mark(&track));
         let vias = route.vias().flat_map(|at| {
             let planned = self.planned_via(project, at, route.net());
             via_marks(planned)

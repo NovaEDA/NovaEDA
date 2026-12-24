@@ -2,7 +2,7 @@
 
 use nova_core::{
     Area, Contour, Footprint, Hole, Ink, InkShape, Land, LandKind, LandShape, Layer, Part, Point,
-    Side, Size, Text, arc_points, beside, distance_to_line, is_inside,
+    Side, Size, Text, Track, arc_points, beside, distance_to_line, is_inside,
 };
 
 use crate::Blob;
@@ -337,6 +337,14 @@ pub(crate) fn number_mark(number: &str, area: Area, film: Film) -> Mark {
     Mark {
         film,
         figure: Figure::Text(text),
+    }
+}
+
+/// A track as it is shown.
+pub fn track_mark(track: &Track) -> Mark {
+    Mark {
+        film: Film::Copper(track.layer),
+        figure: Figure::Blob(Blob::line(track.from, track.to, track.width)),
     }
 }
 

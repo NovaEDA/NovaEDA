@@ -19,6 +19,16 @@ pub enum BoardItem {
     Object(Id),
 }
 
+impl BoardItem {
+    /// The object that it is, if it is one of its own.
+    pub fn id(self) -> Option<Id> {
+        match self {
+            BoardItem::Object(id) => Some(id),
+            BoardItem::Outline | BoardItem::Caption(_) => None,
+        }
+    }
+}
+
 /// What is done to every point of something.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Change {
@@ -31,7 +41,7 @@ pub(super) enum Change {
 }
 
 impl Change {
-    fn point(self, point: Point) -> Point {
+    pub(super) fn point(self, point: Point) -> Point {
         let from = |pivot: Point| {
             let x = point.x.saturating_sub(pivot.x);
             (x, point.y.saturating_sub(pivot.y))

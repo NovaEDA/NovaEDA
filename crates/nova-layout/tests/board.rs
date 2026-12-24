@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Arrangement, Caption, Command, Contour, Drawing, Footprint, History, Id, Ink, InkShape,
-    Keepout, Land, LandKind, LandShape, Layer, Part, Plane, Point, Project, Side, Size, Text,
-    Track, Via, Zone,
+    Alike, Arrangement, Caption, Command, Contour, Drawing, Footprint, History, Id, Ink, InkShape,
+    Keepout, Land, LandKind, LandShape, Layer, Part, PlacedSymbol, Plane, Point, Project, Side,
+    Size, Text, Track, Via, Zone,
 };
 use nova_layout::{BoardEditor, BoardItem, BoardTool, Figure, Film, Place, Step, films_of};
 
@@ -626,6 +626,147 @@ fn others_are_lined_up_with_a_part_that_is_locked() {
     desk.editor.select([item(PART), item(11), item(12)]);
     desk.take(|editor, project| editor.arrange(project, Arrangement::Left));
     assert_eq!(places(&desk), [mm(20, 20), mm(20, 12), mm(20, 14)]);
+}
+
+/// The part `R1` with a track from its first pad, on the net of that, to 10,
+/// 20 and from there on to 10, 30, and one from its second pad down to 22, 30.
+fn wired() -> Desk {
+    let mut project = project();
+    let track = |from, to, net: &str| Track {
+        from,
+        to,
+        width: MM / 4,
+        layer: Layer::Top,
+        net: Some(net.into()),
+    };
+    let tracks = [
+        (id(20), track(mm(18, 20), mm(10, 20), "/amp/IN")),
+        (id(21), track(mm(10, 20), mm(10, 30), "/amp/IN")),
+        (id(22), track(mm(22, 30), mm(22, 20), "GND")),
+    ];
+    project.board.tracks.extend(tracks);
+    Desk::new(project)
+}
+
+/// The ends of all tracks that are not of the net `SDA`, the left or upper
+/// one of each first, in tenths of a millimeter.
+fn ways(desk: &Desk) -> BTreeSet<[(i64, i64); 2]> {
+    let tracks = desk.project.board.tracks.values();
+    let tracks = tracks.filter(|track| track.net.as_deref() != Some("SDA"));
+    let ends = tracks.map(|track| {
+        let mut ends = [track.from, track.to].map(|at| (at.x / 100_000, at.y / 100_000));
+        ends.sort_unstable();
+        ends
+    });
+    ends.collect()
+}
+
+#[test]
+fn tracks_go_along_with_the_part_that_they_end_at() {
+    let mut desk = wired();
+    desk.editor.select([item(PART)]);
+    let name = desk.take(|editor, project| editor.move_selection(project, mm(2, 3)));
+    assert_eq!(name, "Move R1");
+    // They go on from where they came, and bend where they have to.
+    let expected = [
+        [(100, 200), (170, 200)],
+        [(170, 200), (200, 230)],
+        [(100, 200), (100, 300)],
+        [(220, 250), (220, 300)],
+        [(220, 250), (240, 230)],
+    ];
+    assert_eq!(ways(&desk), expected.into());
+    let tracks = &desk.project.board.tracks;
+    assert!(tracks.contains_key(&id(20)) && tracks.contains_key(&id(22)));
+    assert!(tracks.values().all(|track| track.width == MM / 4));
+    // One step takes all of it back.
+    desk.history.undo(&mut desk.project).unwrap();
+    assert_eq!(desk.project, wired().project);
+}
+
+#[test]
+fn tracks_go_along_with_a_turned_part_and_a_moved_via() {
+    let mut desk = wired();
+    desk.editor.select([item(PART)]);
+    desk.take(BoardEditor::rotate);
+    // The first pad is below the part now, and the second one above.
+    assert!(ways(&desk).iter().any(|[_, to]| *to == (200, 220)));
+    assert!(ways(&desk).iter().any(|[from, _]| *from == (200, 180)));
+
+    let mut desk = Desk::new(project());
+    desk.editor.select([item(VIA)]);
+    desk.take(|editor, project| editor.move_selection(project, mm(5, 0)));
+    let track = &desk.project.board.tracks[&id(TRACK)];
+    assert_eq!((track.from, track.to), (mm(5, 5), mm(15, 5)));
+    assert_eq!(desk.project.board.tracks.len(), 2);
+}
+
+#[test]
+fn a_track_between_two_things_that_move_goes_with_them() {
+    let mut desk = wired();
+    let via = Via {
+        at: mm(10, 20),
+        size: MM,
+        drill: MM / 2,
+        net: Some("/amp/IN".into()),
+        ..Via::default()
+    };
+    desk.project.board.vias.insert(id(30), via);
+    desk.editor = BoardEditor::new(&desk.project, 0);
+    desk.editor.select([item(PART), item(30)]);
+    let trails = desk.editor.trails(&desk.project, mm(1, 0));
+    assert_eq!(trails[&id(20)].len(), 1);
+    let track = &trails[&id(20)][0];
+    assert_eq!((track.from, track.to), (mm(19, 20), mm(11, 20)));
+    // A track that nothing is left of is taken away.
+    desk.editor.select([item(PART)]);
+    let trails = desk.editor.trails(&desk.project, mm(-8, 0));
+    assert!(trails[&id(20)].is_empty());
+
+    desk.editor.set_trailing(false);
+    assert!(desk.editor.trails(&desk.project, mm(1, 0)).is_empty());
+    desk.take(|editor, project| editor.move_selection(project, mm(1, 0)));
+    assert_eq!(ways(&desk), ways(&wired()));
+}
+
+#[test]
+fn all_that_is_alike_is_selected() {
+    let mut desk = three_parts();
+    for (number, value) in [(PART, "10k"), (11, "10k"), (12, "1k")] {
+        let symbol = PlacedSymbol {
+            value: value.into(),
+            ..symbol()
+        };
+        (desk.project.schematic.symbols).insert(id(100 + number), symbol);
+        let part = desk.project.board.parts.get_mut(&id(number)).unwrap();
+        part.symbol = Some(id(100 + number));
+    }
+    let other = desk.project.board.parts.get_mut(&id(11)).unwrap();
+    other.footprint = None;
+    desk.editor = BoardEditor::new(&desk.project, 0);
+    desk.editor.select([item(PART)]);
+    desk.editor.select_alike(&desk.project, Alike::Value);
+    assert_eq!(*desk.editor.selection(), [item(PART), item(11)].into());
+    desk.editor.select([item(PART)]);
+    desk.editor.select_alike(&desk.project, Alike::Footprint);
+    assert_eq!(*desk.editor.selection(), [item(PART), item(12)].into());
+
+    desk.editor.select([item(TRACK)]);
+    desk.editor.select_alike(&desk.project, Alike::Net);
+    let net = [item(TRACK), item(VIA), item(BACK_TRACK)];
+    assert_eq!(*desk.editor.selection(), net.into());
+}
+
+fn symbol() -> PlacedSymbol {
+    PlacedSymbol {
+        lib: None,
+        reference: "R1".into(),
+        value: String::new(),
+        footprint: None,
+        at: Point::default(),
+        turn: 0,
+        flip: false,
+    }
 }
 
 #[test]

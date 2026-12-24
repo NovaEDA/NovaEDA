@@ -6,12 +6,13 @@ mod room;
 mod route;
 pub(crate) mod scene;
 mod tool;
+mod trail;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use nova_core::{
-    Area, Arrangement, Board, Command, Footprint, Id, Layer, Object, Part, Point, Project, arrange,
-    distance, snap,
+    Alike, Area, Arrangement, Board, Command, Footprint, Id, Layer, Object, Part, Point, Project,
+    arrange, distance, snap,
 };
 
 use crate::footprint::is_in_box;
@@ -23,6 +24,7 @@ pub use item::{BoardItem, object_of};
 pub use route::Route;
 pub use scene::{BoardMark, Scene, films_of};
 pub use tool::{BoardTool, DrawnAs, Preview};
+pub use trail::Trails;
 
 /// The grid that a new editor puts things on, `0.1mm`.
 const GRID: i64 = 100_000;
@@ -57,6 +59,8 @@ pub struct BoardEditor {
     width: Option<i64>,
     /// Whether tracks go along the grid before they bend, and not after.
     straight_first: bool,
+    /// Whether tracks go along with what they end at.
+    trailing: bool,
     /// The zone that was drawn last.
     last_zone: Option<Id>,
     layer: Layer,
@@ -122,6 +126,7 @@ impl BoardEditor {
             tool: BoardTool::Select,
             width: None,
             straight_first: true,
+            trailing: true,
             last_zone: None,
             layer: Layer::Top,
             layers: project.board.copper().collect(),
@@ -330,9 +335,35 @@ impl BoardEditor {
         }
         let moves = items.into_iter().zip(moves);
         let moves = moves.filter(|(item, by)| *by != Point::default() && !self.is_held(*item));
-        let commands =
-            moves.filter_map(|(item, by)| item::changed(&project.board, item, Change::Move(by)));
-        self.step(how.verb(), project, commands.collect())
+        let changes = moves.map(|(item, by)| (item, Change::Move(by)));
+        self.change_each(how.verb(), project, changes.collect())
+    }
+
+    /// Selects everything that has the same value, footprint or net as
+    /// something that is selected.
+    pub fn select_alike(&mut self, project: &Project, how: Alike) {
+        let board = &project.board;
+        let of = |id: Id| {
+            let part = board.parts.get(&id);
+            let symbol = || project.schematic.symbols.get(&part?.symbol?);
+            match how {
+                Alike::Value => symbol().map(|symbol| &symbol.value),
+                Alike::Footprint => part?.footprint.as_ref(),
+                Alike::Net => (board.tracks.get(&id).and_then(|track| track.net.as_ref()))
+                    .or_else(|| board.vias.get(&id)?.net.as_ref())
+                    .or_else(|| board.zones.get(&id)?.net.as_ref()),
+            }
+        };
+        let selected = self.selection.iter().filter_map(|item| of(item.id()?));
+        let meant: BTreeSet<&String> = selected.collect();
+        let ids = (board.parts.keys())
+            .chain(board.tracks.keys())
+            .chain(board.vias.keys())
+            .chain(board.zones.keys());
+        let alike = ids.filter(|id| of(**id).is_some_and(|word| meant.contains(word)));
+        let alike = alike.map(|id| BoardItem::Object(*id));
+        let alike: Vec<BoardItem> = alike.chain(self.selection.iter().copied()).collect();
+        self.select(alike);
     }
 
     /// Whether an item is a part that is locked, and stays where it is.
@@ -428,8 +459,24 @@ impl BoardEditor {
     }
 
     fn change(&self, verb: &str, project: &Project, change: Change) -> Option<Step> {
+        let changes = self.changing().map(|item| (item, change));
+        self.change_each(verb, project, changes.collect())
+    }
+
+    /// Changes each item in its own way. Tracks go along with them.
+    fn change_each(
+        &self,
+        verb: &str,
+        project: &Project,
+        changes: Vec<(BoardItem, Change)>,
+    ) -> Option<Step> {
         let board = &project.board;
-        let commands = (self.changing()).filter_map(|item| item::changed(board, item, change));
+        let moved = changes.iter();
+        let moved = moved.filter_map(|(item, change)| Some((item.id()?, *change)));
+        let trails = self.trails_of(board, &moved.collect());
+        let changed = changes.into_iter();
+        let changed = changed.filter_map(|(item, change)| item::changed(board, item, change));
+        let commands = changed.chain(trail::commands(trails));
         self.step(verb, project, commands.collect())
     }
 
