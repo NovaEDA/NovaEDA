@@ -100,6 +100,14 @@ texts! {
         hole_clearance, edge_clearance, mask, defaults, add, remove, unnamed, name, nets,
         nets_hint, no_layers, used, no_name, taken, making, thickness, paste, open_vias,
     }
+    fab: FabTexts {
+        ask, title, copper, mask_top, mask_bottom, paste_top, paste_bottom, holes, bom, positions,
+        no_errors, one_error, errors, preview, pack, folder, wrote,
+    }
+    plots: PlotTexts {
+        open, open_folder, close, title, all, none, only, plated, unplated, holes, other, nothing,
+        too_much,
+    }
     symbols: Symbols { title, search, nothing, footprint }
     details: DetailTexts {
         position, rotation, mirrored, yes, no, library_symbol, no_library_symbol,

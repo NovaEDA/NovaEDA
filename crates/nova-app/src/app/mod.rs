@@ -13,16 +13,18 @@ use nova_parser::utils::open::{link_location, open_document};
 use nova_parser::utils::path::is_url;
 use nova_schematic::{EditError, Editor};
 
-use crate::board::{BoardPage, Setup, Updating};
+use crate::board::{BoardPage, Fabricating, Setup, Updating};
 use crate::canvas::{Gesture, View};
 use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
 use crate::panels::{Repeat, Target};
+use crate::plots::PlotPage;
 use crate::symbol::PinTable;
 use crate::{Document, Recent, Texts};
 
 pub(crate) use action::Action;
 pub use files::Export;
+pub(crate) use files::is_design_file;
 pub(crate) use page::Page;
 
 /// A question or message that is in the way until answered.
@@ -47,6 +49,8 @@ pub(crate) enum Dialog {
     Update(Box<Updating>),
     /// The layers and the rules of the board.
     Setup(Box<Setup>),
+    /// Which files to make for the factory.
+    Fabrication(Box<Fabricating>),
 }
 
 /// The texts of the properties panel while they are being edited.
@@ -84,6 +88,8 @@ pub struct NovaApp {
     pub(crate) board: Option<BoardPage>,
     /// What is drawn in the place of the sheet or the board.
     pub(crate) page: Option<Page>,
+    /// Files for a factory that are looked at, in front of all the rest.
+    pub(crate) plots: Option<PlotPage>,
     pub(crate) recent: Recent,
     /// What the window says, in its language.
     pub(crate) texts: Rc<Texts>,
@@ -116,6 +122,7 @@ impl NovaApp {
             document: None,
             board: None,
             page: None,
+            plots: None,
             recent: Recent::load(config.map(|folder| folder.join("recent"))),
             texts: Rc::default(),
             view: View::default(),

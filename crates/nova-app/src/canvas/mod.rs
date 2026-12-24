@@ -1,8 +1,10 @@
 //! The sheet: how it is shown, and what the pointer does on it.
 
+mod areas;
 mod film;
 mod pointer;
 
+pub(crate) use areas::Areas;
 pub(crate) use film::{BOARD, mark_color, paint_figure, paint_mark, paint_marks};
 pub(crate) use pointer::{Drawn, Gesture, follow_pointer, shift_of};
 

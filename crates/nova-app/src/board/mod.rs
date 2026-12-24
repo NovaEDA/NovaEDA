@@ -2,6 +2,7 @@
 
 mod canvas;
 mod check;
+mod fabricate;
 mod fields;
 mod panels;
 mod setup;
@@ -19,6 +20,7 @@ use crate::panels::Values;
 use canvas::Pictures;
 use check::Faults;
 
+pub(crate) use fabricate::{Fabricated, Fabricating, sheet_name};
 pub(crate) use setup::{SetUp, Setup};
 pub(crate) use tools::ToolKind;
 pub(crate) use update::{Updated, Updating};

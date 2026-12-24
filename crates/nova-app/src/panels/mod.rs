@@ -24,6 +24,9 @@ use crate::app::{Action, Export, NovaApp, Page};
 impl NovaApp {
     pub(crate) fn panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         egui::Panel::top("menu").show(ui, |ui| self.menu(ui, actions));
+        if self.plots.is_some() {
+            return self.plot_panels(ui, actions);
+        }
         if self.document.is_none() {
             egui::CentralPanel::default().show(ui, |ui| self.welcome(ui, actions));
             return;
@@ -47,7 +50,9 @@ impl NovaApp {
     }
 
     fn menu(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let open = self.document.is_some();
+        // What is behind files that are looked at is out of reach.
+        let on_plots = self.plots.is_some();
+        let open = self.document.is_some() && !on_plots;
         // The sheet is out of sight while something is drawn in its place.
         let on_board = self.board_page().is_some();
         let on_sheet = self.page.is_none() && !on_board;
@@ -68,7 +73,7 @@ impl NovaApp {
                     ui.separator();
                     entry(ui, actions, &texts.save, "Ctrl+S", Action::Save);
                 }
-                if let Some(page) = &self.page {
+                if let Some(page) = self.page.as_ref().filter(|_| open) {
                     let (save_as, close) = match page {
                         Page::Symbol(_) => (&texts.save_symbol_as, &texts.close_symbol),
                         Page::Footprint(_) => (&texts.save_footprint_as, &texts.close_footprint),
@@ -88,12 +93,30 @@ impl NovaApp {
                         export(Export::Netlist),
                     );
                 }
+                if open && self.page.is_none() {
+                    entry(ui, actions, &self.texts.fab.ask, "", Action::Fabricate);
+                }
+                ui.separator();
+                let plots = &self.texts.plots;
+                entry(ui, actions, &plots.open, "", Action::OpenPlots);
+                entry(ui, actions, &plots.open_folder, "", Action::OpenPlotFolder);
+                if on_plots {
+                    entry(ui, actions, &plots.close, "", Action::ClosePage);
+                }
+                ui.separator();
                 if open {
-                    ui.separator();
                     entry(ui, actions, &texts.close, "", Action::CloseProject);
                 }
                 entry(ui, actions, &texts.quit, "Ctrl+Q", Action::Quit);
             });
+            let zoom = |ui: &mut egui::Ui, actions: &mut Vec<Action>| {
+                entry(ui, actions, &texts.zoom_in, "Ctrl++", Action::ZoomIn);
+                entry(ui, actions, &texts.zoom_out, "Ctrl+-", Action::ZoomOut);
+                entry(ui, actions, &texts.zoom_to_fit, "Home", Action::ZoomToFit);
+            };
+            if on_plots {
+                ui.menu_button(&texts.view, |ui| zoom(ui, actions));
+            }
             if !open {
                 return;
             }
@@ -127,9 +150,7 @@ impl NovaApp {
                 entry(ui, actions, &texts.flip, "F", Action::Flip);
             });
             ui.menu_button(&texts.view, |ui| {
-                entry(ui, actions, &texts.zoom_in, "Ctrl++", Action::ZoomIn);
-                entry(ui, actions, &texts.zoom_out, "Ctrl+-", Action::ZoomOut);
-                entry(ui, actions, &texts.zoom_to_fit, "Home", Action::ZoomToFit);
+                zoom(ui, actions);
                 if on_sheet || on_board {
                     ui.separator();
                     let name = self.other_side();

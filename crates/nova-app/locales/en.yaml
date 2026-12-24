@@ -259,6 +259,42 @@ footprint:
   taken: "there is a footprint {name} already"
   missing: "No library of the project has a footprint {name}"
 
+# The popup for the files that a factory makes the board from.
+fab:
+  ask: Export fabrication files…
+  title: Fabrication files
+  copper: "Copper, {name}"
+  mask_top: Solder mask, top
+  mask_bottom: Solder mask, bottom
+  paste_top: Solder paste, top
+  paste_bottom: Solder paste, bottom
+  holes: Holes
+  bom: Bill of materials
+  positions: Positions of the parts
+  no_errors: No errors against the rules
+  one_error: The board has 1 error against the rules
+  errors: "The board has {count} errors against the rules"
+  preview: Preview
+  pack: Save as ZIP…
+  folder: Save in a folder…
+  wrote: "Wrote {count} files to {file}"
+
+# Looking at such files, also those of other programs.
+plots:
+  open: Open Gerber files…
+  open_folder: Open a folder of Gerber files…
+  close: Close Gerber files
+  title: Gerber files
+  all: Show all
+  none: Hide all
+  only: Show only this one
+  plated: Plated holes
+  unplated: Unplated holes
+  holes: Holes
+  other: Unknown
+  nothing: There is no Gerber or drill file
+  too_much: There is too much in it to be shown
+
 # The popup in which a symbol is chosen.
 symbols:
   title: Choose a symbol

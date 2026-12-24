@@ -33,6 +33,12 @@ impl Export {
     }
 }
 
+/// Whether a file is a part of a design by its name.
+pub(crate) fn is_design_file(path: &Path) -> bool {
+    let extension = path.extension().and_then(|found| found.to_str());
+    extension.is_some_and(|found| found.to_ascii_lowercase().starts_with("nva"))
+}
+
 impl NovaApp {
     /// Opens a project, given its folder or its `.nva_prj` file.
     pub fn open(&mut self, path: &Path) {
@@ -79,6 +85,7 @@ impl NovaApp {
 
     fn adopt(&mut self, document: Document) {
         self.leave_page();
+        self.plots = None;
         self.board = None;
         self.recent.add(document.manifest());
         self.catalog = catalog(&document.editor.project().libraries).into();
@@ -124,8 +131,7 @@ impl NovaApp {
     fn try_export(&self, kind: Export, path: &Path) -> Result<(), String> {
         let texts = &self.texts.files;
         let editor = self.editor().ok_or(&*texts.no_project)?;
-        let extension = path.extension().and_then(|found| found.to_str());
-        if extension.is_some_and(|found| found.to_ascii_lowercase().starts_with("nva")) {
+        if is_design_file(path) {
             let file = path.display().to_string();
             return Err(texts.over_design.replace("{file}", &file));
         }

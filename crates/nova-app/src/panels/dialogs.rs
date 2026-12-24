@@ -6,7 +6,7 @@ use eframe::egui::{self, ScrollArea};
 use nova_schematic::Tool;
 
 use crate::app::{Action, Dialog, NovaApp};
-use crate::board::{SetUp, Updated};
+use crate::board::{Fabricated, SetUp, Updated};
 use crate::chooser::{Chosen, Purpose};
 use crate::details::Answer;
 use crate::language::Texts;
@@ -136,6 +136,10 @@ impl NovaApp {
                     SetUp::So => self.set_up(*setup),
                 }
             }
+            Dialog::Fabrication(mut asking) => match asking.show(ctx, &texts) {
+                Fabricated::Open => self.dialog = Some(Dialog::Fabrication(asking)),
+                answer => self.fabricate(asking, answer),
+            },
             Dialog::Pins(mut table) => match table.show(ctx, &texts) {
                 Typed::Open => self.dialog = Some(Dialog::Pins(table)),
                 Typed::Nothing => {}

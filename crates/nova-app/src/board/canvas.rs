@@ -3,16 +3,16 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use eframe::egui::{self, Align2, Color32, FontId, Mesh, Pos2, Rect, Shape, Stroke, Vec2};
-use nova_core::{Area, Id, Pen, Point, Project, slabs};
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Stroke, Vec2};
+use nova_core::{Area, Id, Pen, Point, Project};
 use nova_layout::{BoardEditor, BoardItem, BoardMark, BoardTool, Film, Island, Owner};
 use nova_schematic::Editor;
 
 use super::BoardPage;
 use crate::app::NovaApp;
 use crate::canvas::{
-    BOARD, Drawn, Gesture, SELECTED, View, follow_pointer, mark_color, paint_area, paint_dark_grid,
-    paint_figure, shift_of, surface,
+    Areas, BOARD, Drawn, Gesture, SELECTED, View, follow_pointer, mark_color, paint_area,
+    paint_dark_grid, paint_figure, shift_of, surface,
 };
 
 /// What cannot be where the pointer is.
@@ -215,8 +215,7 @@ fn meet(a: Area, b: Area) -> bool {
     a.from.x <= b.to.x && b.from.x <= a.to.x && a.from.y <= b.to.y && b.from.y <= a.to.y
 }
 
-/// The copper of the zones, cut into pieces that can be drawn. That takes much
-/// longer than to draw them.
+/// The copper of the zones as it is shown.
 #[derive(Debug, Default)]
 pub(super) struct Pictures {
     fills: Vec<Picture>,
@@ -228,9 +227,7 @@ pub(super) struct Pictures {
 struct Picture {
     film: Film,
     islands: Arc<Vec<Island>>,
-    pieces: Vec<[Point; 4]>,
-    /// The pieces on the screen, and how the board was shown then.
-    mesh: Option<(View, Color32, Arc<Mesh>)>,
+    areas: Areas,
 }
 
 impl Pictures {
@@ -251,10 +248,7 @@ impl Pictures {
                 None => Picture {
                     film,
                     islands: Arc::clone(&fill.islands),
-                    pieces: (fill.islands.iter())
-                        .flat_map(|island| slabs(&island.lines().collect::<Vec<_>>()))
-                        .collect(),
-                    mesh: None,
+                    areas: Areas::new(&fill.islands),
                 },
             });
         }
@@ -262,40 +256,7 @@ impl Pictures {
 
     fn paint(&mut self, painter: &egui::Painter, view: &View, film: Film, color: Color32) {
         for picture in self.fills.iter_mut().filter(|picture| picture.film == film) {
-            let known = picture.mesh.as_ref();
-            let known = known.filter(|(of, was, _)| of == view && *was == color);
-            let mesh = match known {
-                Some((.., mesh)) => Arc::clone(mesh),
-                None => {
-                    let mesh = Arc::new(mesh_of(&picture.pieces, view, color));
-                    picture.mesh = Some((*view, color, Arc::clone(&mesh)));
-                    mesh
-                }
-            };
-            painter.add(Shape::Mesh(mesh));
+            picture.areas.paint(painter, view, color);
         }
     }
-}
-
-/// The pieces that are in sight, on the screen.
-fn mesh_of(pieces: &[[Point; 4]], view: &View, color: Color32) -> Mesh {
-    let seen = view.seen();
-    let mut mesh = Mesh::default();
-    for piece in pieces {
-        let (top, bottom) = (piece[0].y.min(piece[1].y), piece[2].y.max(piece[3].y));
-        if bottom < seen.from.y || top > seen.to.y {
-            continue;
-        }
-        let corners: [Pos2; 4] = piece.map(|corner| view.to_screen(corner));
-        if !Rect::from_points(&corners).intersects(view.rect()) {
-            continue;
-        }
-        let first = mesh.vertices.len() as u32;
-        for corner in corners {
-            mesh.colored_vertex(corner, color);
-        }
-        mesh.add_triangle(first, first + 1, first + 2);
-        mesh.add_triangle(first, first + 2, first + 3);
-    }
-    mesh
 }

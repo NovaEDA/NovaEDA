@@ -25,6 +25,18 @@ pub(crate) enum Action {
     CloseProject,
     Quit,
     Export(Export),
+    /// Asks which files to make for the factory.
+    Fabricate,
+    /// Looks at Gerber files.
+    OpenPlots,
+    /// Looks at the Gerber files of a folder.
+    OpenPlotFolder,
+    /// Shows or hides one of the files that are looked at.
+    ShowPlot(usize, bool),
+    /// Shows or hides all of them.
+    ShowPlots(bool),
+    /// Shows only this one, or all if it is so already.
+    ShowOnlyPlot(usize),
     Undo,
     Redo,
     Cut,
@@ -115,7 +127,7 @@ impl NovaApp {
                 | Action::CloseProject
                 | Action::Quit
         );
-        if discards || action == Action::ClosePage {
+        if discards || (action == Action::ClosePage && self.plots.is_none()) {
             self.commit_fields();
             if !self.commit_page() {
                 return;
@@ -129,7 +141,10 @@ impl NovaApp {
     }
 
     pub(crate) fn perform(&mut self, action: Action, ctx: &egui::Context) {
-        if self.perform_on_page(&action) || self.perform_on_board(&action) {
+        if self.perform_on_plots(&action)
+            || self.perform_on_page(&action)
+            || self.perform_on_board(&action)
+        {
             return;
         }
         let texts = Rc::clone(&self.texts);
@@ -173,6 +188,7 @@ impl NovaApp {
             }
             Action::CloseProject => {
                 self.leave_page();
+                self.plots = None;
                 self.board = None;
                 self.document = None;
                 self.message.clear();
@@ -192,6 +208,19 @@ impl NovaApp {
                     .set_file_name(name);
                 if let Some(file) = dialog.save_file() {
                     self.export(kind, &file);
+                }
+            }
+            Action::Fabricate => self.ask_to_fabricate(),
+            Action::OpenPlots => {
+                let dialog = rfd::FileDialog::new().set_title(&texts.plots.title);
+                if let Some(files) = dialog.pick_files() {
+                    self.open_plots(&files);
+                }
+            }
+            Action::OpenPlotFolder => {
+                let dialog = rfd::FileDialog::new().set_title(&texts.plots.title);
+                if let Some(folder) = dialog.pick_folder() {
+                    self.open_plots(&[folder]);
                 }
             }
             Action::Undo => {
@@ -321,7 +350,10 @@ impl NovaApp {
             | Action::ShowFilm(..)
             | Action::ShowFault(_)
             | Action::EditPins
-            | Action::Repeat => {}
+            | Action::Repeat
+            | Action::ShowPlot(..)
+            | Action::ShowPlots(_)
+            | Action::ShowOnlyPlot(_) => {}
         }
     }
 
@@ -375,7 +407,7 @@ impl NovaApp {
         }
         let typing = ctx.text_edit_focused();
         let none = Modifiers::NONE;
-        if !typing && self.document.is_some() {
+        if !typing && (self.document.is_some() || self.plots.is_some()) {
             take(
                 ctx,
                 &[
