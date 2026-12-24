@@ -111,6 +111,7 @@ fn project() -> Project {
             nets: [("1", "GND"), ("A,1", "IN*OUT")]
                 .map(|(land, net)| (land.to_string(), net.to_string()))
                 .into(),
+            locked: false,
         };
         board.parts.insert(id(number), part);
     }

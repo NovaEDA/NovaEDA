@@ -9,7 +9,10 @@ mod tool;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nova_core::{Area, Board, Command, Footprint, Id, Layer, Point, Project, snap};
+use nova_core::{
+    Area, Arrangement, Board, Command, Footprint, Id, Layer, Object, Part, Point, Project, arrange,
+    distance, snap,
+};
 
 use crate::footprint::is_in_box;
 use crate::{Filler, Film};
@@ -305,6 +308,94 @@ impl BoardEditor {
         self.change("Move", project, Change::Move(by))
     }
 
+    /// Lines up what is selected, or spreads it evenly. References go with
+    /// their parts.
+    pub fn arrange(&self, project: &Project, how: Arrangement) -> Option<Step> {
+        // What is held is what the others are lined up with.
+        let of_part = |item: &BoardItem| matches!(item, BoardItem::Caption(_));
+        let items = self.selection.iter().filter(|item| !of_part(item));
+        let framed = items.filter_map(|item| Some((*item, self.scene.area_of(*item)?)));
+        let (items, areas): (Vec<BoardItem>, Vec<Area>) = framed.unzip();
+        let mut moves = arrange(&areas, how);
+        let held = items.iter().position(|item| self.is_held(*item));
+        let is_spread = matches!(how, Arrangement::Across | Arrangement::Down);
+        if let Some(held) = held.filter(|_| !is_spread) {
+            let by = moves[held];
+            for point in &mut moves {
+                *point = Point {
+                    x: point.x.saturating_sub(by.x),
+                    y: point.y.saturating_sub(by.y),
+                };
+            }
+        }
+        let moves = items.into_iter().zip(moves);
+        let moves = moves.filter(|(item, by)| *by != Point::default() && !self.is_held(*item));
+        let commands =
+            moves.filter_map(|(item, by)| item::changed(&project.board, item, Change::Move(by)));
+        let verb = if is_spread { "Spread" } else { "Align" };
+        self.step(verb, project, commands.collect())
+    }
+
+    /// Whether an item is a part that is locked, and stays where it is.
+    pub fn is_held(&self, item: BoardItem) -> bool {
+        match item {
+            BoardItem::Object(id) => {
+                let part = self.seen.board.parts.get(&id);
+                part.is_some_and(|part| part.locked)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether something is selected, but nothing that can be moved.
+    pub fn is_all_held(&self) -> bool {
+        !self.selection.is_empty() && self.changing().next().is_none()
+    }
+
+    /// Locks the selected parts, or lets them go if all of them are locked.
+    pub fn toggle_lock(&self, project: &Project) -> Option<Step> {
+        let parts = self.selection.iter().filter_map(|item| match item {
+            BoardItem::Object(id) => Some((*id, project.board.parts.get(id)?)),
+            _ => None,
+        });
+        let parts: Vec<(Id, &Part)> = parts.collect();
+        let locked = !parts.iter().all(|(_, part)| part.locked);
+        let verb = if locked { "Lock" } else { "Unlock" };
+        let what = match parts[..] {
+            [] => return None,
+            [(_, only)] => only.reference.clone(),
+            _ => format!("{} parts", parts.len()),
+        };
+        let changed = parts.into_iter().filter(|(_, part)| part.locked != locked);
+        let commands = changed.map(|(id, part)| {
+            let part = Part {
+                locked,
+                ..part.clone()
+            };
+            Command::Replace(id, Object::Part(part))
+        });
+        Some(Step {
+            name: format!("{verb} {what}"),
+            commands: commands.collect(),
+        })
+    }
+
+    /// Where something near a point is that can be measured from: the middle
+    /// of a land, a via or a hole, the end of a track, or a corner of the
+    /// board. Without one it is the point of the grid.
+    pub fn spot(&self, project: &Project, at: Point, reach: i64) -> Point {
+        let board = &project.board;
+        let lines = board.outline.iter().chain(board.cuts.values());
+        let corners = lines.flat_map(|line| line.corners.iter().map(|corner| corner.at));
+        let holes = board.holes.values().map(|hole| hole.at);
+        let near = corners.chain(holes).map(|spot| (distance(spot, at), spot));
+        let near = near.filter(|(away, _)| *away <= reach as f64);
+        match near.min_by(|a, b| a.0.total_cmp(&b.0)) {
+            Some((_, spot)) => spot,
+            None => self.target(at, reach, |_| true).at,
+        }
+    }
+
     /// Turns what is selected by a quarter counter-clockwise.
     pub fn rotate(&mut self, project: &Project) -> Option<Step> {
         let pivot = self.pivot(project);
@@ -343,11 +434,12 @@ impl BoardEditor {
         self.step(verb, project, commands.collect())
     }
 
-    /// What is selected, without the references that go with their parts.
+    /// What is selected, without what is locked and the references that go with
+    /// their parts.
     fn changing(&self) -> impl Iterator<Item = BoardItem> {
         self.selection.iter().copied().filter(|item| match item {
             BoardItem::Caption(id) => !self.selection.contains(&BoardItem::Object(*id)),
-            _ => true,
+            _ => !self.is_held(*item),
         })
     }
 
@@ -359,7 +451,7 @@ impl BoardEditor {
         let mut items = self.changing();
         let what = match (items.next(), items.next()) {
             (Some(only), None) => item::name(&project.board, only),
-            _ => format!("{} items", commands.len()),
+            _ => format!("{} items", self.changing().count()),
         };
         Some(Step {
             name: format!("{verb} {what}"),

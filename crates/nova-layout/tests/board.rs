@@ -3,8 +3,9 @@
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Caption, Command, Contour, Drawing, Footprint, History, Id, Ink, InkShape, Keepout, Land,
-    LandKind, LandShape, Layer, Part, Plane, Point, Project, Side, Size, Text, Track, Via, Zone,
+    Arrangement, Caption, Command, Contour, Drawing, Footprint, History, Id, Ink, InkShape,
+    Keepout, Land, LandKind, LandShape, Layer, Part, Plane, Point, Project, Side, Size, Text,
+    Track, Via, Zone,
 };
 use nova_layout::{BoardEditor, BoardItem, BoardTool, Figure, Film, Place, Step, films_of};
 
@@ -546,6 +547,111 @@ fn a_net_is_shown_apart_from_the_others() {
     );
     editor.cancel();
     assert_eq!(editor.highlight(), None);
+}
+
+/// The board of [`project`] with two more parts beside `R1`.
+fn three_parts() -> Desk {
+    let mut project = project();
+    let first = project.board.parts[&id(PART)].clone();
+    for (number, reference, at) in [(11, "R2", mm(9, 12)), (12, "R3", mm(33, 14))] {
+        let part = Part {
+            reference: reference.into(),
+            at,
+            ..first.clone()
+        };
+        project.board.parts.insert(id(number), part);
+    }
+    Desk::new(project)
+}
+
+fn places(desk: &Desk) -> [Point; 3] {
+    [PART, 11, 12].map(|number| desk.project.board.parts[&id(number)].at)
+}
+
+#[test]
+fn parts_are_lined_up_and_spread() {
+    let mut desk = three_parts();
+    desk.editor.select([item(PART), item(11), item(12)]);
+    let name = desk.take(|editor, project| editor.arrange(project, Arrangement::Top));
+    assert_eq!(name, "Align 3 items");
+    assert_eq!(places(&desk), [mm(20, 12), mm(9, 12), mm(33, 12)]);
+    let name = desk.take(|editor, project| editor.arrange(project, Arrangement::Across));
+    assert_eq!(name, "Spread 3 items");
+    assert_eq!(places(&desk), [mm(21, 12), mm(9, 12), mm(33, 12)]);
+    let again = desk.editor.arrange(&desk.project, Arrangement::Across);
+    assert_eq!(again, None);
+}
+
+#[test]
+fn a_locked_part_stays_where_it_is() {
+    let mut desk = three_parts();
+    desk.editor.select([item(PART), item(11)]);
+    assert_eq!(
+        desk.take(|editor, project| editor.toggle_lock(project)),
+        "Lock 2 parts"
+    );
+    desk.editor.select([item(11)]);
+    assert_eq!(
+        desk.take(|editor, project| editor.toggle_lock(project)),
+        "Unlock R2"
+    );
+    // One of two is locked, so both are after that.
+    desk.editor.select([item(PART), item(11)]);
+    let both = desk.editor.toggle_lock(&desk.project).unwrap();
+    assert_eq!(
+        (both.name.as_str(), both.commands.len()),
+        ("Lock 2 parts", 1)
+    );
+
+    assert!(!desk.editor.is_all_held());
+    desk.take(|editor, project| editor.move_selection(project, mm(1, 1)));
+    assert_eq!(places(&desk), [mm(20, 20), mm(10, 13), mm(33, 14)]);
+    desk.editor.select([item(PART)]);
+    assert!(desk.editor.is_all_held());
+    let editor = &mut desk.editor;
+    assert_eq!(editor.move_selection(&desk.project, mm(1, 1)), None);
+    assert_eq!(editor.rotate(&desk.project), None);
+    assert_eq!(editor.flip(&desk.project), None);
+    assert_eq!(editor.delete_selection(&desk.project), None);
+    // Its reference can still be moved.
+    editor.select([BoardItem::Caption(id(PART))]);
+    assert!(editor.move_selection(&desk.project, mm(1, 1)).is_some());
+}
+
+#[test]
+fn others_are_lined_up_with_a_part_that_is_locked() {
+    let mut desk = three_parts();
+    desk.editor.select([item(PART)]);
+    desk.take(|editor, project| editor.toggle_lock(project));
+    desk.editor.select([item(PART), item(11), item(12)]);
+    desk.take(|editor, project| editor.arrange(project, Arrangement::Left));
+    assert_eq!(places(&desk), [mm(20, 20), mm(20, 12), mm(20, 14)]);
+}
+
+#[test]
+fn a_ruler_finds_middles_ends_and_corners() {
+    let desk = Desk::new(project());
+    let near = |x, y| Point {
+        x: x * MM + 230_000,
+        y: y * MM - 170_000,
+    };
+    for place in [
+        mm(18, 20),
+        mm(22, 20),
+        mm(5, 5),
+        mm(10, 5),
+        mm(0, 0),
+        mm(40, 40),
+    ] {
+        let at = near(place.x / MM, place.y / MM);
+        assert_eq!(desk.editor.spot(&desk.project, at, MM / 2), place);
+    }
+    let nothing = near(15, 30);
+    let on_grid = Point {
+        x: 15_200_000,
+        y: 29_800_000,
+    };
+    assert_eq!(desk.editor.spot(&desk.project, nothing, MM / 2), on_grid);
 }
 
 fn part_of(project: &Project) -> &Part {
