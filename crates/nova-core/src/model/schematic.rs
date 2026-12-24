@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use uuid::Uuid;
 
+use crate::Ink;
 use crate::units::Point;
 
 /// The contents of one `.nva_sch` file. An ID is used by one object only.
@@ -18,6 +19,20 @@ pub struct Schematic {
     pub labels: BTreeMap<Uuid, Label>,
     /// Pins that are left unconnected on purpose.
     pub no_connects: BTreeMap<Uuid, NoConnect>,
+    /// Texts and figures for the reader.
+    pub sketches: BTreeMap<Uuid, Sketch>,
+}
+
+impl Schematic {
+    /// The IDs of everything on it.
+    pub fn ids(&self) -> impl Iterator<Item = Uuid> {
+        (self.symbols.keys())
+            .chain(self.wires.keys())
+            .chain(self.labels.keys())
+            .chain(self.no_connects.keys())
+            .chain(self.sketches.keys())
+            .copied()
+    }
 }
 
 /// A symbol placed on a schematic.
@@ -143,4 +158,12 @@ pub struct Label {
 pub struct NoConnect {
     /// The end of the pin.
     pub at: Point,
+}
+
+/// A text or a figure on the schematic that connects nothing, such as a note
+/// or a frame around some parts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sketch {
+    /// What is drawn. A width of zero is that of the other lines.
+    pub ink: Ink,
 }

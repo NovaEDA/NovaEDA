@@ -53,6 +53,7 @@ pub fn merge_schematics(
             &theirs.no_connects,
             found,
         ),
+        sketches: merge_maps(&base.sketches, &ours.sketches, &theirs.sketches, found),
     };
     shared_references(ours, theirs, &design, &mut conflicts);
     Merged { design, conflicts }
@@ -92,6 +93,12 @@ pub fn merge_boards(base: &Board, ours: &Board, theirs: &Board) -> Merged<Board>
         keepouts: merge_maps(&base.keepouts, &ours.keepouts, &theirs.keepouts, found),
         holes: merge_maps(&base.holes, &ours.holes, &theirs.holes, found),
         drawings: merge_maps(&base.drawings, &ours.drawings, &theirs.drawings, found),
+        dimensions: merge_maps(
+            &base.dimensions,
+            &ours.dimensions,
+            &theirs.dimensions,
+            found,
+        ),
     };
     Merged { design, conflicts }
 }

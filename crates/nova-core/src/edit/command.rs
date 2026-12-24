@@ -3,8 +3,8 @@
 use std::mem;
 
 use crate::{
-    Contour, Drawing, Hole, Id, Keepout, Label, NoConnect, Part, PlacedSymbol, Project, Rules,
-    Track, Via, Wire, Zone,
+    Contour, Dimension, Drawing, Hole, Id, Keepout, Label, NoConnect, Part, PlacedSymbol, Project,
+    Rules, Sketch, Track, Via, Wire, Zone,
 };
 
 /// Makes [`Object`] of the kinds of things a design has, and the functions that
@@ -97,6 +97,8 @@ objects! {
     Label(Label) in schematic.labels;
     /// A no-connect mark on the schematic.
     NoConnect(NoConnect) in schematic.no_connects;
+    /// A text or a figure on the schematic.
+    Sketch(Sketch) in schematic.sketches;
     /// A part on the board.
     Part(Part) in board.parts;
     /// A track on the board.
@@ -113,6 +115,8 @@ objects! {
     Cut(Contour) in board.cuts;
     /// Something drawn on the board.
     Drawing(Drawing) in board.drawings;
+    /// A size that is written on the board.
+    Dimension(Dimension) in board.dimensions;
 }
 
 /// One change to a design.
@@ -269,7 +273,8 @@ fn label(object: &Object) -> String {
         Object::Keepout(_) => ("keepout", ""),
         Object::Hole(_) => ("hole", ""),
         Object::Cut(_) => ("cut", ""),
-        Object::Drawing(_) => ("drawing", ""),
+        Object::Drawing(_) | Object::Sketch(_) => ("drawing", ""),
+        Object::Dimension(_) => ("dimension", ""),
     };
     match reference {
         "" => kind.to_string(),

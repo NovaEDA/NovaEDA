@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 
 use crate::units::{Point, format_deg, format_mm};
 use crate::{
-    Barred, Board, Caption, Contour, Drawing, Hole, InkShape, Joint, Keepout, Label, LabelKind,
-    NoConnect, Part, PlacedSymbol, Plane, Rules, Side, Size, Track, Via, Wire, Zone,
+    Barred, Board, Caption, Contour, Dimension, Drawing, Hole, Ink, InkShape, Joint, Keepout,
+    Label, LabelKind, NoConnect, Part, PlacedSymbol, Plane, Rules, Side, Size, Sketch, Track, Via,
+    Wire, Zone,
 };
 
 /// The name of a property and its value, if it has one.
@@ -552,59 +553,101 @@ impl Compared for Hole {
 
 impl Compared for Drawing {
     fn name(&self) -> String {
-        match &self.ink.shape {
-            InkShape::Text(text) => format!("text {}", text.text),
-            _ => "drawing".to_string(),
-        }
+        ink_name(&self.ink)
     }
 
     fn properties(&self) -> Vec<Property> {
-        let on = match self.plane {
-            Plane::Copper(layer) => layer.to_string(),
-            Plane::Ink(side) => format!("ink {}", side_text(side)),
-            Plane::Note => "note".to_string(),
-        };
-        let mut properties = vec![("on", Some(on)), ("net", self.net.clone())];
-        let point = |point: &Point| Some(point_text(*point));
-        let yes = |is: bool| is.then(|| "yes".to_string());
-        // As many for each shape, so that two of them can be compared.
-        let (mut points, mut corners) = ([None, None, None], None);
-        let (mut size, mut turn, mut filled) = (None, None, None);
-        match &self.ink.shape {
-            InkShape::Line { from, to } => points = [point(from), None, point(to)],
-            InkShape::Arc { from, over, to } => {
-                points = [point(from), point(over), point(to)];
-            }
-            InkShape::Circle {
-                at,
-                radius,
-                filled: is_filled,
-            } => {
-                points[0] = point(at);
-                (size, filled) = (Some(format_mm(*radius)), yes(*is_filled));
-            }
-            InkShape::Polygon {
-                contour,
-                filled: is_filled,
-            } => (corners, filled) = (Some(corners_text(contour)), yes(*is_filled)),
-            InkShape::Text(text) => {
-                points[0] = point(&text.at);
-                (size, turn) = (Some(format_mm(text.size)), Some(format_deg(text.turn)));
-            }
-        }
-        let [at, over, to] = points;
-        properties.extend([
-            ("at", at),
-            ("over", over),
-            ("to", to),
-            ("size", size),
-            ("turn", turn),
-            ("filled", filled),
-            ("points", corners),
-            ("width", Some(format_mm(self.ink.width))),
-        ]);
+        let mut properties = vec![
+            ("on", Some(plane_text(self.plane))),
+            ("net", self.net.clone()),
+        ];
+        properties.extend(ink_properties(&self.ink));
         properties
     }
+}
+
+impl Compared for Sketch {
+    fn name(&self) -> String {
+        ink_name(&self.ink)
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        ink_properties(&self.ink)
+    }
+}
+
+impl Compared for Dimension {
+    fn name(&self) -> String {
+        "dimension".to_string()
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        vec![
+            ("on", Some(plane_text(self.plane))),
+            ("measures", Some(self.measure.as_str().to_string())),
+            ("from", Some(point_text(self.from))),
+            ("to", Some(point_text(self.to))),
+            ("away", Some(format_mm(self.away))),
+            ("size", Some(format_mm(self.size))),
+            ("width", Some(format_mm(self.width))),
+        ]
+    }
+}
+
+fn plane_text(plane: Plane) -> String {
+    match plane {
+        Plane::Copper(layer) => layer.to_string(),
+        Plane::Ink(side) => format!("ink {}", side_text(side)),
+        Plane::Note => "note".to_string(),
+    }
+}
+
+fn ink_name(ink: &Ink) -> String {
+    match &ink.shape {
+        InkShape::Text(text) => format!("text {}", text.text),
+        _ => "drawing".to_string(),
+    }
+}
+
+/// As many for each shape, so that two of them can be compared.
+fn ink_properties(ink: &Ink) -> Vec<Property> {
+    let point = |point: &Point| Some(point_text(*point));
+    let yes = |is: bool| is.then(|| "yes".to_string());
+    let (mut points, mut corners) = ([None, None, None], None);
+    let (mut size, mut turn, mut filled) = (None, None, None);
+    match &ink.shape {
+        InkShape::Line { from, to } => points = [point(from), None, point(to)],
+        InkShape::Arc { from, over, to } => {
+            points = [point(from), point(over), point(to)];
+        }
+        InkShape::Circle {
+            at,
+            radius,
+            filled: is_filled,
+        } => {
+            points[0] = point(at);
+            (size, filled) = (Some(format_mm(*radius)), yes(*is_filled));
+        }
+        InkShape::Polygon {
+            contour,
+            filled: is_filled,
+        } => (corners, filled) = (Some(corners_text(contour)), yes(*is_filled)),
+        InkShape::Text(text) => {
+            points[0] = point(&text.at);
+            (size, turn) = (Some(format_mm(text.size)), Some(format_deg(text.turn)));
+        }
+    }
+    let [at, over, to] = points;
+    vec![
+        ("at", at),
+        ("over", over),
+        ("to", to),
+        ("size", size),
+        ("turn", turn),
+        ("filled", filled),
+        ("points", corners),
+        ("width", Some(format_mm(ink.width))),
+    ]
 }
 
 /// The lands with their nets, such as `1 GND, 2 VCC`.

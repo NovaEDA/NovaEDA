@@ -1,7 +1,7 @@
 use nova_core::{
-    Board, Caption, Change, ChangeKind, Contour, Id, Label, LabelKind, Layer, Merged, NoConnect,
-    Part, PlacedSymbol, Point, Rules, Schematic, Side, Track, Via, Wire, Zone, diff_boards,
-    diff_schematics, merge_boards, merge_schematics,
+    Board, Caption, Change, ChangeKind, Contour, Dimension, Id, Ink, InkShape, Label, LabelKind,
+    Layer, Measure, Merged, NoConnect, Part, PlacedSymbol, Plane, Point, Rules, Schematic, Side,
+    Sketch, Track, Via, Wire, Zone, diff_boards, diff_schematics, merge_boards, merge_schematics,
 };
 
 fn id(number: u128) -> Id {
@@ -305,4 +305,53 @@ fn boards_are_merged_like_schematics() {
         ]
     );
     assert_eq!(merged.design.outline, area(20));
+}
+
+#[test]
+fn drawings_of_a_schematic_are_compared_and_merged() {
+    let line = |to| Sketch {
+        ink: Ink {
+            shape: InkShape::Line { from: mm(0, 0), to },
+            width: 0,
+        },
+    };
+    let mut base = Schematic::default();
+    base.sketches.insert(id(1), line(mm(5, 0)));
+    let mut ours = base.clone();
+    ours.sketches.insert(id(1), line(mm(6, 0)));
+    let mut theirs = base.clone();
+    theirs.sketches.insert(id(2), line(mm(0, 7)));
+    let changes = diff_schematics(&base, &ours);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].to_string(), "~ drawing: to 5mm 0mm -> 6mm 0mm");
+
+    let merged = merge_schematics(&base, &ours, &theirs);
+    assert!(merged.conflicts.is_empty());
+    assert_eq!(merged.design.sketches[&id(1)], line(mm(6, 0)));
+    assert_eq!(merged.design.sketches.len(), 2);
+}
+
+#[test]
+fn dimensions_of_a_board_are_compared_and_merged() {
+    let level = Dimension {
+        plane: Plane::Note,
+        measure: Measure::Level,
+        from: mm(0, 0),
+        to: mm(5, 0),
+        away: 2_000_000,
+        size: 1_000_000,
+        width: 100_000,
+    };
+    let mut base = Board::default();
+    base.dimensions.insert(id(1), level.clone());
+    let mut ours = base.clone();
+    ours.dimensions.get_mut(&id(1)).unwrap().to = mm(8, 0);
+    let mut theirs = base.clone();
+    theirs.dimensions.insert(id(2), level);
+    let changes = diff_boards(&base, &ours);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].to_string(), "~ dimension: to 5mm 0mm -> 8mm 0mm");
+    let merged = merge_boards(&base, &ours, &theirs);
+    assert!(merged.conflicts.is_empty());
+    assert_eq!(merged.design.dimensions.len(), 2);
 }

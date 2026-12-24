@@ -58,9 +58,9 @@ pub use library::{
 pub use lists::{BomLine, Position, bom, positions};
 pub use measure::{distance, distance_to_line, is_inside, snap};
 pub use model::{
-    Barred, Board, Caption, Drawing, Joint, Keepout, Label, LabelKind, Layer, Libraries, Limits,
-    Making, NetClass, NoConnect, Part, PlacedSymbol, Plane, Project, Rules, Schematic, Side, Sizes,
-    Track, Via, Wire, Zone,
+    Barred, Board, Caption, Dimension, Drawing, Joint, Keepout, Label, LabelKind, Layer, Libraries,
+    Limits, Making, Measure, NetClass, NoConnect, Part, PlacedSymbol, Plane, Project, Rules,
+    Schematic, Side, Sizes, Sketch, Track, Via, Wire, Zone,
 };
 pub use nets::{Net, NetPin, nets};
 pub use slabs::{slabs, slabs_while};

@@ -69,14 +69,15 @@ impl fmt::Display for Change {
     }
 }
 
-/// Finds what differs between two schematics: symbols first, then wires, labels
-/// and no-connect marks, each by name.
+/// Finds what differs between two schematics: symbols first, then wires,
+/// labels, no-connect marks and drawings, each by name.
 pub fn diff_schematics(old: &Schematic, new: &Schematic) -> Vec<Change> {
     let mut changes = Vec::new();
     diff_maps(&old.symbols, &new.symbols, &mut changes);
     diff_maps(&old.wires, &new.wires, &mut changes);
     diff_maps(&old.labels, &new.labels, &mut changes);
     diff_maps(&old.no_connects, &new.no_connects, &mut changes);
+    diff_maps(&old.sketches, &new.sketches, &mut changes);
     changes
 }
 
@@ -96,6 +97,7 @@ pub fn diff_boards(old: &Board, new: &Board) -> Vec<Change> {
     diff_maps(&old.keepouts, &new.keepouts, &mut changes);
     diff_maps(&old.holes, &new.holes, &mut changes);
     diff_maps(&old.drawings, &new.drawings, &mut changes);
+    diff_maps(&old.dimensions, &new.dimensions, &mut changes);
     changes
 }
 
