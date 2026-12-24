@@ -30,6 +30,15 @@ impl Footprints {
         Some(&self.all[index].name)
     }
 
+    /// What the other program calls the footprints, by their Nova names.
+    pub(crate) fn kinds(&self) -> HashMap<String, String> {
+        let known = self.known.iter().flat_map(|(full_name, indices)| {
+            let names = indices.iter().map(|index| self.all[*index].name.clone());
+            names.map(move |name| (name, full_name.clone()))
+        });
+        known.collect()
+    }
+
     /// Adds a footprint, unless the same is there. Returns its name, which is
     /// the one it has or, if a different one has that, a numbered one.
     pub(crate) fn add(&mut self, full_name: &str, mut footprint: Footprint) -> String {

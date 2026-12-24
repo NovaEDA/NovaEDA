@@ -4,11 +4,12 @@ use std::path::PathBuf;
 
 use nova_core::{
     Align, Barred, Caption, Contour, Dimension, Drawing, FIRST_SHEET, Ink, InkShape, Joint,
-    LabelKind, LandKind, LandShape, Layer, Limits, Making, Measure, Net, NetClass, Part, Plane,
-    Point, Schematic, Shape, Side, Size, Sizes, Text, Via, check_design, erc, id_in, is_inside,
-    nets, whole,
+    Keepout, LabelKind, LandKind, LandShape, Layer, Limits, Making, Measure, Net, NetClass, Part,
+    Plane, Point, Schematic, Shape, Side, Size, Sizes, Text, Via, check_design, erc, id_in,
+    is_inside, nets, whole,
 };
 use nova_parser::import::{ImportedDesign, import_design, save_design};
+use nova_parser::parser::pcb_parser::serialize_pcb;
 use nova_parser::parser::project::open_project;
 use uuid::Uuid;
 
@@ -1272,6 +1273,130 @@ fn takes_over_the_rules_of_a_project() {
             .notes
             .iter()
             .any(|note| note.contains("project file"))
+    );
+}
+
+/// A board with two chips of one footprint, of which pad 3 is a pad with
+/// holes in it.
+const CHIPS: &str = r#"(kicad_pcb (version 20240108)
+  (layers (0 "F.Cu" signal) (1 "In1.Cu" signal) (31 "B.Cu" signal))
+  (footprint "Mine:CHIP" (layer "F.Cu") (at 10 10) (property "Reference" "U1" (at 0 0) (layer "F.SilkS"))
+    (pad "1" smd rect (at -1 0) (size 0.5 1) (layers "F.Cu"))
+    (pad "2" smd rect (at 1 0) (size 0.5 1) (layers "F.Cu"))
+    (pad "3" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))
+    (pad "3" thru_hole circle (at 0 0) (size 0.5 0.5) (drill 0.2) (layers "*.Cu"))
+    (pad "4" thru_hole circle (at 0 2) (size 1 1) (drill 0.5) (layers "*.Cu")))
+  (footprint "Mine:CHIP" (layer "F.Cu") (at 20 10) (property "Reference" "U2" (at 0 0) (layer "F.SilkS"))
+    (pad "1" smd rect (at -1 0) (size 0.5 1) (layers "F.Cu")))
+  (zone (net 0) (net_name "") (name "fine") (layers "F.Cu") (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+    (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))))
+  (zone (net 0) (net_name "") (layers "F.Cu") (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+    (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))))
+)"#;
+
+/// The rules that come of a text in a `.kicad_dru` file, as they are written
+/// in a board, and what is said about them.
+fn custom_rules(text: &str) -> (Vec<String>, String) {
+    let dir = TempDir::new();
+    dir.write("a.kicad_dru", &format!("(version 1)\n{text}"));
+    let design = import_design(dir.write("a.kicad_pcb", CHIPS)).unwrap();
+    let written = serialize_pcb(&design.project.board).unwrap();
+    let rules = written.lines().map(str::trim);
+    let rules = rules.filter(|line| line.starts_with("(rule "));
+    (rules.map(String::from).collect(), design.notes.join("\n"))
+}
+
+#[test]
+fn takes_over_rules_for_some_of_the_copper() {
+    let (rules, notes) = custom_rules(
+        r#"# (rule not_there)
+        (rule "wide" (constraint track_width (min 0.2mm) (opt 10mil) (max 1mm)))
+        (rule HV
+           (layer outer)
+           # Everything but others of its class.
+           (condition "A.NetClass == 'HV' && B.NetClass != 'HV' && A.Type != 'Zone'")
+           (constraint clearance (min 1.5mm)))
+        (rule holes (condition "A.Type == 'Pad' || A.Type == 'Via'")
+           (constraint hole_size (min 0.3mm) (max 0.02in)) (constraint annular_width (min 0.1mm)))
+        (rule rest (condition "A.NetClass == 'Default' && A.NetName == '/a/*'")
+           (constraint hole_to_hole (min 0.25mm)) (constraint hole_clearance (min 0.2mm)) (constraint edge_clearance (min 0.5mm))
+           (constraint via_diameter (opt 0.6mm)))
+        (rule off (severity ignore) (layer "In*.Cu") (constraint clearance (min 1mm)))"#,
+    );
+    // In KiCad the last rule counts, and in Nova the first.
+    let expected = [
+        r#"(rule "off" :layers inner1 :clearance min 0mm)"#,
+        r#"(rule "rest" :nets "a/*" :classes "!*" :via usual 0.6mm :hole-gap min 0.25mm :hole-clearance min 0.2mm :edge-clearance min 0.5mm)"#,
+        r#"(rule "holes" :kinds via pad hole :drill min 0.3mm max 0.508mm)"#,
+        r#"(rule "holes" :kinds via pad :ring min 0.1mm)"#,
+        r#"(rule "HV" :kinds track via pad drawing :classes "HV" :to-classes "!HV" :layers top bottom :clearance min 1.5mm)"#,
+        r#"(rule "wide" :width min 0.2mm usual 0.254mm max 1mm)"#,
+    ];
+    assert_eq!(rules, expected, "{notes}");
+    assert_eq!(notes, "");
+}
+
+#[test]
+fn takes_over_rules_for_pads_and_areas() {
+    let (rules, notes) = custom_rules(
+        r#"(rule "one pad" (condition "A.Type == 'Pad' && A.Reference == 'U1' && A.memberOfFootprint('Mine:CHIP') && A.Pad_Number == '3' && A.Pad_Type == 'Through-hole'")
+             (constraint hole_size (min 0.2mm) (max 0.2mm)) (constraint annular_width (min 0.15mm)))
+           (rule "between pads" (condition "A.Type == 'Pad' && B.Type == 'Pad' && A.Reference == 'U2' && B.Reference == 'U2' && A.Pad_Type == 'SMD' && B.Pad_Type == 'SMD'")
+             (constraint clearance (min 0.15mm)))
+           (rule "through" (condition "A.memberOfFootprint('U1') && A.Pad_Type == 'Through-hole' && A.Pad_Number != '3'")
+             (constraint clearance (min 0.3mm)))
+           (rule "all" (condition "A.memberOfFootprint('Mine:C*') && A.Pad_Number == '1'") (constraint clearance (min 0.3mm)))
+           (rule "area" (condition "(A.NetName == '/x' && A.Type == 'Track' && A.enclosedByArea('fine'))")
+             (constraint track_width (min 0.1mm)))"#,
+    );
+    let expected = [
+        r#"(rule "area" :kinds track :nets "x" :areas "fine" :width min 0.1mm)"#,
+        r#"(rule "all" :kinds pad :parts "U1.1" "U2.1" :clearance min 0.3mm)"#,
+        r#"(rule "through" :kinds pad :parts "U1.4" :clearance min 0.3mm)"#,
+        r#"(rule "between pads" :kinds pad :parts "U2" :to-kinds pad :to-parts "U2" :clearance min 0.15mm)"#,
+        r#"(rule "one pad" :kinds pad :parts "U1.3" :drill min 0.2mm max 0.2mm :ring min 0.15mm)"#,
+    ];
+    assert_eq!(rules, expected, "{notes}");
+    assert_eq!(
+        notes,
+        "areas in rules count for all copper that touches them"
+    );
+    // The area is there, and the one without a name is not.
+    let dir = TempDir::new();
+    let design = import_design(dir.write("a.kicad_pcb", CHIPS)).unwrap();
+    let areas: Vec<&Keepout> = design.project.board.keepouts.values().collect();
+    assert_eq!(areas.len(), 1);
+    assert_eq!((&*areas[0].name, areas[0].barred.len()), ("fine", 0));
+}
+
+#[test]
+fn says_which_rules_have_no_place_in_nova() {
+    let (rules, notes) = custom_rules(
+        r#"(rule "long" (constraint length (max 100mm)))
+           (rule "thick" (condition "A.Thickness > 1mm") (constraint clearance (min 1mm)))
+           (rule "mask" (layer "F.Mask") (constraint clearance (min 1mm)))
+           (rule "part" (constraint clearance (min 1mm)) (constraint skew (max 1mm)))
+           (rule "odd" (condition "A.NetName == '/x' &&") (constraint clearance (min 1mm)))
+           (rule "mixed" (condition "A.Reference == 'U1' && A.Pad_Type == 'SMD'") (constraint clearance (min 1mm)))"#,
+    );
+    assert_eq!(rules, [r#"(rule "part" :clearance min 1mm)"#]);
+    let expected = [
+        "the rule \"mixed\" was left out: pad 3 of U1 has a hole only in some places",
+        "the rule \"odd\" was left out: its condition ends too early",
+        "a part of the rule \"part\" was left out: Nova has none for `skew`",
+        "the rule \"mask\" was left out: it is for no layer of copper",
+        "the rule \"thick\" was left out: Nova cannot ask for `A.Thickness`",
+        "the rule \"long\" was left out: Nova has none for `length`",
+    ];
+    let mut notes: Vec<&str> = notes.lines().collect();
+    notes.reverse();
+    assert_eq!(notes, expected);
+
+    let (rules, notes) = custom_rules("(rule \"open\"");
+    assert!(rules.is_empty());
+    assert!(
+        notes.starts_with("the rules in a.kicad_dru cannot be read: line "),
+        "{notes}"
     );
 }
 

@@ -106,7 +106,7 @@ pub(super) fn read(text: &str, room: &mut Room) -> Result<Option<Rules>, &'stati
 }
 
 /// The class that has all nets of no other.
-const DEFAULT: &str = "Default";
+pub(super) const DEFAULT: &str = "Default";
 
 /// A length in nanometers, given as a number of millimeters.
 fn size(value: &Value) -> Option<i64> {

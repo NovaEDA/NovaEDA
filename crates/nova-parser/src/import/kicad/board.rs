@@ -310,14 +310,15 @@ impl Reader<'_> {
             // That of a part bars all others, but would bar the part as well.
             let barred = (barred.into_iter())
                 .filter(|(name, barred)| is_barred(name) && !(of_part && *barred == Barred::Parts));
+            let name = find(items, "name").and_then(|rest| word(rest.first()?));
             let keepout = Keepout {
+                name: clean(name.unwrap_or_default()),
                 contour,
                 layers,
                 barred: barred.map(|(_, barred)| barred).collect(),
-                ..Keepout::default()
             };
-            // One that bars nothing only marks a place.
-            if !keepout.barred.is_empty() {
+            // One that bars nothing marks a place for rules, by its name.
+            if !keepout.barred.is_empty() || !keepout.name.is_empty() {
                 self.board.keepouts.insert(self.ids.take(id), keepout);
             }
             return Ok(());
