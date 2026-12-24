@@ -53,7 +53,8 @@ pub(super) fn import(file: &Path) -> Result<ImportedDesign, ImportError> {
     if board.is_file() {
         let settings = file.with_extension("kicad_pro");
         if settings.is_file() {
-            match rules::read(&read(&settings)?) {
+            let found = rules::read(&read(&settings)?, &mut footprints.room);
+            match found.map_err(|why| ImportError::new(&settings, why))? {
                 Some(rules) => project.board.rules = rules,
                 None => notes.say("the project file says nothing about the rules of the board"),
             }

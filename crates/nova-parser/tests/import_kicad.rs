@@ -1047,12 +1047,30 @@ fn a_long_name_of_a_net_is_not_copied_without_end() {
         ("zone", format!("(zone (net 1) (layer \"F.Cu\") {around})")),
         ("part", format!("(footprint \"a:A\" (at 0 0) {pads})")),
     ] {
-        let items = item.repeat(2000);
+        let items = item.repeat(1100);
         let text = format!("(kicad_pcb (version 20240108) (net 1 \"{long}\") {items})");
         let error = import_design(dir.write("a.kicad_pcb", &text)).err();
         let error = error.unwrap_or_else(|| panic!("{what}: nothing is wrong"));
         assert!(error.message.contains("too large"), "{what}: {error}");
     }
+
+    // Many classes can have the same net, but each has it once.
+    let board = dir.write("a.kicad_pcb", "(kicad_pcb (version 20240108))");
+    let project = |classes: usize, listed: usize| {
+        let names = |count: usize| (0..count).map(|number| format!("C{number}"));
+        let classes = names(classes).map(|name| serde_json::json!({ "name": name }));
+        let listed: Vec<String> = names(listed).chain(vec!["C0".into(); 1100]).collect();
+        let project = serde_json::json!({ "net_settings": {
+            "classes": classes.collect::<Vec<_>>(),
+            "netclass_assignments": { (long.as_str()): listed },
+        }});
+        dir.write("a.kicad_pro", &project.to_string());
+        import_design(&board)
+    };
+    let classes = project(1, 1).unwrap().project.board.rules.classes;
+    assert!(classes[0].nets == [long.as_str()], "not once");
+    let error = project(1100, 1100).expect_err("nothing is wrong");
+    assert!(error.message.contains("too large"), "{error}");
 }
 
 #[test]
