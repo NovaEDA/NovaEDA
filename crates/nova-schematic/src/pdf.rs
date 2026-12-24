@@ -14,6 +14,9 @@ use crate::{Anchor, Drawing, Figure};
 const PAGE: (f64, f64) = (297.0, 210.0);
 const MARGIN: f64 = 10.0;
 
+/// The width of lines that say none.
+const LINE: i64 = 150_000;
+
 /// PDF lengths are 72ths of an inch.
 const POINTS_PER_MM: f64 = 72.0 / 25.4;
 
@@ -80,8 +83,8 @@ fn content(drawing: &Drawing) -> String {
     };
     let length = |length: i64| length as f64 / 1e6 * scale * POINTS_PER_MM;
 
-    let mut content = format!("{:.3} w 1 J\n", length(150_000));
-    let mut last_color = None;
+    let mut content = format!("{:.3} w 1 J\n", length(LINE));
+    let (mut last_color, mut last_width) = (None, LINE);
     for item in &drawing.items {
         let color = item.layer.color();
         if last_color != Some(color) {
@@ -91,6 +94,11 @@ fn content(drawing: &Drawing) -> String {
                 content,
                 "{red:.3} {green:.3} {blue:.3} RG {red:.3} {green:.3} {blue:.3} rg"
             );
+        }
+        let width = if item.width == 0 { LINE } else { item.width };
+        if width != last_width {
+            last_width = width;
+            let _ = writeln!(content, "{:.3} w", length(width));
         }
         match &item.figure {
             Figure::Line { from, to } => {

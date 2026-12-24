@@ -73,8 +73,8 @@ fn grow(boxes: &mut HashMap<Id, (Point, Point)>, id: Id, (from, to): (Point, Poi
 
 impl Editor {
     /// The object within `tolerance` of a point. Labels and marks come before
-    /// wires, wires before symbols, and the lines of a symbol before the
-    /// space inside it.
+    /// wires, wires before symbols, the lines of a symbol before the space
+    /// inside it, and all of them before a filled figure.
     pub fn hit(&self, point: Point, tolerance: i64) -> Option<Id> {
         let mut best: Option<((u8, i64), Id)> = None;
         let mut consider = |rank: (u8, i64), id: Id| {
@@ -115,12 +115,7 @@ impl Editor {
             y: a.y.max(b.y),
         };
         let touching = b.x < a.x;
-        let schematic = &self.project().schematic;
-        let mut ids: Vec<Id> = (schematic.symbols.keys())
-            .chain(schematic.wires.keys())
-            .chain(schematic.labels.keys())
-            .chain(schematic.no_connects.keys())
-            .copied()
+        let mut ids: Vec<Id> = (self.project().schematic.ids())
             .filter(|&id| {
                 self.index.bounds.get(&id).is_some_and(|&(from, to)| {
                     if touching {
@@ -163,6 +158,11 @@ fn priority(item: &Item) -> u8 {
         Layer::Label | Layer::Power | Layer::NoConnect => 0,
         Layer::Wire | Layer::Junction => 1,
         Layer::Symbol | Layer::Pin | Layer::PinText | Layer::Reference | Layer::Value => 2,
+        // What is on something filled can still be picked.
+        Layer::Sketch => match item.figure {
+            Figure::Circle { filled, .. } | Figure::Path { filled, .. } if filled => 4,
+            _ => 2,
+        },
     }
 }
 

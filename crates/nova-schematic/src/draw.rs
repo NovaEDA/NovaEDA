@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use nova_core::reference::natural_cmp;
 use nova_core::{
-    Align, Area, Direction, Id, Label, LabelKind, PlacedSymbol, Point, PointIndex, Project, Shape,
-    SymbolInfo, arc_points, beside, text_width,
+    Align, Area, Direction, Id, Ink, InkShape, Label, LabelKind, PlacedSymbol, Point, PointIndex,
+    Project, Shape, SymbolInfo, Text, arc_points, beside, text_width,
 };
 
 /// One millimeter in nanometers.
@@ -43,6 +43,8 @@ pub enum Layer {
     Power,
     /// A no-connect mark.
     NoConnect,
+    /// A text or a figure for the reader.
+    Sketch,
 }
 
 impl Layer {
@@ -55,6 +57,7 @@ impl Layer {
             Layer::Reference | Layer::Value => [0x1a, 0x2e, 0x8c],
             Layer::Label => [0x00, 0x00, 0x00],
             Layer::NoConnect => [0x1d, 0x4e, 0xd8],
+            Layer::Sketch => [0x5b, 0x4b, 0x8a],
         }
     }
 }
@@ -171,6 +174,8 @@ pub struct Item {
     pub pin: Option<usize>,
     /// What the figure is part of.
     pub layer: Layer,
+    /// How wide its lines are, or 0 for lines like the others.
+    pub width: i64,
     /// The shape.
     pub figure: Figure,
 }
@@ -217,7 +222,8 @@ fn offset(point: Point, x: i64, y: i64) -> Point {
     }
 }
 
-/// Draws the whole schematic: wires, symbols, dots, labels and marks.
+/// Draws the whole schematic: texts and figures, wires, symbols, dots, labels
+/// and marks.
 ///
 /// # Examples
 ///
@@ -231,6 +237,10 @@ pub fn draw(project: &Project) -> Drawing {
     let schematic = &project.schematic;
     let mut items = Vec::new();
 
+    // What is connected is drawn over what is filled.
+    for (id, sketch) in &schematic.sketches {
+        ink_items(Some(*id), &sketch.ink, &mut items);
+    }
     for (id, wire) in &schematic.wires {
         let figure = Figure::Line {
             from: wire.from,
@@ -278,6 +288,67 @@ pub fn draw(project: &Project) -> Drawing {
     Drawing { items }
 }
 
+/// A text or a figure for the reader.
+pub(crate) fn ink_items(id: Option<Id>, ink: &Ink, items: &mut Vec<Item>) {
+    let first = items.len();
+    match &ink.shape {
+        InkShape::Line { from, to } => {
+            let (from, to) = (*from, *to);
+            push(items, id, Layer::Sketch, Figure::Line { from, to });
+        }
+        InkShape::Arc { from, over, to } => {
+            let figure = Figure::Path {
+                points: arc_points(*from, *over, *to),
+                closed: false,
+                filled: false,
+            };
+            push(items, id, Layer::Sketch, figure);
+        }
+        InkShape::Circle { at, radius, filled } => {
+            let figure = Figure::Circle {
+                center: *at,
+                radius: *radius,
+                filled: *filled,
+            };
+            push(items, id, Layer::Sketch, figure);
+        }
+        InkShape::Polygon { contour, filled } => {
+            let figure = Figure::Path {
+                points: contour.points(),
+                closed: true,
+                filled: *filled,
+            };
+            push(items, id, Layer::Sketch, figure);
+        }
+        InkShape::Text(text) => {
+            for figure in text_figures(text) {
+                push(items, id, Layer::Sketch, figure);
+            }
+        }
+    }
+    for item in &mut items[first..] {
+        item.width = ink.width;
+    }
+}
+
+/// The lines of a text.
+fn text_figures(text: &Text) -> impl Iterator<Item = Figure> {
+    // A line of text is higher than its capital letters.
+    let size = text.line_size();
+    text.lines().map(move |line| Figure::Text {
+        // Its middle is at the point, and it stands half its height below that.
+        at: beside(line.at, line.turn, 0, line.size / 2),
+        text: line.text,
+        size,
+        anchor: match line.align {
+            Align::Left => Anchor::Start,
+            Align::Middle => Anchor::Middle,
+            Align::Right => Anchor::End,
+        },
+        turn: line.turn,
+    })
+}
+
 /// A cross over the end of a pin.
 pub(crate) fn mark_items(id: Option<Id>, at: Point, items: &mut Vec<Item>) {
     let arm = 635_000;
@@ -295,6 +366,7 @@ fn push(items: &mut Vec<Item>, id: Option<Id>, layer: Layer, figure: Figure) {
         id,
         pin: None,
         layer,
+        width: 0,
         figure,
     });
 }
@@ -426,23 +498,13 @@ pub(crate) fn shape_items(
         }
         Shape::Text(text) => {
             let at = shown(symbol, text.at);
-            let text = text.turned(symbol.turn, symbol.flip);
-            // A line of text is higher than its capital letters.
-            let size = text.line_size();
-            let figure = Figure::Text {
-                // Its middle is at the point, and it stands half its height
-                // below that.
-                at: beside(at, text.turn, 0, text.size / 2),
-                text: text.text,
-                size,
-                anchor: match text.align {
-                    Align::Left => Anchor::Start,
-                    Align::Middle => Anchor::Middle,
-                    Align::Right => Anchor::End,
-                },
-                turn: text.turn,
+            let text = Text {
+                at,
+                ..text.turned(symbol.turn, symbol.flip)
             };
-            push(items, id, Layer::Symbol, figure);
+            for figure in text_figures(&text) {
+                push(items, id, Layer::Symbol, figure);
+            }
         }
         Shape::Pin(info) => {
             let (x, y) = match info.toward {
@@ -457,6 +519,7 @@ pub(crate) fn shape_items(
                 id,
                 pin: Some(pin),
                 layer,
+                width: 0,
                 figure,
             };
             let line = Figure::Line {

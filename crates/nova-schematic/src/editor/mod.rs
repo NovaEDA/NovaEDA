@@ -168,13 +168,7 @@ impl Editor {
 
     /// Selects everything on the sheet.
     pub fn select_all(&mut self) {
-        let schematic = &self.project.schematic;
-        let ids: Vec<Id> = (schematic.symbols.keys())
-            .chain(schematic.wires.keys())
-            .chain(schematic.labels.keys())
-            .chain(schematic.no_connects.keys())
-            .copied()
-            .collect();
+        let ids: Vec<Id> = self.project.schematic.ids().collect();
         self.select(ids);
     }
 
@@ -212,6 +206,7 @@ impl Editor {
             .or_else(|| schematic.wires.get(&id).copied().map(Object::Wire))
             .or_else(|| schematic.labels.get(&id).cloned().map(Object::Label))
             .or_else(|| (schematic.no_connects.get(&id).copied()).map(Object::NoConnect))
+            .or_else(|| schematic.sketches.get(&id).cloned().map(Object::Sketch))
     }
 
     fn selected(&self) -> Vec<(Id, Object)> {
@@ -257,6 +252,7 @@ impl Editor {
             [(_, Object::Wire(_))] => format!("{verb} wire"),
             [(_, Object::Label(label))] => format!("{verb} label {}", label.name),
             [(_, Object::NoConnect(_))] => format!("{verb} no-connect mark"),
+            [(_, Object::Sketch(sketch))] => format!("{verb} {}", sketch.ink.shape.name()),
             selected => format!("{verb} {} objects", selected.len()),
         }
     }
@@ -303,7 +299,20 @@ fn map_points(mut object: Object, point: &dyn Fn(Point) -> Point) -> Object {
         }
         Object::Label(label) => label.at = point(label.at),
         Object::NoConnect(mark) => mark.at = point(mark.at),
+        Object::Sketch(sketch) => sketch.ink.shape = sketch.ink.shape.map(point),
         _ => {}
     }
     object
+}
+
+/// The points that an object of a schematic is given by.
+fn points_of(object: &Object) -> Vec<Point> {
+    match object {
+        Object::Symbol(symbol) => vec![symbol.at],
+        Object::Wire(wire) => vec![wire.from, wire.to],
+        Object::Label(label) => vec![label.at],
+        Object::NoConnect(mark) => vec![mark.at],
+        Object::Sketch(sketch) => sketch.ink.shape.points(),
+        _ => Vec::new(),
+    }
 }

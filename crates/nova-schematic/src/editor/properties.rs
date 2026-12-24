@@ -1,6 +1,6 @@
 //! Changing what is written on objects.
 
-use nova_core::{Command, Id, LabelKind, Object, PlacedSymbol, annotation_commands};
+use nova_core::{Command, Id, Ink, LabelKind, Object, PlacedSymbol, Sketch, annotation_commands};
 
 use super::{EditError, Editor};
 
@@ -159,6 +159,20 @@ impl Editor {
         label.kind = kind;
         let step = format!("Change label {name}");
         self.execute(step, vec![Command::Replace(id, Object::Label(label))])
+    }
+
+    /// Changes a text or a figure that is drawn on the sheet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::Missing`] if there is none with this ID.
+    pub fn set_sketch(&mut self, id: Id, ink: Ink) -> Result<(), EditError> {
+        if !self.project.schematic.sketches.contains_key(&id) {
+            return Err(EditError::Missing);
+        }
+        let step = format!("Change {}", ink.shape.name());
+        let sketch = Object::Sketch(Sketch { ink });
+        self.execute(step, vec![Command::Replace(id, sketch)])
     }
 
     /// Numbers the symbols that have no number, or with `all` every symbol.

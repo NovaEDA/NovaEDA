@@ -1,10 +1,10 @@
 //! What a click on the sheet does.
 
-use nova_core::{Label, LabelKind, PlacedSymbol, Point, snap};
+use nova_core::{Ink, InkShape, Label, LabelKind, Pen, PenKind, PlacedSymbol, Point, snap};
 
-use crate::draw::{label_items, mark_items};
+use crate::draw::{ink_items, label_items, mark_items};
 use crate::editor::path;
-use crate::{EditError, Editor, Figure, GRID, Item, Layer, symbol_items};
+use crate::{EditError, Editor, FINE_GRID, Figure, GRID, Item, Layer, symbol_items};
 
 /// The tool in hand.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -35,6 +35,8 @@ pub enum Tool {
     },
     /// Marks pins that are not to be connected.
     NoConnect,
+    /// Draws texts and figures. See [`Editor::pen_tool`].
+    Draw(Pen),
     /// Shows the net that is clicked apart from the others.
     Highlight,
 }
@@ -50,6 +52,17 @@ impl Editor {
         self.tool = tool;
     }
 
+    /// The tool that draws figures of a kind. Letters are as high as those of
+    /// a text that is there.
+    pub fn pen_tool(&self, kind: PenKind) -> Tool {
+        let sketches = self.project().schematic.sketches.values();
+        let mut sizes = sketches.filter_map(|sketch| match &sketch.ink.shape {
+            InkShape::Text(text) => Some(text.size),
+            _ => None,
+        });
+        Tool::Draw(Pen::new(kind, sizes.next().unwrap_or(GRID)))
+    }
+
     /// Clicks at a point of the sheet with the tool in hand. `tolerance` is
     /// how near counts as on, and `add` adds to the selection or takes from
     /// it.
@@ -58,6 +71,10 @@ impl Editor {
     ///
     /// Returns [`EditError`] if what the click would do cannot be done.
     pub fn click(&mut self, at: Point, tolerance: i64, add: bool) -> Result<(), EditError> {
+        if let Tool::Draw(pen) = &mut self.tool {
+            let shape = pen.click(snap(at, FINE_GRID));
+            return shape.map_or(Ok(()), |shape| self.add_sketch(shape).map(drop));
+        }
         match self.tool.clone() {
             Tool::Select => {
                 let hit = self.hit(at, tolerance);
@@ -102,6 +119,8 @@ impl Editor {
             Tool::Highlight => {
                 self.highlight_at(at, tolerance);
             }
+            // It has clicked already.
+            Tool::Draw(_) => {}
         }
         Ok(())
     }
@@ -118,6 +137,7 @@ impl Editor {
                         id: None,
                         pin: None,
                         layer: Layer::Wire,
+                        width: 0,
                         figure: Figure::Line {
                             from: wire.from,
                             to: wire.to,
@@ -150,13 +170,23 @@ impl Editor {
             Tool::NoConnect => {
                 mark_items(None, self.connect_point(cursor, tolerance), &mut items);
             }
+            Tool::Draw(pen) => {
+                for shape in pen.preview(snap(cursor, FINE_GRID)) {
+                    ink_items(None, &Ink { shape, width: 0 }, &mut items);
+                }
+            }
         }
         items
     }
 
-    /// Steps back: ends the wire being drawn, or else puts the tool away, or
-    /// else clears the selection and the highlighted net.
+    /// Steps back: ends the wire or the figure being drawn, or else puts the
+    /// tool away, or else clears the selection and the highlighted net.
     pub fn cancel(&mut self) {
+        if let Tool::Draw(pen) = &mut self.tool
+            && pen.cancel()
+        {
+            return;
+        }
         match &self.tool {
             Tool::Wire { from: Some(_) } => self.tool = Tool::Wire { from: None },
             Tool::Select => {

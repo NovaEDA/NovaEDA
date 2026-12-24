@@ -3,7 +3,7 @@
 use nova_core::reference::{FreeReferences, split_reference};
 use nova_core::{Command, Id, Object, Point};
 
-use super::{EditError, Editor, GRID, map_points};
+use super::{EditError, Editor, GRID, map_points, points_of};
 
 impl Editor {
     /// Copies what is selected. Returns whether anything was.
@@ -102,13 +102,7 @@ impl Editor {
 
 /// The least `x` and `y` of the objects.
 fn top_left(objects: &[Object]) -> Point {
-    let points = objects.iter().flat_map(|object| match object {
-        Object::Symbol(symbol) => vec![symbol.at],
-        Object::Wire(wire) => vec![wire.from, wire.to],
-        Object::Label(label) => vec![label.at],
-        Object::NoConnect(mark) => vec![mark.at],
-        _ => Vec::new(),
-    });
+    let points = objects.iter().flat_map(points_of);
     points
         .reduce(|a, b| Point {
             x: a.x.min(b.x),

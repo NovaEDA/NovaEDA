@@ -1,7 +1,10 @@
 //! Putting objects on the sheet and taking them away.
 
 use nova_core::reference::next_reference;
-use nova_core::{Command, Id, Label, LabelKind, NoConnect, Object, PlacedSymbol, Point, Wire};
+use nova_core::{
+    Command, Id, Ink, InkShape, Label, LabelKind, NoConnect, Object, PlacedSymbol, Point, Sketch,
+    Wire,
+};
 
 use super::{EditError, Editor, FULL_TURN};
 
@@ -88,6 +91,25 @@ impl Editor {
         let id = Id::new_v4();
         let mark = Object::NoConnect(NoConnect { at });
         self.execute("Add no-connect mark", vec![Command::Add(id, mark)])?;
+        Ok(id)
+    }
+
+    /// Draws a text or a figure. A text is then selected, so that it can be
+    /// written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::Command`] if it cannot be added.
+    pub fn add_sketch(&mut self, shape: InkShape) -> Result<Id, EditError> {
+        let id = Id::new_v4();
+        let name = format!("Draw {}", shape.name());
+        let is_text = matches!(shape, InkShape::Text(_));
+        let ink = Ink { shape, width: 0 };
+        let sketch = Object::Sketch(Sketch { ink });
+        self.execute(name, vec![Command::Add(id, sketch)])?;
+        if is_text {
+            self.select([id]);
+        }
         Ok(id)
     }
 

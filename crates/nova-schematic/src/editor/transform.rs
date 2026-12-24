@@ -2,9 +2,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use nova_core::{Area, Arrangement, Command, Id, Object, PlacedSymbol, Point, Wire, arrange, snap};
+use nova_core::{
+    Area, Arrangement, Command, Id, InkShape, Object, PlacedSymbol, Point, Text, Wire, arrange,
+    snap,
+};
 
-use super::{EditError, Editor, FULL_TURN, GRID, map_points};
+use super::{EditError, Editor, FULL_TURN, GRID, map_points, points_of};
 use crate::Layer;
 
 impl Editor {
@@ -24,7 +27,7 @@ impl Editor {
         self.move_each(name, &moves)
     }
 
-    /// Lines up the selected symbols, labels and marks, or spreads them
+    /// Lines up the selected symbols, labels, marks and drawings, or spreads them
     /// evenly. They stay on the grid, and what is on their pins goes along.
     ///
     /// # Errors
@@ -46,7 +49,7 @@ impl Editor {
     }
 
     /// What of an object is lined up with others: a symbol without its texts,
-    /// and of a label or a mark where it is.
+    /// all of a drawing, and of a label or a mark where it is.
     fn frame_of(&self, id: Id) -> Option<Area> {
         let at = match self.object(id)? {
             Object::Symbol(symbol) => {
@@ -60,6 +63,10 @@ impl Editor {
             }
             Object::Label(label) => label.at,
             Object::NoConnect(mark) => mark.at,
+            Object::Sketch(_) => {
+                let bounds = self.drawing.bounds_of(id);
+                return bounds.map(|(from, to)| Area { from, to });
+            }
             _ => return None,
         };
         Area::around([at])
@@ -168,13 +175,7 @@ impl Editor {
         if let [(_, Object::Symbol(symbol))] = selected.as_slice() {
             return symbol.at;
         }
-        let points = selected.iter().flat_map(|(_, object)| match object {
-            Object::Wire(wire) => vec![wire.from, wire.to],
-            Object::Symbol(symbol) => vec![symbol.at],
-            Object::Label(label) => vec![label.at],
-            Object::NoConnect(mark) => vec![mark.at],
-            _ => Vec::new(),
-        });
+        let points = selected.iter().flat_map(|(_, object)| points_of(object));
         let bounds = points.fold(None, |bounds, point: Point| {
             let (low, high) = bounds.unwrap_or((point, point));
             let low = Point {
@@ -200,13 +201,20 @@ impl Editor {
         verb: &str,
         point: impl Fn(Point, Point) -> Point,
         symbol: impl Fn(&mut PlacedSymbol),
+        text: impl Fn(&Text) -> Text,
     ) -> Result<(), EditError> {
         let pivot = self.pivot.unwrap_or_else(|| self.selection_pivot());
         let commands = (self.selected().into_iter())
             .map(|(id, object)| {
                 let mut object = map_points(object, &|at| point(at, pivot));
-                if let Object::Symbol(placed) = &mut object {
-                    symbol(placed);
+                match &mut object {
+                    Object::Symbol(placed) => symbol(placed),
+                    Object::Sketch(sketch) => {
+                        if let InkShape::Text(says) = &mut sketch.ink.shape {
+                            *says = text(says);
+                        }
+                    }
+                    _ => {}
                 }
                 Command::Replace(id, object)
             })
@@ -230,6 +238,7 @@ impl Editor {
                 y: pivot.y.saturating_sub(at.x.saturating_sub(pivot.x)),
             },
             |symbol| symbol.turn = (symbol.turn + 90_000) % FULL_TURN,
+            |text| text.turned(90_000, false),
         )
     }
 
@@ -250,6 +259,7 @@ impl Editor {
                 symbol.turn = (FULL_TURN - symbol.turn % FULL_TURN) % FULL_TURN;
                 symbol.flip = !symbol.flip;
             },
+            |text| text.turned(0, true),
         )
     }
 }
