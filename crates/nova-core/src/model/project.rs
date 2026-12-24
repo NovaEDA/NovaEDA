@@ -41,4 +41,16 @@ impl Libraries {
         });
         from_library.or_else(|| self.modules.resolve(lib).map(|(_, symbol)| symbol))
     }
+
+    /// Every footprint: those of the footprint files first, then those of the
+    /// modules.
+    pub fn all_footprints(&self) -> impl Iterator<Item = &Footprint> {
+        let modules = self.modules.modules.iter();
+        (self.footprints.iter()).chain(modules.map(|module| &module.footprint))
+    }
+
+    /// Returns the footprint of this name, the first one if there are several.
+    pub fn footprint(&self, name: &str) -> Option<&Footprint> {
+        (self.all_footprints()).find(|footprint| footprint.name == name)
+    }
 }

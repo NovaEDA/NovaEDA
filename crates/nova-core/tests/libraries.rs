@@ -52,6 +52,23 @@ fn finds_nothing_for_a_name_no_library_has() {
     }
 }
 
+#[test]
+fn finds_a_footprint_in_its_own_file_before_that_of_a_module() {
+    let mut libraries = libraries();
+    let about = |libraries: &Libraries| Some(libraries.footprint("R_0603")?.about.clone());
+    assert_eq!(about(&libraries), Some(None));
+    let own = |name: &str| Footprint {
+        name: name.into(),
+        about: Some("from a file".into()),
+        ..Footprint::default()
+    };
+    libraries.footprints = vec![own("SOT-23"), own("R_0603")];
+    assert_eq!(about(&libraries), Some(Some("from a file".into())));
+    assert_eq!(libraries.footprint("R_0402"), None);
+    let names = libraries.all_footprints().map(|footprint| &*footprint.name);
+    assert_eq!(names.collect::<Vec<_>>(), ["SOT-23", "R_0603", "R_0603"]);
+}
+
 /// A library with one symbol, `mine/A`, that has these pins and footprint.
 fn part(footprint: Option<&str>, pins: &[&str]) -> SymbolLibrary {
     let pins = pins.iter().map(|number| {
