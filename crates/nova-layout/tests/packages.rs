@@ -198,6 +198,16 @@ fn what_cannot_be_made_is_said() {
     );
 }
 
+#[test]
+fn there_is_an_example_of_every_package() {
+    for package in Package::ALL {
+        let example = Pattern::example(package);
+        assert_eq!(example.package, package);
+        let made = example.make("X");
+        assert!(made.is_ok(), "{package:?}: {made:?}");
+    }
+}
+
 /// The rectangle that a land takes, `more` larger on each side.
 fn taken(land: &Land, more: i64) -> [i64; 4] {
     let (width, height) = (land.size.width / 2 + more, land.size.height / 2 + more);

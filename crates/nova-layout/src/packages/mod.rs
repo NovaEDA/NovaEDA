@@ -15,8 +15,8 @@ pub use built_in::{built_in, find};
 const LINE: i64 = 120_000;
 /// How far lines stay off the lands, `0.15mm`.
 const OFF_LANDS: i64 = 150_000;
-/// Lines shorter than this are left out, `0.2mm`.
-const SHORTEST: i64 = 200_000;
+/// Lines shorter than this are left out, `0.3mm`.
+const SHORTEST: i64 = 300_000;
 /// The radius of the mark at the first pin, `0.2mm`.
 const DOT: i64 = 200_000;
 /// How far other parts stay off this one, `0.25mm`.
@@ -187,6 +187,46 @@ fn letters(mut line: usize) -> String {
 }
 
 impl Pattern {
+    /// Numbers of a common part in such a package, to start from.
+    pub fn example(package: Package) -> Self {
+        let size = |width: i64, height: i64| Size {
+            width: width * 1_000,
+            height: height * 1_000,
+        };
+        let pattern = |rows, pitch: i64, span, pad, body| Pattern {
+            package,
+            rows,
+            columns: rows,
+            pitch: pitch * 1_000,
+            span,
+            pad,
+            body,
+            ..Pattern::default()
+        };
+        let none = Size::default();
+        match package {
+            Package::Chip => pattern(1, 0, size(1650, 0), size(800, 950), size(1600, 800)),
+            Package::TwoSides => {
+                let (span, pad) = (size(4950, 0), size(1950, 600));
+                pattern(4, 1270, span, pad, size(3900, 4900))
+            }
+            Package::Tab => Pattern {
+                slug: Some(size(2000, 3800)),
+                ..pattern(3, 2300, size(6300, 0), size(2000, 1500), size(3500, 6500))
+            },
+            Package::FourSides => {
+                let (span, pad) = (size(8325, 8325), size(1475, 300));
+                pattern(12, 500, span, pad, size(7000, 7000))
+            }
+            Package::Header => Pattern {
+                columns: 1,
+                drill: 1_000_000,
+                ..pattern(4, 2540, none, size(1700, 1700), size(2540, 10_160))
+            },
+            Package::Balls => pattern(8, 800, none, size(400, 400), size(7000, 7000)),
+        }
+    }
+
     /// Draws the footprint around its middle, under a name.
     ///
     /// # Errors
