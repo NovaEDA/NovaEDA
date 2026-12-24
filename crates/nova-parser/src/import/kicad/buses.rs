@@ -14,18 +14,23 @@ use crate::parser::sexpr::Node;
 /// The most names that one bus stands for.
 const MOST_MEMBERS: usize = 4096;
 
-/// The buses of a sheet. They are not in the Nova design, but they can say
-/// that nets of two sheets are one.
+/// Groups in groups. KiCad has two of them at most.
+const DEEPEST: usize = 16;
+
+/// The buses of a sheet. If each use of a sheet becomes a sheet, they are not in
+/// the Nova design, but they can say that nets of two sheets are one.
 pub(super) struct Buses {
     wires: Vec<(usize, Wire)>,
     /// Names of buses, with where they are attached.
     names: Vec<(Point, Vec<NetName>)>,
     /// What a name in a group stands for, if it is not one net.
     aliases: HashMap<String, Vec<String>>,
+    /// Whether the buses are taken over as they are.
+    are_drawn: bool,
 }
 
 impl Buses {
-    pub(super) fn new(items: &[Node]) -> Self {
+    pub(super) fn new(items: &[Node], are_drawn: bool) -> Self {
         let aliases = children(items, "bus_alias")
             .filter_map(|(_, rest)| {
                 let members = find(rest, "members")?.iter().filter_map(word);
@@ -39,6 +44,62 @@ impl Buses {
             wires: Vec::new(),
             names: Vec::new(),
             aliases,
+            are_drawn,
+        }
+    }
+
+    /// The name of a net or a bus as Nova writes it, which has no other names
+    /// for groups. `None` if it stands for nothing.
+    pub(super) fn plain(
+        &self,
+        name: &str,
+        room: &mut Room,
+    ) -> Result<Option<String>, &'static str> {
+        let mut left = MOST_MEMBERS;
+        self.plain_in(name, &mut Vec::new(), &mut left, room)
+    }
+
+    fn plain_in<'b>(
+        &'b self,
+        name: &str,
+        open: &mut Vec<&'b str>,
+        left: &mut usize,
+        room: &mut Room,
+    ) -> Result<Option<String>, &'static str> {
+        room.take_texts([name])?;
+        let Some((prefix, inside)) = group(name) else {
+            return Ok(Some(name.to_string()));
+        };
+        if open.len() == DEEPEST {
+            return Ok(None);
+        }
+        let mut all: Vec<String> = Vec::new();
+        for item in inside.split_whitespace() {
+            let own = [item.to_string()];
+            let (alias, inside) = self.inside(item, &own);
+            if !alias.is_empty() && open.contains(&alias) {
+                // It stands for itself, which adds nothing.
+                continue;
+            }
+            open.push(alias);
+            for item in inside {
+                if *left == 0 {
+                    break;
+                }
+                *left -= 1;
+                all.extend(self.plain_in(item, open, left, room)?);
+            }
+            open.pop();
+        }
+        Ok((!all.is_empty()).then(|| format!("{prefix}{{{}}}", all.join(" "))))
+    }
+
+    /// The name of the group that an item of another one stands for, with what
+    /// is in it. An item for itself has no name.
+    fn inside<'b: 'o, 'o>(&'b self, item: &str, own: &'o [String]) -> (&'b str, &'o [String]) {
+        match self.aliases.get_key_value(item) {
+            Some((alias, inside)) => (alias.as_str(), inside.as_slice()),
+            None => ("", own),
         }
     }
 
@@ -62,6 +123,16 @@ impl Buses {
             _ => scoped(scope, name),
         };
         room.take(1, scope.len())?;
+        if self.are_drawn {
+            let name = self.plain(text, room)?;
+            page.labels.extend(name.map(|name| NewLabel {
+                name,
+                kind: LabelKind::Signal,
+                at,
+                reach,
+            }));
+            return Ok(());
+        }
         match self.members(text, room)? {
             Some(members) => {
                 room.take(members.len(), scope.len())?;
@@ -94,19 +165,14 @@ impl Buses {
         left: &mut usize,
         room: &mut Room,
     ) -> Result<Option<Vec<String>>, &'static str> {
-        /// Groups in groups. KiCad has two of them at most.
-        const DEEPEST: usize = 16;
-        if let Some(start) = name.find('{').filter(|_| name.ends_with('}')) {
+        if let Some((prefix, inside)) = group(name) {
             let mut all = Vec::new();
             if open.len() == DEEPEST {
                 return Ok(Some(all));
             }
-            for item in name[start + 1..name.len() - 1].split_whitespace() {
+            for item in inside.split_whitespace() {
                 let own = [item.to_string()];
-                let (alias, inside) = match self.aliases.get_key_value(item) {
-                    Some((alias, inside)) => (alias.as_str(), inside.as_slice()),
-                    None => ("", own.as_slice()),
-                };
+                let (alias, inside) = self.inside(item, &own);
                 if !alias.is_empty() && open.contains(&alias) {
                     // It stands for itself, which adds nothing.
                     continue;
@@ -127,8 +193,8 @@ impl Buses {
                 }
                 open.pop();
             }
-            if start > 0 {
-                let prefix = format!("{}.", &name[..start]);
+            if !prefix.is_empty() {
+                let prefix = format!("{prefix}.");
                 room.take(all.len(), prefix.len())?;
                 all.iter_mut().for_each(|name| name.insert_str(0, &prefix));
             }
@@ -187,6 +253,11 @@ impl Buses {
         }
         Ok(())
     }
+}
+
+/// What is in front of and in the brackets of a group such as `USB{DP DM}`.
+fn group(name: &str) -> Option<(&str, &str)> {
+    name.strip_suffix('}')?.split_once('{')
 }
 
 /// The name, the lowest and the highest number of a bus such as `D[7..0]`.

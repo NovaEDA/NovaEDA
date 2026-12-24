@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use nova_core::{
     Align, Area, Board, Caption, Contour, Corner, Footprint, Id, Point, Project, Text, Track,
-    text_width,
+    text_width, whole,
 };
 
 use super::{Ids, Notes, Room, clean, point, unused};
@@ -54,15 +54,21 @@ impl Footprints {
         for (full_name, indices) in &self.known {
             kinds.extend((indices.iter()).map(|index| (&*self.all[*index].name, &**full_name)));
         }
-        for part in project.board.parts.values() {
-            let symbol = part.symbol.as_ref();
-            let symbol = symbol.and_then(|id| project.schematic.symbols.get_mut(id));
-            let Some(symbol) = symbol else {
+        let whole = whole(&project.schematic);
+        let linked: Vec<(Id, &Option<String>)> = (project.board.parts.values())
+            .filter_map(|part| Some((whole.origin(part.symbol?), &part.footprint)))
+            .collect();
+        drop(whole);
+        let mut done = HashSet::new();
+        for (id, footprint) in linked {
+            let Some(symbol) = project.schematic.symbols.get_mut(&id) else {
                 continue;
             };
             let kind = |name: &Option<String>| kinds.get(name.as_deref()?).copied();
-            if kind(&symbol.footprint).is_some_and(|known| kind(&part.footprint) == Some(known)) {
-                symbol.footprint.clone_from(&part.footprint);
+            let is_same = kind(&symbol.footprint).is_some_and(|own| kind(footprint) == Some(own));
+            // A symbol can stand for several parts. It follows the first.
+            if is_same && done.insert(id) {
+                symbol.footprint.clone_from(footprint);
             }
         }
     }
@@ -273,7 +279,8 @@ pub(crate) fn turned(size: (f64, f64), turn: u32) -> ((f64, f64), u32) {
 /// reference, if there is just one.
 pub(crate) fn link_by_reference(project: &mut Project) {
     let mut references: HashMap<&str, Option<Id>> = HashMap::new();
-    for (id, symbol) in &project.schematic.symbols {
+    let whole = whole(&project.schematic);
+    for (id, symbol) in &whole.schematic.symbols {
         (references.entry(&symbol.reference))
             .and_modify(|found| *found = None)
             .or_insert(Some(*id));

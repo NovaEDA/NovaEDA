@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use nova_core::{
     Align, Barred, Caption, Contour, Dimension, Drawing, FIRST_SHEET, Ink, InkShape, Joint,
     LabelKind, LandKind, LandShape, Layer, Limits, Making, Measure, Net, NetClass, Part, Plane,
-    Point, Shape, Side, Size, Sizes, Text, Via, check_design, erc, is_inside, nets,
+    Point, Schematic, Shape, Side, Size, Sizes, Text, Via, check_design, erc, id_in, is_inside,
+    nets, whole,
 };
 use nova_parser::import::{ImportedDesign, import_design, save_design};
 use nova_parser::parser::project::open_project;
@@ -99,7 +100,8 @@ fn mm(x: f64, y: f64) -> Point {
 
 /// The pins of each net with more than one, or with a name, such as `R1.2`.
 fn connections(design: &ImportedDesign) -> BTreeMap<String, Vec<String>> {
-    let symbols = &design.project.schematic.symbols;
+    let whole = whole(&design.project.schematic);
+    let symbols = &whole.schematic.symbols;
     let pins = |net: &Net| -> Vec<String> {
         (net.pins.iter())
             .map(|pin| format!("{}.{}", symbols[&pin.symbol].reference, pin.number))
@@ -379,19 +381,38 @@ fn sub_sheet(name: &str, file: &str, id: u128, pin: &str, at: &str) -> String {
     )
 }
 
+/// What a symbol is called for each use of its sheet, on the way there.
+fn instances(uses: &[(u128, &str, u32)]) -> String {
+    let paths = uses.iter().map(|(sheet, reference, unit)| {
+        let root = Uuid::from_u128(1);
+        let sheet = Uuid::from_u128(*sheet);
+        format!("(path \"/{root}/{sheet}\" (reference \"{reference}\") (unit {unit}))")
+    });
+    let paths: String = paths.collect();
+    format!("(instances (project \"a\" {paths}))")
+}
+
+/// Labels with their sheets, by name.
+fn labels(schematic: &Schematic) -> Vec<(&str, &str, LabelKind)> {
+    let mut labels: Vec<_> = (schematic.labels.values())
+        .map(|label| {
+            let sheet = schematic.sheet(label.sheet).unwrap();
+            (sheet.name.as_str(), label.name.as_str(), label.kind)
+        })
+        .collect();
+    labels.sort_by_key(|(sheet, name, kind)| (*sheet, *name, format!("{kind:?}")));
+    labels
+}
+
 #[test]
-fn a_sheet_that_is_used_twice_is_there_twice() {
+fn a_sheet_that_is_used_twice_has_two_blocks() {
     let dir = TempDir::new();
-    let (root, left, right) = (1, 21, 22);
-    let path = |id: u128| format!("/{}/{}", Uuid::from_u128(root), Uuid::from_u128(id));
-    let instances = format!(
-        "(instances (project \"a\" (path \"{}\" (reference \"R1\") (unit 1)) \
-         (path \"{}\" (reference \"R2\") (unit 1))))",
-        path(left),
-        path(right)
-    );
+    let (left, right) = (21, 22);
+    let uses = instances(&[(left, "R1", 1), (right, "R2", 1)]);
+    let resistor = symbol("Device:R", "R1", "", "50.8 50.8 0", &uses);
+    let id = resistor.split("(uuid \"").nth(1).unwrap()[..36].to_string();
     let child = [
-        symbol("Device:R", "R1", "", "50.8 50.8 0", &instances),
+        resistor,
         "(hierarchical_label \"IN\" (shape input) (at 50.8 46.99 90))".into(),
         "(label \"LOW\" (at 50.8 54.61 0))".into(),
         "(global_label \"ALL\" (shape input) (at 60 60 0))".into(),
@@ -406,11 +427,22 @@ fn a_sheet_that_is_used_twice_is_there_twice() {
         "(label \"SIGNAL\" (at 90 50 0))".into(),
     ];
     dir.write("a.kicad_sch", &sheet(&main.concat()));
+    let board = |sheet: u128, reference: &str| {
+        let sheet = Uuid::from_u128(sheet);
+        format!(
+            "(footprint \"a:A\" (at 0 0) (layer \"F.Cu\") (path \"/{sheet}/{id}\")
+             (property \"Reference\" \"{reference}\" (at 0 0)))"
+        )
+    };
+    let parts = [board(left, "X"), board(right, "R2")].concat();
+    dir.write(
+        "a.kicad_pcb",
+        &format!("(kicad_pcb (version 20240108) {parts})"),
+    );
     let design = dir.import("a.kicad_sch");
     expect(
         &design,
         &[
-            // The names of a port and of the net it is on are one.
             ("SIGNAL", &["R1.1", "R9.2"]),
             ("Right/IN", &["R2.1"]),
             // The same label on two sheets is two nets.
@@ -420,46 +452,158 @@ fn a_sheet_that_is_used_twice_is_there_twice() {
             ("ALL", &["J?.1", "J?.1"]),
         ],
     );
-    let conflicts: Vec<_> = (erc(&design.project).into_iter())
-        .filter(|finding| finding.message.contains("also named"))
-        .collect();
-    assert_eq!(conflicts, []);
 
-    // Each use is a sheet of its own, on which all is where it was.
     let schematic = &design.project.schematic;
     let sheets: Vec<(&str, &str)> = (schematic.sheets.iter())
         .map(|sheet| (sheet.name.as_str(), sheet.file.as_str()))
         .collect();
-    let left = ("Left", "sheets/Left.nva_sch");
-    assert_eq!(sheets, [("", ""), left, ("Right", "sheets/Right.nva_sch")]);
-    let mut labels: Vec<_> = (schematic.labels.values())
-        .map(|label| {
-            let sheet = schematic.sheet(label.sheet).unwrap();
-            (sheet.name.as_str(), label.name.as_str(), label.kind)
-        })
-        .collect();
-    labels.sort_by_key(|(sheet, name, _)| (*sheet, *name));
-    use LabelKind::{Global, Signal};
+    assert_eq!(sheets, [("", ""), ("child", "sheets/child.nva_sch")]);
+    use LabelKind::{Global, Port, Signal};
     assert_eq!(
-        labels,
+        labels(schematic),
         [
-            // The pin of the sheet, on which nothing else is.
-            ("", "Right/IN", Global),
-            ("", "SIGNAL", Global),
-            ("", "SIGNAL", Global),
-            ("Left", "ALL", Global),
-            ("Left", "LOW", Signal),
-            ("Left", "SIGNAL", Global),
-            ("Right", "ALL", Global),
-            ("Right", "LOW", Signal),
-            ("Right", "Right/IN", Global),
+            ("", "SIGNAL", Signal),
+            ("child", "ALL", Global),
+            ("child", "IN", Port),
+            ("child", "LOW", Signal),
         ]
     );
-    let resistors: Vec<_> = (schematic.symbols.values())
-        .filter(|symbol| ["R1", "R2"].contains(&symbol.reference.as_str()))
-        .map(|symbol| symbol.at)
+    let resistor = |reference: &str| {
+        let symbols = schematic.symbols.iter();
+        let mut symbols = symbols.filter(|(_, symbol)| symbol.reference == reference);
+        symbols.next().map(|(id, symbol)| (*id, symbol.at))
+    };
+    let (inside, at) = resistor("R1").unwrap();
+    assert_eq!((at, resistor("R2")), (mm(50.8, 50.8), None));
+    let blocks: Vec<_> = (schematic.blocks.values())
+        .map(|block| {
+            let pins = block.pins.iter().map(|pin| (pin.name.as_str(), pin.at));
+            let references = block.references.iter();
+            let references = references.map(|(path, name)| (path.clone(), name.as_str()));
+            (
+                block.name.as_str(),
+                block.at,
+                block.size,
+                pins.collect::<Vec<_>>(),
+                references.collect::<Vec<_>>(),
+            )
+        })
         .collect();
-    assert_eq!(resistors, [mm(50.8, 50.8); 2]);
+    let (one, two) = (mm(100.0, 50.0), mm(100.0, 100.0));
+    assert!(
+        schematic
+            .blocks
+            .values()
+            .all(|block| block.file == "sheets/child.nva_sch")
+    );
+    assert_eq!(
+        blocks,
+        [
+            ("Left", one, size(20.0, 20.0), vec![("IN", one)], vec![]),
+            (
+                "Right",
+                two,
+                size(20.0, 20.0),
+                vec![("IN", two)],
+                vec![(vec![inside], "R2")]
+            ),
+        ]
+    );
+    // The parts on the board belong to the symbol in one of the blocks.
+    let whole = whole(schematic);
+    let mut linked: Vec<_> = (design.project.board.parts.values())
+        .map(|part| {
+            let symbol = &whole.schematic.symbols[&part.symbol.unwrap()];
+            (part.reference.as_str(), symbol.reference.as_str())
+        })
+        .collect();
+    linked.sort_unstable();
+    assert_eq!(linked, [("R2", "R2"), ("X", "R1")]);
+}
+
+#[test]
+fn a_sheet_with_other_units_for_each_use_is_there_for_each() {
+    let dir = TempDir::new();
+    let uses = instances(&[(21, "U1", 1), (22, "U1", 2)]);
+    let child = [
+        symbol("Mine:Dual", "U1", "LM", "50.8 50.8 0", &uses),
+        "(hierarchical_label \"IN\" (shape input) (at 45.72 50.8 90))".into(),
+        "(label \"OUT\" (at 55.88 50.8 0))".into(),
+        "(global_label \"ALL\" (shape input) (at 60 60 0))".into(),
+        symbol("Mine:Corner", "J?", "", "57.46 65.08 0", ""),
+    ];
+    dir.write("child.kicad_sch", &sheet(&child.concat()));
+    let main = [
+        sub_sheet("Left", "child.kicad_sch", 21, "IN", "100 50"),
+        sub_sheet("Right", "child.kicad_sch", 22, "IN", "100 100"),
+        symbol("Device:R", "R9", "", "80 46.19 0", ""),
+        wire("80 50", "100 50"),
+        "(label \"SIGNAL\" (at 90 50 0))".into(),
+    ];
+    dir.write("a.kicad_sch", &sheet(&main.concat()));
+    let design = dir.import("a.kicad_sch");
+    let found = connections(&design);
+    for (name, pins) in [
+        ("SIGNAL", ["R9.2", "U1.1"].as_slice()),
+        ("Left/OUT", &["U1.2"]),
+        ("U1.3", &["U1.3"]),
+        ("Right/OUT", &["U1.4"]),
+        ("ALL", &["J?.1", "J?.1"]),
+    ] {
+        assert_eq!(
+            found.get(name).map_or(&[][..], Vec::as_slice),
+            pins,
+            "{name}: {found:?}"
+        );
+    }
+    let schematic = &design.project.schematic;
+    let sheets: Vec<&str> = (schematic.sheets.iter())
+        .map(|sheet| sheet.file.as_str())
+        .collect();
+    assert_eq!(sheets, ["", "sheets/Left.nva_sch", "sheets/Right.nva_sch"]);
+    assert!(schematic.blocks.is_empty());
+    let dual = (schematic.symbols.values()).filter(|symbol| symbol.reference == "U1");
+    assert_eq!(dual.count(), 1);
+    let notes = design.notes.join("\n");
+    assert!(notes.contains("each use of a sheet"), "{notes}");
+}
+
+#[test]
+fn a_flag_for_power_stays_where_its_net_is_one() {
+    let dir = TempDir::new();
+    let flag = |at: &str| symbol("power:PWR_FLAG", "#FLG1", "PWR_FLAG", at, "");
+    let child = [
+        flag("10 10 0"),
+        "(global_label \"VCC\" (shape input) (at 10 10 0))".into(),
+        flag("20 10 0"),
+        "(label \"OWN\" (at 20 10 0))".into(),
+    ];
+    dir.write("child.kicad_sch", &sheet(&child.concat()));
+    let main = [
+        sub_sheet("Left", "child.kicad_sch", 21, "", "100 50"),
+        sub_sheet("Right", "child.kicad_sch", 22, "", "100 100"),
+        flag("30 10 0"),
+        "(label \"VIN\" (at 30 10 0))".into(),
+    ];
+    let main = main
+        .concat()
+        .replace("(pin \"\" input (at 100 50 180))", "");
+    let main = main.replace("(pin \"\" input (at 100 100 180))", "");
+    dir.write("a.kicad_sch", &sheet(&main));
+    let design = dir.import("a.kicad_sch");
+    use LabelKind::{Global, Power, Signal};
+    assert_eq!(
+        labels(&design.project.schematic),
+        [
+            ("", "VIN", Power),
+            ("", "VIN", Signal),
+            ("child", "OWN", Signal),
+            ("child", "VCC", Global),
+            ("child", "VCC", Power),
+        ]
+    );
+    let notes = design.notes.join("\n");
+    assert!(notes.contains("left out 1 power flag"), "{notes}");
 }
 
 #[test]
@@ -479,6 +623,7 @@ fn the_units_of_a_part_come_together_on_one_sheet() {
     dir.write("a.kicad_sch", &sheet(&main.concat()));
     let design = dir.import("a.kicad_sch");
     let schematic = &design.project.schematic;
+    assert_eq!(schematic.blocks.len(), 1);
     let symbols: Vec<_> = schematic.symbols.values().collect();
     assert_eq!(symbols.len(), 1);
     assert_eq!(
@@ -528,10 +673,48 @@ fn buses_reach_other_sheets() {
         "(label \"DATA0\" (at 30 53.81 0))".into(),
     ];
     dir.write("a.kicad_sch", &sheet(&main.concat()));
+    let design = dir.import("a.kicad_sch");
     expect(
-        &dir.import("a.kicad_sch"),
+        &design,
         &[("DATA0", &["R2.2"]), ("DATA1", &["R1.1", "R2.1"])],
     );
+    let schematic = &design.project.schematic;
+    assert_eq!(schematic.buses.len(), 2);
+    let block = schematic.blocks.values().next().unwrap();
+    assert_eq!(block.pins[0].name, "D[0..1]");
+}
+
+#[test]
+fn wires_leave_a_bus_over_its_entries() {
+    let dir = TempDir::new();
+    let entry = |at: &str, size: &str| format!("(bus_entry (at {at}) (size {size}))");
+    let items = [
+        "(bus (pts (xy 10 10) (xy 10 80)))".to_string(),
+        "(bus (pts (xy 20 82) (xy 30 82)))".into(),
+        "(label \"D[0..1]\" (at 10 80 0))".into(),
+        // Two of them begin at one point of the bus.
+        entry("10 20", "2 2"),
+        entry("10 20", "-2 2"),
+        wire("12 22", "20 22"),
+        "(label \"D0\" (at 20 22 0))".into(),
+        wire("8 22", "0 22"),
+        "(label \"D1\" (at 0 22 0))".into(),
+        symbol("Device:R", "R1", "", "20 25.81 0", ""),
+        symbol("Device:R", "R2", "", "0 25.81 0", ""),
+        // From bus to bus.
+        "(bus (pts (xy 18 80) (xy 10 80)))".into(),
+        entry("18 80", "2 2"),
+        "(label \"D[0..1]\" (at 30 82 0))".into(),
+    ];
+    dir.write("a.kicad_sch", &sheet(&items.concat()));
+    let design = dir.import("a.kicad_sch");
+    expect(&design, &[("D0", &["R1.1"]), ("D1", &["R2.1"])]);
+    let schematic = &design.project.schematic;
+    assert_eq!((schematic.wires.len(), schematic.buses.len()), (4, 4));
+    let of_buses: Vec<_> = (erc(&design.project).into_iter())
+        .filter(|finding| finding.message.contains("bus"))
+        .collect();
+    assert_eq!(of_buses, []);
 }
 
 const BOARD: &str = r#"(kicad_pcb (version 20240108)
@@ -1139,9 +1322,14 @@ fn a_part_on_the_board_knows_its_symbol() {
         let project = &design.project;
         let (symbol, placed) = project.schematic.symbols.iter().next().unwrap();
         assert_eq!(symbol.to_string(), id);
+        let block = project.schematic.blocks.keys().next().unwrap();
         assert_eq!(placed.footprint.as_deref(), Some("TWO"));
         let part = (project.board.parts.values()).find(|part| part.reference == "R1");
-        assert_eq!(part.unwrap().symbol, Some(*symbol), "{name}");
+        assert_eq!(
+            part.unwrap().symbol,
+            Some(id_in(&[*block], *symbol)),
+            "{name}"
+        );
     }
 }
 
@@ -1313,13 +1501,36 @@ fn an_alias_of_a_bus_can_name_itself() {
     let items = "(bus_alias \"A\" (members \"{A}\" \"{A A}\" \"X\"))\n\
                  (label \"{A}\" (at 10 10 0))\n(bus (pts (xy 10 10) (xy 10 80)))\n";
     dir.write("a.kicad_sch", &sheet(items));
-    assert!(
-        dir.import("a.kicad_sch")
-            .project
-            .schematic
-            .labels
-            .is_empty()
-    );
+    let design = dir.import("a.kicad_sch");
+    let labels: Vec<_> = design.project.schematic.labels.values().collect();
+    assert_eq!(labels[0].name, "{X}");
+    assert!(nets(&design.project).is_empty());
+}
+
+#[test]
+fn a_sheet_that_is_used_often_is_read_once() {
+    let dir = TempDir::new();
+    let texts = format!("(text \"{}\" (at 0 0 0))", "a".repeat(1_000_000));
+    dir.write("child.kicad_sch", &sheet(&texts));
+    let uses = (0..200).map(|i| sub_sheet(&format!("S{i}"), "child.kicad_sch", i, "IN", "0 0"));
+    dir.write("a.kicad_sch", &sheet(&uses.collect::<String>()));
+    let schematic = dir.import("a.kicad_sch").project.schematic;
+    assert_eq!((schematic.sketches.len(), schematic.blocks.len()), (1, 200));
+}
+
+/// Two uses of a sheet that must become two sheets.
+const APART: &str = r#"
+(sheet (at 900 0) (size 1 1) (uuid "00000000-0000-0000-0000-0000000000a1")
+  (property "Sheetname" "Apart1") (property "Sheetfile" "apart.kicad_sch"))
+(sheet (at 900 9) (size 1 1) (uuid "00000000-0000-0000-0000-0000000000a2")
+  (property "Sheetname" "Apart2") (property "Sheetfile" "apart.kicad_sch"))
+"#;
+
+/// Writes the sheet that [`APART`] uses.
+fn apart(dir: &TempDir) {
+    let uses = instances(&[(0xa1, "U1", 1), (0xa2, "U1", 2)]);
+    let dual = symbol("Mine:Dual", "U1", "LM", "0 0 0", &uses);
+    dir.write("apart.kicad_sch", &sheet(&dual));
 }
 
 #[test]
@@ -1341,15 +1552,21 @@ fn a_small_file_cannot_fill_the_memory() {
 
     let long = "a".repeat(100_000);
     let bus = |name: &str| format!("(label \"{name}\" (at 0 0 0))");
-    fails(&sheet(&bus("D[0..4000]").repeat(2000)));
-    fails(&sheet(&bus(&format!("{long}[0..4000]"))));
-    fails(&sheet(&bus(&format!("{long}{{{}}}", "a ".repeat(4000)))));
+    let alias = format!("(bus_alias \"A\" (members \"{long}\"))");
+    fails(&sheet(&format!("{alias} {}", bus("{A}").repeat(2000))));
+    let apart = |text: &str| {
+        apart(&dir);
+        sheet(&format!("{APART} {text}"))
+    };
+    fails(&apart(&bus("D[0..4000]").repeat(2000)));
+    fails(&apart(&bus(&format!("{long}[0..4000]"))));
+    fails(&apart(&bus(&format!("{long}{{{}}}", "a ".repeat(4000)))));
 
-    // A sheet with much on it that is used often.
+    // A sheet with much on it that is used often, and cannot stay one.
     let texts = format!("(text \"{}\" (at 0 0 0))", "a".repeat(1_000_000));
     dir.write("child.kicad_sch", &sheet(&texts));
     let uses = (0..200).map(|i| sub_sheet(&format!("S{i}"), "child.kicad_sch", i, "IN", "0 0"));
-    let uses = sheet(&uses.collect::<String>());
+    let uses = apart(&uses.collect::<String>());
     fails(&uses);
     // Figures take more room than what is written about them.
     let boxes = "(rectangle (start 0 0) (end 1 1))".repeat(3000);
@@ -1370,18 +1587,25 @@ fn a_long_name_is_not_copied_without_end() {
     let many = |item: &dyn Fn(usize) -> String| (0..2000).map(item).collect::<String>();
     let label = |i| format!("(label \"N{i}\" (at {i} 0 0))");
 
-    // The name of a sheet is in front of the names on it.
+    // The name of a sheet is in front of the names on it, if it is there for
+    // each use.
+    apart(&dir);
     dir.write("child.kicad_sch", &sheet(&many(&label)));
-    let child = |name: &str| sub_sheet(name, "child.kicad_sch", 5, "IN", "0 0");
+    let child = |name: &str| {
+        let child = sub_sheet(name, "child.kicad_sch", 5, "IN", "0 0");
+        format!("{APART} {child}")
+    };
     fails("labels of a sheet", &sheet(&child(&long)));
     let power = "(symbol (lib_id \"power:GND\") (at 0 0 0) (property \"Value\" \"V\"))";
     let local = sheet(&power.repeat(2000)).replace("(power)", "(power local)");
     dir.write("child.kicad_sch", &local);
     fails("supplies of a sheet", &sheet(&child(&long)));
-    let inner = many(&|i| sub_sheet(&format!("S{i}"), "b.kicad_sch", 6, "", "0 0"));
+    let inner = (0..900).map(|i| sub_sheet(&format!("S{i}"), "b.kicad_sch", 6, "", "0 0"));
+    let inner: String = inner.collect();
+    dir.write("b.kicad_sch", &sheet(""));
     let inner = inner.replace("(pin \"\" input (at 0 0 180))", "");
     dir.write("child.kicad_sch", &sheet(&inner));
-    fails("sheets of a sheet", &sheet(&child(&long)));
+    fails("sheets of a sheet", &sheet(&child(&long.repeat(2))));
 
     // So is its ID in front of what is on it.
     dir.write(
@@ -1422,14 +1646,16 @@ fn a_long_name_is_not_copied_without_end() {
     // Labels that get the name of their net.
     let links = many(&|i| format!("(hierarchical_label \"H{i}\" (at {i} 0 0))"));
     let net = format!(
-        "{} (global_label \"{long}\" (at 0 0 0)) {links}",
+        "{APART} {} (global_label \"{long}\" (at 0 0 0)) {links}",
         wire("0 0", "2000 0")
     );
     fails("labels of a net", &sheet(&net));
 
     // Buses that are one take the names of the first.
     let buses = many(&|i| format!("(label \"{{B{i}}}\" (at {i} 0 0))"));
-    let bus = format!("(bus (pts (xy 0 0) (xy 2000 0))) (label \"{{{long}}}\" (at 0 0 0)) {buses}");
+    let bus = format!(
+        "{APART} (bus (pts (xy 0 0) (xy 2000 0))) (label \"{{{long}}}\" (at 0 0 0)) {buses}"
+    );
     fails("buses", &sheet(&bus));
 }
 
@@ -1505,7 +1731,7 @@ fn what_is_taken_over_can_be_saved_and_opened() {
     // Nothing that is there is written over.
     assert!(save_design(&folder, "taken", &design.project).is_err());
     let other = dir.0.join("other");
-    let file = dir.write("other/sheets/My_ sheet_1.nva_sch", "mine");
+    let file = dir.write("other/sheets/b.nva_sch", "mine");
     let error = save_design(&other, "other", &design.project).unwrap_err();
     assert!(error.to_string().contains("already exists"), "{error}");
     assert_eq!(fs::read_to_string(file).unwrap(), "mine");

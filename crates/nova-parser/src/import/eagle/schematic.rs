@@ -228,6 +228,7 @@ impl<'a> Reader<'a, '_> {
                 reference: clean(name),
                 value: std::mem::take(&mut device.value),
                 footprint,
+                copies: Vec::new(),
             });
             Some(self.parts.len() - 1)
         };

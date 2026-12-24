@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 
 use nova_core::{
-    Area, Direction, FIRST_SHEET, Id, Ink, InkShape, LabelKind, NoConnect, PlacedSymbol, Point,
-    PointIndex, Shape, Sketch, Wire,
+    Area, Block, Direction, FIRST_SHEET, Id, Ink, InkShape, LabelKind, NoConnect, PlacedSymbol,
+    Point, PointIndex, Shape, Sketch, Wire,
 };
 
 use super::Ids;
@@ -106,6 +106,8 @@ pub(crate) enum Reach {
     /// It only links a sheet with another. If the net has a better name, it
     /// gets that.
     Link,
+    /// One sheet, and the pins of the blocks that show it.
+    Port,
 }
 
 #[derive(Debug, Clone)]
@@ -123,9 +125,12 @@ pub(crate) struct Page {
     pub(crate) name: String,
     pub(crate) units: Vec<Unit>,
     pub(crate) wires: Vec<(Id, Wire)>,
+    pub(crate) buses: Vec<(Id, Wire)>,
     pub(crate) labels: Vec<NewLabel>,
     pub(crate) no_connects: Vec<(Id, NoConnect)>,
     pub(crate) sketches: Vec<(Id, Sketch)>,
+    /// Blocks, each with the number of the page that it shows.
+    pub(crate) blocks: Vec<(Id, usize, Block)>,
 }
 
 impl Page {
@@ -136,7 +141,10 @@ impl Page {
             points.map(|point| unit.place.point(point))
         });
         let units = self.units.iter().map(|unit| unit.place.at);
-        let wires = (self.wires.iter()).flat_map(|(_, wire)| [wire.from, wire.to]);
+        let wires = self.wires.iter().chain(&self.buses);
+        let wires = wires.flat_map(|(_, wire)| [wire.from, wire.to]);
+        let blocks = self.blocks.iter();
+        let blocks = blocks.flat_map(|(_, _, block)| [block.at, block.end()]);
         let labels = self.labels.iter().map(|label| label.at);
         let marks = self.no_connects.iter().map(|(_, mark)| mark.at);
         let sketches = (self.sketches.iter()).flat_map(|(_, sketch)| match &sketch.ink.shape {
@@ -146,6 +154,7 @@ impl Page {
         let all = (shapes.chain(units).chain(wires))
             .chain(labels)
             .chain(marks)
+            .chain(blocks)
             .chain(sketches);
         Area::around(all).map(|area| (area.from, area.to))
     }
@@ -175,16 +184,18 @@ impl Page {
     fn add(&mut self, other: Page) {
         self.units.extend(other.units);
         self.wires.extend(other.wires);
+        self.buses.extend(other.buses);
         self.labels.extend(other.labels);
         self.no_connects.extend(other.no_connects);
         self.sketches.extend(other.sketches);
+        self.blocks.extend(other.blocks);
     }
 
     fn shift(&mut self, by: Point) {
         for unit in &mut self.units {
             unit.place.at = plus(unit.place.at, by);
         }
-        for (_, wire) in &mut self.wires {
+        for (_, wire) in self.wires.iter_mut().chain(&mut self.buses) {
             wire.from = plus(wire.from, by);
             wire.to = plus(wire.to, by);
         }
@@ -196,6 +207,9 @@ impl Page {
         }
         for (_, sketch) in &mut self.sketches {
             sketch.ink.shape = sketch.ink.shape.map(|point| plus(point, by));
+        }
+        for (_, _, block) in &mut self.blocks {
+            *block = block.clone().moved_to(plus(block.at, by));
         }
     }
 
@@ -217,35 +231,38 @@ impl Page {
         }
     }
 
-    /// Divides wires where a junction joins two that only cross. Where
+    /// Divides wires and buses where a junction joins two that only cross. Where
     /// something ends on a wire, it is joined without that.
     pub(crate) fn join_at(&mut self, junctions: &[Point], ids: &mut Ids) {
-        let mut ends: HashSet<Point> = (self.wires.iter())
-            .flat_map(|(_, wire)| [wire.from, wire.to])
-            .collect();
         let junctions = PointIndex::new(junctions.iter().map(|at| (*at, ())));
-        for index in 0..self.wires.len() {
-            let wire = self.wires[index].1;
-            let mut cuts: Vec<Point> = (junctions.on(&wire).map(|(at, ())| at))
-                .filter(|at| ends.insert(*at))
-                .collect();
-            cuts.sort_by_key(|at| {
-                let (x, y) = (at.x.abs_diff(wire.from.x), at.y.abs_diff(wire.from.y));
-                u128::from(x) + u128::from(y)
-            });
-            let mut last = index;
-            for at in cuts {
-                let to = std::mem::replace(&mut self.wires[last].1.to, at);
-                last = self.wires.len();
-                self.wires.push((
-                    ids.take(None),
-                    Wire {
-                        sheet: FIRST_SHEET,
-                        from: at,
-                        to,
-                    },
-                ));
-            }
+        cut_at(&mut self.wires, &junctions, ids);
+        cut_at(&mut self.buses, &junctions, ids);
+    }
+}
+
+fn cut_at(lines: &mut Vec<(Id, Wire)>, junctions: &PointIndex<()>, ids: &mut Ids) {
+    let mut ends: HashSet<Point> = (lines.iter())
+        .flat_map(|(_, line)| [line.from, line.to])
+        .collect();
+    for index in 0..lines.len() {
+        let line = lines[index].1;
+        let mut cuts: Vec<Point> = (junctions.on(&line).map(|(at, ())| at))
+            .filter(|at| ends.insert(*at))
+            .collect();
+        cuts.sort_by_key(|at| {
+            let (x, y) = (at.x.abs_diff(line.from.x), at.y.abs_diff(line.from.y));
+            u128::from(x) + u128::from(y)
+        });
+        let mut last = index;
+        for at in cuts {
+            let to = std::mem::replace(&mut lines[last].1.to, at);
+            last = lines.len();
+            let rest = Wire {
+                sheet: FIRST_SHEET,
+                from: at,
+                to,
+            };
+            lines.push((ids.take(None), rest));
         }
     }
 }

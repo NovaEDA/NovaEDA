@@ -23,6 +23,8 @@ pub(crate) struct Part {
     pub(crate) reference: String,
     pub(crate) value: String,
     pub(crate) footprint: Option<String>,
+    /// What it is called where other blocks lead to it, with their IDs.
+    pub(crate) copies: Vec<(Vec<Id>, String)>,
 }
 
 /// A position in the drawing of a symbol of another program, in millimeters
@@ -67,86 +69,11 @@ pub(crate) fn finish_schematic(
 ) -> Result<(), &'static str> {
     let Drawn {
         parts,
-        mut pages,
+        pages,
         mut same_nets,
     } = drawn;
-    let pin_names = pin_names(&parts);
-    gather_units(&parts, &pin_names, &mut pages, room, notes)?;
-    let mut files = HashSet::new();
-    let sheets: Vec<Sheet> = (pages.iter_mut().skip(1))
-        .map(|page| {
-            let file = Sheet::free_file(&page.name, |file| !files.insert(file.to_lowercase()));
-            Sheet::new(std::mem::take(&mut page.name), file)
-        })
-        .collect();
-    let mut schematic = Schematic::default();
-    if let (Some(first), Some(page)) = (schematic.sheets.first_mut(), pages.first_mut()) {
-        first.name = std::mem::take(&mut page.name);
-    }
-    schematic.sheets.extend(sheets);
-
-    // The labels, and the units of each part with the number of its sheet.
-    let mut labels: Vec<(usize, NewLabel)> = Vec::new();
-    let mut units: Vec<Vec<(Vec<Shape>, Place)>> = parts.iter().map(|_| Vec::new()).collect();
-    let mut homes = vec![0; parts.len()];
-    for (number, page) in pages.into_iter().enumerate() {
-        for unit in page.units {
-            homes[unit.part] = number;
-            units[unit.part].push((unit.shapes, unit.place));
-        }
-        labels.extend(page.labels.into_iter().map(|label| (number, label)));
-        let drawing = Schematic {
-            wires: page.wires.into_iter().collect(),
-            no_connects: page.no_connects.into_iter().collect(),
-            sketches: page.sketches.into_iter().collect(),
-            ..Schematic::default()
-        };
-        schematic.add_page(schematic.sheets[number].id, drawing);
-    }
-
-    let mut symbols = Symbols::default();
-    for (index, (part, units)) in parts.into_iter().zip(units).enumerate() {
-        let Some(&(_, first)) = units.first() else {
-            continue;
-        };
-        let (mut shapes, place): (Vec<Shape>, _) = if units.len() == 1 {
-            (
-                units.into_iter().flat_map(|(shapes, _)| shapes).collect(),
-                first,
-            )
-        } else {
-            let put = |(shapes, place): (Vec<Shape>, Place)| {
-                let shape = move |shape| place.shape(&shape, first.at);
-                shapes.into_iter().map(shape)
-            };
-            let place = Place {
-                at: first.at,
-                turn: 0,
-                flip: false,
-            };
-            (units.into_iter().flat_map(put).collect(), place)
-        };
-        // Nets are named after the parts on them, one for each pin at most.
-        let pins = shapes.iter().filter(|shape| matches!(shape, Shape::Pin(_)));
-        room.take(pins.count(), part.reference.len())?;
-        let more = keep_first_pins(&mut shapes, &pin_names[index], &place);
-        labels.extend(more.into_iter().map(|label| (homes[index], label)));
-        let lib = part.info.map(|info| {
-            let name = symbols.add(&part.group, SymbolInfo { shapes, ..info });
-            format!("{library}/{name}")
-        });
-        let symbol = PlacedSymbol {
-            sheet: schematic.sheets[homes[index]].id,
-            lib,
-            reference: part.reference,
-            value: part.value,
-            footprint: part.footprint,
-            at: place.at,
-            turn: place.turn,
-            flip: place.flip,
-        };
-        schematic.symbols.insert(part.id, symbol);
-    }
+    let labels = lay_out(project, library, parts, pages, room, notes)?;
+    let mut schematic = std::mem::take(&mut project.schematic);
 
     // A name of one sheet is not the global net of that name.
     let global: HashSet<String> = (labels.iter())
@@ -189,12 +116,117 @@ pub(crate) fn finish_schematic(
     }
 
     project.schematic = schematic;
-    if !symbols.groups.is_empty() {
-        project.libraries.symbols.push(symbols.finish(library));
-    }
     settle_names(project, &reaches, &same_nets, room)?;
     narrow_names(&mut project.schematic, &global);
     Ok(())
+}
+
+/// Puts everything but the labels on the sheets of the project, and the symbols
+/// into a library. Returns the labels with the numbers of their sheets.
+pub(super) fn lay_out(
+    project: &mut Project,
+    library: &str,
+    parts: Vec<Part>,
+    mut pages: Vec<Page>,
+    room: &mut Room,
+    notes: &mut Notes,
+) -> Result<Vec<(usize, NewLabel)>, &'static str> {
+    let pin_names = pin_names(&parts);
+    gather_units(&parts, &pin_names, &mut pages, room, notes)?;
+    let mut files = HashSet::new();
+    let sheets: Vec<Sheet> = (pages.iter_mut().skip(1))
+        .map(|page| {
+            let file = Sheet::free_file(&page.name, |file| !files.insert(file.to_lowercase()));
+            Sheet::new(std::mem::take(&mut page.name), file)
+        })
+        .collect();
+    let mut schematic = Schematic::default();
+    if let (Some(first), Some(page)) = (schematic.sheets.first_mut(), pages.first_mut()) {
+        first.name = std::mem::take(&mut page.name);
+    }
+    schematic.sheets.extend(sheets);
+
+    // The labels, and the units of each part with the number of its sheet.
+    let mut labels: Vec<(usize, NewLabel)> = Vec::new();
+    let mut units: Vec<Vec<(Vec<Shape>, Place)>> = parts.iter().map(|_| Vec::new()).collect();
+    let mut homes = vec![0; parts.len()];
+    for (number, page) in pages.into_iter().enumerate() {
+        for unit in page.units {
+            homes[unit.part] = number;
+            units[unit.part].push((unit.shapes, unit.place));
+        }
+        labels.extend(page.labels.into_iter().map(|label| (number, label)));
+        let blocks = page.blocks.into_iter().map(|(id, shown, mut block)| {
+            block.file.clone_from(&schematic.sheets[shown].file);
+            (id, block)
+        });
+        let drawing = Schematic {
+            blocks: blocks.collect(),
+            wires: page.wires.into_iter().collect(),
+            buses: page.buses.into_iter().collect(),
+            no_connects: page.no_connects.into_iter().collect(),
+            sketches: page.sketches.into_iter().collect(),
+            ..Schematic::default()
+        };
+        schematic.add_page(schematic.sheets[number].id, drawing);
+    }
+
+    let mut symbols = Symbols::default();
+    for (index, (part, units)) in parts.into_iter().zip(units).enumerate() {
+        let Some(&(_, first)) = units.first() else {
+            continue;
+        };
+        let (mut shapes, place): (Vec<Shape>, _) = if units.len() == 1 {
+            (
+                units.into_iter().flat_map(|(shapes, _)| shapes).collect(),
+                first,
+            )
+        } else {
+            let put = |(shapes, place): (Vec<Shape>, Place)| {
+                let shape = move |shape| place.shape(&shape, first.at);
+                shapes.into_iter().map(shape)
+            };
+            let place = Place {
+                at: first.at,
+                turn: 0,
+                flip: false,
+            };
+            (units.into_iter().flat_map(put).collect(), place)
+        };
+        // Nets are named after the parts on them, one for each pin at most.
+        let pins = shapes.iter().filter(|shape| matches!(shape, Shape::Pin(_)));
+        room.take(pins.count(), part.reference.len())?;
+        let more = keep_first_pins(&mut shapes, &pin_names[index], &place);
+        labels.extend(more.into_iter().map(|label| (homes[index], label)));
+        let lib = part.info.map(|info| {
+            let name = symbols.add(&part.group, SymbolInfo { shapes, ..info });
+            format!("{library}/{name}")
+        });
+        for (blocks, reference) in part.copies {
+            if let Some((first, rest)) = blocks.split_first()
+                && let Some(block) = schematic.blocks.get_mut(first)
+            {
+                let path = rest.iter().copied().chain([part.id]).collect();
+                block.references.insert(path, reference);
+            }
+        }
+        let symbol = PlacedSymbol {
+            sheet: schematic.sheets[homes[index]].id,
+            lib,
+            reference: part.reference,
+            value: part.value,
+            footprint: part.footprint,
+            at: place.at,
+            turn: place.turn,
+            flip: place.flip,
+        };
+        schematic.symbols.insert(part.id, symbol);
+    }
+    project.schematic = schematic;
+    if !symbols.groups.is_empty() {
+        project.libraries.symbols.push(symbols.finish(library));
+    }
+    Ok(labels)
 }
 
 /// What the pins of each part are called by labels: its reference, or if

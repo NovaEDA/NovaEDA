@@ -4,7 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use nova_core::{
-    FIRST_SHEET, Id, Ink, InkShape, NoConnect, PinKind, Point, PointIndex, Project, Shape, Wire,
+    Block, BlockPin, FIRST_SHEET, Id, Ink, InkShape, NoConnect, PinKind, Point, PointIndex,
+    Project, Shape, Size, Wire, id_in,
 };
 
 use super::board::id_of;
@@ -14,6 +15,7 @@ use super::names::{net_name, plain_name, scoped};
 use super::symbols::{Drawing, UnitDrawing, add_properties, drawing, info_of};
 use super::texts::{text, text_box};
 use super::{children, find, is_filled, is_yes, list, number, pair, points, sheet_curve, word};
+use crate::import::build::blocks::finish_blocks;
 use crate::import::build::board::Footprints;
 use crate::import::build::page::{NewLabel, Page, Place, Reach, Unit};
 use crate::import::build::schematic::{Drawn, NetName, Part, finish_schematic, supply_kind};
@@ -64,7 +66,8 @@ fn drawn(node: &Node, name: &str, items: &[Node]) -> Result<Vec<Ink>, ParseError
 }
 
 /// Reads the schematic whose first sheet is `file` into the project. Returns
-/// the symbols by their path, such as `/<sheet>/<symbol>`.
+/// the symbols by their path, such as `/<sheet>/<symbol>`, with their IDs in the
+/// whole design.
 pub(super) fn read(
     file: &Path,
     project: &mut Project,
@@ -73,46 +76,35 @@ pub(super) fn read(
 ) -> Result<HashMap<String, Id>, ImportError> {
     let folder = file.parent().filter(|folder| *folder != Path::new(""));
     let folder = folder.unwrap_or(Path::new("."));
-    let mut reader = Reader {
-        folder: std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf()),
-        libraries: footprint_folders(folder),
-        footprints,
-        notes,
-        ids: Ids::default(),
-        root: None,
-        placed: HashMap::new(),
-        parts: Vec::new(),
-        units: HashMap::new(),
-        pages: Vec::new(),
-        same_nets: Vec::new(),
-        symbols: HashMap::new(),
-        open: Vec::new(),
-        read: HashSet::new(),
-        room: Room::default(),
-        flags: 0,
-        touching: 0,
-    };
-    reader.sheet(file, "", "")?;
-    if reader.touching > 0 {
-        reader.notes.say(format!(
-            "joined what only touches a wire in {} places, where KiCad has no junction",
-            reader.touching
-        ));
+    let fail = |why: &'static str| ImportError::new(file, why);
+    let before = notes.clone();
+    let mut reader = Reader::new(folder, Way::Blocks, &mut *footprints, &mut *notes);
+    reader.blocks(file)?;
+    if reader.way == Way::Blocks {
+        reader.finish_notes();
+        let mut ids = reader.ids;
+        let (parts, pages) = (reader.parts, reader.pages);
+        let (room, notes) = (&mut reader.room, reader.notes);
+        finish_blocks(project, LIBRARY, parts, pages, &mut ids, room, notes).map_err(fail)?;
+        return Ok(reader.symbols);
     }
+
+    *notes = before;
+    notes.say(
+        "each use of a sheet has become a sheet of its own, as the uses have different units of \
+         a part",
+    );
+    let mut reader = Reader::new(folder, Way::Apart, footprints, notes);
+    reader.sheet(file, "", "")?;
+    reader.finish_notes();
     let mut ids = reader.ids;
-    finish_schematic(
-        project,
-        LIBRARY,
-        Drawn {
-            parts: reader.parts,
-            pages: reader.pages,
-            same_nets: reader.same_nets,
-        },
-        &mut ids,
-        &mut reader.room,
-        reader.notes,
-    )
-    .map_err(|why| ImportError::new(file, why))?;
+    let drawn = Drawn {
+        parts: reader.parts,
+        pages: reader.pages,
+        same_nets: reader.same_nets,
+    };
+    let (room, notes) = (&mut reader.room, reader.notes);
+    finish_schematic(project, LIBRARY, drawn, &mut ids, room, notes).map_err(fail)?;
     Ok(reader.symbols)
 }
 
@@ -145,7 +137,45 @@ fn footprint_folders(folder: &Path) -> HashMap<String, PathBuf> {
     found
 }
 
-/// What KiCad 6 says about a symbol at the end of the first sheet.
+/// How sheets that are in others are taken over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// Each file is a sheet, which a block shows for each use.
+    Blocks,
+    /// Each use is a sheet of its own.
+    Apart,
+}
+
+/// One use of a sheet.
+#[derive(Debug, Clone, Default)]
+struct Use {
+    /// The KiCad IDs of the sheets that lead to it, each after a `/`.
+    path: String,
+    /// The blocks that lead to it.
+    blocks: Vec<Id>,
+}
+
+/// A file with a sheet.
+struct SheetFile {
+    file: PathBuf,
+    text: String,
+    /// The sheets in it: the ID in KiCad, the index of the file, and the block.
+    inner: Vec<(String, usize, Id, Block)>,
+    uses: Vec<Use>,
+}
+
+/// A part with several units.
+struct KnownPart {
+    part: usize,
+    units: HashSet<u32>,
+    /// The page where it is, and which use of that.
+    place: (usize, usize),
+    /// Whether that page is used several times.
+    is_shared: bool,
+}
+
+/// What a file says about one use of a symbol.
+#[derive(Debug, Default, PartialEq)]
 struct Placed {
     reference: Option<String>,
     unit: Option<u32>,
@@ -165,8 +195,10 @@ struct Reader<'r> {
     root: Option<String>,
     placed: HashMap<String, Placed>,
     parts: Vec<Part>,
-    /// The part and the units it has, by reference and symbol.
-    units: HashMap<(String, String), (usize, HashSet<u32>)>,
+    /// The ID of each part in the whole design, for each use of its sheet.
+    placed_ids: Vec<Vec<Id>>,
+    /// The parts with several units, by reference and symbol.
+    units: HashMap<(String, String), KnownPart>,
     pages: Vec<Page>,
     same_nets: Vec<[NetName; 2]>,
     symbols: HashMap<String, Id>,
@@ -179,9 +211,204 @@ struct Reader<'r> {
     flags: usize,
     /// How often something ends on a wire without being joined to it.
     touching: usize,
+    /// [`Way::Apart`] if the uses of a sheet turn out to be too different.
+    way: Way,
 }
 
-impl Reader<'_> {
+impl<'r> Reader<'r> {
+    fn new(folder: &Path, way: Way, footprints: &'r mut Footprints, notes: &'r mut Notes) -> Self {
+        Reader {
+            folder: std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf()),
+            libraries: footprint_folders(folder),
+            footprints,
+            notes,
+            ids: Ids::default(),
+            root: None,
+            placed: HashMap::new(),
+            parts: Vec::new(),
+            placed_ids: Vec::new(),
+            units: HashMap::new(),
+            pages: Vec::new(),
+            same_nets: Vec::new(),
+            symbols: HashMap::new(),
+            open: Vec::new(),
+            read: HashSet::new(),
+            room: Room::default(),
+            flags: 0,
+            touching: 0,
+            way,
+        }
+    }
+
+    fn finish_notes(&mut self) {
+        if self.touching > 0 {
+            self.notes.say(format!(
+                "joined what only touches a wire in {} places, where KiCad has no junction",
+                self.touching
+            ));
+        }
+    }
+
+    /// Reads each sheet once, with blocks for the sheets in it. If that cannot
+    /// be, it stops and changes the way.
+    fn blocks(&mut self, file: &Path) -> Result<(), ImportError> {
+        let mut files = self.files(file)?;
+        let order = self.find_uses(&mut files)?;
+        let mut numbers = vec![0; files.len()];
+        for (number, index) in order.iter().enumerate() {
+            numbers[*index] = number;
+        }
+        for index in order {
+            let SheetFile {
+                file,
+                text,
+                inner,
+                uses,
+            } = &mut files[index];
+            let name = file.file_stem().unwrap_or_default().to_string_lossy();
+            let page = Page {
+                name: match index {
+                    0 => String::new(),
+                    _ => clean(&name),
+                },
+                blocks: (inner.drain(..))
+                    .map(|(_, shown, id, block)| (id, numbers[shown], block))
+                    .collect(),
+                ..Page::default()
+            };
+            let text = std::mem::take(text);
+            (self.page(&text, uses, "", page)).map_err(|error| ImportError::new(&*file, error))?;
+            if self.way == Way::Apart {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads the files of all sheets, each once, and which are in each.
+    fn files(&mut self, first: &Path) -> Result<Vec<SheetFile>, ImportError> {
+        let mut known: HashMap<PathBuf, usize> = HashMap::new();
+        let mut waiting = vec![first.to_path_buf()];
+        let same = |file: &Path| std::fs::canonicalize(file).unwrap_or_else(|_| file.into());
+        known.insert(same(first), 0);
+        let mut files: Vec<SheetFile> = Vec::new();
+        while files.len() < waiting.len() {
+            let file = waiting[files.len()].clone();
+            let fail = |error: ParseError| ImportError::new(&file, error);
+            self.look_where(&same(&file), &file);
+            let text = read_file(&file)?;
+            let mut inner = Vec::new();
+            let folder = file.parent().unwrap_or(Path::new(""));
+            for (sheet, block) in self.blocks_in(&text).map_err(fail)? {
+                let other = folder.join(sheet.file);
+                let count = waiting.len();
+                let index = *known.entry(same(&other)).or_insert(count);
+                if index == count {
+                    waiting.push(other);
+                }
+                let id = self.ids.take(Some(&sheet.id));
+                inner.push((sheet.id, index, id, block));
+            }
+            if waiting.len() > MOST_SHEETS {
+                let message = format!("more than {MOST_SHEETS} sheets");
+                return Err(ImportError::new(&file, message));
+            }
+            files.push(SheetFile {
+                file,
+                text,
+                inner,
+                uses: Vec::new(),
+            });
+        }
+        Ok(files)
+    }
+
+    /// The sheets that are in a sheet, and what they are drawn as.
+    fn blocks_in(&mut self, text: &str) -> Result<Vec<(Inner, Block)>, ParseError> {
+        let root = sexpr::parse(text)?;
+        let items = self.items_of(&root)?;
+        let buses = Buses::new(items, true);
+        let mut names = HashSet::new();
+        let mut found = Vec::new();
+        for (node, items) in children(items, "sheet") {
+            let sheet = inner_sheet(node, items, "", &mut names)?;
+            (self.room.take_texts([sheet.scope.as_str(), &sheet.id]))
+                .map_err(|why| node.error(why))?;
+            let mut pins = Vec::new();
+            for (node, items) in children(items, "pin") {
+                let name = net_name(node, items)?;
+                let name = buses.plain(&name, &mut self.room);
+                let at = point(pair(node, items, "at")?);
+                let name = name.map_err(|why| node.error(why))?;
+                pins.extend(name.map(|name| BlockPin { name, at }));
+            }
+            // A block without a size could not be seen.
+            let least = |length: i64| length.max(100_000);
+            let size = point(pair(node, items, "size")?);
+            let block = Block {
+                sheet: FIRST_SHEET,
+                file: String::new(),
+                name: sheet.scope.clone(),
+                at: point(pair(node, items, "at")?),
+                size: Size {
+                    width: least(size.x),
+                    height: least(size.y),
+                },
+                pins,
+                references: Default::default(),
+            };
+            found.push((sheet, block));
+        }
+        Ok(found)
+    }
+
+    /// Finds the uses of each sheet. Returns the sheets in the order in which
+    /// they come.
+    fn find_uses(&mut self, files: &mut [SheetFile]) -> Result<Vec<usize>, ImportError> {
+        let mut order = Vec::new();
+        let mut waiting = vec![(0, Use::default())];
+        let mut open: Vec<usize> = Vec::new();
+        let mut count = 0;
+        while let Some((index, place)) = waiting.pop() {
+            open.truncate(place.blocks.len());
+            let fail = |message: &str| ImportError::new(&files[index].file, message);
+            if open.contains(&index) {
+                return Err(fail("this sheet is inside itself"));
+            }
+            if count == MOST_SHEETS {
+                return Err(fail(&format!("more than {MOST_SHEETS} sheets")));
+            }
+            count += 1;
+            open.push(index);
+            for (id_text, shown, id, _) in files[index].inner.iter().rev() {
+                let length = place.path.len() + id_text.len() + 16 * (place.blocks.len() + 1);
+                self.room.take(1, length).map_err(fail)?;
+                let inner = Use {
+                    path: format!("{}/{id_text}", place.path),
+                    blocks: place.blocks.iter().copied().chain([*id]).collect(),
+                };
+                waiting.push((*shown, inner));
+            }
+            if files[index].uses.is_empty() {
+                order.push(index);
+            }
+            files[index].uses.push(place);
+        }
+        Ok(order)
+    }
+
+    /// What is in the list of a sheet file. The first one tells about all.
+    fn items_of<'a, 'b>(&mut self, root: &'b Node<'a>) -> Result<&'b [Node<'a>], ParseError> {
+        let Some(("kicad_sch", items)) = list(root) else {
+            return Err(root.error("this is not a KiCad schematic"));
+        };
+        if self.root.is_none() {
+            self.root = Some(id_of(items).unwrap_or_default().to_string());
+            self.read_placed(items);
+        }
+        Ok(items)
+    }
+
     /// Reads one use of a sheet and the sheets in it. `path` is made of the
     /// IDs of the sheets it is in, and `scope` of their names.
     fn sheet(&mut self, file: &Path, path: &str, scope: &str) -> Result<(), ImportError> {
@@ -200,8 +427,16 @@ impl Reader<'_> {
             (self.room.take(1, text.len())).map_err(|why| ImportError::new(file, why))?;
         }
         self.open.push(same);
+        let own = Use {
+            path: path.to_string(),
+            blocks: Vec::new(),
+        };
+        let page = Page {
+            name: scope.to_string(),
+            ..Page::default()
+        };
         let inner = self
-            .page(&text, path, scope)
+            .page(&text, &[own], scope, page)
             .map_err(|error| ImportError::new(file, error))?;
         drop(text);
         let folder = file.parent().unwrap_or(Path::new(""));
@@ -213,27 +448,26 @@ impl Reader<'_> {
         Ok(())
     }
 
-    /// Reads what is on a sheet. Returns the sheets in it.
-    fn page(&mut self, text: &str, path: &str, scope: &str) -> Result<Vec<Inner>, ParseError> {
+    /// Reads what is on a sheet, which is used this often. In front of its names
+    /// is `scope`. Returns the sheets in it, unless they are blocks of `page`.
+    fn page(
+        &mut self,
+        text: &str,
+        uses: &[Use],
+        scope: &str,
+        mut page: Page,
+    ) -> Result<Vec<Inner>, ParseError> {
         let root = sexpr::parse(text)?;
-        let Some(("kicad_sch", items)) = list(&root) else {
-            return Err(root.error("this is not a KiCad schematic"));
-        };
-        if self.root.is_none() {
-            self.root = Some(id_of(items).unwrap_or_default().to_string());
-            self.read_placed(items);
-        }
+        let items = self.items_of(&root)?;
+        let is_blocks = self.way == Way::Blocks;
         let library = find(items, "lib_symbols").unwrap_or_default();
         let library: HashMap<&str, &[Node]> = children(library, "symbol")
             .filter_map(|(_, rest)| Some((word(rest.first()?)?, rest)))
             .collect();
 
-        let mut page = Page {
-            name: scope.to_string(),
-            ..Page::default()
-        };
         let mut junctions = Vec::new();
-        let mut buses = Buses::new(items);
+        let mut buses = Buses::new(items, is_blocks);
+        let mut entries: Vec<(Option<&str>, Wire)> = Vec::new();
         let mut inner = Vec::new();
         let mut names = HashSet::new();
         for node in items {
@@ -241,7 +475,7 @@ impl Reader<'_> {
                 continue;
             };
             match name {
-                "symbol" => self.symbol(node, items, &library, path, scope, &mut page)?,
+                "symbol" => self.symbol(node, items, &library, uses, scope, &mut page)?,
                 "wire" | "bus" => {
                     let ends: Vec<Point> = (points(node, items)?.into_iter()).map(point).collect();
                     for ends in ends.windows(2).filter(|ends| ends[0] != ends[1]) {
@@ -250,11 +484,24 @@ impl Reader<'_> {
                             from: ends[0],
                             to: ends[1],
                         };
-                        if name == "bus" {
+                        if name == "bus" && is_blocks {
+                            page.buses.push((self.ids.take(id_of(items)), wire));
+                        } else if name == "bus" {
                             buses.add(wire);
                         } else {
                             page.wires.push((self.ids.take(id_of(items)), wire));
                         }
+                    }
+                }
+                "bus_entry" if is_blocks => {
+                    let (at, size) = (pair(node, items, "at")?, pair(node, items, "size")?);
+                    let entry = Wire {
+                        sheet: FIRST_SHEET,
+                        from: point(at),
+                        to: point((at.0 + size.0, at.1 + size.1)),
+                    };
+                    if entry.from != entry.to {
+                        entries.push((id_of(items), entry));
                     }
                 }
                 "junction" => junctions.push(point(pair(node, items, "at")?)),
@@ -274,13 +521,16 @@ impl Reader<'_> {
                     let reach = match name {
                         "global_label" => Reach::Global,
                         "label" => Reach::Local,
+                        _ if is_blocks => Reach::Port,
                         _ => Reach::Link,
                     };
                     let at = point(pair(node, items, "at")?);
                     (buses.label_or_bus(&text, scope, reach, at, &mut page, &mut self.room))
                         .map_err(|why| node.error(why))?;
                 }
+                "sheet" if is_blocks => {}
                 "sheet" => {
+                    let path = uses.first().map_or("", |own| &own.path);
                     (self.room.take(1, path.len() + scope.len())).map_err(|why| node.error(why))?;
                     let sheet = inner_sheet(node, items, scope, &mut names)?;
                     for (node, items) in children(items, "pin") {
@@ -305,6 +555,21 @@ impl Reader<'_> {
                     (self.room.take_inks(&inks, size_of::<Id>())).map_err(|why| node.error(why))?;
                     page.draw(inks, id_of(items), &mut self.ids);
                 }
+            }
+        }
+        // Entries lead from a bus to a wire, or to another bus.
+        let ends = |end: fn(&Wire) -> Point| {
+            let ends = entries.iter().enumerate();
+            let ends = PointIndex::new(ends.map(|(index, (_, entry))| (end(entry), index)));
+            let on_bus = page.buses.iter().flat_map(|(_, bus)| ends.on(bus));
+            on_bus.map(|(_, index)| index).collect::<HashSet<_>>()
+        };
+        let (from, to) = (ends(|entry| entry.from), ends(|entry| entry.to));
+        for (index, (id, entry)) in entries.into_iter().enumerate() {
+            let id = self.ids.take(id);
+            match from.contains(&index) && to.contains(&index) {
+                true => page.buses.push((id, entry)),
+                false => page.wires.push((id, entry)),
             }
         }
         self.look_for_touching(&page, &junctions);
@@ -335,27 +600,47 @@ impl Reader<'_> {
         }
     }
 
-    /// What the file says about this use of a symbol. A sheet that is used
-    /// several times has its symbols once, with a reference for each use.
-    fn instance(&self, items: &[Node], path: &str, id: &str) -> Placed {
-        let full_path = format!("/{}{path}", self.root.as_deref().unwrap_or_default());
+    /// What the file says about each of these uses of a symbol. A sheet that is
+    /// used several times has its symbols once, with a reference for each use.
+    fn instances(
+        &mut self,
+        items: &[Node],
+        uses: &[Use],
+        id: &str,
+    ) -> Result<Vec<Placed>, &'static str> {
         let projects = find(items, "instances").unwrap_or_default();
-        let own = children(projects, "project")
-            .flat_map(|(_, rest)| children(rest, "path"))
-            .find(|(_, rest)| rest.first().and_then(word) == Some(&full_path));
-        let old = self.placed.get(&format!("{path}/{id}"));
-        let text = |name| {
-            own.and_then(|(_, rest)| word(find(rest, name)?.first()?))
-                .map(str::to_string)
-        };
-        Placed {
-            reference: text("reference").or_else(|| old?.reference.clone()),
-            unit: text("unit")
-                .and_then(|unit| unit.parse().ok())
-                .or_else(|| old?.unit),
-            value: old.and_then(|old| old.value.clone()),
-            footprint: old.and_then(|old| old.footprint.clone()),
+        let mut own: HashMap<&str, &[Node]> = HashMap::new();
+        for (_, rest) in children(projects, "project").flat_map(|(_, rest)| children(rest, "path"))
+        {
+            if let Some(path) = rest.first().and_then(word) {
+                own.entry(path).or_insert(rest);
+            }
         }
+        let root = self.root.as_deref().unwrap_or_default();
+        let mut found = Vec::with_capacity(uses.len());
+        for Use { path, .. } in uses {
+            // The path of the symbol is made of those of its sheets.
+            self.room.take(1, root.len() + path.len())?;
+            let own = own.get(format!("/{root}{path}").as_str()).copied();
+            let old = self.placed.get(&format!("{path}/{id}"));
+            let text = |name| {
+                own.and_then(|rest| word(find(rest, name)?.first()?))
+                    .map(str::to_string)
+            };
+            let placed = Placed {
+                reference: text("reference").or_else(|| old?.reference.clone()),
+                unit: text("unit")
+                    .and_then(|unit| unit.parse().ok())
+                    .or_else(|| old?.unit),
+                value: old.and_then(|old| old.value.clone()),
+                footprint: old.and_then(|old| old.footprint.clone()),
+            };
+            let texts = [&placed.reference, &placed.value, &placed.footprint];
+            let texts = texts.into_iter().flatten().map(String::as_str);
+            self.room.take_texts(texts)?;
+            found.push(placed);
+        }
+        Ok(found)
     }
 
     fn symbol(
@@ -363,7 +648,7 @@ impl Reader<'_> {
         node: &Node,
         items: &[Node],
         library: &HashMap<&str, &[Node]>,
-        path: &str,
+        uses: &[Use],
         scope: &str,
         page: &mut Page,
     ) -> Result<(), ParseError> {
@@ -382,24 +667,37 @@ impl Reader<'_> {
         add_properties(&mut properties, items);
         let texts = properties.iter().flat_map(|(name, value)| [*name, *value]);
         (self.room.take_texts(texts)).map_err(|why| node.error(why))?;
-        // The path of the symbol is made of those of its sheets.
-        let path_length = self.root.as_ref().map_or(0, String::len) + path.len();
-        (self.room.take(1, path_length)).map_err(|why| node.error(why))?;
         let property = |wanted: &str| {
             let found = properties.iter().find(|(name, _)| *name == wanted);
             found.map(|(_, value)| clean(value))
         };
 
         let id_text = id_of(items).unwrap_or_default();
-        let instance = self.instance(items, path, id_text);
-        let texts = [&instance.reference, &instance.value, &instance.footprint];
-        let texts = texts.into_iter().flatten().map(String::as_str);
-        (self.room.take_texts(texts)).map_err(|why| node.error(why))?;
+        let instances = self.instances(items, uses, id_text);
+        let instances = instances.map_err(|why| node.error(why))?;
+        let references: Vec<String> = (instances.iter())
+            .map(|instance| {
+                let own = instance.reference.as_deref().map(clean);
+                own.or_else(|| property("Reference")).unwrap_or_default()
+            })
+            .collect();
+        let is_same = |other: &Placed| {
+            let first = &instances[0];
+            (other.unit, &other.value, &other.footprint)
+                == (first.unit, &first.value, &first.footprint)
+        };
+        if !instances.iter().all(is_same) {
+            // One symbol cannot stand for all of them.
+            self.way = Way::Apart;
+            return Ok(());
+        }
+        let Some(instance) = instances.into_iter().next() else {
+            return Ok(());
+        };
+        let reference = references[0].clone();
         let number_of = |name| text(name).and_then(|text| text.parse::<u32>().ok());
         let unit = instance.unit.or_else(|| number_of("unit")).unwrap_or(1);
         let style = number_of("body_style").or_else(|| number_of("convert"));
-        let reference = instance.reference.or_else(|| property("Reference"));
-        let reference = clean(&reference.unwrap_or_default());
         let value = instance.value.or_else(|| property("Value"));
         let value = clean(&value.unwrap_or_default());
 
@@ -467,15 +765,46 @@ impl Reader<'_> {
         }
 
         // The units of one part have one reference.
-        let is_numbered = !reference.is_empty() && !reference.ends_with('?');
-        let place_of = (reference.clone(), key.to_string());
-        if has_units
-            && is_numbered
-            && let Some((part, units)) = self.units.get_mut(&place_of)
-            && units.insert(unit)
+        let is_numbered = |name: &String| !name.is_empty() && !name.ends_with('?');
+        let names: Vec<(usize, (String, String))> = match has_units && is_numbered(&reference) {
+            true => (references.iter().enumerate())
+                .filter(|(_, name)| is_numbered(name))
+                .map(|(copy, name)| (copy, (name.clone(), key.to_string())))
+                .collect(),
+            false => Vec::new(),
+        };
+        let texts = names.iter().flat_map(|(_, (a, b))| [a.as_str(), b]);
+        (self.room.take_texts(texts)).map_err(|why| node.error(why))?;
+        let others: Vec<_> = (names.iter())
+            .map(|(copy, name)| (*copy, self.units.get(name)))
+            .collect();
+        let page_number = self.pages.len();
+        let is_shared = uses.len() > 1
+            || (others.iter()).any(|(_, other)| other.is_some_and(|other| other.is_shared));
+        if is_shared {
+            // The other units must be on this sheet too, for each use.
+            let first = others.first().and_then(|(_, other)| *other);
+            let fits = others.iter().all(|(copy, other)| match (first, other) {
+                (Some(first), Some(other)) => {
+                    other.part == first.part && other.place == (page_number, *copy)
+                }
+                (first, other) => first.is_none() && other.is_none(),
+            });
+            if !fits {
+                self.way = Way::Apart;
+                return Ok(());
+            }
+        }
+        let place_name = names.first().map(|(_, name)| name.clone());
+        if let Some(known) = place_name.and_then(|name| self.units.get_mut(&name))
+            && known.units.insert(unit)
         {
-            let part = *part;
-            (self.symbols).insert(format!("{path}/{id_text}"), self.parts[part].id);
+            let part = known.part;
+            for (copy, own) in uses.iter().enumerate() {
+                let id = self.placed_ids[part].get(copy).copied();
+                let id = id.unwrap_or(self.parts[part].id);
+                self.symbols.insert(format!("{}/{id_text}", own.path), id);
+            }
             page.units.push(Unit {
                 part,
                 shapes,
@@ -485,7 +814,15 @@ impl Reader<'_> {
         }
 
         let id = self.ids.take(Some(id_text));
-        self.symbols.insert(format!("{path}/{id_text}"), id);
+        let placed_ids: Vec<Id> = uses.iter().map(|own| id_in(&own.blocks, id)).collect();
+        for (own, id) in uses.iter().zip(&placed_ids) {
+            self.symbols.insert(format!("{}/{id_text}", own.path), *id);
+        }
+        self.placed_ids.push(placed_ids);
+        let copies = uses.iter().zip(&references).skip(1);
+        let copies = copies.filter(|(_, name)| **name != reference);
+        let copies = copies.map(|(own, name)| (own.blocks.clone(), name.clone()));
+        let copies = copies.collect();
         let footprint = instance.footprint.or_else(|| property("Footprint"));
         let footprint = footprint.filter(|name| !name.is_empty() && name != "~");
         let info = known.is_some().then(|| {
@@ -512,10 +849,17 @@ impl Reader<'_> {
             reference,
             value,
             footprint,
+            copies,
         });
         let part = self.parts.len() - 1;
-        if has_units && is_numbered {
-            self.units.insert(place_of, (part, HashSet::from([unit])));
+        for (copy, name) in names {
+            let known = KnownPart {
+                part,
+                units: HashSet::from([unit]),
+                place: (page_number, copy),
+                is_shared,
+            };
+            self.units.insert(name, known);
         }
         page.units.push(Unit {
             part,

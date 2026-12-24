@@ -1,5 +1,6 @@
 //! Putting a Nova design together from what an importer finds.
 
+pub(super) mod blocks;
 pub(super) mod board;
 pub(super) mod page;
 pub(super) mod schematic;
@@ -58,6 +59,11 @@ pub(super) const MASK_DRAWING: Loss = (
 pub(super) const PICTURE: Loss = ("picture", "a Nova design has only lines and texts");
 pub(super) const FRAME: Loss = ("frame", "Nova draws none around a sheet");
 pub(super) const ARROW: Loss = ("arrow", "a Nova board has only dimensions");
+
+pub(super) const FLAG: Loss = (
+    "power flag",
+    "it says that a net has a supply, but its sheet is used several times, each with another net",
+);
 
 /// Said if a part has a mark that it is not to be fitted.
 pub(super) const NOT_FITTED: &str =
@@ -126,7 +132,7 @@ impl Room {
 }
 
 /// What the user is to know about the import.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Notes {
     /// What was left out, why, and how often.
     counted: Vec<(&'static str, &'static str, usize)>,
