@@ -161,7 +161,7 @@ impl BoardEditor {
                 Ok(None)
             }
             BoardTool::Route(None) => {
-                let route = self.begin_route(at, reach);
+                let route = self.begin_route(project, at, reach);
                 self.set_route(route);
                 Ok(None)
             }
@@ -179,7 +179,7 @@ impl BoardEditor {
                 Ok(is_end.then(|| self.finish(project)).flatten())
             }
             BoardTool::Via => {
-                let (at, net) = self.via_at(at, reach);
+                let (at, net) = self.via_at(project, at, reach);
                 let planned = self.planned_via(project, at, net.as_deref());
                 if let Some(clash) = self.scene.clash(project, &planned) {
                     return Err(clash);
@@ -211,11 +211,11 @@ impl BoardEditor {
     }
 
     /// Where a click puts a via, and its net.
-    fn via_at(&self, at: Point, reach: i64) -> (Point, Option<String>) {
+    fn via_at(&self, project: &Project, at: Point, reach: i64) -> (Point, Option<String>) {
         let target = self.target(at, reach, |_| true);
         match target.on {
             Some((net, _)) => (target.at, net),
-            None => (target.at, self.filled_with(target.at)),
+            None => (target.at, self.net_of_zone(project, target.at)),
         }
     }
 
@@ -353,7 +353,7 @@ impl BoardEditor {
                 return Preview { marks, clash };
             }
             BoardTool::Via => {
-                let (at, net) = self.via_at(cursor, reach);
+                let (at, net) = self.via_at(project, cursor, reach);
                 let planned = self.planned_via(project, at, net.as_deref());
                 let clash = self.scene.clash(project, &planned);
                 let marks = via_marks(planned).collect();

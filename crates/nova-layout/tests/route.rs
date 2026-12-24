@@ -432,6 +432,25 @@ fn a_via_takes_the_net_of_what_is_there() {
     assert!(error.contains("via (C)"), "{error}");
 }
 
+#[test]
+fn a_via_connects_a_zone_that_has_no_copper_yet() {
+    let zone = Zone {
+        net: Some("A".into()),
+        layers: BTreeSet::from([Layer::Bottom]),
+        contour: Contour::rectangle(mm(1, 1), mm(59, 39)),
+        clearance: MM / 5,
+        width: MM / 5,
+        ..Zone::default()
+    };
+    let mut bench = Bench::with(Object::Zone(zone));
+    // The pads of the net are on the other side.
+    let fills = &bench.editor.scene().fills;
+    assert!(fills.iter().all(|fill| fill.islands.is_empty()));
+    bench.editor.set_tool(BoardTool::Via);
+    assert_eq!(bench.click(mm(50, 30)), Ok(Some("Place via A".into())));
+    assert_eq!(bench.editor.scene().fills[0].islands.len(), 1);
+}
+
 /// The object that was added last.
 fn drawn(bench: &Bench) -> BoardItem {
     let selected: Vec<_> = bench.editor.selection().iter().collect();

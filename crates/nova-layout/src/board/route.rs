@@ -1,7 +1,10 @@
 //! Leading a track from one place to another.
 
+use std::cmp::Reverse;
+
 use nova_core::{
-    Barred, Command, Id, Layer, Object, Point, Project, Sizes, Track, Via, distance, snap,
+    Barred, Command, Id, Layer, Object, Point, Project, Sizes, Track, Via, distance, is_inside,
+    snap,
 };
 
 use super::room::Planned;
@@ -193,7 +196,7 @@ impl BoardEditor {
     }
 
     /// Begins a route at a point, on a layer of what is there.
-    pub(super) fn begin_route(&mut self, at: Point, reach: i64) -> Route {
+    pub(super) fn begin_route(&mut self, project: &Project, at: Point, reach: i64) -> Route {
         let target = self.target(at, reach, |_| true);
         let net = match target.on {
             Some((net, layers)) => {
@@ -206,7 +209,7 @@ impl BoardEditor {
                 }
                 net
             }
-            None => self.filled_with(target.at),
+            None => self.net_of_zone(project, target.at),
         };
         Route {
             net,
@@ -221,12 +224,18 @@ impl BoardEditor {
     }
 
     /// The net of the zone whose copper is at a point, first of all on the
-    /// layer that is worked on.
-    pub(super) fn filled_with(&self, at: Point) -> Option<String> {
-        let metal = &self.scene.metal;
+    /// layer that is worked on. One that has no copper there yet will do, as
+    /// it may be this that connects it.
+    pub(super) fn net_of_zone(&self, project: &Project, at: Point) -> Option<String> {
         let on = self.scene.fills.iter().filter(|fill| fill.has(at));
-        let fill = on.min_by_key(|fill| (fill.layer != self.layer, fill.layer))?;
-        Some(metal.nets[fill.net? as usize].clone())
+        if let Some(fill) = on.min_by_key(|fill| (fill.layer != self.layer, fill.layer)) {
+            return Some(self.scene.metal.nets[fill.net? as usize].clone());
+        }
+        let zones = project.board.zones.values();
+        let on = zones.filter(|zone| is_inside(at, &zone.contour.points()));
+        let zone =
+            on.min_by_key(|zone| (!zone.layers.contains(&self.layer), Reverse(zone.rank)))?;
+        zone.net.clone()
     }
 
     /// The route as it is after a click at a point, whether that ends it, and
