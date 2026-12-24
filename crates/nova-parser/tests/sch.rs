@@ -116,3 +116,36 @@ fn saves_and_reloads() {
     assert_eq!(parse_sch(&path).unwrap(), schematic);
     fs::remove_file(path).unwrap();
 }
+
+const DRAWINGS: &str = concat!(
+    r#"(drawing "11111111-1111-4111-8111-111111111111" :from 0mm 0mm :to 5mm 0mm)"#,
+    "\n  ",
+    r#"(drawing "22222222-2222-4222-8222-222222222222" :circle :at 5mm 5mm :radius 2mm :filled :width 0.3mm)"#,
+    "\n  ",
+    r#"(drawing "33333333-3333-4333-8333-333333333333" :text "Input stage" :at 5mm 5mm :size 2mm :align left)"#,
+);
+
+#[test]
+fn texts_and_figures_come_back_as_they_were() {
+    let text = schematic(DRAWINGS);
+    let read = parse_sch_str(&text).unwrap();
+    let widths: Vec<i64> = read.sketches.values().map(|it| it.ink.width).collect();
+    // One without a width is as wide as the other lines.
+    assert_eq!(widths, [0, 300_000, 0]);
+    assert_eq!(serialize_sch(&read).unwrap(), text);
+}
+
+#[test]
+fn a_drawing_cannot_be_nothing() {
+    for (wrong, says) in [
+        (r#":from 0mm 0mm :to 5mm 0mm :width 0mm"#, "more than"),
+        (r#":circle :at 0mm 0mm :radius 0mm"#, "more than"),
+        (r#":text "A" :at 0mm 0mm"#, ":size"),
+        (r#":from 0mm 0mm"#, ":to"),
+        (r#":from 0mm 0mm :to 1mm 0mm :side top"#, ":side"),
+    ] {
+        let text = schematic(&format!("(drawing \"{ID1}\" {wrong})"));
+        let error = parse_sch_str(&text).unwrap_err().to_string();
+        assert!(error.contains(says), "{wrong}: {error}");
+    }
+}

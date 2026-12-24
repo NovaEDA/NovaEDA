@@ -6,16 +6,20 @@
 //!   (symbol "1111…" :lib "R_0603/Resistor/0603" :ref "R1" :value "330" :at 25.4mm 25.4mm :turn 0deg)
 //!   (wire "3333…" :from 25.4mm 29.21mm :to 25.4mm 36.83mm)
 //!   (label "4444…" :name "VCC" :kind power :at 25.4mm 21.59mm)
-//!   (nc "5555…" :at 25.4mm 44.45mm))
+//!   (nc "5555…" :at 25.4mm 44.45mm)
+//!   (drawing "6666…" :text "Status light" :at 12.7mm 12.7mm :size 2mm))
 //! ```
 //!
 //! A symbol may also have `:footprint "…"` and, if it is mirrored, `:flip yes`.
 //! The kind of a label is `signal`, `power` or `ground`; `signal` is left out.
 //!
+//! A drawing is a text or a figure for the reader. It is written as on a board,
+//! but its `:width` can be left out, for a line like the others.
+//!
 //! Every object has a UUID, which stays the same when the object is moved or
-//! renamed. A file is saved with the symbols first, then the wires, the labels
-//! and the no-connect marks, each in ID order, so that editing one object
-//! changes one line.
+//! renamed. A file is saved with the symbols first, then the wires, the labels,
+//! the no-connect marks and the drawings, each in ID order, so that editing one
+//! object changes one line.
 //!
 //! [`parse_sch`] reads a file and [`save_sch`] writes one. See [`sexpr`] for
 //! the text rules.
@@ -25,10 +29,11 @@ use std::path::Path;
 
 use uuid::Uuid;
 
+use crate::parser::figures::{plain_ink, plain_ink_parts};
 use crate::parser::sexpr::{self, FileError, Form, Node, check_written};
 use crate::utils::fs::write_replacing;
 
-pub use nova_core::{Label, LabelKind, NoConnect, PlacedSymbol, Schematic, Wire};
+pub use nova_core::{Label, LabelKind, NoConnect, PlacedSymbol, Schematic, Sketch, Wire};
 
 /// The words for the kinds of labels.
 const LABEL_KINDS: [(LabelKind, &str); 3] = [
@@ -74,7 +79,7 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
     for node in lists {
         let mut item = Form::new(node)?;
         let name = item.name();
-        if !matches!(name, "symbol" | "wire" | "label" | "nc") {
+        if !matches!(name, "symbol" | "wire" | "label" | "nc" | "drawing") {
             return Err(node.error(format!("unknown entry `{name}`")).into());
         }
         let id_node = item.value("an ID")?;
@@ -131,9 +136,13 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
                 };
                 schematic.labels.insert(id, label);
             }
-            _ => {
+            "nc" => {
                 let at = item.point(":at")?;
                 schematic.no_connects.insert(id, NoConnect { at });
+            }
+            _ => {
+                let ink = plain_ink(&mut item)?;
+                schematic.sketches.insert(id, Sketch { ink });
             }
         }
         item.end()?;
@@ -152,11 +161,17 @@ pub fn serialize_sch(schematic: &Schematic) -> Result<String, FileError> {
     let wires: Vec<_> = schematic.wires.iter().collect();
     let labels: Vec<_> = schematic.labels.iter().collect();
     let marks: Vec<_> = schematic.no_connects.iter().collect();
+    let sketches: Vec<_> = schematic.sketches.iter().collect();
     let mut text = sexpr::document_start("schematic");
     sexpr::write_lines(&symbols, |&(id, symbol)| symbol_node(id, symbol), &mut text);
     sexpr::write_lines(&wires, |&(id, wire)| wire_node(id, wire), &mut text);
     sexpr::write_lines(&labels, |&(id, label)| label_node(id, label), &mut text);
     sexpr::write_lines(&marks, |&(id, mark)| mark_node(id, mark), &mut text);
+    sexpr::write_lines(
+        &sketches,
+        |&(id, sketch)| sketch_node(id, sketch),
+        &mut text,
+    );
     text.push_str(")\n");
     check_written(text, schematic, parse_sch_str)
 }
@@ -206,6 +221,12 @@ fn mark_node(id: &Uuid, mark: &NoConnect) -> Node<'static> {
     let mut parts = vec![Node::string(id.to_string())];
     parts.extend(Node::point(":at", mark.at));
     Node::list("nc", parts)
+}
+
+fn sketch_node<'a>(id: &Uuid, sketch: &'a Sketch) -> Node<'a> {
+    let mut parts = vec![Node::string(id.to_string())];
+    parts.extend(plain_ink_parts(&sketch.ink));
+    Node::list("drawing", parts)
 }
 
 fn wire_node(id: &Uuid, wire: &Wire) -> Node<'static> {

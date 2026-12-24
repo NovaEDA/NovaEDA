@@ -26,6 +26,7 @@
 //! | `keepout` | An area without what follows `:no` |
 //! | `hole` | A hole without copper |
 //! | `drawing` | A figure or text in ink (`:side`), in copper (`:layer`) or only for people |
+//! | `dimension` | A size, in ink or only for people, `:away` from what it measures |
 //!
 //! Everything from `cut` on has a UUID. A file is saved in the order of the
 //! table, and each kind in ID order.
@@ -37,8 +38,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
 use nova_core::{
-    Barred, Caption, Contour, Drawing, Hole, Joint, Keepout, Layer, Limits, Making, NetClass,
-    Plane, Rules, Sizes, Via, Zone,
+    Barred, Caption, Contour, Dimension, Drawing, Hole, Joint, Keepout, Layer, Limits, Making,
+    Measure, NetClass, Plane, Rules, Sizes, Via, Zone,
 };
 use uuid::Uuid;
 
@@ -66,6 +67,16 @@ keywords! {
         Lands => "lands",
         Fill => "fill",
         Parts => "parts",
+    }
+}
+
+keywords! {
+    Measure {
+        Level => "level",
+        Upright => "upright",
+        Direct => "direct",
+        Radius => "radius",
+        Diameter => "diameter",
     }
 }
 
@@ -151,6 +162,9 @@ pub fn parse_pcb_str(text: &str) -> Result<Board, FileError> {
             }
             "drawing" => {
                 board.drawings.insert(ids.take(form)?, drawing(form)?);
+            }
+            "dimension" => {
+                board.dimensions.insert(ids.take(form)?, dimension(form)?);
             }
             other => return Err(node.error(format!("unknown entry `{other}`")).into()),
         }
@@ -615,6 +629,44 @@ fn drawing_parts(drawing: &Drawing) -> Vec<Node<'_>> {
     parts
 }
 
+fn dimension(form: &mut Form) -> Result<Dimension, ParseError> {
+    let [away] = form.required(":away")?;
+    Ok(Dimension {
+        plane: match form.has(":side") {
+            true => Plane::Ink(form.word(":side")?),
+            false => Plane::Note,
+        },
+        measure: form.word(":measure")?,
+        from: form.point(":from")?,
+        to: form.point(":to")?,
+        away: away.as_length()?,
+        size: positive(form, ":size")?,
+        width: positive(form, ":width")?,
+    })
+}
+
+fn dimension_parts(dimension: &Dimension) -> Vec<Node<'_>> {
+    let mut parts = match dimension.plane {
+        Plane::Ink(side) => side_parts(side).to_vec(),
+        // It is never in copper.
+        Plane::Copper(_) | Plane::Note => Vec::new(),
+    };
+    parts.extend([
+        Node::atom(":measure"),
+        Node::atom(dimension.measure.as_str()),
+    ]);
+    parts.extend(Node::point(":from", dimension.from));
+    parts.extend(Node::point(":to", dimension.to));
+    for (label, length) in [
+        (":away", dimension.away),
+        (":size", dimension.size),
+        (":width", dimension.width),
+    ] {
+        parts.extend([Node::atom(label), Node::length(length)]);
+    }
+    parts
+}
+
 /// Writes a board as `.nva_pcb` text.
 ///
 /// # Errors
@@ -671,6 +723,8 @@ pub fn serialize_pcb(board: &Board) -> Result<String, FileError> {
     write_all("keepout", &board.keepouts, keepout_parts, &mut text);
     write_all("hole", &board.holes, hole_parts, &mut text);
     write_all("drawing", &board.drawings, drawing_parts, &mut text);
+    let sizes = &board.dimensions;
+    write_all("dimension", sizes, dimension_parts, &mut text);
     text.push_str(")\n");
     check_written(text, board, parse_pcb_str)
 }

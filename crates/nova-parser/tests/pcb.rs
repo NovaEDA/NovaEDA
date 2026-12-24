@@ -308,3 +308,30 @@ fn saves_and_reloads() {
     ));
     fs::remove_file(path).unwrap();
 }
+
+const DIMENSIONS: &str = concat!(
+    r#"(dimension "11111111-1111-4111-8111-111111111111" :measure level :from 0mm 0mm :to 40mm 0mm :away -5mm :size 1.5mm :width 0.15mm)"#,
+    "\n  ",
+    r#"(dimension "22222222-2222-4222-8222-222222222222" :side top :measure diameter :from 5mm 5mm :to 6.6mm 5mm :away 2mm :size 1mm :width 0.12mm)"#,
+);
+
+#[test]
+fn dimensions_come_back_as_they_were() {
+    let text = format!("(board\n  (format 1)\n  {DIMENSIONS})\n");
+    let board = parse_pcb_str(&text).unwrap();
+    let said: Vec<String> = board.dimensions.values().map(|it| it.text()).collect();
+    assert_eq!(said, ["40", "\u{2300}3.2"]);
+    let planes = board.dimensions.values().map(|it| it.plane);
+    assert!(planes.eq([Plane::Note, Plane::Ink(Side::Top)]));
+    assert_eq!(serialize_pcb(&board).unwrap(), text);
+
+    for (from, to, says) in [
+        (":measure level", ":measure width", "one of level, upright"),
+        (":size 1.5mm", ":size 0mm", "more than"),
+        (":away -5mm ", "", ":away"),
+        (":side top", ":layer top", ":layer"),
+    ] {
+        let error = parse_pcb_str(&text.replace(from, to)).unwrap_err();
+        assert!(error.to_string().contains(says), "{to}: {error}");
+    }
+}
