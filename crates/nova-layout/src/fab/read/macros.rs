@@ -15,6 +15,9 @@ const DEEPEST: usize = 50;
 /// The statements that define a form.
 pub(super) type Macro = Vec<String>;
 
+/// Simple forms, each with whether it is there and not taken away.
+pub(super) type Pieces = Vec<(bool, Blob)>;
+
 /// What a form is made of: pieces that are there, or if there are holes the
 /// areas that are left.
 #[derive(Debug, Clone, Default)]
@@ -25,7 +28,7 @@ pub(super) struct Stamp {
 
 impl Stamp {
     /// Puts together pieces, of which some are taken away from those before.
-    pub(super) fn new(pieces: Vec<(bool, Blob)>) -> Self {
+    pub(super) fn new(pieces: Pieces) -> Self {
         if pieces.iter().all(|(is_there, _)| *is_there) {
             let blobs = pieces.into_iter().map(|(_, blob)| blob).collect();
             let islands = Vec::new();
@@ -53,9 +56,9 @@ impl Stamp {
     }
 }
 
-/// Makes the form of a macro with these sizes. `unit` is how many nanometers
+/// Makes the pieces of a macro with these sizes. `unit` is how many nanometers
 /// one has. The error is the statement that makes no sense.
-pub(super) fn stamp(own: &Macro, sizes: &[f64], unit: f64) -> Result<Stamp, String> {
+pub(super) fn stamp(own: &Macro, sizes: &[f64], unit: f64) -> Result<Pieces, String> {
     let mut known: HashMap<usize, f64> = (sizes.iter().enumerate())
         .map(|(at, size)| (at + 1, *size))
         .collect();
@@ -77,10 +80,10 @@ pub(super) fn stamp(own: &Macro, sizes: &[f64], unit: f64) -> Result<Stamp, Stri
         let values: Vec<f64> = values.collect::<Option<_>>().ok_or_else(wrong)?;
         primitive(&values, unit, &mut pieces).ok_or_else(wrong)?;
     }
-    Ok(Stamp::new(pieces))
+    Ok(pieces)
 }
 
-fn primitive(values: &[f64], unit: f64, pieces: &mut Vec<(bool, Blob)>) -> Option<()> {
+fn primitive(values: &[f64], unit: f64, pieces: &mut Pieces) -> Option<()> {
     let (code, values) = values.split_first()?;
     let of = |at: usize| values.get(at).copied();
     let or_none = |at: usize| of(at).unwrap_or(0.0);

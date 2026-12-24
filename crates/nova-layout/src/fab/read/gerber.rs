@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use nova_core::{Point, arc_points, beside};
 
-use super::macros::{Macro, Stamp, regular, stamp};
+use super::macros::{Macro, Pieces, Stamp, regular, stamp};
 use super::{
     Digits, INCH, MM, MOST, Plot, PlotKind, Plotted, ReadError, TOO_MUCH, hull, kind_by_name,
     kind_of, length, weight, words,
@@ -144,7 +144,7 @@ pub(super) fn read(name: &str, text: &str) -> Result<Plot, ReadError> {
         }
     }
     let wrong = |what: String| ReadError { line, what };
-    reader.end_line();
+    reader.end_line().map_err(wrong)?;
     if !is_done {
         reader
             .notes
@@ -187,7 +187,7 @@ impl Reader {
                 }
                 "AD" => self.define(rest)?,
                 "LP" => {
-                    self.end_line();
+                    self.end_line()?;
                     self.is_clear = match rest {
                         "C" => true,
                         "D" => false,
@@ -212,7 +212,7 @@ impl Reader {
                     self.change.scale = scale.ok_or_else(wrong)?;
                 }
                 "SR" => {
-                    self.end_line();
+                    self.end_line()?;
                     if matches!(self.open.last(), Some((Until::Repeated { .. }, _))) {
                         self.close()?;
                     }
@@ -222,7 +222,7 @@ impl Reader {
                     }
                 }
                 "AB" => {
-                    self.end_line();
+                    self.end_line()?;
                     match rest.strip_prefix('D') {
                         Some(number) => {
                             let number = number.parse().map_err(|_| wrong())?;
@@ -292,6 +292,9 @@ impl Reader {
                 _ => return None,
             }
         }
+        if count.0 == 0 || count.1 == 0 {
+            return None;
+        }
         Some(Until::Repeated { count, by })
     }
 
@@ -312,7 +315,7 @@ impl Reader {
             })
             .collect();
         let sizes = sizes.ok_or_else(wrong)?;
-        let stamp = match name.trim() {
+        let pieces = match name.trim() {
             "C" | "R" | "O" | "P" => standard(name.trim(), &sizes, self.unit).ok_or_else(wrong)?,
             name => {
                 let own = self.macros.get(name);
@@ -321,9 +324,12 @@ impl Reader {
                     .map_err(|part| format!("{part} in the aperture {name} makes no sense"))?
             }
         };
-        let points = (stamp.blobs.iter()).map(|blob| 1 + blob.core.len());
-        self.made(points.sum())?;
-        self.tools.insert(number, Rc::new(Tool::Stamp(stamp)));
+        // Each change between adding and taking away works on all of it.
+        let points: usize = pieces.iter().map(|(_, blob)| 1 + blob.core.len()).sum();
+        let changes = pieces.windows(2).filter(|two| two[0].0 != two[1].0).count();
+        self.made(points.saturating_mul(1 + changes))?;
+        let stamp = Tool::Stamp(Stamp::new(pieces));
+        self.tools.insert(number, Rc::new(stamp));
         Ok(())
     }
 
@@ -356,13 +362,13 @@ impl Reader {
                 'Y' => to.1 = Some(place(true)?.saturating_neg()),
                 'I' => middle.0 = place(false)? as f64,
                 'J' => middle.1 = -place(true)? as f64,
-                'G' => self.mode(number.parse().map_err(|_| wrong())?),
+                'G' => self.mode(number.parse().map_err(|_| wrong())?)?,
                 'D' => match number.parse().map_err(|_| wrong())? {
                     1 => deed = Some(Deed::Draw),
                     2 => deed = Some(Deed::Move),
                     3 => deed = Some(Deed::Flash),
                     number => {
-                        self.end_line();
+                        self.end_line()?;
                         let tool = self.tools.get(&number).cloned();
                         let missing = || format!("the tool D{number} is not defined");
                         self.tool = Some(tool.ok_or_else(missing)?);
@@ -395,23 +401,23 @@ impl Reader {
         };
         self.at = to;
         match self.deed {
-            Deed::Move => self.end_line(),
+            Deed::Move => self.end_line()?,
             Deed::Draw => self.draw(from, to, middle)?,
             Deed::Flash => {
-                self.end_line();
+                self.end_line()?;
                 self.flash(to)?;
             }
         }
         Ok(false)
     }
 
-    fn mode(&mut self, number: u32) {
+    fn mode(&mut self, number: u32) -> Result<(), String> {
         match number {
             1 => self.way = Way::Straight,
             2 => self.way = Way::Round(true),
             3 => self.way = Way::Round(false),
             36 | 37 => {
-                self.end_line();
+                self.end_line()?;
                 self.is_area = number == 36;
             }
             70 => self.unit = INCH,
@@ -422,6 +428,7 @@ impl Reader {
             91 => self.is_relative = true,
             _ => {}
         }
+        Ok(())
     }
 
     /// Counts what is made, and stops if it is too much.
@@ -509,6 +516,7 @@ impl Reader {
             Way::Straight => vec![from, to],
             Way::Round(is_right) => self.arc(from, to, middle, is_right),
         };
+        self.made(points.len())?;
         if self.is_area {
             let is_first = self.line.is_empty();
             self.line.extend(&points[usize::from(!is_first)..]);
@@ -561,17 +569,17 @@ impl Reader {
     }
 
     /// The line or the area that was drawn is complete.
-    fn end_line(&mut self) {
+    fn end_line(&mut self) -> Result<(), String> {
         let mut points = std::mem::take(&mut self.line);
         if points.is_empty() {
-            return;
+            return Ok(());
         }
         let form = if self.is_area {
             if points.first() == points.last() {
                 points.pop();
             }
             if points.len() < 3 {
-                return;
+                return Ok(());
             }
             Form::Area(Island {
                 outline: points,
@@ -579,14 +587,13 @@ impl Reader {
             })
         } else {
             let Some(Tool::Stamp(stamp)) = self.tool.as_deref() else {
-                return;
+                return Ok(());
             };
             let radius = stamp.blobs.first().map_or(0, |blob| blob.radius);
             let width = (2.0 * radius as f64 * self.change.scale) as i64;
             Form::Line { points, width }
         };
-        // Too much is noticed with the next piece.
-        _ = self.add([form]);
+        self.add([form])
     }
 
     /// The points of an arc.
@@ -684,7 +691,7 @@ fn changed(form: &Form, change: Change, at: Point) -> Form {
 }
 
 /// The forms that every file has: circles, rectangles, ovals and polygons.
-fn standard(name: &str, sizes: &[f64], unit: f64) -> Option<Stamp> {
+fn standard(name: &str, sizes: &[f64], unit: f64) -> Option<Pieces> {
     let of = |at: usize| sizes.get(at).copied().filter(|size| *size >= 0.0);
     let nm = |value: f64| length(value * unit);
     let first = of(0)?;
@@ -725,5 +732,5 @@ fn standard(name: &str, sizes: &[f64], unit: f64) -> Option<Stamp> {
     if let Some(width) = of(hole).filter(|width| *width > 0.0) {
         pieces.push((false, Blob::dot(Point::default(), nm(width / 2.0)?)));
     }
-    Some(Stamp::new(pieces))
+    Some(pieces)
 }
