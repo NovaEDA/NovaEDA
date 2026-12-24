@@ -341,3 +341,19 @@ fn long_names_are_not_copied_without_end() {
     assert!(whole.places.len() > 10);
     assert_eq!(whole.places.len(), whole.schematic.sheets.len());
 }
+
+#[test]
+fn long_titles_are_cut_short_in_names() {
+    let mut design = Design::new();
+    let sheet = design.sheet("Long");
+    design.block(&"a".repeat(1_000_000), "Long", (0, 0), &[]);
+    design.on(sheet);
+    design.resistor(&"R".repeat(1_000_000), (0, 0));
+    for x in 1..200 {
+        design.label("X", LabelKind::Signal, (x, 0));
+        design.label(&format!("N{x}"), LabelKind::Signal, (x, 9));
+    }
+    let names = nova_core::nets(&design.project).into_iter();
+    let longest = names.map(|net| net.name.len()).max();
+    assert!(longest.unwrap() < 1000, "{longest:?}");
+}

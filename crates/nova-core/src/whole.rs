@@ -10,8 +10,16 @@ use crate::{Block, Command, FIRST_SHEET, Id, Object, Project, Schematic, Sheet};
 /// can stand for more than anyone could.
 const MOST_PLACES: usize = 1000;
 
+/// How many bytes of a title or a reference are put into other names.
+const LONGEST: usize = 200;
+
 /// How many bytes the copies of sheets take at most, about.
 const MOST_BYTES: usize = 200_000_000;
+
+/// The start of a text that is put into many names. Few are ever cut.
+pub(crate) fn short(text: &str) -> &str {
+    &text[..text.floor_char_boundary(LONGEST)]
+}
 
 /// Where a sheet is in the design.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -146,7 +154,7 @@ fn walk(schematic: &Schematic) -> Walk {
                     path: Vec::new(),
                     sheet: sheet.id,
                 };
-                let title = sheet.title().to_string();
+                let title = short(sheet.title()).to_string();
                 enter(
                     place,
                     title,
@@ -198,10 +206,11 @@ fn enter(
             "" => sheet.title(),
             name => name,
         };
-        let name = match is_first {
-            true => name.to_string(),
-            false => format!("{title}/{name}"),
+        let mut name = match is_first {
+            true => short(name).to_string(),
+            false => format!("{title}/{}", short(name)),
         };
+        name.truncate(name.floor_char_boundary(LONGEST));
         let place = Place {
             path: path.iter().copied().chain([*id]).collect(),
             sheet: sheet.id,

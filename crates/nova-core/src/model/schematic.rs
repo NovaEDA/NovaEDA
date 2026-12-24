@@ -341,7 +341,7 @@ impl Wire {
 }
 
 /// What a label stands for, written like `:kind power`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LabelKind {
     /// A signal of one sheet. It is the kind of a label that names none.
     Signal,

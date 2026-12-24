@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::bus::{Buses, Scope, is_bus_name};
 use crate::reference::natural_cmp;
-use crate::whole::{Whole, whole};
+use crate::whole::{Whole, short, whole};
 use crate::{
     Groups, Id, Label, LabelKind, Libraries, Pin, PinKind, Point, Project, Schematic, Shape,
     SymbolInfo, Wire,
@@ -301,7 +301,9 @@ impl<'a> LabelRank<'a> {
 /// each is called after.
 fn name_others(schematic: &Schematic, best: &[Option<&Label>], nets: &mut [Net]) {
     let titles = schematic.sheets.iter().skip(1);
-    let titles: HashMap<Id, &str> = titles.map(|sheet| (sheet.id, sheet.title())).collect();
+    let titles: HashMap<Id, &str> = titles
+        .map(|sheet| (sheet.id, short(sheet.title())))
+        .collect();
     let mut used: HashSet<String> = (nets.iter())
         .map(|net| net.name.clone())
         .filter(|name| !name.is_empty())
@@ -330,7 +332,7 @@ fn name_others(schematic: &Schematic, best: &[Option<&Label>], nets: &mut [Net])
     }
     for net in nets.iter_mut().filter(|net| net.name.is_empty()) {
         if let Some(pin) = net.pins.first() {
-            let reference = &schematic.symbols[&pin.symbol].reference;
+            let reference = short(&schematic.symbols[&pin.symbol].reference);
             let name = format!("N_{reference}_{}", pin.number);
             name_as(net, name);
         }
