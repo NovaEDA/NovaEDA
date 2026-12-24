@@ -13,7 +13,8 @@
 //! of them use.
 //! [`check_design`] finds mistakes in a design, [`nets()`] says what the
 //! schematic connects, [`erc()`] checks its electrical rules and [`annotate()`]
-//! numbers its parts. [`diff_schematics`] and [`merge_schematics`] compare
+//! numbers its parts. [`bom()`] and [`positions()`] list them for those who buy
+//! and place them. [`diff_schematics`] and [`merge_schematics`] compare
 //! designs and put the changes of two people together.
 
 mod annotate;
@@ -24,6 +25,7 @@ mod edit;
 mod erc;
 mod geometry;
 mod library;
+mod lists;
 mod measure;
 mod model;
 mod nets;
@@ -50,6 +52,7 @@ pub use library::{
     Module, ModuleLibrary, Order, Pin, PinKind, PlaceError, Shape, SymbolInfo, SymbolLibrary,
     is_pin_number, next_pin_number,
 };
+pub use lists::{BomLine, Position, bom, positions};
 pub use measure::{distance, distance_to_line, is_inside, snap};
 pub use model::{
     Barred, Board, Caption, Drawing, Joint, Keepout, Label, LabelKind, Layer, Libraries, Limits,
