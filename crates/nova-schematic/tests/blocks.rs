@@ -474,3 +474,23 @@ fn undoing_goes_to_a_place_that_is_there() {
     editor.enter(left);
     assert_eq!(texts(&editor, Layer::Reference), ["R1"]);
 }
+
+#[test]
+fn the_tool_for_a_block_says_what_cannot_be_drawn() {
+    let (mut editor, _, [left, _]) = editor();
+    let sheets = schematic(&editor).sheets.clone();
+    let taken = editor.block_tool("left", sheets[1].clone()).unwrap_err();
+    assert!(matches!(taken, EditError::BlockName(_)), "{taken}");
+    let first = editor.block_tool("Main", sheets[0].clone()).unwrap_err();
+    assert!(matches!(first, EditError::Endless), "{first}");
+    let tool = editor.block_tool(" Third ", sheets[1].clone()).unwrap();
+    let wanted = Tool::Block {
+        name: "Third".into(),
+        sheet: sheets[1].clone(),
+        from: None,
+    };
+    assert_eq!(tool, wanted);
+    editor.enter(left);
+    let own = editor.block_tool("Again", sheets[1].clone()).unwrap_err();
+    assert!(matches!(own, EditError::Endless), "{own}");
+}

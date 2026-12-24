@@ -8,6 +8,7 @@ use nova_core::{
 };
 
 use super::{EditError, Editor, GRID, points_of};
+use crate::Tool;
 use crate::draw::PIN_TEXT;
 
 /// How far pins of a block are from one another when they are made.
@@ -111,6 +112,25 @@ impl Editor {
             true => Err(EditError::BlockName(name.to_string())),
             false => Ok(name.to_string()),
         }
+    }
+
+    /// The tool that draws a block which shows a sheet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::BlockName`] if another block on the shown sheet has
+    /// the name, and [`EditError::Endless`] if this sheet is on the way to the
+    /// shown one.
+    pub fn block_tool(&self, name: &str, sheet: Sheet) -> Result<Tool, EditError> {
+        let name = self.free_block_name(name, None)?;
+        let leads_here = |(place, _): &&(Place, String)| {
+            place.sheet == sheet.id && self.place.path.starts_with(&place.path)
+        };
+        if sheet.id == FIRST_SHEET || self.places.iter().any(|place| leads_here(&place)) {
+            return Err(EditError::Endless);
+        }
+        let from = None;
+        Ok(Tool::Block { name, sheet, from })
     }
 
     /// Draws a block from corner to corner that shows a sheet, with a pin for
