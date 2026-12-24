@@ -1,16 +1,18 @@
 //! A design being edited.
 
 mod add;
+mod blocks;
+mod buses;
 mod clipboard;
 mod properties;
 mod sheets;
 mod transform;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use nova_core::{
-    Alike, Command, CommandError, FIRST_SHEET, Footprint, History, Id, Module, Object,
-    PlacedSymbol, Point, Project, Schematic, SymbolLibrary, nets,
+    Alike, Command, CommandError, Footprint, History, Id, Module, Object, Place, PlacedSymbol,
+    Point, Project, Schematic, Size, SymbolLibrary, nets, number_copies, whole,
 };
 
 use crate::draw::draw_page;
@@ -18,6 +20,8 @@ use crate::pick::Index;
 use crate::{Drawing, Highlight, Tool};
 
 pub(crate) use add::path;
+pub use blocks::PinStep;
+pub(crate) use blocks::rectangle;
 
 /// The grid that pins, wires and labels are on, `1.27mm`.
 pub const GRID: i64 = 1_270_000;
@@ -40,6 +44,15 @@ pub enum EditError {
     /// The first sheet was to be deleted.
     #[error("the first sheet cannot be deleted")]
     FirstSheet,
+    /// The sheet of a block was to be deleted.
+    #[error("the block {0:?} shows this sheet")]
+    InBlock(String),
+    /// A block was to show a sheet that it is on itself.
+    #[error("a sheet cannot be inside itself")]
+    Endless,
+    /// Another block on the sheet has the name.
+    #[error("another block is called {0:?}")]
+    BlockName(String),
     /// The object to change is not there.
     #[error("there is no such object")]
     Missing,
@@ -51,13 +64,19 @@ pub enum EditError {
 /// A design with what editing it needs: the sheet that is shown, the
 /// selection on it, the clipboard, the tool in hand and the history of named
 /// steps.
+///
+/// A sheet that blocks show is at several places in the design. What is on it
+/// has one [`Id`] here, but [another one](Editor::whole_id) for each place in
+/// nets, on the board and in what a check finds.
 #[derive(Debug)]
 pub struct Editor {
     project: Project,
     history: History,
-    /// The sheet that is shown.
-    sheet: Id,
-    /// What is on that sheet.
+    /// The sheet that is shown, and the blocks that lead to it.
+    place: Place,
+    /// All of them with their titles.
+    places: Vec<(Place, String)>,
+    /// What is on the shown sheet.
     pub(crate) page: Schematic,
     selection: BTreeSet<Id>,
     clipboard: Vec<Object>,
@@ -78,13 +97,15 @@ impl Editor {
     pub fn new(project: Project) -> Self {
         let mut history = History::default();
         history.mark_saved();
-        let page = project.schematic.page(FIRST_SHEET);
-        let drawing = draw_page(&project.libraries, &page);
+        let place = Place::default();
+        let page = project.schematic.page_at(&place);
+        let drawing = draw_page(&project.libraries, &page, &project.schematic.sheets);
         let index = Index::new(&project.libraries, &page, &drawing);
         Editor {
+            place,
+            places: nova_core::places(&project.schematic),
             project,
             history,
-            sheet: FIRST_SHEET,
             page,
             selection: BTreeSet::new(),
             clipboard: Vec::new(),
@@ -184,7 +205,7 @@ impl Editor {
     /// Whether an object is on the sheet that is shown.
     fn is_shown(&self, id: Id) -> bool {
         let sheet = self.object(id).and_then(|object| object.sheet());
-        sheet == Some(self.sheet)
+        sheet == Some(self.place.sheet)
     }
 
     /// Selects everything on the shown sheet.
@@ -199,9 +220,12 @@ impl Editor {
         let schematic = &self.project.schematic;
         let mut alike = self.selection.clone();
         if how == Alike::Net {
+            let ids = self.page.ids().map(|id| (self.whole_id(id), id));
+            let own: HashMap<Id, Id> = ids.collect();
             for net in nets(&self.project) {
                 let lines = net.wires.iter().chain(&net.labels);
-                if lines.clone().any(|id| self.selection.contains(id)) {
+                let lines = lines.filter_map(|id| own.get(id).copied());
+                if lines.clone().any(|id| self.selection.contains(&id)) {
                     alike.extend(lines);
                 }
             }
@@ -220,14 +244,10 @@ impl Editor {
         self.select(alike);
     }
 
-    /// A copy of the object on the schematic with this ID.
+    /// A copy of the object on the schematic with this ID. A symbol has the
+    /// reference that is its own, which [`Editor::page`] shows for the place.
     pub fn object(&self, id: Id) -> Option<Object> {
-        let schematic = &self.project.schematic;
-        (schematic.symbols.get(&id).cloned().map(Object::Symbol))
-            .or_else(|| schematic.wires.get(&id).copied().map(Object::Wire))
-            .or_else(|| schematic.labels.get(&id).cloned().map(Object::Label))
-            .or_else(|| (schematic.no_connects.get(&id).copied()).map(Object::NoConnect))
-            .or_else(|| schematic.sketches.get(&id).cloned().map(Object::Sketch))
+        object_of(&self.project.schematic, id)
     }
 
     fn selected(&self) -> Vec<(Id, Object)> {
@@ -247,14 +267,22 @@ impl Editor {
         self.follow_highlight();
     }
 
-    /// Draws the shown sheet, or the first one if that is gone.
+    /// Draws the shown sheet, or if that place is gone, the same sheet at
+    /// another one, the one it was in, or the first one.
     fn draw(&mut self) {
         let schematic = &self.project.schematic;
-        if schematic.sheet(self.sheet).is_none() {
-            self.sheet = FIRST_SHEET;
+        self.places = nova_core::places(schematic);
+        let mut places = self.places.iter().map(|(place, _)| place);
+        if !places.any(|place| *place == self.place) {
+            let places = self.places.iter().map(|(place, _)| place);
+            let same = places.clone().find(|place| place.sheet == self.place.sheet);
+            let around = places.filter(|place| self.place.path.starts_with(&place.path));
+            let around = around.max_by_key(|place| place.path.len());
+            let found = same.or(around).cloned();
+            self.place = found.unwrap_or_default();
         }
-        self.page = schematic.page(self.sheet);
-        self.drawing = draw_page(&self.project.libraries, &self.page);
+        self.page = schematic.page_at(&self.place);
+        self.drawing = draw_page(&self.project.libraries, &self.page, &schematic.sheets);
         self.index = Index::new(&self.project.libraries, &self.page, &self.drawing);
     }
 
@@ -276,10 +304,51 @@ impl Editor {
         Ok(())
     }
 
+    /// Makes one step that adds or moves something, in which the symbols of a
+    /// sheet that is used several times are numbered for each time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::Endless`] if a sheet would be inside itself, and
+    /// [`EditError::Command`] if one of the commands does not fit.
+    fn execute_numbered(
+        &mut self,
+        name: impl Into<String>,
+        mut commands: Vec<Command>,
+    ) -> Result<(), EditError> {
+        let before = &self.project.schematic;
+        let has_block = commands.iter().any(|command| {
+            matches!(
+                command,
+                Command::Add(_, Object::Block(_)) | Command::Replace(_, Object::Block(_))
+            )
+        });
+        if has_block || !before.blocks.is_empty() {
+            let mut after = Project {
+                schematic: before.clone(),
+                ..Project::default()
+            };
+            for command in &commands {
+                command.apply(&mut after)?;
+            }
+            let endless = |schematic: &Schematic| whole(schematic).endless.len();
+            if has_block && endless(&after.schematic) > endless(before) {
+                return Err(EditError::Endless);
+            }
+            commands.extend(number_copies(&after, before));
+        }
+        self.execute(name, commands)
+    }
+
     /// Such as `Move R1` or `Delete 3 objects`.
     fn step_name(&self, verb: &str) -> String {
         match self.selected().as_slice() {
-            [(_, Object::Symbol(symbol))] => format!("{verb} {}", symbol.reference),
+            [(id, Object::Symbol(symbol))] => {
+                let shown = self.page.symbols.get(id).unwrap_or(symbol);
+                format!("{verb} {}", shown.reference)
+            }
+            [(_, Object::Block(block))] => format!("{verb} block {}", self.block_title(block)),
+            [(_, Object::Bus(_))] => format!("{verb} bus"),
             [(_, Object::Wire(_))] => format!("{verb} wire"),
             [(_, Object::Label(label))] => format!("{verb} label {}", label.name),
             [(_, Object::NoConnect(_))] => format!("{verb} no-connect mark"),
@@ -288,9 +357,11 @@ impl Editor {
         }
     }
 
-    fn references(&self) -> impl Iterator<Item = &str> {
-        let symbols = self.project.schematic.symbols.values();
-        symbols.map(|symbol| symbol.reference.as_str())
+    /// The references of all parts, with those that only blocks know.
+    fn references(&self) -> Vec<String> {
+        let whole = whole(&self.project.schematic);
+        let symbols = whole.schematic.symbols.values();
+        symbols.map(|symbol| symbol.reference.clone()).collect()
     }
 
     /// Takes back the last step. Returns whether there was one.
@@ -326,25 +397,48 @@ impl Editor {
         let result = go(&mut self.history, &mut self.project);
         let schematic = &self.project.schematic;
         let changed = schematic.sheets_changed(&before);
-        let mut there = schematic.sheets.iter().map(|sheet| sheet.id);
-        if !changed.contains(&self.sheet)
-            && let Some(sheet) = there.find(|id| changed.contains(id))
-        {
-            self.leave_sheet();
-            self.sheet = sheet;
+        if !changed.contains(&self.place.sheet) {
+            let places = nova_core::places(schematic);
+            let mut places = places.into_iter().map(|(place, _)| place);
+            if let Some(place) = places.find(|place| changed.contains(&place.sheet)) {
+                self.leave_sheet();
+                self.place = place;
+            }
         }
         self.changed();
         result
     }
 }
 
+/// A copy of the object of a schematic with this ID.
+pub(crate) fn object_of(schematic: &Schematic, id: Id) -> Option<Object> {
+    (schematic.symbols.get(&id).cloned().map(Object::Symbol))
+        .or_else(|| schematic.wires.get(&id).copied().map(Object::Wire))
+        .or_else(|| schematic.buses.get(&id).copied().map(Object::Bus))
+        .or_else(|| schematic.labels.get(&id).cloned().map(Object::Label))
+        .or_else(|| (schematic.no_connects.get(&id).copied()).map(Object::NoConnect))
+        .or_else(|| schematic.blocks.get(&id).cloned().map(Object::Block))
+        .or_else(|| schematic.sketches.get(&id).cloned().map(Object::Sketch))
+}
+
 /// The object with its points moved.
 fn map_points(mut object: Object, point: &dyn Fn(Point) -> Point) -> Object {
     match &mut object {
         Object::Symbol(symbol) => symbol.at = point(symbol.at),
-        Object::Wire(wire) => {
+        Object::Wire(wire) | Object::Bus(wire) => {
             wire.from = point(wire.from);
             wire.to = point(wire.to);
+        }
+        Object::Block(block) => {
+            // Its corners can change places.
+            let (one, two) = (point(block.at), point(block.end()));
+            let least = |a: i64, b: i64| (a.min(b), a.max(b).saturating_sub(a.min(b)));
+            let ((x, width), (y, height)) = (least(one.x, two.x), least(one.y, two.y));
+            block.at = Point { x, y };
+            block.size = Size { width, height };
+            for pin in &mut block.pins {
+                pin.at = point(pin.at);
+            }
         }
         Object::Label(label) => label.at = point(label.at),
         Object::NoConnect(mark) => mark.at = point(mark.at),
@@ -358,7 +452,8 @@ fn map_points(mut object: Object, point: &dyn Fn(Point) -> Point) -> Object {
 fn points_of(object: &Object) -> Vec<Point> {
     match object {
         Object::Symbol(symbol) => vec![symbol.at],
-        Object::Wire(wire) => vec![wire.from, wire.to],
+        Object::Wire(wire) | Object::Bus(wire) => vec![wire.from, wire.to],
+        Object::Block(block) => vec![block.at, block.end()],
         Object::Label(label) => vec![label.at],
         Object::NoConnect(mark) => vec![mark.at],
         Object::Sketch(sketch) => sketch.ink.shape.points(),

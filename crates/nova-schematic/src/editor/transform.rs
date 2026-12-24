@@ -48,8 +48,8 @@ impl Editor {
         self.move_each(name, &moves)
     }
 
-    /// What of an object is lined up with others: a symbol without its texts,
-    /// all of a drawing, and of a label or a mark where it is.
+    /// What of an object is lined up with others: a symbol or a block without
+    /// its texts, all of a drawing, and of a label or a mark where it is.
     fn frame_of(&self, id: Id) -> Option<Area> {
         let at = match self.object(id)? {
             Object::Symbol(symbol) => {
@@ -61,6 +61,7 @@ impl Editor {
                 let area = Area::around(ends.flat_map(|(low, high)| [low, high]));
                 return area.or(Area::around([symbol.at]));
             }
+            Object::Block(block) => return Area::around([block.at, block.end()]),
             Object::Label(label) => label.at,
             Object::NoConnect(mark) => mark.at,
             Object::Sketch(_) => {
@@ -87,11 +88,11 @@ impl Editor {
                 continue;
             };
             match &object {
-                Object::Symbol(_) => {
+                Object::Symbol(_) | Object::Block(_) => {
                     let ends = self.index.pins.get(id).into_iter().flatten();
                     pins.extend(ends.map(|point| ((point.x, point.y), *by)));
                 }
-                Object::Wire(wire) => {
+                Object::Wire(wire) | Object::Bus(wire) => {
                     ends.extend([wire.from, wire.to].map(|point| ((point.x, point.y), *by)));
                 }
                 _ => {}
@@ -103,8 +104,11 @@ impl Editor {
 
         let schematic = &self.page;
         let stays = |id: &&Id| !moves.contains_key(id);
-        for id in schematic.wires.keys().filter(stays) {
-            let wire = schematic.wires[id];
+        let wires = schematic.wires.iter();
+        let wires = wires.map(|(id, wire)| (id, *wire, Object::Wire as fn(Wire) -> Object));
+        let buses = schematic.buses.iter();
+        let buses = buses.map(|(id, bus)| (id, *bus, Object::Bus as fn(Wire) -> Object));
+        for (id, wire, object) in wires.chain(buses).filter(|(id, ..)| stays(id)) {
             let way = |point: Point| ends.get(&(point.x, point.y)).copied();
             let (from, to) = (way(wire.from), way(wire.to));
             if from.is_none() && to.is_none() {
@@ -147,10 +151,10 @@ impl Editor {
                     from: corner,
                     to: end,
                 };
-                commands.push(Command::Replace(*id, Object::Wire(first)));
-                commands.push(Command::Add(Id::new_v4(), Object::Wire(second)));
+                commands.push(Command::Replace(*id, object(first)));
+                commands.push(Command::Add(Id::new_v4(), object(second)));
             } else {
-                commands.push(Command::Replace(*id, Object::Wire(new)));
+                commands.push(Command::Replace(*id, object(new)));
             }
         }
         let pin_at = |point: Point| pins.get(&(point.x, point.y)).copied();

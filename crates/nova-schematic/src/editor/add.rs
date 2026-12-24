@@ -24,10 +24,10 @@ impl Editor {
         let info = (self.project.libraries.symbol(lib))
             .ok_or_else(|| EditError::UnknownSymbol(lib.to_string()))?;
         let prefix = info.prefix.as_deref().unwrap_or("U");
-        let reference = next_reference(prefix, self.references());
+        let reference = next_reference(prefix, self.references().iter().map(String::as_str));
         let name = format!("Place {reference}");
         let symbol = PlacedSymbol {
-            sheet: self.sheet,
+            sheet: self.place.sheet,
             lib: Some(lib.to_string()),
             reference,
             value: info.name,
@@ -37,7 +37,7 @@ impl Editor {
             flip,
         };
         let id = Id::new_v4();
-        self.execute(name, vec![Command::Add(id, Object::Symbol(symbol))])?;
+        self.execute_numbered(name, vec![Command::Add(id, Object::Symbol(symbol))])?;
         Ok(id)
     }
 
@@ -48,7 +48,7 @@ impl Editor {
     ///
     /// Returns [`EditError::Command`] if a wire cannot be added.
     pub fn add_wire(&mut self, from: Point, to: Point) -> Result<Vec<Id>, EditError> {
-        let sheet = self.sheet;
+        let sheet = self.place.sheet;
         let wires: Vec<(Id, Wire)> = (path(from, to).into_iter())
             .map(|(from, to)| (Id::new_v4(), Wire { sheet, from, to }))
             .collect();
@@ -70,7 +70,7 @@ impl Editor {
             return Err(EditError::EmptyName);
         }
         let label = Label {
-            sheet: self.sheet,
+            sheet: self.place.sheet,
             name: name.to_string(),
             kind,
             at,
@@ -93,7 +93,7 @@ impl Editor {
         }
         let id = Id::new_v4();
         let mark = Object::NoConnect(NoConnect {
-            sheet: self.sheet,
+            sheet: self.place.sheet,
             at,
         });
         self.execute("Add no-connect mark", vec![Command::Add(id, mark)])?;
@@ -112,7 +112,7 @@ impl Editor {
         let is_text = matches!(shape, InkShape::Text(_));
         let ink = Ink { shape, width: 0 };
         let sketch = Object::Sketch(Sketch {
-            sheet: self.sheet,
+            sheet: self.place.sheet,
             ink,
         });
         self.execute(name, vec![Command::Add(id, sketch)])?;

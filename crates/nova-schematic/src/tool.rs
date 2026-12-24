@@ -1,9 +1,11 @@
 //! What a click on the sheet does.
 
-use nova_core::{Ink, InkShape, Label, LabelKind, Pen, PenKind, PlacedSymbol, Point, snap};
+use nova_core::{
+    Block, Ink, InkShape, Label, LabelKind, Pen, PenKind, PlacedSymbol, Point, Sheet, snap,
+};
 
-use crate::draw::{ink_items, label_items, mark_items};
-use crate::editor::path;
+use crate::draw::{block_items, bus_item, ink_items, label_items, mark_items};
+use crate::editor::{path, rectangle};
 use crate::{EditError, Editor, FINE_GRID, Figure, GRID, Item, Layer, symbol_items};
 
 /// The tool in hand.
@@ -15,6 +17,28 @@ pub enum Tool {
     /// Draws wires, from point to point.
     Wire {
         /// Where the wire being drawn starts.
+        from: Option<Point>,
+    },
+    /// Draws buses, from point to point.
+    Bus {
+        /// Where the bus being drawn starts.
+        from: Option<Point>,
+    },
+    /// Draws wires out of a bus, each with the name of a net of it. See
+    /// [`Editor::take_out`].
+    Member {
+        /// The names of the nets that are left, the next one first.
+        names: Vec<String>,
+        /// Where the wire being drawn leaves the bus.
+        from: Option<Point>,
+    },
+    /// Draws a block that shows a sheet, from corner to corner.
+    Block {
+        /// What the block is called.
+        name: String,
+        /// The sheet, which is added to the design if it is not in it.
+        sheet: Sheet,
+        /// The corner where it was begun.
         from: Option<Point>,
     },
     /// Places a library symbol, over and over.
@@ -45,6 +69,18 @@ impl Editor {
     /// The tool in hand.
     pub fn tool(&self) -> &Tool {
         &self.tool
+    }
+
+    /// Goes back to before the first click of what is drawn by two.
+    pub(crate) fn forget_start(&mut self) {
+        match &mut self.tool {
+            Tool::Wire { from }
+            | Tool::Bus { from }
+            | Tool::Member { from, .. }
+            | Tool::Block { from, .. } => *from = None,
+            Tool::Draw(pen) => while pen.cancel() {},
+            _ => {}
+        }
     }
 
     /// Takes a tool in hand.
@@ -105,6 +141,47 @@ impl Editor {
                 };
                 self.tool = Tool::Wire { from: next };
             }
+            Tool::Bus { from } => {
+                let to = self.connect_point(at, tolerance);
+                let next = match from {
+                    None => Some(to),
+                    Some(from) if from == to => None,
+                    Some(from) => {
+                        self.add_bus(from, to)?;
+                        Some(to)
+                    }
+                };
+                self.tool = Tool::Bus { from: next };
+            }
+            Tool::Member { names, from: None } => {
+                let from = self.bus_point(at, tolerance);
+                self.tool = Tool::Member { names, from };
+            }
+            Tool::Member {
+                mut names,
+                from: Some(from),
+            } => {
+                let to = self.connect_point(at, tolerance);
+                if from != to && !names.is_empty() {
+                    self.add_member(&names[0], from, to)?;
+                    names.remove(0);
+                }
+                self.tool = match names.is_empty() {
+                    true => Tool::Select,
+                    false => Tool::Member { names, from: None },
+                };
+            }
+            Tool::Block { name, sheet, from } => {
+                let at = snap(at, GRID);
+                let Some(from) = from else {
+                    let from = Some(at);
+                    self.tool = Tool::Block { name, sheet, from };
+                    return Ok(());
+                };
+                let id = self.add_block(&name, sheet, from, at)?;
+                self.tool = Tool::Select;
+                self.select([id]);
+            }
             Tool::Place { lib, turn, flip } => {
                 self.place_symbol(&lib, snap(at, GRID), turn, flip)?;
             }
@@ -140,6 +217,52 @@ impl Editor {
                         width: 0,
                         figure: Figure::Line { from, to },
                     }));
+                }
+            }
+            Tool::Bus { from } => {
+                if let Some(from) = from {
+                    let ways = path(*from, self.connect_point(cursor, tolerance));
+                    items.extend((ways.into_iter()).map(|(from, to)| bus_item(None, from, to)));
+                }
+            }
+            Tool::Member { names, from } => {
+                let at = match from {
+                    None => self.bus_point(cursor, tolerance),
+                    Some(_) => Some(self.connect_point(cursor, tolerance)),
+                };
+                let at = at.unwrap_or_else(|| snap(cursor, GRID));
+                if let Some(from) = from {
+                    items.extend(path(*from, at).into_iter().map(|(from, to)| Item {
+                        id: None,
+                        pin: None,
+                        layer: Layer::Wire,
+                        width: 0,
+                        figure: Figure::Line { from, to },
+                    }));
+                }
+                if let Some(name) = names.first() {
+                    let label = Label {
+                        sheet: self.sheet(),
+                        name: name.clone(),
+                        kind: LabelKind::Signal,
+                        at,
+                    };
+                    label_items(None, &label, &mut items);
+                }
+            }
+            Tool::Block { name, sheet, from } => {
+                if let Some(from) = from {
+                    let (at, size) = rectangle(*from, snap(cursor, GRID));
+                    let block = Block {
+                        sheet: self.sheet(),
+                        file: sheet.file.clone(),
+                        name: name.clone(),
+                        at,
+                        size,
+                        pins: Vec::new(),
+                        references: Default::default(),
+                    };
+                    block_items(None, &block, sheet.title(), &mut items);
                 }
             }
             Tool::Place { lib, turn, flip } => {
@@ -187,7 +310,10 @@ impl Editor {
             return;
         }
         match &self.tool {
-            Tool::Wire { from: Some(_) } => self.tool = Tool::Wire { from: None },
+            Tool::Wire { from: Some(_) }
+            | Tool::Bus { from: Some(_) }
+            | Tool::Member { from: Some(_), .. }
+            | Tool::Block { from: Some(_), .. } => self.forget_start(),
             Tool::Select => {
                 self.select([]);
                 self.clear_highlight();

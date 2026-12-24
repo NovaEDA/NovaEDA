@@ -4,8 +4,9 @@ use std::collections::HashMap;
 
 use nova_core::reference::natural_cmp;
 use nova_core::{
-    Align, Area, Direction, Id, Ink, InkShape, Label, LabelKind, Libraries, PlacedSymbol, Point,
-    PointIndex, Project, Schematic, Shape, SymbolInfo, Text, arc_points, beside, text_width,
+    Align, Area, Block, Direction, Id, Ink, InkShape, Label, LabelKind, Libraries, Place,
+    PlacedSymbol, Point, PointIndex, Project, Schematic, Shape, Sheet, SymbolInfo, Text, Wire,
+    arc_points, beside, text_width,
 };
 
 /// One millimeter in nanometers.
@@ -20,6 +21,9 @@ pub(crate) const PIN_TEXT: i64 = 900_000;
 /// The radius of the dot where wires join.
 const DOT: i64 = 350_000;
 
+/// The width of the line of a bus.
+pub(crate) const BUS: i64 = 450_000;
+
 /// What a figure is part of, which says how it is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layer {
@@ -27,6 +31,10 @@ pub enum Layer {
     Wire,
     /// The dot where wires join.
     Junction,
+    /// A bus.
+    Bus,
+    /// The outline of a block that shows a sheet.
+    Block,
     /// The body of a symbol.
     Symbol,
     /// A pin.
@@ -53,6 +61,8 @@ impl Layer {
         match self {
             Layer::Wire | Layer::Junction => [0x00, 0x72, 0x2c],
             Layer::Symbol | Layer::Pin | Layer::Power => [0x8a, 0x1c, 0x1c],
+            Layer::Bus => [0x1d, 0x4a, 0x9e],
+            Layer::Block => [0x7a, 0x2a, 0x7a],
             Layer::PinText => [0x55, 0x55, 0x55],
             Layer::Reference | Layer::Value => [0x1a, 0x2e, 0x8c],
             Layer::Label => [0x00, 0x00, 0x00],
@@ -222,23 +232,26 @@ fn offset(point: Point, x: i64, y: i64) -> Point {
     }
 }
 
-/// Draws a sheet of the schematic: texts and figures, wires, symbols, dots,
-/// labels and marks.
+/// Draws a sheet of the schematic with the references that its symbols have at
+/// this place: texts and figures, wires, symbols, blocks, dots, labels and
+/// marks.
 ///
 /// # Examples
 ///
 /// ```
-/// use nova_core::{FIRST_SHEET, Project};
+/// use nova_core::{Place, Project};
 /// use nova_schematic::draw;
 ///
-/// assert!(draw(&Project::default(), FIRST_SHEET).items.is_empty());
+/// assert!(draw(&Project::default(), &Place::default()).items.is_empty());
 /// ```
-pub fn draw(project: &Project, sheet: Id) -> Drawing {
-    draw_page(&project.libraries, &project.schematic.page(sheet))
+pub fn draw(project: &Project, place: &Place) -> Drawing {
+    let schematic = &project.schematic;
+    let page = schematic.page_at(place);
+    draw_page(&project.libraries, &page, &schematic.sheets)
 }
 
-/// Draws a schematic of one sheet.
-pub(crate) fn draw_page(libraries: &Libraries, schematic: &Schematic) -> Drawing {
+/// Draws a schematic of one sheet. `sheets` are all of the design.
+pub(crate) fn draw_page(libraries: &Libraries, schematic: &Schematic, sheets: &[Sheet]) -> Drawing {
     let mut items = Vec::new();
 
     // What is connected is drawn over what is filled.
@@ -251,6 +264,9 @@ pub(crate) fn draw_page(libraries: &Libraries, schematic: &Schematic) -> Drawing
             to: wire.to,
         };
         push(&mut items, Some(*id), Layer::Wire, figure);
+    }
+    for (id, bus) in &schematic.buses {
+        items.push(bus_item(Some(*id), bus.from, bus.to));
     }
 
     // Many parts share a symbol, which is then resolved once.
@@ -273,8 +289,22 @@ pub(crate) fn draw_page(libraries: &Libraries, schematic: &Schematic) -> Drawing
         }
         symbol_items(info, symbol, Some(*id), &mut items);
     }
+    for (id, block) in &schematic.blocks {
+        let sheet = sheets.iter().find(|sheet| sheet.file == block.file);
+        let title = sheet.map_or(block.file.as_str(), Sheet::title);
+        block_items(Some(*id), block, title, &mut items);
+        pin_ends.extend(block.pins.iter().map(|pin| pin.at));
+    }
 
-    for point in junctions(schematic, &pin_ends) {
+    for point in junctions(schematic.buses.values(), &[]) {
+        let figure = Figure::Circle {
+            center: point,
+            radius: DOT,
+            filled: true,
+        };
+        push(&mut items, None, Layer::Bus, figure);
+    }
+    for point in junctions(schematic.wires.values(), &pin_ends) {
         let figure = Figure::Circle {
             center: point,
             radius: DOT,
@@ -290,6 +320,99 @@ pub(crate) fn draw_page(libraries: &Libraries, schematic: &Schematic) -> Drawing
         mark_items(Some(*id), mark.at, &mut items);
     }
     Drawing { items }
+}
+
+/// A line of a bus.
+pub(crate) fn bus_item(id: Option<Id>, from: Point, to: Point) -> Item {
+    Item {
+        id,
+        pin: None,
+        layer: Layer::Bus,
+        width: BUS,
+        figure: Figure::Line { from, to },
+    }
+}
+
+/// A block: its outline, its name above and the title of its sheet below, and
+/// its pins with their names inside.
+pub(crate) fn block_items(id: Option<Id>, block: &Block, title: &str, items: &mut Vec<Item>) {
+    let (from, to) = (block.at, block.end());
+    let corners = vec![
+        from,
+        Point { x: to.x, y: from.y },
+        to,
+        Point { x: from.x, y: to.y },
+    ];
+    let outline = Figure::Path {
+        points: corners,
+        closed: true,
+        filled: false,
+    };
+    push(items, id, Layer::Block, outline);
+    let gap = MM / 2;
+    for (y, text, layer) in [
+        (-gap, block.name.as_str(), Layer::Reference),
+        (
+            block.size.height.saturating_add(gap + TEXT),
+            title,
+            Layer::Value,
+        ),
+    ] {
+        if !text.is_empty() {
+            let at = offset(from, 0, y);
+            push(
+                items,
+                id,
+                layer,
+                text_figure(at, text.to_string(), TEXT, Anchor::Start),
+            );
+        }
+    }
+    for (number, pin) in block.pins.iter().enumerate() {
+        let of_pin = |layer, figure| Item {
+            id,
+            pin: Some(number),
+            layer,
+            width: 0,
+            figure,
+        };
+        // Which way is into the block.
+        let (x, y) = match pin.at {
+            at if at.x == from.x => (1, 0),
+            at if at.x == to.x => (-1, 0),
+            at if at.y == from.y => (0, 1),
+            _ => (0, -1),
+        };
+        // A mark that is as deep as it is wide, with its tip at the edge.
+        let half = PIN_TEXT / 2;
+        let point = |deep: i64, side: i64| offset(pin.at, x * deep + y * side, y * deep + x * side);
+        let mark = Figure::Path {
+            points: vec![
+                point(0, 0),
+                point(half, half),
+                point(2 * half, 0),
+                point(half, -half),
+            ],
+            closed: true,
+            filled: false,
+        };
+        items.push(of_pin(Layer::Pin, mark));
+        let start = offset(pin.at, x * (2 * half + MM / 4), y * (2 * half + MM / 4));
+        let name = Figure::Text {
+            at: match y {
+                0 => offset(start, 0, PIN_TEXT / 3),
+                _ => offset(start, PIN_TEXT / 3, 0),
+            },
+            text: pin.name.clone(),
+            size: PIN_TEXT,
+            anchor: match (x, y) {
+                (1, _) | (_, -1) => Anchor::Start,
+                _ => Anchor::End,
+            },
+            turn: if y == 0 { 0 } else { 90_000 },
+        };
+        items.push(of_pin(Layer::PinText, name));
+    }
 }
 
 /// A text or a figure for the reader.
@@ -377,9 +500,8 @@ fn push(items: &mut Vec<Item>, id: Option<Id>, layer: Layer, figure: Figure) {
 
 /// The points where three or more ends of wires and pins meet, counting a wire
 /// that runs through a point as two.
-fn junctions(schematic: &Schematic, pin_ends: &[Point]) -> Vec<Point> {
-    let wires = &schematic.wires;
-    let wire_ends = wires.values().flat_map(|wire| [wire.from, wire.to]);
+fn junctions<'a>(wires: impl Iterator<Item = &'a Wire> + Clone, pin_ends: &[Point]) -> Vec<Point> {
+    let wire_ends = wires.clone().flat_map(|wire| [wire.from, wire.to]);
     let mut all: Vec<Point> = wire_ends.chain(pin_ends.iter().copied()).collect();
     all.sort_unstable_by_key(|point| (point.x, point.y));
     // Each point with how many lines leave it.
@@ -388,7 +510,7 @@ fn junctions(schematic: &Schematic, pin_ends: &[Point]) -> Vec<Point> {
         .collect();
     let numbers = (ends.iter().enumerate()).map(|(number, (point, _))| (*point, number));
     let index = PointIndex::new(numbers);
-    for wire in wires.values() {
+    for wire in wires {
         for (point, number) in index.on(wire) {
             if point != wire.from && point != wire.to {
                 ends[number].1 += 2;
@@ -684,6 +806,25 @@ pub(crate) fn label_items(id: Option<Id>, label: &Label, items: &mut Vec<Item>) 
                 offset(at, half + MM / 4, TEXT / 3),
                 Anchor::Start,
             )
+        }
+        LabelKind::Port => {
+            // A small flag before the name, which leads out of the sheet.
+            let half = TEXT / 2;
+            let corners = [
+                (0, 0),
+                (half, -half),
+                (3 * half, -half),
+                (3 * half, half),
+                (half, half),
+            ];
+            let figure = Figure::Path {
+                points: corners.map(|(x, y)| offset(at, x, y)).to_vec(),
+                closed: true,
+                filled: false,
+            };
+            push(items, id, Layer::Label, figure);
+            let start = offset(at, 3 * half + MM / 4, TEXT / 3);
+            (Layer::Label, start, Anchor::Start)
         }
         LabelKind::Power => {
             line((0, 0), (0, -TEXT), items);

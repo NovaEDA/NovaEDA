@@ -75,7 +75,7 @@ fn only_the_shown_sheet_is_drawn_and_picked() {
     assert_eq!(editor.hit(g(0, 0), NEAR), Some(second));
     editor.select_all();
     assert_eq!(*editor.selection(), [second].into());
-    assert_eq!(*editor.drawing(), draw(editor.project(), power));
+    assert_eq!(*editor.drawing(), draw(editor.project(), editor.place()));
 
     editor.set_tool(Tool::Wire {
         from: Some(g(9, 9)),
@@ -311,9 +311,8 @@ fn a_global_label_is_drawn_as_a_flag() {
 fn a_document_has_a_page_for_each_sheet() {
     let (mut editor, power, _) = editor();
     editor.rename_sheet(power, "Power (5V)").unwrap();
-    let sheets = &schematic(&editor).sheets;
-    let drawings: Vec<_> = (sheets.iter())
-        .map(|sheet| (sheet.title(), draw(editor.project(), sheet.id)))
+    let drawings: Vec<_> = (editor.places().iter())
+        .map(|(place, title)| (title.as_str(), draw(editor.project(), place)))
         .collect();
     let pdf = to_pdf(&drawings);
     assert!(pdf.contains("/Count 2 >>"), "{pdf}");

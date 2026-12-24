@@ -1,6 +1,6 @@
 use nova_core::{
     Align, Contour, Direction, Entry, FIRST_SHEET, Id, Label, LabelKind, NoConnect, Pin, PinKind,
-    PlacedSymbol, Point, Project, Shape, SymbolInfo, SymbolLibrary, Text, Wire,
+    Place, PlacedSymbol, Point, Project, Shape, SymbolInfo, SymbolLibrary, Text, Wire,
 };
 use nova_schematic::{Anchor, Drawing, Figure, Item, Layer, draw, to_pdf, to_svg};
 
@@ -91,7 +91,7 @@ fn dots(items: &[Item]) -> Vec<Point> {
 fn a_wire_is_a_line_that_knows_its_wire() {
     let mut project = project();
     wire(&mut project, 5, at(0, 0), at(4, 0));
-    let items = draw(&project, FIRST_SHEET).items;
+    let items = draw(&project, &Place::default()).items;
     assert_eq!(
         lines(&items, Layer::Wire).collect::<Vec<_>>(),
         [(at(0, 0), at(4, 0))]
@@ -109,7 +109,7 @@ fn pins_follow_the_turn_and_flip_of_their_symbol() {
     ] {
         let mut project = project();
         place(&mut project, 1, "basic/P", turn, flip);
-        let items = draw(&project, FIRST_SHEET).items;
+        let items = draw(&project, &Place::default()).items;
         let pins: Vec<_> = lines(&items, Layer::Pin).collect();
         assert_eq!(pins, [(end, body)], "{turn} {flip}");
     }
@@ -119,7 +119,7 @@ fn pins_follow_the_turn_and_flip_of_their_symbol() {
 fn a_symbol_shows_its_reference_value_and_pins() {
     let mut project = project();
     place(&mut project, 1, "basic/P", 0, false);
-    let items = draw(&project, FIRST_SHEET).items;
+    let items = draw(&project, &Place::default()).items;
     assert_eq!(texts(&items), ["1", "A", "J1", "in"]);
     assert!(items.iter().all(|item| item.id == Some(Id::from_u128(1))));
 }
@@ -159,7 +159,7 @@ fn shapes_of_a_turned_symbol() -> Drawing {
     };
     (project.libraries.symbols[0].entries).push(Entry::Symbol(symbol));
     place(&mut project, 1, "basic/Q", 90_000, false);
-    draw(&project, FIRST_SHEET)
+    draw(&project, &Place::default())
 }
 
 #[test]
@@ -227,7 +227,7 @@ fn curves_and_turned_texts_are_exported() {
 fn a_symbol_that_no_library_has_is_still_drawn() {
     let mut project = project();
     place(&mut project, 1, "gone/X", 0, false);
-    let items = draw(&project, FIRST_SHEET).items;
+    let items = draw(&project, &Place::default()).items;
     assert!(lines(&items, Layer::Symbol).count() >= 4);
     assert_eq!(texts(&items), ["gone/X", "J1", "in"]);
 }
@@ -237,9 +237,9 @@ fn a_dot_marks_three_ends_that_meet_but_not_a_corner() {
     let mut project = project();
     wire(&mut project, 1, at(0, 0), at(4, 0));
     wire(&mut project, 2, at(4, 0), at(4, 4));
-    assert_eq!(dots(&draw(&project, FIRST_SHEET).items), []);
+    assert_eq!(dots(&draw(&project, &Place::default()).items), []);
     wire(&mut project, 3, at(4, 0), at(8, 0));
-    assert_eq!(dots(&draw(&project, FIRST_SHEET).items), [at(4, 0)]);
+    assert_eq!(dots(&draw(&project, &Place::default()).items), [at(4, 0)]);
 }
 
 #[test]
@@ -249,7 +249,7 @@ fn a_dot_marks_a_wire_that_ends_on_the_middle_of_another() {
     wire(&mut project, 2, at(4, 0), at(4, 4));
     // Two wires that only cross get none.
     wire(&mut project, 3, at(6, -2), at(6, 2));
-    assert_eq!(dots(&draw(&project, FIRST_SHEET).items), [at(4, 0)]);
+    assert_eq!(dots(&draw(&project, &Place::default()).items), [at(4, 0)]);
 }
 
 #[test]
@@ -276,7 +276,7 @@ fn labels_and_marks_are_drawn_by_their_kind() {
         at: at(30, 0),
     };
     project.schematic.no_connects.insert(Id::from_u128(4), mark);
-    let drawing = draw(&project, FIRST_SHEET);
+    let drawing = draw(&project, &Place::default());
     assert_eq!(texts(&drawing.items), ["VCC", "GND", "OUT"]);
     // The stem and bar of a supply, and the stem and three bars of ground.
     assert_eq!(lines(&drawing.items, Layer::Power).count(), 6);
@@ -297,7 +297,7 @@ fn svg_holds_the_drawing_and_escapes_names() {
         at: at(0, 0),
     };
     project.schematic.labels.insert(Id::from_u128(2), label);
-    let svg = to_svg(&draw(&project, FIRST_SHEET));
+    let svg = to_svg(&draw(&project, &Place::default()));
     assert!(
         svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""),
         "{svg}"
@@ -305,14 +305,14 @@ fn svg_holds_the_drawing_and_escapes_names() {
     assert!(svg.contains("x1=\"0\" y1=\"0\" x2=\"4\" y2=\"0\""), "{svg}");
     assert!(svg.contains(">a&lt;b&amp;c</text>"), "{svg}");
     assert!(svg.ends_with("</svg>\n"));
-    assert!(to_svg(&draw(&Project::default(), FIRST_SHEET)).contains("viewBox"));
+    assert!(to_svg(&draw(&Project::default(), &Place::default())).contains("viewBox"));
 }
 
 #[test]
 fn pdf_offsets_point_at_the_objects() {
     let mut project = project();
     place(&mut project, 1, "basic/P", 0, false);
-    let pdf = to_pdf(&[("", draw(&project, FIRST_SHEET))]);
+    let pdf = to_pdf(&[("", draw(&project, &Place::default()))]);
     assert!(pdf.starts_with("%PDF-1.4\n"));
     assert!(pdf.ends_with("%%EOF\n"));
     let start: usize = (pdf.lines().rev().nth(1).unwrap()).parse().unwrap();
@@ -345,7 +345,7 @@ fn pdf_says_a_color_only_where_it_changes() {
         at: at(0, 0),
     };
     project.schematic.labels.insert(Id::from_u128(9), label);
-    let drawing = draw(&project, FIRST_SHEET);
+    let drawing = draw(&project, &Place::default());
     assert_ne!(Layer::Wire.color(), Layer::Label.color());
 
     let pdf = to_pdf(&[("", drawing)]);
@@ -363,7 +363,7 @@ fn pdf_marks_what_its_font_lacks() {
         at: at(0, 0),
     };
     project.schematic.labels.insert(Id::from_u128(1), label);
-    let pdf = to_pdf(&[("", draw(&project, FIRST_SHEET))]);
+    let pdf = to_pdf(&[("", draw(&project, &Place::default()))]);
     assert!(pdf.contains("(4.7kOhm \\(1\\265F\\) ?) Tj"), "{pdf}");
     assert!(pdf.is_ascii());
 }

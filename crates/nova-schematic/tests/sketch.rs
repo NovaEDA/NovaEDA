@@ -1,8 +1,8 @@
 //! Tests for the texts and figures that are drawn on a schematic.
 
 use nova_core::{
-    Align, Command, Contour, FIRST_SHEET, Id, Ink, InkShape, Object, Pen, PenKind, Point, Project,
-    Sketch, Text,
+    Align, Command, Contour, FIRST_SHEET, Id, Ink, InkShape, Object, Pen, PenKind, Place, Point,
+    Project, Sketch, Text,
 };
 use nova_schematic::{Editor, Figure, GRID, Item, Layer, Tool, draw, to_pdf, to_svg};
 
@@ -50,7 +50,7 @@ fn sketches(editor: &Editor) -> Vec<InkShape> {
 }
 
 fn on_sketches(project: &Project) -> Vec<Item> {
-    let mut items = draw(project, FIRST_SHEET).items;
+    let mut items = draw(project, &Place::default()).items;
     items.retain(|item| item.layer == Layer::Sketch);
     items
 }
@@ -76,7 +76,7 @@ fn a_figure_is_as_wide_as_it_says_in_files_too() {
     let line = |to| InkShape::Line { from: at(0, 0), to };
     let (mut project, _) = with(line(at(5, 0)), 400_000);
     assert_eq!(on_sketches(&project)[0].width, 400_000);
-    let drawing = draw(&project, FIRST_SHEET);
+    let drawing = draw(&project, &Place::default());
     assert!(to_svg(&drawing).contains("stroke-width=\"0.4\"/>"));
     let wide = to_pdf(&[("", drawing)]);
     // One that says nothing is like the other lines.
@@ -92,7 +92,7 @@ fn a_figure_is_as_wide_as_it_says_in_files_too() {
             ink,
         },
     );
-    let drawing = draw(&project, FIRST_SHEET);
+    let drawing = draw(&project, &Place::default());
     assert_eq!(to_svg(&drawing).matches("stroke-width").count(), 1);
     assert_ne!(to_pdf(&[("", drawing)]), wide);
 }

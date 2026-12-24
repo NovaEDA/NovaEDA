@@ -1,18 +1,23 @@
 //! Changing what is written on objects.
 
-use nova_core::{Command, Id, Ink, LabelKind, Object, PlacedSymbol, Sketch, annotation_commands};
+use nova_core::{
+    Command, Id, Ink, LabelKind, Object, PlacedSymbol, Renaming, Sketch, annotation_commands,
+};
 
 use super::{EditError, Editor};
 
 impl Editor {
+    /// A symbol with the reference that it has at the shown place.
     fn symbol(&self, id: Id) -> Result<PlacedSymbol, EditError> {
-        let symbol = self.project.schematic.symbols.get(&id);
+        let shown = self.page.symbols.get(&id);
+        let symbol = shown.or_else(|| self.project.schematic.symbols.get(&id));
         symbol.cloned().ok_or(EditError::Missing)
     }
 
     /// Changes the reference, value and footprint of a symbol as one step,
-    /// named after what is different. The parts on the board that stand for
-    /// the symbol are renamed with it. With no footprint, or an empty one, the
+    /// named after what is different. If blocks show its sheet, the reference
+    /// is that of the shown place, and the rest is the same for all. The parts
+    /// on the board that stand for the symbol there are renamed with it. With no footprint, or an empty one, the
     /// symbol has that of its library symbol.
     ///
     /// # Errors
@@ -50,9 +55,27 @@ impl Editor {
             (false, false, true) => format!("Change footprint of {}", old.reference),
             _ => format!("Change properties of {}", old.reference),
         };
-        let mut commands = vec![Command::Replace(id, Object::Symbol(new))];
+        let whole_id = self.whole_id(id);
+        let schematic = &self.project.schematic;
+        let mut commands = Vec::new();
+        let mut own = schematic.symbols[&id].reference.clone();
+        if reference != old.reference {
+            let mut renaming = Renaming::new(schematic);
+            renaming.set(whole_id, reference);
+            for command in renaming.commands() {
+                match command {
+                    Command::Replace(_, Object::Symbol(symbol)) => own = symbol.reference,
+                    command => commands.push(command),
+                }
+            }
+        }
+        let new = PlacedSymbol {
+            reference: own,
+            ..new
+        };
+        commands.push(Command::Replace(id, Object::Symbol(new)));
         for (part_id, part) in &self.project.board.parts {
-            if part.symbol == Some(id) {
+            if part.symbol == Some(whole_id) {
                 let mut part = part.clone();
                 part.reference = reference.to_string();
                 commands.push(Command::Replace(*part_id, Object::Part(part)));
@@ -130,7 +153,10 @@ impl Editor {
         let selected = ids.iter().filter_map(|id| Some((*id, symbols.get(id)?)));
         let selected: Vec<_> = selected.collect();
         let name = match selected[..] {
-            [(_, only)] => format!("Change {what} of {}", only.reference),
+            [(id, only)] => {
+                let shown = self.page.symbols.get(&id).unwrap_or(only);
+                format!("Change {what} of {}", shown.reference)
+            }
             _ => format!("Change {what} of {} symbols", selected.len()),
         };
         let commands = selected.into_iter().map(|(id, symbol)| {
