@@ -8,7 +8,9 @@ use std::rc::Rc;
 use eframe::egui::collapsing_header::paint_default_icon;
 use eframe::egui::{self, Align, Button, Key, Label, Layout, RichText, ScrollArea, Sense, Vec2};
 use nova_core::reference::natural_cmp;
-use nova_core::{Footprint, Libraries, PlacedSymbol, Point, SymbolInfo, SymbolLibrary};
+use nova_core::{
+    FIRST_SHEET, Footprint, Libraries, PlacedSymbol, Point, SymbolInfo, SymbolLibrary,
+};
 use nova_layout::{Place, area_of, footprint_marks, packages};
 use nova_parser::parser::project::Library;
 use nova_parser::parser::shelf::Shelf;
@@ -644,6 +646,7 @@ fn rank(name: &str, words: &[&str]) -> u8 {
 /// The symbol as it would be placed.
 fn drawing_of(lib: &str, info: &SymbolInfo) -> Drawing {
     let symbol = PlacedSymbol {
+        sheet: FIRST_SHEET,
         lib: Some(lib.to_string()),
         reference: format!("{}?", info.prefix.as_deref().unwrap_or("U")),
         value: info.name.clone(),

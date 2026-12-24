@@ -14,9 +14,9 @@ use eframe::egui::{Key, Modifiers, Role, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nova_app::NovaApp;
 use nova_core::{
-    Command, Contour, Dimension, Drawing, Footprint, Id, Ink, InkShape, Joint, LabelKind, Land,
-    Layer, Making, Measure, NetClass, Object, Part, PlacedSymbol, Plane, Point, Project, Rules,
-    Side, Size, Sizes, Text, Track, Via, Zone,
+    Command, Contour, Dimension, Drawing, FIRST_SHEET, Footprint, Id, Ink, InkShape, Joint,
+    LabelKind, Land, Layer, Making, Measure, NetClass, Object, Part, PlacedSymbol, Plane, Point,
+    Project, Rules, Side, Size, Sizes, Text, Track, Via, Zone,
 };
 use nova_layout::{BoardEditor, BoardItem, BoardTool, Film};
 use nova_parser::parser::fp_parser::save_fp;
@@ -279,6 +279,7 @@ fn project(window: &Window) -> &Project {
 fn draw_symbols(window: &mut Window) {
     let symbol = |reference: &str, x| {
         Object::Symbol(PlacedSymbol {
+            sheet: FIRST_SHEET,
             lib: Some("std/Passive/R".into()),
             reference: reference.into(),
             value: String::new(),

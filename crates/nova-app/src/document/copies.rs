@@ -1,12 +1,20 @@
 //! Copies of changes that are not saved, for when the program ends before
 //! they are.
+//!
+//! Each sheet that is changed, the project file if there are other sheets, and
+//! the board are written beside the files, under their names with `.autosave`
+//! at the end.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use nova_core::{Command, Project};
-use nova_parser::parser::pcb_parser::{parse_pcb, save_pcb};
-use nova_parser::parser::sch_parser::{parse_sch, save_sch};
+use nova_core::{Command, Id, Project, Schematic};
+use nova_parser::parser::pcb_parser::{parse_pcb, serialize_pcb};
+use nova_parser::parser::prj_parser::{parse_prj_str, serialize_prj};
+use nova_parser::parser::project::{join_sheets, list_sheets, sheet_files};
+use nova_parser::parser::sch_parser::{parse_sch, serialize_sheet};
+use nova_parser::utils::fs::{check_inside, write_replacing};
 
 use super::Document;
 
@@ -20,16 +28,18 @@ pub struct Lost {
     commands: Vec<Command>,
 }
 
-impl Document {
-    /// The copies of the schematic and of the board, beside the files.
-    fn copies(&self) -> [PathBuf; 2] {
-        [&self.schematic, &self.board].map(|file| {
-            let mut name = file.clone().into_os_string();
-            name.push(".autosave");
-            PathBuf::from(name)
-        })
-    }
+/// Where the copy of a file is.
+fn copy_of(file: &Path) -> PathBuf {
+    let mut name = file.to_path_buf().into_os_string();
+    name.push(".autosave");
+    PathBuf::from(name)
+}
 
+fn is_there(copy: &Path) -> bool {
+    copy.symlink_metadata().is_ok()
+}
+
+impl Document {
     /// Whether there are changes of which no copy was made yet, or a copy of
     /// changes that are not there any more.
     pub fn lacks_copy(&self) -> bool {
@@ -39,8 +49,8 @@ impl Document {
         }
     }
 
-    /// Writes the design with its changes beside the files, which stay as they
-    /// are. If there are no changes, there is no copy either.
+    /// Writes what is changed of the design beside the files, which stay as
+    /// they are. If there are no changes, there is no copy either.
     ///
     /// # Errors
     ///
@@ -50,13 +60,56 @@ impl Document {
             self.let_go();
             return Ok(());
         }
-        let [schematic, board] = self.copies();
-        let project = self.editor.project();
-        let shown = |path: &Path, error| format!("{}: {error}", path.display());
-        // Also if only one can be written there is something to remove.
+        // Also if only some can be written there is something to remove.
         self.copied = Some(self.editor.revision());
-        save_pcb(&board, &project.board).map_err(|error| shown(&board, error))?;
-        save_sch(&schematic, &project.schematic).map_err(|error| shown(&schematic, error))
+        let mut kept = BTreeSet::new();
+        for (file, text) in self.changed_files()? {
+            let copy = copy_of(&file);
+            let shown = |error: String| format!("{}: {error}", copy.display());
+            check_inside(&copy, self.file.root())?;
+            (copy.parent().map_or(Ok(()), std::fs::create_dir_all))
+                .and_then(|()| write_replacing(&copy, &text))
+                .map_err(|error| shown(error.to_string()))?;
+            self.copies.insert(copy.clone());
+            kept.insert(copy);
+        }
+        // What was changed before may be as it was again.
+        for copy in self.copies.difference(&kept) {
+            let _ = std::fs::remove_file(copy);
+        }
+        self.copies = kept;
+        Ok(())
+    }
+
+    /// The files that would be written now to save the design, with what they
+    /// would hold.
+    fn changed_files(&self) -> Result<Vec<(PathBuf, String)>, String> {
+        let (project, root) = (self.editor.project(), self.file.root());
+        let shown = |path: &Path, error: String| format!("{}: {error}", path.display());
+        let mut files = Vec::new();
+        let schematic = &project.schematic;
+        let changed = schematic.sheets_changed(&self.saved_schematic);
+        for sheet in &schematic.sheets {
+            if changed.contains(&sheet.id) {
+                let path = root.join(&sheet.file);
+                let text = serialize_sheet(schematic, sheet.id)
+                    .map_err(|error| shown(&path, error.to_string()))?;
+                files.push((path, text));
+            }
+        }
+        // After the sheets, so that it never names one that is missing.
+        let mut manifest = self.file.manifest().clone();
+        if list_sheets(&mut manifest.documents, schematic) {
+            let path = self.manifest().to_path_buf();
+            let text = serialize_prj(&manifest).map_err(|error| shown(&path, error.to_string()))?;
+            files.push((path, text));
+        }
+        if project.board != self.saved_board {
+            let text = serialize_pcb(&project.board)
+                .map_err(|error| shown(&self.board, error.to_string()))?;
+            files.push((self.board.clone(), text));
+        }
+        Ok(files)
     }
 
     /// Removes the copies if this program made them.
@@ -70,8 +123,8 @@ impl Document {
     pub fn forget_copy(&mut self) {
         self.copied = None;
         self.lost = None;
-        for copy in self.copies() {
-            // Mostly there is none; nothing can be done about another error.
+        for copy in std::mem::take(&mut self.copies) {
+            // Nothing can be done about an error.
             let _ = std::fs::remove_file(copy);
         }
     }
@@ -97,43 +150,83 @@ impl Document {
 
     /// Looks for copies that are left of the last time.
     pub(super) fn find_lost(&mut self) {
-        let [schematic, board] = self.copies();
-        let is_there = |copy: &Path| copy.symlink_metadata().is_ok();
-        if !is_there(&schematic) && !is_there(&board) {
+        // One that cannot be read may be of use to someone who looks into it.
+        let Some((found, copies)) = self.read_copies().filter(|(_, copies)| !copies.is_empty())
+        else {
             return;
-        }
-        let project = self.editor.project();
-        // One that is missing has no changes; one that cannot be read may be
-        // of use to someone who looks into it.
-        let schematic_then = match is_there(&schematic) {
-            true => match parse_sch(&schematic) {
-                Ok(schematic) => schematic,
-                Err(_) => return,
-            },
-            false => project.schematic.clone(),
         };
-        let board_then = match is_there(&board) {
-            true => match parse_pcb(&board) {
-                Ok(board) => board,
-                Err(_) => return,
-            },
-            false => project.board.clone(),
-        };
-        let found = Project {
-            schematic: schematic_then,
-            board: board_then,
-            ..Project::default()
-        };
-        let commands = Command::between(project, &found);
+        let commands = Command::between(self.editor.project(), &found);
+        let written = copies
+            .iter()
+            .map(|copy| copy.metadata().ok()?.modified().ok());
+        let at = written.flatten().max();
+        self.copies = copies;
         if commands.is_empty() {
             self.forget_copy();
             return;
         }
-        let written = [schematic, board].map(|copy| copy.metadata().ok()?.modified().ok());
         self.lost = Some(Lost {
             changes: commands.len(),
-            at: written.into_iter().flatten().max(),
+            at,
             commands,
         });
+    }
+
+    /// The design as the copies say, and which copies there are. Of what has
+    /// no copy, it is as saved. `None` if a copy cannot be read.
+    fn read_copies(&self) -> Option<(Project, BTreeSet<PathBuf>)> {
+        let project = self.editor.project();
+        let mut copies = BTreeSet::new();
+        let mut documents = self.file.manifest().documents.clone();
+        let own_files = sheet_files(&documents);
+        let list = copy_of(self.manifest());
+        if is_there(&list) {
+            let text = std::fs::read_to_string(&list).ok()?;
+            documents.schematics = parse_prj_str(&text).ok()?.documents.schematics;
+            copies.insert(list);
+        }
+
+        let mut pages: Vec<(String, Schematic)> = Vec::new();
+        for file in sheet_files(&documents) {
+            let copy = copy_of(&self.file.root().join(&file));
+            let page = if is_there(&copy) {
+                let page = parse_sch(&copy).ok()?;
+                copies.insert(copy);
+                page
+            } else {
+                let sheets = &project.schematic.sheets;
+                let own: Option<Id> =
+                    (sheets.iter().find(|sheet| sheet.file == file)).map(|sheet| sheet.id);
+                project.schematic.page(own?)
+            };
+            pages.push((file, page));
+        }
+        // A copy of a sheet that is not listed any more is of no use.
+        for file in own_files {
+            let copy = copy_of(&self.file.root().join(file));
+            if is_there(&copy) {
+                copies.insert(copy);
+            }
+        }
+        let (schematic, wrong) = join_sheets(pages);
+        if !wrong.is_empty() {
+            return None;
+        }
+
+        let copy = copy_of(&self.board);
+        let board = match is_there(&copy) {
+            true => {
+                let board = parse_pcb(&copy).ok()?;
+                copies.insert(copy);
+                board
+            }
+            false => project.board.clone(),
+        };
+        let found = Project {
+            schematic,
+            board,
+            ..Project::default()
+        };
+        Some((found, copies))
     }
 }

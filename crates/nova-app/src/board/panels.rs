@@ -15,6 +15,10 @@ impl NovaApp {
     pub(crate) fn board_panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         egui::Panel::top("actions").show(ui, |ui| self.board_actions(ui, actions));
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
+        if self.is_split {
+            // The same room is left for both sides, whichever is worked on.
+            egui::Panel::bottom("sheets").show(ui, |ui| self.sheet_tabs(ui, actions));
+        }
         egui::Panel::left("tools")
             .default_size(104.0)
             .resizable(false)

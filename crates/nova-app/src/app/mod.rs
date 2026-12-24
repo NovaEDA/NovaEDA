@@ -5,14 +5,16 @@ mod files;
 mod link;
 mod page;
 mod rescue;
+mod sheets;
 mod standard;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, ViewportCommand};
-use nova_core::{Finding, Id, LabelKind, LinkKind, NetPin, Point};
+use nova_core::{FIRST_SHEET, Finding, Id, LabelKind, LinkKind, NetPin, Point};
 use nova_parser::utils::open::{link_location, open_document};
 use nova_parser::utils::path::is_url;
 use nova_schematic::{EditError, Editor};
@@ -23,7 +25,7 @@ use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
 use crate::find::Finder;
 use crate::footprint::Making;
-use crate::panels::{Changing, Part, Repeat, Target, Values};
+use crate::panels::{Changing, Naming, Part, Repeat, Target, Values};
 use crate::plots::PlotPage;
 use crate::ruler::Ruler;
 use crate::settings::Settings;
@@ -54,6 +56,8 @@ pub(crate) enum Dialog {
     Choose(Chooser),
     /// Where a symbol or a footprint that is drawn goes.
     Target(Target),
+    /// What a sheet is called.
+    Sheet(Naming),
     /// The pins of a symbol.
     Pins(PinTable),
     /// How often to repeat a part of a symbol or a footprint.
@@ -120,7 +124,12 @@ pub struct NovaApp {
     config: Option<PathBuf>,
     /// What the window says, in its language.
     pub(crate) texts: Rc<Texts>,
+    /// How the shown sheet is seen.
     pub(crate) view: View,
+    /// The sheet that it is of.
+    viewed: Id,
+    /// How the other sheets were seen last.
+    views: HashMap<Id, View>,
     pub(crate) gesture: Gesture,
     /// What happened last, shown at the bottom.
     pub(crate) message: String,
@@ -174,6 +183,8 @@ impl NovaApp {
             recent: Recent::load(recent),
             texts: Rc::default(),
             view: View::default(),
+            viewed: FIRST_SHEET,
+            views: HashMap::new(),
             gesture: Gesture::None,
             message: error.unwrap_or_default(),
             dialog: None,
@@ -395,6 +406,7 @@ impl eframe::App for NovaApp {
         self.watch_window(&ctx);
         self.shortcuts(&ctx);
         self.change_sides(&ctx);
+        self.follow_sheet();
         let mut actions = Vec::new();
         self.panels(ui, &mut actions);
         for action in actions {

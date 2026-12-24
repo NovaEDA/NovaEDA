@@ -66,21 +66,23 @@ impl NovaApp {
         if is_on_board {
             if is_other_net {
                 match &picked.net {
-                    Some(net) => _ = editor.highlight_net(net),
+                    Some(net) => _ = editor.show_net(net),
                     None => editor.clear_highlight(),
                 }
             }
             if is_other {
-                editor.select(picked.symbols.iter().copied());
-                let areas = picked.symbols.iter();
+                editor.show(picked.symbols.iter().copied());
+                let areas = editor.selection().iter();
                 let areas = areas.filter_map(|id| editor.drawing().bounds_of(*id));
                 let end = pin.and_then(|pin| editor.pin_end(&pin));
                 let area = match end {
                     Some(end) => Some(Area { from: end, to: end }),
                     None => Area::around(areas.flat_map(|(low, high)| [low, high])),
                 };
+                self.follow_sheet();
                 self.view.bring(area);
             }
+            self.follow_sheet();
             return;
         }
         if is_other_net {

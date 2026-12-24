@@ -59,6 +59,7 @@ tools:
   symbol: Symbol
   wire: Wire
   label: Label
+  global_label: Global label
   power: Power
   ground: Ground
   no_connect: No connect
@@ -67,6 +68,15 @@ tools:
 # What a screen reader calls the sheet.
 sheet:
   name: Schematic
+  new: New sheet…
+  rename: Rename sheet…
+  delete: Delete sheet
+  move_left: Move left
+  move_right: Move right
+  next: Next sheet
+  before: Sheet before
+  move_to: Move to sheet
+  deleted: "{name} is deleted. Undo brings it back; its file is not touched."
 
 # The row above the sheet.
 actions:
@@ -106,6 +116,8 @@ properties:
   name: Name
   kind: Kind
   signal: Signal
+  # A name that means the same net on every sheet.
+  global: Global
   power: Power
   ground: Ground
   wire: "Wire, {length} mm"

@@ -76,6 +76,15 @@ impl NovaApp {
             self.arrange_menu(ui, actions);
             let has_lines = selection.iter().any(|id| !symbols.contains_key(id));
             self.alike_menu(ui, actions, has_symbols, has_lines);
+            let (sheets, shown) = self.sheets();
+            if sheets.len() > 1 {
+                ui.menu_button(&texts.sheet.move_to, |ui| {
+                    for sheet in sheets.iter().filter(|sheet| sheet.id != shown) {
+                        let action = Action::MoveToSheet(sheet.id);
+                        self.entry(ui, actions, sheet.title(), action);
+                    }
+                });
+            }
             ui.separator();
             self.entry(ui, actions, &menu.cut, Action::Cut);
             self.entry(ui, actions, &menu.copy, Action::Copy);
@@ -190,7 +199,7 @@ impl NovaApp {
         };
         let editor = &mut document.editor;
         if let Some(details) = Details::of(editor.project(), id, &self.texts) {
-            editor.select([id]);
+            editor.show([id]);
             self.dialog = Some(Dialog::Symbol(Box::new(details)));
         }
     }

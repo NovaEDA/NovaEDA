@@ -2,20 +2,22 @@
 
 mod copies;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use nova_core::{Board, Footprint, SymbolInfo, SymbolLibrary};
+use nova_core::{Board, Footprint, Id, Schematic, SymbolInfo, SymbolLibrary};
 use nova_parser::import::{import_design, save_design};
 use nova_parser::parser::fp_parser::{save_fp, serialize_fp};
 use nova_parser::parser::pcb_parser::save_pcb;
-use nova_parser::parser::prj_parser::create_prj;
-use nova_parser::parser::project::{Library, LibraryFile, load_libraries, lock_path, open_project};
-use nova_parser::parser::sch_parser::save_sch;
+use nova_parser::parser::prj_parser::{Project as ProjectFile, create_prj};
+use nova_parser::parser::project::{
+    Library, LibraryFile, load_libraries, lock_path, open_project, save_schematic,
+};
 use nova_parser::parser::shelf::Shelf;
 use nova_parser::parser::sym_parser::{parse_sym, save_sym, serialize_sym};
 use nova_parser::utils::fs::{Lock, check_inside, try_lock, write_new, write_replacing};
 use nova_parser::utils::path::is_valid_file_name;
-use nova_schematic::{DEFAULT_SYMBOLS, Editor};
+use nova_schematic::{DEFAULT_SYMBOLS, EditError, Editor};
 
 pub use copies::Lost;
 
@@ -27,11 +29,13 @@ const MOST_RECENT: usize = 10;
 pub struct Document {
     /// The design and its history.
     pub editor: Editor,
-    manifest: PathBuf,
-    schematic: PathBuf,
+    /// The project file, which lists the sheets.
+    file: ProjectFile,
     board: PathBuf,
     /// The board as it is on disk, which is only written when it changes.
     saved_board: Board,
+    /// The schematic as it is on disk.
+    saved_schematic: Schematic,
     libraries: Vec<LibraryPlace>,
     /// Where new symbol libraries go, if the project has a folder for them.
     symbol_folder: Option<PathBuf>,
@@ -39,6 +43,8 @@ pub struct Document {
     footprint_folder: Option<PathBuf>,
     /// The state of the design of which there is a copy beside the files.
     copied: Option<u64>,
+    /// The copies that are beside the files.
+    copies: BTreeSet<PathBuf>,
     /// What was not saved the last time.
     lost: Option<Lost>,
     _lock: Lock,
@@ -84,12 +90,13 @@ impl Document {
             libraries: library_places(path)?,
             symbol_folder: first(&folders.symbols),
             footprint_folder: first(&folders.footprints),
-            manifest: opened.file.manifest_path().to_path_buf(),
-            schematic: opened.schematic_path(),
             board: opened.board_path(),
+            file: opened.file,
             saved_board: opened.project.board.clone(),
+            saved_schematic: opened.project.schematic.clone(),
             editor: Editor::new(opened.project),
             copied: None,
+            copies: BTreeSet::new(),
             lost: None,
             _lock: lock,
         };
@@ -127,7 +134,18 @@ impl Document {
         Ok((Self::open(folder)?, design.notes))
     }
 
-    /// Writes the schematic, and the board if it was changed.
+    /// Adds a sheet to the schematic, for which there is no file yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the name is empty or another sheet has it.
+    pub fn add_sheet(&mut self, name: &str) -> Result<Id, EditError> {
+        let root = self.file.root();
+        let is_taken = |file: &str| root.join(file).symlink_metadata().is_ok();
+        self.editor.add_sheet(name, is_taken)
+    }
+
+    /// Writes the sheets that were changed, and the board if that was.
     ///
     /// # Errors
     ///
@@ -136,8 +154,8 @@ impl Document {
     pub fn save(&mut self) -> Result<(), String> {
         let project = self.editor.project();
         let shown = |path: &Path, error| format!("{}: {error}", path.display());
-        save_sch(&self.schematic, &project.schematic)
-            .map_err(|error| shown(&self.schematic, error))?;
+        save_schematic(&mut self.file, &project.schematic).map_err(|error| error.to_string())?;
+        self.saved_schematic = project.schematic.clone();
         if project.board != self.saved_board {
             save_pcb(&self.board, &project.board).map_err(|error| shown(&self.board, error))?;
             self.saved_board = project.board.clone();
@@ -339,7 +357,7 @@ impl Document {
     ///
     /// Returns what to tell the user: why it cannot be copied.
     pub fn take(&mut self, name: &str, shelf: &Shelf) -> Result<(), String> {
-        for file in shelf.take(name, &self.manifest)? {
+        for file in shelf.take(name, self.file.manifest_path())? {
             (self.libraries).retain(|place| place.file != file.path);
             self.libraries.extend(places_in(&file));
             match file.library {
@@ -360,12 +378,12 @@ impl Document {
 
     /// The `.nva_prj` file.
     pub fn manifest(&self) -> &Path {
-        &self.manifest
+        self.file.manifest_path()
     }
 
     /// The folder of the project.
     pub fn folder(&self) -> &Path {
-        self.manifest.parent().unwrap_or(Path::new("."))
+        self.manifest().parent().unwrap_or(Path::new("."))
     }
 }
 

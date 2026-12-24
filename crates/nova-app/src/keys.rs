@@ -145,10 +145,14 @@ deeds! {
     Symbol: Sheet, &[Place::Sheet], ["P"];
     Wire: Sheet, &[Place::Sheet], ["W"];
     Label: Sheet, &[Place::Sheet], ["L"];
+    GlobalLabel: Sheet, &[Place::Sheet], ["Shift+L"];
     Power: Sheet, &[Place::Sheet], [];
     Ground: Sheet, &[Place::Sheet], [];
     NoConnect: Sheet, &[Place::Sheet], ["Q"];
     Number: Sheet, &[Place::Sheet], [];
+    NewSheet: Sheet, &[Place::Sheet], [];
+    NextSheet: Sheet, &[Place::Sheet], ["PageDown"];
+    SheetBefore: Sheet, &[Place::Sheet], ["PageUp"];
     SheetLine: Sheet, &[Place::Sheet], ["I"];
     SheetText: Sheet, &[Place::Sheet], ["T"];
 
@@ -220,6 +224,9 @@ impl Deed {
             Action::ZoomOut => Deed::ZoomOut,
             Action::ZoomToFit => Deed::Fit,
             Action::Annotate => Deed::Number,
+            Action::NewSheet => Deed::NewSheet,
+            Action::SheetBeside(false) => Deed::NextSheet,
+            Action::SheetBeside(true) => Deed::SheetBefore,
             Action::Lock => Deed::Lock,
             _ => return None,
         })
@@ -259,10 +266,14 @@ impl Deed {
             Deed::Symbol => &tools.symbol,
             Deed::Wire => &tools.wire,
             Deed::Label => &tools.label,
+            Deed::GlobalLabel => &tools.global_label,
             Deed::Power => &tools.power,
             Deed::Ground => &tools.ground,
             Deed::NoConnect => &tools.no_connect,
             Deed::Number => &menu.number,
+            Deed::NewSheet => &texts.sheet.new,
+            Deed::NextSheet => &texts.sheet.next,
+            Deed::SheetBefore => &texts.sheet.before,
             Deed::Route => &board.route,
             Deed::Via => &board.add_via,
             Deed::Bend => &board.bend,
@@ -559,10 +570,14 @@ impl NovaApp {
             Deed::Symbol => Action::ChooseSymbol,
             Deed::Wire => Action::Tool(Tool::Wire { from: None }),
             Deed::Label => label(LabelKind::Signal),
+            Deed::GlobalLabel => label(LabelKind::Global),
             Deed::Power => label(LabelKind::Power),
             Deed::Ground => label(LabelKind::Ground),
             Deed::NoConnect => Action::Tool(Tool::NoConnect),
             Deed::Number => Action::Annotate,
+            Deed::NewSheet => Action::NewSheet,
+            Deed::NextSheet => Action::SheetBeside(false),
+            Deed::SheetBefore => Action::SheetBeside(true),
             Deed::Bend => Action::Bend,
             Deed::Finish => Action::Finish,
             Deed::Lock => Action::Lock,

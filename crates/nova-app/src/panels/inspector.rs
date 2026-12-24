@@ -8,7 +8,7 @@ use std::rc::Rc;
 use eframe::egui::{
     self, Align, Button, Key, Popup, RichText, Role, ScrollArea, Sense, Shape, Vec2, WidgetInfo,
 };
-use nova_core::{Id, Ink, LabelKind, Schematic, Sketch};
+use nova_core::{FIRST_SHEET, Id, Ink, LabelKind, Schematic, Sketch};
 use nova_parser::parser::sch_parser::serialize_sch;
 use nova_schematic::Editor;
 
@@ -93,17 +93,32 @@ impl NovaApp {
             } else if is_label {
                 edited.add(text_field(ui, id, &texts.name, &mut fields.name, ""));
                 ui.label(&texts.kind);
-                ui.horizontal(|ui| {
-                    for (kind, name) in [
-                        (LabelKind::Signal, &texts.signal),
-                        (LabelKind::Power, &texts.power),
-                        (LabelKind::Ground, &texts.ground),
-                    ] {
-                        if ui.radio_value(&mut fields.kind, kind, name).changed() {
-                            edited.typed = true;
-                            edited.done = true;
+                let mut row = |ui: &mut egui::Ui, kinds: [(LabelKind, &String); 2]| {
+                    ui.horizontal(|ui| {
+                        for (kind, name) in kinds {
+                            if ui.radio_value(&mut fields.kind, kind, name).changed() {
+                                edited.typed = true;
+                                edited.done = true;
+                            }
                         }
-                    }
+                    });
+                };
+                ui.vertical(|ui| {
+                    let (signal, power) = (&texts.signal, &texts.power);
+                    row(
+                        ui,
+                        [
+                            (LabelKind::Signal, signal),
+                            (LabelKind::Global, &texts.global),
+                        ],
+                    );
+                    row(
+                        ui,
+                        [
+                            (LabelKind::Power, power),
+                            (LabelKind::Ground, &texts.ground),
+                        ],
+                    );
                 });
                 ui.end_row();
             }
@@ -365,8 +380,11 @@ impl NovaApp {
 /// What a file cannot hold is said now, and not when the sheet is saved.
 fn check(id: Id, ink: &Ink) -> Result<(), String> {
     let mut schematic = Schematic::default();
-    let ink = ink.clone();
-    schematic.sketches.insert(id, Sketch { ink });
+    let sketch = Sketch {
+        sheet: FIRST_SHEET,
+        ink: ink.clone(),
+    };
+    schematic.sketches.insert(id, sketch);
     match serialize_sch(&schematic) {
         Ok(_) => Ok(()),
         Err(error) => Err(error.to_string()),

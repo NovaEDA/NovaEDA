@@ -106,9 +106,16 @@ impl Finder {
                 }
             }
             None => {
+                let schematic = &project.schematic;
                 for (id, symbol) in symbols {
                     let more = symbol.footprint.as_deref().or(symbol.lib.as_deref());
-                    let about = written(&symbol.value, more);
+                    let mut about = written(&symbol.value, more);
+                    // With only one sheet there is nothing to say.
+                    if let Some(sheet) = schematic.sheet(symbol.sheet)
+                        && schematic.sheets.len() > 1
+                    {
+                        about = written(&about, Some(sheet.title()));
+                    }
                     look(Place::Part(*id), &symbol.reference, about);
                 }
                 // A pin that is not connected is no net to look for.
@@ -267,7 +274,7 @@ impl NovaApp {
         self.finder = Some(finder);
     }
 
-    /// Selects symbols of the sheet, or parts of the board if that is worked
+    /// Selects symbols of a sheet, or parts of the board if that is worked
     /// on, and shows them.
     pub(crate) fn pick_parts(&mut self, ids: Vec<Id>) {
         self.commit_fields();
@@ -280,12 +287,9 @@ impl NovaApp {
             page.editor_mut().select(items);
             page.view.bring(around);
         } else if let Some(document) = &mut self.document {
-            let editor = &mut document.editor;
-            let drawing = editor.drawing();
-            let areas = ids.iter().filter_map(|id| drawing.bounds_of(*id));
-            let around = Area::around(areas.flat_map(|(low, high)| [low, high]));
-            editor.select(ids);
-            self.view.bring(around);
+            document.editor.show(ids);
+            self.follow_sheet();
+            self.bring_selected();
         }
     }
 
@@ -303,7 +307,7 @@ impl NovaApp {
                 Area::around(areas.flat_map(|area| [area.from, area.to]))
             }),
             Place::Net(name) => self.editor_mut().and_then(|editor| {
-                editor.highlight_net(name);
+                editor.show_net(name);
                 let net = editor.highlight()?;
                 let items = editor.drawing().items.iter().enumerate();
                 let items = items.filter(|(number, _)| net.contains(*number));
@@ -311,6 +315,7 @@ impl NovaApp {
                 Area::around(areas.flat_map(|(low, high)| [low, high]))
             }),
         };
+        self.follow_sheet();
         let Some(area) = area else {
             return;
         };

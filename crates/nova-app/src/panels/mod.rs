@@ -7,6 +7,7 @@ mod inspector;
 mod page;
 mod repeat;
 mod settings;
+mod sheets;
 mod target;
 
 pub(crate) use context::menu_point;
@@ -15,6 +16,7 @@ pub(crate) use inspector::{Edited, arrow_button, text_field};
 pub(crate) use page::{ToolButton, numbered_list};
 pub(crate) use repeat::{Repeat, Repeated};
 pub(crate) use settings::{Changed, Changing, Part};
+pub(crate) use sheets::{Named, Naming};
 pub(crate) use target::{Target, Targeted};
 
 use std::rc::Rc;
@@ -48,6 +50,7 @@ impl NovaApp {
         }
         egui::Panel::top("actions").show(ui, |ui| self.actions(ui, actions));
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
+        egui::Panel::bottom("sheets").show(ui, |ui| self.sheet_tabs(ui, actions));
         egui::Panel::left("tools")
             .default_size(104.0)
             .resizable(false)
@@ -227,6 +230,11 @@ impl NovaApp {
                 self.entry(ui, actions, &texts.number, Action::Annotate);
                 self.entry(ui, actions, &texts.check, Action::Check);
                 ui.separator();
+                self.entry(ui, actions, &self.texts.sheet.new, Action::NewSheet);
+                let beside = Action::SheetBeside;
+                self.entry(ui, actions, &self.texts.sheet.next, beside(false));
+                self.entry(ui, actions, &self.texts.sheet.before, beside(true));
+                ui.separator();
                 self.entry(ui, actions, &texts.new_symbol, Action::NewSymbol);
                 ui.add_enabled_ui(selected.is_some(), |ui| {
                     let action = Action::EditSymbol(selected.unwrap_or_default());
@@ -383,6 +391,11 @@ impl NovaApp {
                 (&texts.symbol, Deed::Symbol, place),
                 (&texts.wire, Deed::Wire, Tool::Wire { from: None }),
                 (&texts.label, Deed::Label, label(LabelKind::Signal)),
+                (
+                    &texts.global_label,
+                    Deed::GlobalLabel,
+                    label(LabelKind::Global),
+                ),
                 (&texts.power, Deed::Power, label(LabelKind::Power)),
                 (&texts.ground, Deed::Ground, label(LabelKind::Ground)),
                 (&texts.no_connect, Deed::NoConnect, Tool::NoConnect),
@@ -445,7 +458,7 @@ impl NovaApp {
                     field.request_focus();
                 }
                 if field.changed() {
-                    if *kind == LabelKind::Signal {
+                    if matches!(kind, LabelKind::Signal | LabelKind::Global) {
                         self.label_name.clone_from(&text);
                     }
                     let tool = Tool::Label {

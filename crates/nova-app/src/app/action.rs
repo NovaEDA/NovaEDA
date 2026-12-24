@@ -67,6 +67,18 @@ pub(crate) enum Action {
     Tool(Tool),
     ChooseSymbol,
     Annotate,
+    /// Shows a sheet of the schematic.
+    ShowSheet(Id),
+    /// Shows the sheet after the shown one, or the one before it.
+    SheetBeside(bool),
+    /// Asks what a new sheet is called.
+    NewSheet,
+    RenameSheet(Id),
+    /// Moves a sheet to a place in the list.
+    MoveSheet(Id, usize),
+    DeleteSheet(Id),
+    /// Moves what is selected to another sheet.
+    MoveToSheet(Id),
     Check,
     ZoomIn,
     ZoomOut,
@@ -176,6 +188,7 @@ impl NovaApp {
         if self.perform_on_ruler(&action)
             || self.perform_on_plots(&action)
             || self.perform_on_page(&action)
+            || self.perform_on_sheets(&action)
             || self.perform_on_board(&action)
         {
             return;
@@ -311,7 +324,7 @@ impl NovaApp {
                         let name = match kind {
                             LabelKind::Power => "VCC".to_string(),
                             LabelKind::Ground => "GND".to_string(),
-                            LabelKind::Signal => self.label_name.clone(),
+                            LabelKind::Signal | LabelKind::Global => self.label_name.clone(),
                         };
                         self.focus_label = name.is_empty();
                         Tool::Label { name, kind }
@@ -356,7 +369,11 @@ impl NovaApp {
                 let Some(editor) = self.editor_mut() else {
                     return;
                 };
-                editor.select(ids);
+                editor.show(ids);
+                self.follow_sheet();
+                let Some(editor) = self.editor() else {
+                    return;
+                };
                 let selected: Vec<Id> = editor.selection().iter().copied().collect();
                 let middle = selected
                     .first()
@@ -398,6 +415,13 @@ impl NovaApp {
             | Action::BoardTool(_)
             | Action::DrawAs(_)
             | Action::MeasureAs(..)
+            | Action::ShowSheet(_)
+            | Action::SheetBeside(_)
+            | Action::NewSheet
+            | Action::RenameSheet(_)
+            | Action::MoveSheet(..)
+            | Action::DeleteSheet(_)
+            | Action::MoveToSheet(_)
             | Action::SetWidth(_)
             | Action::Bend
             | Action::Finish

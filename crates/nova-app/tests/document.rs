@@ -332,7 +332,7 @@ fn a_copy_of_what_is_not_saved_is_kept_beside_the_files_until_it_is() {
     assert!(document.lacks_copy());
     document.keep_copy().unwrap();
     assert!(!document.lacks_copy());
-    assert_eq!(copies(&dir), 2);
+    assert_eq!(copies(&dir), 1, "the board is as it was");
     assert_eq!(on_disk(&dir), saved);
 
     document.save().unwrap();
@@ -367,7 +367,7 @@ fn what_was_not_saved_is_found_again_and_is_one_step() {
     assert!(document.lost().is_none());
     assert_eq!(document.editor.project().schematic.symbols.len(), 1);
     assert!(document.editor.is_changed());
-    assert_eq!(copies(&dir), 2, "it is not saved yet");
+    assert_eq!(copies(&dir), 1, "it is not saved yet");
     assert_eq!(
         document.editor.history().undo_names().next(),
         Some("Recover")
@@ -394,4 +394,69 @@ fn a_copy_that_is_of_no_use_is_not_offered() {
     std::fs::write(&copy, "(schem").unwrap();
     assert!(Document::open(&folder).unwrap().lost().is_none());
     assert!(copy.exists());
+}
+
+#[test]
+fn a_copy_of_a_new_sheet_brings_it_back() {
+    let dir = TempDir::new();
+    let folder = dir.path("blink");
+    let mut document = Document::create(&folder).unwrap();
+    let before = on_disk(&dir);
+    let power = document.add_sheet("Power").unwrap();
+    (document.editor)
+        .place_symbol(R, Point::default(), 0, false)
+        .unwrap();
+    document.keep_copy().unwrap();
+    // Nothing says that there is another sheet but the copies.
+    assert_eq!(on_disk(&dir), before);
+    let manifest = std::fs::read_to_string(folder.join("blink.nva_prj")).unwrap();
+    assert!(!manifest.contains("Power"));
+    assert!(folder.join("sheets/Power.nva_sch.autosave").exists());
+    assert!(!folder.join("sheets/Power.nva_sch").exists());
+    let design = document.editor.project().schematic.clone();
+    drop(document);
+
+    let mut document = Document::open(&folder).unwrap();
+    assert_eq!(document.lost().unwrap().changes, 2);
+    document.recover("Recover").unwrap();
+    assert_eq!(document.editor.project().schematic, design);
+    assert!(design.sheet(power).is_some());
+    document.save().unwrap();
+    assert_eq!(copies(&dir), 0);
+    assert!(!folder.join("sheets/Power.nva_sch.autosave").exists());
+    assert!(folder.join("sheets/Power.nva_sch").exists());
+    drop(document);
+
+    // A sheet that is not changed needs no copy.
+    let mut document = Document::open(&folder).unwrap();
+    assert_eq!(document.editor.project().schematic, design);
+    (document.editor)
+        .place_symbol(R, Point::default(), 0, false)
+        .unwrap();
+    document.keep_copy().unwrap();
+    assert_eq!(copies(&dir), 1);
+    assert!(!folder.join("sheets/Power.nva_sch.autosave").exists());
+    // Nor does one on which everything was undone.
+    document.editor.undo();
+    document.add_sheet("Audio").unwrap();
+    document.keep_copy().unwrap();
+    assert!(!folder.join("blink.nva_sch.autosave").exists());
+    assert!(folder.join("sheets/Audio.nva_sch.autosave").exists());
+    drop(document);
+    let mut document = Document::open(&folder).unwrap();
+    document.forget_copy();
+    assert_eq!(copies(&dir), 0);
+    assert!(!folder.join("sheets/Audio.nva_sch.autosave").exists());
+}
+
+#[test]
+fn a_new_sheet_does_not_take_a_file_that_is_there() {
+    let dir = TempDir::new();
+    let folder = dir.path("blink");
+    let mut document = Document::create(&folder).unwrap();
+    std::fs::create_dir(folder.join("sheets")).unwrap();
+    std::fs::write(folder.join("sheets/Power.nva_sch"), "mine").unwrap();
+    let id = document.add_sheet("Power").unwrap();
+    let schematic = &document.editor.project().schematic;
+    assert_eq!(schematic.sheet(id).unwrap().file, "sheets/Power_2.nva_sch");
 }

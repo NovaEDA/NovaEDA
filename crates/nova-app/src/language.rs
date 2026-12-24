@@ -51,14 +51,16 @@ texts! {
         save_footprint_as, close_footprint,
     }
     welcome: Welcome { new, open, import, recent }
-    tools: Tools { select, symbol, wire, label, power, ground, no_connect, highlight }
-    sheet: Sheet { name }
+    tools: Tools { select, symbol, wire, label, global_label, power, ground, no_connect, highlight }
+    sheet: Sheet {
+        name, new, rename, delete, move_left, move_right, next, before, move_to, deleted,
+    }
     actions: Actions {
         undo, undo_history, redo, redo_history, rotate, flip, number, check, fit, net_name,
     }
     buttons: Buttons { save, save_as, discard, cancel, close, ok, place, create, edit, choose }
     properties: Properties {
-        title, nothing, many, reference, value, different, footprint, name, kind, signal, power, ground, wire,
+        title, nothing, many, reference, value, different, footprint, name, kind, signal, global, power, ground, wire,
         no_connect, open_data_sheet,
     }
     problems: Problems { title, none, one, many, all }
