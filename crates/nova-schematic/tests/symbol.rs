@@ -60,7 +60,7 @@ fn chip() -> SymbolEditor {
 }
 
 fn names(editor: &SymbolEditor) -> Vec<&str> {
-    let mut names: Vec<&str> = editor.undo_names().collect();
+    let mut names: Vec<&str> = editor.steps().undo_names().collect();
     names.reverse();
     names
 }
@@ -259,36 +259,39 @@ fn what_is_selected_is_moved_turned_and_mirrored() {
 #[test]
 fn steps_are_undone_and_redone_by_name() {
     let mut editor = chip();
-    assert!(!editor.is_changed());
+    assert!(!editor.steps().is_changed());
     let revision = editor.revision();
     select(&mut editor, &[1]);
     editor.move_selection(g(-1, 0));
     editor.delete_selection();
     assert_eq!(names(&editor), ["Move pin 1", "Delete pin 1"]);
     assert_ne!(editor.revision(), revision);
-    assert!(editor.is_changed());
+    assert!(editor.steps().is_changed());
     editor.mark_saved();
 
     assert!(editor.undo());
-    assert!(editor.is_changed());
+    assert!(editor.steps().is_changed());
     assert_eq!(pins(&editor)[0].1, g(-5, 0));
-    assert_eq!(editor.redo_names().collect::<Vec<_>>(), ["Delete pin 1"]);
+    assert_eq!(
+        editor.steps().redo_names().collect::<Vec<_>>(),
+        ["Delete pin 1"]
+    );
     assert!(editor.redo());
-    assert!(!editor.is_changed());
+    assert!(!editor.steps().is_changed());
     assert!(!editor.redo());
     editor.go_to(0);
-    assert_eq!((editor.position(), pins(&editor).len()), (0, 2));
+    assert_eq!((editor.steps().position(), pins(&editor).len()), (0, 2));
     assert!(!editor.undo());
 
     // A new step drops those that were undone, the saved one among them.
     editor.select_all();
     editor.delete_selection();
     assert_eq!(names(&editor), ["Delete 3 shapes"]);
-    assert!(editor.redo_names().next().is_none() && editor.is_changed());
+    assert!(editor.steps().redo_names().next().is_none() && editor.steps().is_changed());
     // What changes nothing is no step.
     editor.delete_selection();
     editor.move_selection(g(1, 0));
-    assert_eq!(editor.position(), 1);
+    assert_eq!(editor.steps().position(), 1);
 }
 
 #[test]
@@ -327,7 +330,7 @@ fn the_drawing_of_a_group_is_shown_until_the_symbol_gets_its_own() {
     editor.go_to(0);
     editor.mark_saved();
     editor.move_to("0402", SymbolInfo::default());
-    assert!(editor.is_changed());
+    assert!(editor.steps().is_changed());
     let moved = editor.symbol();
     assert_eq!(moved.name, "0402");
     assert_eq!(moved.prefix.as_deref(), Some("R"));

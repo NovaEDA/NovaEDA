@@ -33,23 +33,3 @@ pub(super) fn name_of(shape: &Shape) -> String {
         Shape::Pin(pin) => format!("pin {}", pin.number),
     }
 }
-
-/// Whether a file can hold this as the number of a pin.
-pub(super) fn is_number(text: &str) -> bool {
-    let is_bad = |c: char| c.is_whitespace() || matches!(c, '(' | ')' | '"');
-    !text.is_empty() && !text.starts_with(':') && !text.contains(is_bad)
-}
-
-/// The number after the highest one, or `1`. Numbers such as `A1` do not count.
-pub(super) fn next_number(shapes: &[Shape]) -> String {
-    let numbers = shapes.iter().filter_map(|shape| match shape {
-        Shape::Pin(pin) => pin.number.parse::<u32>().ok(),
-        _ => None,
-    });
-    let highest = numbers.max().unwrap_or(0);
-    // Past the highest there is, letters keep it apart from the others.
-    match highest.checked_add(1) {
-        Some(next) => next.to_string(),
-        None => format!("P{}", shapes.len() + 1),
-    }
-}

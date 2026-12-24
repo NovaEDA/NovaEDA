@@ -2,9 +2,9 @@
 
 use std::collections::HashSet;
 
-use nova_core::{Command, Id, Object, PlacedSymbol, Point, Wire};
+use nova_core::{Command, Id, Object, PlacedSymbol, Point, Wire, snap};
 
-use super::{EditError, Editor, FULL_TURN, GRID, map_points, snap};
+use super::{EditError, Editor, FULL_TURN, GRID, map_points};
 
 impl Editor {
     /// Moves what is selected. Wires on the pins of moved symbols and on the

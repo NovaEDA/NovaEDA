@@ -18,8 +18,9 @@ mod symbol;
 mod tool;
 
 pub use draw::{Anchor, Drawing, Figure, Item, Layer, draw, symbol_items};
-pub use editor::{EditError, Editor, GRID, snap};
+pub use editor::{EditError, Editor, GRID};
 pub use highlight::Highlight;
+pub use nova_core::snap;
 pub use pdf::to_pdf;
 pub use svg::to_svg;
 pub use symbol::{FINE_GRID, SymbolEditor, SymbolError, SymbolTool};

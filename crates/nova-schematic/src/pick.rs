@@ -2,9 +2,9 @@
 
 use std::collections::HashMap;
 
-use nova_core::{Id, Point, Project, Shape};
+use nova_core::{Id, Point, Project, Shape, distance, distance_to_line, is_inside, snap};
 
-use crate::{Drawing, Editor, Figure, GRID, Item, Layer, snap};
+use crate::{Drawing, Editor, Figure, GRID, Item, Layer};
 
 /// What picking needs to know about a design, found once after each change.
 #[derive(Debug)]
@@ -86,9 +86,9 @@ impl Editor {
             let Some(id) = item.id else {
                 continue;
             };
-            let distance = distance(&item.figure, point);
-            if distance <= tolerance {
-                consider((priority(item), distance), id);
+            let away = distance_from(&item.figure, point);
+            if away <= tolerance {
+                consider((priority(item), away), id);
             }
         }
         // Anywhere inside a symbol takes it.
@@ -151,9 +151,9 @@ impl Editor {
         let wire_ends = schematic.wires.values().flat_map(|w| [w.from, w.to]);
         let labels = schematic.labels.values().map(|label| label.at);
         (wire_ends.chain(labels).chain(self.index.pin_ends()))
-            .map(|end| (length(end, point), end))
-            .filter(|(distance, _)| *distance <= tolerance)
-            .min_by_key(|&(distance, end)| (distance, end.x, end.y))
+            .map(|end| (distance(end, point) as i64, end))
+            .filter(|(away, _)| *away <= tolerance)
+            .min_by_key(|&(away, end)| (away, end.x, end.y))
             .map_or_else(|| snap(point, GRID), |(_, end)| end)
     }
 }
@@ -166,16 +166,10 @@ fn priority(item: &Item) -> u8 {
     }
 }
 
-/// The straight distance between two points.
-fn length(a: Point, b: Point) -> i64 {
-    let (x, y) = (a.x.abs_diff(b.x) as f64, a.y.abs_diff(b.y) as f64);
-    x.hypot(y) as i64
-}
-
 /// How far a point is from what a figure shows.
-pub(crate) fn distance(figure: &Figure, point: Point) -> i64 {
+pub(crate) fn distance_from(figure: &Figure, point: Point) -> i64 {
     match figure {
-        Figure::Line { from, to } => from_line(point, *from, *to),
+        Figure::Line { from, to } => distance_to_line(point, *from, *to) as i64,
         Figure::Path {
             points,
             closed,
@@ -187,7 +181,7 @@ pub(crate) fn distance(figure: &Figure, point: Point) -> i64 {
             let back = points.last().zip(points.first()).filter(|_| *closed);
             let lines = points.windows(2).map(|ends| (ends[0], ends[1]));
             (lines.chain(back.map(|(last, first)| (*last, *first))))
-                .map(|(from, to)| from_line(point, from, to))
+                .map(|(from, to)| distance_to_line(point, from, to) as i64)
                 .min()
                 .unwrap_or(i64::MAX)
         }
@@ -196,7 +190,7 @@ pub(crate) fn distance(figure: &Figure, point: Point) -> i64 {
             radius,
             filled,
         } => {
-            let away = length(*center, point) - radius;
+            let away = distance(*center, point) as i64 - radius;
             if *filled { away.max(0) } else { away.abs() }
         }
         Figure::Text { .. } => {
@@ -205,32 +199,7 @@ pub(crate) fn distance(figure: &Figure, point: Point) -> i64 {
                 x: point.x.clamp(low.x, high.x),
                 y: point.y.clamp(low.y, high.y),
             };
-            length(nearest, point)
+            distance(nearest, point) as i64
         }
     }
-}
-
-/// How far a point is from a line.
-fn from_line(point: Point, from: Point, to: Point) -> i64 {
-    let (ax, ay) = (from.x as f64, from.y as f64);
-    let (dx, dy) = (to.x as f64 - ax, to.y as f64 - ay);
-    let (px, py) = (point.x as f64 - ax, point.y as f64 - ay);
-    let squared = dx * dx + dy * dy;
-    let along = if squared == 0.0 {
-        0.0
-    } else {
-        ((px * dx + py * dy) / squared).clamp(0.0, 1.0)
-    };
-    (px - along * dx).hypot(py - along * dy) as i64
-}
-
-/// Whether a point is inside a closed line.
-pub(crate) fn is_inside(point: Point, line: &[Point]) -> bool {
-    let (x, y) = (point.x as f64, point.y as f64);
-    let ends = line.iter().zip(line.iter().cycle().skip(1));
-    let crossed = ends.filter(|(a, b)| {
-        let (ax, ay, bx, by) = (a.x as f64, a.y as f64, b.x as f64, b.y as f64);
-        (ay > y) != (by > y) && x < ax + (y - ay) / (by - ay) * (bx - ax)
-    });
-    crossed.count() % 2 == 1
 }

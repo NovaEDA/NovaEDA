@@ -20,32 +20,6 @@ pub const GRID: i64 = 1_270_000;
 /// One full turn in millidegrees.
 const FULL_TURN: u32 = 360_000;
 
-/// The nearest point of the grid. A grid of zero or less leaves the point.
-///
-/// # Examples
-///
-/// ```
-/// use nova_core::Point;
-/// use nova_schematic::{GRID, snap};
-///
-/// let near = Point { x: GRID + 1, y: -1 };
-/// assert_eq!(snap(near, GRID), Point { x: GRID, y: 0 });
-/// ```
-pub fn snap(point: Point, grid: i64) -> Point {
-    if grid <= 0 {
-        return point;
-    }
-    let round = |value: i64| {
-        (value.saturating_add(grid / 2))
-            .div_euclid(grid)
-            .saturating_mul(grid)
-    };
-    Point {
-        x: round(point.x),
-        y: round(point.y),
-    }
-}
-
 /// Why an edit was not made. The design is then unchanged.
 #[derive(Debug, thiserror::Error)]
 pub enum EditError {

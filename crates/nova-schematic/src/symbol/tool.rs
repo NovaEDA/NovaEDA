@@ -1,11 +1,10 @@
 //! What a click on the drawing of a symbol does.
 
-use nova_core::{Direction, Pin, PinKind, Point, Shape};
+use nova_core::{Direction, Pin, PinKind, Point, Shape, next_pin_number, snap};
 
-use super::shapes::next_number;
 use super::{FINE_GRID, SymbolEditor};
 use crate::draw::shape_items;
-use crate::{GRID, Item, snap};
+use crate::{GRID, Item};
 
 /// The tool for drawing a symbol that is in hand.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -126,12 +125,13 @@ impl SymbolEditor {
 
     /// The pin that is placed next, of the type and length of the last one.
     fn next_pin(&self, at: Point, toward: Direction) -> Pin {
-        let last = self.shapes().iter().rev().find_map(|shape| match shape {
+        let pins = self.shapes().iter().filter_map(|shape| match shape {
             Shape::Pin(pin) => Some(pin),
             _ => None,
         });
+        let last = pins.clone().next_back();
         Pin {
-            number: next_number(self.shapes()),
+            number: next_pin_number(pins.map(|pin| &*pin.number)),
             kind: last.map_or(PinKind::Passive, |pin| pin.kind),
             name: None,
             at: snap(at, GRID),
