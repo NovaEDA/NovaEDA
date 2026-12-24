@@ -700,7 +700,7 @@ fn what_a_file_draws_is_put_together() {
     let text = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,2*%\n%ADD11C,1*%\nD10*\nX0Y0D02*\nX4000000D01*\n\
         X0Y0D03*\n%LPC*%\nD11*\nX0Y0D03*\n%LPD*%\nD10*\nX9000000Y0D03*\nM02*\n";
     let plot = read_plot("a.gtl", text).unwrap();
-    let islands = plot.islands();
+    let islands = plot.islands().unwrap();
     assert_eq!(islands.len(), 2, "{islands:?}");
     let holes: usize = islands.iter().map(|island| island.holes.len()).sum();
     assert_eq!(holes, 1);

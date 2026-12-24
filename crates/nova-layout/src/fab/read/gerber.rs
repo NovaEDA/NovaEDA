@@ -8,7 +8,7 @@ use nova_core::{Point, arc_points, beside};
 use super::macros::{Macro, Pieces, Stamp, regular, stamp};
 use super::{
     Digits, INCH, MM, Plot, PlotKind, Plotted, ReadError, TOO_MUCH, hull, kind_by_name, kind_of,
-    length, weight, words,
+    length, near, weight, words,
 };
 use crate::fab::Form;
 use crate::{Blob, Island};
@@ -327,7 +327,7 @@ impl Reader {
                 // Also what comes to nothing has to be worked out.
                 self.made(own.iter().map(|statement| 50 + statement.len()).sum())?;
                 stamp(&own, &sizes, self.unit)
-                    .map_err(|part| format!("{part} in the aperture {name} makes no sense"))?
+                    .map_err(|what| format!("the aperture {name}: {what}"))?
             }
         };
         // Each change between adding and taking away works on all of it, with
@@ -406,7 +406,7 @@ impl Reader {
                 y: to.1.unwrap_or(from.y),
             },
         };
-        self.at = to;
+        self.at = near(to).ok_or(TOO_FAR)?;
         match self.deed {
             Deed::Move => self.end_line()?,
             Deed::Draw => self.draw(from, to, middle)?,
@@ -485,10 +485,12 @@ impl Reader {
                             x: column.saturating_mul(by.0),
                             y: row.saturating_mul(by.1),
                         };
-                        open.extend(pieces.iter().map(|piece| Plotted {
-                            form: changed(&piece.form, Change::NONE, by),
-                            is_clear: piece.is_clear,
-                        }));
+                        for piece in &pieces {
+                            open.push(Plotted {
+                                form: changed(&piece.form, Change::NONE, by)?,
+                                is_clear: piece.is_clear,
+                            });
+                        }
                     }
                 }
             }
@@ -503,14 +505,17 @@ impl Reader {
             Tool::Stamp(stamp) => {
                 let blobs = stamp.blobs.iter().cloned().map(Form::Flash);
                 let islands = stamp.islands.iter().cloned().map(Form::Area);
-                self.add(blobs.chain(islands).map(|form| changed(&form, change, at)))
+                for form in blobs.chain(islands) {
+                    self.add([changed(&form, change, at)?])?;
+                }
+                Ok(())
             }
             Tool::Block(pieces) => {
                 let is_clear = self.is_clear;
                 for piece in pieces {
                     // What is clear takes away where else it would add.
                     self.is_clear = piece.is_clear != is_clear;
-                    self.add([changed(&piece.form, change, at)])?;
+                    self.add([changed(&piece.form, change, at)?])?;
                 }
                 self.is_clear = is_clear;
                 Ok(())
@@ -548,19 +553,20 @@ impl Reader {
                 // One of another form is drawn along the line.
                 [blob] if blob.is_convex() => {
                     let form = Form::Flash(blob.clone());
-                    let forms: Vec<Form> = (points.windows(2))
-                        .filter_map(|ends| {
-                            let ends = [ends[0], ends[1]];
-                            let [a, b] = ends.map(|at| changed(&form, self.change, at));
-                            let (Form::Flash(a), Form::Flash(b)) = (a, b) else {
-                                return None;
-                            };
-                            let core = hull(a.core.into_iter().chain(b.core).collect());
-                            let radius = a.radius;
-                            Some(Form::Flash(Blob { core, radius }))
-                        })
-                        .collect();
-                    self.add(forms)
+                    for ends in points.windows(2) {
+                        let mut core = Vec::new();
+                        let mut wide = 0;
+                        for at in ends {
+                            let form = changed(&form, self.change, *at)?;
+                            if let Form::Flash(blob) = form {
+                                core.extend(blob.core);
+                                wide = blob.radius;
+                            }
+                        }
+                        let (core, radius) = (hull(core), wide);
+                        self.add([Form::Flash(Blob { core, radius })])?;
+                    }
+                    Ok(())
                 }
                 blobs => {
                     let narrow = blobs.iter().map(|blob| {
@@ -667,41 +673,48 @@ impl Change {
     };
 }
 
-/// A form around the origin after a change, put at a place.
-fn changed(form: &Form, change: Change, at: Point) -> Form {
+/// What is said of a place that no board can have.
+const TOO_FAR: &str = "something is too far away";
+
+/// A form around the origin after a change, put at a place, unless that is too
+/// far away.
+fn changed(form: &Form, change: Change, at: Point) -> Result<Form, String> {
+    try_changed(form, change, at).ok_or_else(|| TOO_FAR.to_string())
+}
+
+fn try_changed(form: &Form, change: Change, at: Point) -> Option<Form> {
     let Change {
         mirror,
         turn,
         scale,
     } = change;
-    let sized = |length: i64| match scale {
-        1.0 => length,
-        _ => (length as f64 * scale).round() as i64,
+    let sized = |size: i64| match scale {
+        1.0 => Some(size),
+        _ => length(size as f64 * scale),
     };
+    let at = near(at)?;
     let moved = |point: &Point| {
         let x = if mirror.0 { -point.x } else { point.x };
         let y = if mirror.1 { -point.y } else { point.y };
-        beside(at, turn, sized(x), sized(y))
+        near(beside(at, turn, sized(x)?, sized(y)?))
     };
-    let all = |points: &Vec<Point>| points.iter().map(moved).collect();
-    match form {
+    let all = |points: &Vec<Point>| points.iter().map(moved).collect::<Option<Vec<_>>>();
+    Some(match form {
         Form::Flash(blob) => Form::Flash(Blob {
-            core: all(&blob.core),
-            radius: sized(blob.radius),
+            core: all(&blob.core)?,
+            radius: sized(blob.radius)?,
         }),
         Form::Line { points, width } => Form::Line {
-            points: all(points),
-            width: sized(*width),
+            points: all(points)?,
+            width: sized(*width)?,
         },
         Form::Area(island) => Form::Area(Island {
-            outline: all(&island.outline),
-            holes: island.holes.iter().map(all).collect(),
+            outline: all(&island.outline)?,
+            holes: island.holes.iter().map(all).collect::<Option<_>>()?,
         }),
-        Form::Around { contour, width } => Form::Around {
-            contour: contour.map(|point| moved(&point)),
-            width: sized(*width),
-        },
-    }
+        // Nothing that is read has this form.
+        Form::Around { .. } => return None,
+    })
 }
 
 /// The forms that every file has: circles, rectangles, ovals and polygons.

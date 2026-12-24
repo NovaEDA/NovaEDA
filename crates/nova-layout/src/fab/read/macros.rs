@@ -5,11 +5,14 @@ use std::collections::HashMap;
 
 use nova_core::{Point, beside};
 
-use super::{length, together};
+use super::{MOST, TOO_MUCH, length, together};
 use crate::{Blob, Island};
 
 /// How far sums can be inside of each other.
 const DEEPEST: usize = 50;
+
+/// The most pieces that one form may be made of.
+const MOST_PIECES: usize = 10_000;
 
 /// The statements that define a form.
 pub(super) type Macro = Vec<String>;
@@ -34,14 +37,15 @@ impl Stamp {
             return Stamp { blobs, islands };
         }
         let lines = |(is_there, blob): (bool, Blob)| (is_there, blob.outlines(1_000.0, false));
-        let islands = together(pieces.into_iter().map(lines).collect());
+        // How much it may be was looked at before.
+        let islands = together(pieces.into_iter().map(lines), MOST).unwrap_or_default();
         let blobs = Vec::new();
         Stamp { blobs, islands }
     }
 }
 
 /// Makes the pieces of a macro with these sizes. `unit` is how many nanometers
-/// one has. The error is the statement that makes no sense.
+/// one has. The error says which statement is wrong.
 pub(super) fn stamp(own: &Macro, sizes: &[f64], unit: f64) -> Result<Pieces, String> {
     let mut known: HashMap<usize, f64> = (sizes.iter().enumerate())
         .map(|(at, size)| (at + 1, *size))
@@ -52,7 +56,10 @@ pub(super) fn stamp(own: &Macro, sizes: &[f64], unit: f64) -> Result<Pieces, Str
         if statement.is_empty() || statement.starts_with('0') {
             continue;
         }
-        let wrong = || statement.clone();
+        if pieces.len() > MOST_PIECES {
+            return Err(TOO_MUCH.to_string());
+        }
+        let wrong = || format!("{statement} makes no sense");
         if let Some((name, sum)) = statement.split_once('=') {
             let name = name.trim().strip_prefix('$');
             let name = name.and_then(|name| name.parse().ok()).ok_or_else(wrong)?;

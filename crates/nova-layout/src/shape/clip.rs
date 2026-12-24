@@ -97,12 +97,17 @@ pub(crate) struct Clip {
     lines: Vec<Line>,
 }
 
+/// Whether a point is too far away to count with it.
+fn is_far(point: &Point) -> bool {
+    let is_far = |value: i64| value.unsigned_abs() > FURTHEST as u64;
+    is_far(point.x) || is_far(point.y)
+}
+
 impl Clip {
     /// Adds a closed line. It counts for the places inside of it: once up if it
     /// goes around as those of islands do, and else once down.
     pub(crate) fn add(&mut self, group: usize, line: &[Point]) {
-        let is_far = |value: i64| value.unsigned_abs() > FURTHEST as u64;
-        if line.iter().any(|point| is_far(point.x) || is_far(point.y)) {
+        if line.iter().any(is_far) {
             return;
         }
         let ends = line.iter().zip(line.iter().cycle().skip(1));
@@ -123,7 +128,7 @@ impl Clip {
 
     /// Adds a closed line that counts once up, whichever way it goes.
     pub(crate) fn add_around(&mut self, group: usize, line: &[Point]) {
-        if doubled_size(line) < 0 {
+        if !line.iter().any(is_far) && doubled_size(line) < 0 {
             let line: Vec<Point> = line.iter().rev().copied().collect();
             self.add(group, &line);
         } else {

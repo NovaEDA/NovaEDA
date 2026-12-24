@@ -70,36 +70,54 @@ pub struct Plot {
 }
 
 impl Plot {
-    /// The areas that all pieces together cover.
-    pub fn islands(&self) -> Vec<Island> {
+    /// The areas that all pieces together cover, unless there is so much that
+    /// this would take very long.
+    pub fn islands(&self) -> Option<Vec<Island>> {
+        self.islands_within(MOST)
+    }
+
+    fn islands_within(&self, most: usize) -> Option<Vec<Island>> {
         let pieces = self.pieces.iter();
         together(
-            pieces
-                .map(|piece| (!piece.is_clear, piece.form.lines()))
-                .collect(),
+            pieces.map(|piece| (!piece.is_clear, piece.form.lines())),
+            most,
         )
     }
 }
 
 /// Puts together pieces, given by the lines around each, of which some are
-/// taken away from those before them.
-fn together(pieces: Vec<(bool, Vec<Vec<Point>>)>) -> Vec<Island> {
+/// taken away from those before them. Gives up if more than `most` points have
+/// to be looked at for that.
+fn together(
+    pieces: impl Iterator<Item = (bool, Vec<Vec<Point>>)>,
+    most: usize,
+) -> Option<Vec<Island>> {
+    let mut pieces = pieces.peekable();
     let mut islands: Vec<Island> = Vec::new();
-    for same in pieces.chunk_by(|a, b| a.0 == b.0) {
+    let mut looked_at = 0;
+    let mut count = |line: &Vec<Point>| {
+        looked_at += line.len();
+        (looked_at <= most).then_some(())
+    };
+    while let Some(&(is_there, _)) = pieces.peek() {
+        // What is there so far, and then all that is alike.
         let mut clip = Clip::default();
         for line in islands.iter().flat_map(Island::lines) {
+            count(line)?;
             clip.add(0, line);
         }
-        for line in same.iter().flat_map(|(_, lines)| lines) {
-            clip.add_around(1, line);
+        while let Some((_, lines)) = pieces.next_if(|(next, _)| *next == is_there) {
+            for line in lines {
+                count(&line)?;
+                clip.add_around(1, &line);
+            }
         }
-        let is_there = same[0].0;
         islands = clip.islands(|counts| match is_there {
             true => counts[0] != 0 || counts[1] != 0,
             false => counts[0] != 0 && counts[1] == 0,
         });
     }
-    islands
+    Some(islands)
 }
 
 /// Reads a Gerber file or an Excellon file with holes. What it is for is known
@@ -246,9 +264,19 @@ fn weight(form: &Form) -> usize {
     1 + points
 }
 
+/// The longest length there is, in nanometers. Sums of some of them stay far
+/// below what a number can be.
+const LONGEST: f64 = 1e13;
+
 /// A length in nanometers, unless it is far too large.
 fn length(value: f64) -> Option<i64> {
-    (value.abs() < 1e13).then(|| value.round() as i64)
+    (value.abs() < LONGEST).then(|| value.round() as i64)
+}
+
+/// A place that is not too far away.
+fn near(point: Point) -> Option<Point> {
+    let is_near = |value: i64| (value as f64).abs() < LONGEST;
+    (is_near(point.x) && is_near(point.y)).then_some(point)
 }
 
 /// The smallest polygon without a notch around points.
@@ -385,5 +413,54 @@ mod tests {
             let error = read("a.gtl", &format!("{head}{own}")).unwrap_err();
             assert!(error.what.contains("BOX"), "{error}");
         }
+    }
+
+    const HEAD: &str = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.1*%\nD10*\n";
+
+    #[test]
+    fn what_is_too_far_away_is_refused() {
+        // Each tool puts the one before it further away.
+        let mut chain = String::new();
+        let mut before = 10;
+        for tool in 11..1000 {
+            chain += &format!("%ABD{tool}*%\nD{before}*\nX999999999999999Y0D03*\n%AB*%\n");
+            before = tool;
+        }
+        for text in [
+            "%SRX2Y1I1e300J0*%\nX0Y0D03*\n%SR*%\n",
+            "%SRX2Y2I9000000J9000000*%\nX0Y0D03*\n%SRX3Y1I9000000J0*%\nX0Y0D03*\n%SR*%\n",
+            "%LS1e300*%\nX0Y0D03*\n",
+            &chain,
+        ] {
+            let error = read("a.gtl", &format!("{HEAD}{text}M02*\n")).unwrap_err();
+            assert!(!error.what.is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn what_takes_too_long_to_put_together_is_given_up() {
+        let mut text = HEAD.to_string();
+        for x in 0..300 {
+            text += &format!("%LPD*%\nX{x}000000Y0D03*\n%LPC*%\nX{x}000000Y500000D03*\n");
+        }
+        let plot = read("a.gtl", &(text + "M02*\n")).unwrap();
+        assert!(plot.islands_within(10_000).is_none());
+        assert_eq!(plot.islands().unwrap().len(), 300);
+
+        // What is round has many corners, and more of them the larger it is.
+        let large = "%ADD11C,9000000*%\nD11*\nX0Y0D03*\n";
+        let plot = read("a.gtl", &format!("{HEAD}{large}M02*\n")).unwrap();
+        assert!(plot.islands_within(100).is_none());
+    }
+
+    #[test]
+    fn rings_count_as_what_they_are_made_of() {
+        let rings = "6,0,0,100,0.1,0.1,100,0,0,0*".repeat(100);
+        let mut text = format!("{HEAD}%AMRINGS*{rings}%\n");
+        for tool in 11..40 {
+            text += &format!("%ADD{tool}RINGS*%\n");
+        }
+        let error = read("a.gtl", &(text + "M02*\n")).unwrap_err();
+        assert!(error.what.contains("too much"), "{error}");
     }
 }
