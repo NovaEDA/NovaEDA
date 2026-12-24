@@ -604,6 +604,13 @@ fn a_long_name_is_not_copied_without_end() {
         &sheet(&child("S").replace(&id, &long)),
     );
 
+    // Symbols of one ID get what KiCad 6 says about it at the end.
+    let same = format!("(symbol (lib_id \"Device:R\") (at 0 0 0) (uuid \"{id}\"))");
+    for what in ["reference", "value", "footprint"] {
+        let listed = format!("(symbol_instances (path \"/{id}\" ({what} \"{long}\")))");
+        fails(what, &sheet(&format!("{} {listed}", same.repeat(2000))));
+    }
+
     // One symbol with many pins.
     let pins = |kind: &str, number: &str| {
         many(&|i| {

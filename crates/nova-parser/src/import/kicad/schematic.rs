@@ -344,6 +344,9 @@ impl Reader<'_> {
 
         let id_text = id_of(items).unwrap_or_default();
         let instance = self.instance(items, path, id_text);
+        let texts = [&instance.reference, &instance.value, &instance.footprint];
+        let texts = texts.into_iter().flatten().map(String::as_str);
+        (self.room.take_texts(texts)).map_err(|why| node.error(why))?;
         let number_of = |name| text(name).and_then(|text| text.parse::<u32>().ok());
         let unit = instance.unit.or_else(|| number_of("unit")).unwrap_or(1);
         let style = number_of("body_style").or_else(|| number_of("convert"));
