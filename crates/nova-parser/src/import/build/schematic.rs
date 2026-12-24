@@ -31,19 +31,6 @@ pub(crate) fn upward_point((x, y): Spot) -> Point {
     point((x, -y))
 }
 
-/// Adds a line over the spots of the drawing of a symbol.
-pub(crate) fn add_strokes(shapes: &mut Vec<Shape>, spots: impl IntoIterator<Item = Spot>) {
-    let mut last = None;
-    for next in spots.into_iter().map(upward_point) {
-        if let Some(from) = last
-            && from != next
-        {
-            shapes.push(Shape::Stroke { from, to: next });
-        }
-        last = Some(next);
-    }
-}
-
 /// What a supply name is drawn as.
 pub(crate) fn supply_kind(name: &str) -> LabelKind {
     let name = name.to_ascii_uppercase();

@@ -2,14 +2,14 @@
 
 use nova_core::{Board, Part, Side};
 
-use super::library::{Libraries, downward};
-use super::{Wrong, Xml, children, members, number, outline, rotation, spot, text};
+use super::library::Libraries;
+use super::{Wrong, Xml, children, curve, members, number, rotation, spot, text};
 use crate::import::build::board::{self, Footprints, add_tracks};
 use crate::import::build::schematic::upward_point;
 use crate::import::build::{
     BOARD_DRAWING, BOARD_TEXT, HOLE, INNER_TRACK, Ids, NOT_FITTED, Notes, VIA, ZONE, clean, length,
 };
-use crate::import::curves::Spot;
+use crate::import::curves::Curve;
 
 pub(super) fn read(
     node: Xml,
@@ -20,14 +20,14 @@ pub(super) fn read(
     let libraries = Libraries::new(node);
     let mut ids = Ids::default();
 
-    let mut edges: Vec<Vec<Spot>> = Vec::new();
+    let mut edges: Vec<Curve> = Vec::new();
     for node in children(node, "plain").flat_map(|plain| plain.children()) {
         match node.tag_name().name() {
             "" => {}
             "text" => notes.left_out(BOARD_TEXT),
             "hole" => notes.left_out(HOLE),
             _ if node.attribute("layer") == Some("20") => {
-                edges.extend(outline(node)?.map(downward));
+                edges.extend(curve(node)?.map(Curve::downward));
             }
             _ => notes.left_out(BOARD_DRAWING),
         }
@@ -39,7 +39,7 @@ pub(super) fn read(
         let package = text(node, "package")?;
         let part = Part {
             symbol: None,
-            footprint: Some(libraries.footprint(node, package, footprints, notes)?),
+            footprint: Some(libraries.footprint(node, package, footprints)?),
             reference: clean(text(node, "name")?),
             at: upward_point(spot(node, "x", "y")?),
             turn: rotation.after_mirror(),
@@ -71,8 +71,9 @@ pub(super) fn read(
                 if width <= 0 {
                     return Err(Wrong::new(node, "a track must have a width"));
                 }
-                let spots = outline(node)?.map(downward).unwrap_or_default();
-                add_tracks(board, &mut ids, &spots, width, side, None);
+                if let Some(curve) = curve(node)?.map(Curve::downward) {
+                    add_tracks(board, &mut ids, &curve, width, side, None);
+                }
             }
             "via" => notes.left_out(VIA),
             "polygon" => notes.left_out(ZONE),

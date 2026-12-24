@@ -430,26 +430,34 @@ fn takes_over_a_board() {
     let chip = footprints.iter().find(|f| f.name == "R0603").unwrap();
     assert_eq!(chip.about.as_deref(), Some("RESISTOR"));
     assert_eq!(chip.lands[0].at, mm(-0.85, -0.1));
-    // A land that is turned has its sides the other way round.
+    // A quarter turn only has its sides the other way round.
     for land in &chip.lands {
         assert_eq!((land.size.width, land.size.height), (1_000_000, 1_100_000));
+        assert_eq!(land.turn, 0);
         assert_eq!((land.kind, land.shape), (LandKind::Smd, LandShape::Rect));
     }
     assert_eq!((chip.ink.len(), chip.ink[0].width), (1, 200_000));
-    let keepout = chip.keepout.unwrap();
+    let holes = footprints.iter().flat_map(|footprint| &footprint.holes);
+    let holes: Vec<_> = holes.map(|hole| (hole.at, hole.drill.width)).collect();
+    assert_eq!(holes, [(mm(0.0, -5.0), 3_000_000)]);
+    let keepout = chip.keepout.as_ref().unwrap().as_rectangle().unwrap();
     assert_eq!((keepout.from, keepout.to), (mm(-2.0, -1.5), mm(2.0, 1.0)));
     let row = footprints.iter().find(|f| f.name == "DIL3").unwrap();
     let lands: Vec<_> = (row.lands.iter())
-        .map(|land| (land.shape, land.size.width, land.size.height, land.drill))
+        .map(|land| {
+            let drill = land.drill.unwrap();
+            assert_eq!(drill.width, drill.height);
+            (land.shape, land.size.width, land.size.height, drill.width)
+        })
         .collect();
     // Without a diameter it is a quarter of the hole more on each side, but
     // at least 0.254.
     assert_eq!(
         lands,
         [
-            (LandShape::Rect, 1_308_000, 1_308_000, Some(800_000)),
-            (LandShape::Oval, 1_500_000, 3_000_000, Some(800_000)),
-            (LandShape::Circle, 1_500_000, 1_500_000, Some(800_000)),
+            (LandShape::Rect, 1_308_000, 1_308_000, 800_000),
+            (LandShape::Oval, 1_500_000, 3_000_000, 800_000),
+            (LandShape::Circle, 1_500_000, 1_500_000, 800_000),
         ]
     );
 
@@ -470,7 +478,7 @@ fn takes_over_a_board() {
         }
     }
     let notes = design.notes.join("\n");
-    for note in ["1 via", "1 track", "1 zone", "1 hole", "1 text"] {
+    for note in ["1 via", "1 track", "1 zone", "1 text"] {
         assert!(notes.contains(note), "{note}: {notes}");
     }
 }
@@ -478,7 +486,7 @@ fn takes_over_a_board() {
 #[test]
 fn a_small_file_cannot_fill_the_memory() {
     let dir = TempDir::new();
-    let circles = r#"<circle x="0" y="0" radius="5" width="0.1" layer="94"/>"#.repeat(1000);
+    let circles = r#"<circle x="0" y="0" radius="5" width="0.1" layer="94"/>"#.repeat(3000);
     let attributes: String = (0..1000)
         .map(|i| format!(r#"<attribute name="A{i}" value="{}"/>"#, "a".repeat(200)))
         .collect();

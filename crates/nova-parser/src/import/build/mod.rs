@@ -6,7 +6,7 @@ pub(super) mod schematic;
 
 use std::collections::HashSet;
 
-use nova_core::{Id, Point, Shape};
+use nova_core::{Corner, Id, Point, Shape};
 
 use super::curves::Spot;
 
@@ -66,10 +66,6 @@ pub(super) const SHEET_DRAWING: Loss = ("drawing", "a Nova schematic has only pa
 pub(super) const NOT_FITTED: &str =
     "some parts are marked as not to be fitted; Nova has no such mark";
 
-/// Said if a footprint has pads on the side the part is not on.
-pub(super) const PADS_ON_BOTH_SIDES: &str =
-    "some footprints have pads on both sides; in Nova they are all on the side of the part";
-
 /// How many bytes may still be copied from one place of a file to many.
 ///
 /// Every use of a symbol takes a copy of it, and every label one of the name
@@ -95,8 +91,15 @@ impl Room {
     pub(super) fn take_shapes(&mut self, shapes: &[Shape]) -> Result<(), &'static str> {
         self.take(shapes.len(), size_of::<Shape>())?;
         for shape in shapes {
-            if let Shape::Pin(pin) = shape {
-                self.take_texts([&pin.number, pin.name.as_deref().unwrap_or_default()])?;
+            match shape {
+                Shape::Pin(pin) => {
+                    self.take_texts([&pin.number, pin.name.as_deref().unwrap_or_default()])?;
+                }
+                Shape::Text(text) => self.take_texts([text.text.as_str()])?,
+                Shape::Polygon { contour, .. } => {
+                    self.take(contour.corners.len(), size_of::<Corner>())?;
+                }
+                _ => {}
             }
         }
         Ok(())

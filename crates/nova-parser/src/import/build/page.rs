@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use nova_core::{
-    Direction, Id, LabelKind, NoConnect, Pin, PlacedSymbol, Point, PointIndex, Shape, Wire,
+    Area, Direction, Id, LabelKind, NoConnect, PlacedSymbol, Point, PointIndex, Shape, Wire,
 };
 
 use super::Ids;
@@ -40,22 +40,13 @@ impl Place {
 
     /// The drawing as it is on the sheet, measured from `origin`.
     pub(super) fn shape(&self, shape: &Shape, origin: Point) -> Shape {
-        let put = |point: Point| minus(self.point(point), origin);
-        match shape {
-            Shape::Box { from, to } => Shape::Box {
-                from: put(*from),
-                to: put(*to),
-            },
-            Shape::Stroke { from, to } => Shape::Stroke {
-                from: put(*from),
-                to: put(*to),
-            },
-            Shape::Pin(pin) => Shape::Pin(Pin {
-                at: put(pin.at),
-                toward: self.direction(pin.toward),
-                ..pin.clone()
-            }),
+        let mut shape = shape.map(|point| minus(self.point(point), origin));
+        match &mut shape {
+            Shape::Pin(pin) => pin.toward = self.direction(pin.toward),
+            Shape::Text(text) => *text = text.turned(self.turn, self.flip),
+            _ => {}
         }
+        shape
     }
 
     /// Where a direction of the drawing leads.
@@ -136,32 +127,17 @@ impl Page {
     /// The corners of the area everything is in.
     fn bounds(&self) -> Option<(Point, Point)> {
         let shapes = self.units.iter().flat_map(|unit| {
-            (unit.shapes.iter()).flat_map(|shape| match shape {
-                Shape::Box { from, to } | Shape::Stroke { from, to } => {
-                    [unit.place.point(*from), unit.place.point(*to)]
-                }
-                Shape::Pin(pin) => [unit.place.point(pin.at); 2],
-            })
+            let points = unit.shapes.iter().flat_map(Shape::reach);
+            points.map(|point| unit.place.point(point))
         });
         let units = self.units.iter().map(|unit| unit.place.at);
         let wires = (self.wires.iter()).flat_map(|(_, wire)| [wire.from, wire.to]);
         let labels = self.labels.iter().map(|label| label.at);
         let marks = self.no_connects.iter().map(|(_, mark)| mark.at);
-        let mut all = (shapes.chain(units).chain(wires))
+        let all = (shapes.chain(units).chain(wires))
             .chain(labels)
             .chain(marks);
-        let first = all.next()?;
-        Some(all.fold((first, first), |(low, high), point| {
-            let low = Point {
-                x: low.x.min(point.x),
-                y: low.y.min(point.y),
-            };
-            let high = Point {
-                x: high.x.max(point.x),
-                y: high.y.max(point.y),
-            };
-            (low, high)
-        }))
+        Area::around(all).map(|area| (area.from, area.to))
     }
 
     /// Puts another page to the right of everything on this one.

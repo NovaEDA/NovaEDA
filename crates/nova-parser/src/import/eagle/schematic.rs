@@ -184,8 +184,8 @@ impl<'a> Reader<'a, '_> {
         } else {
             let footprint = match device.package {
                 Some(package) => {
-                    let (footprints, notes) = (&mut *self.footprints, &mut *self.notes);
-                    Some(self.libraries.footprint(node, package, footprints, notes)?)
+                    let footprints = &mut *self.footprints;
+                    Some(self.libraries.footprint(node, package, footprints)?)
                 }
                 None => None,
             };

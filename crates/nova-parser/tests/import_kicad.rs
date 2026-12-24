@@ -2,7 +2,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-use nova_core::{LabelKind, Net, Point, Shape, Side, check_design, erc, nets};
+use nova_core::{
+    Align, Contour, InkShape, LabelKind, LandKind, LandShape, Net, Point, Shape, Side, Size, Text,
+    check_design, erc, nets,
+};
 use nova_parser::import::{ImportedDesign, import_design, save_design};
 use nova_parser::parser::project::open_project;
 use uuid::Uuid;
@@ -331,12 +334,26 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108)
     (pad "1" smd roundrect (at -1 0.5 90) (size 1 2) (layers "F.Cu" "F.Mask") (net 1 "A"))
     (pad "2" thru_hole circle (at 1 0 90) (size 1.6 1.6) (drill 0.8) (layers "*.Cu"))
     (pad "" np_thru_hole circle (at 0 0) (size 3 3) (drill 3) (layers "*.Cu")))
+  (footprint "Mine:SHAPES" (layer "F.Cu") (at 100 90 45)
+    (property "Reference" "J1" (at 0 0) (layer "F.SilkS"))
+    (fp_circle (center 0 0) (end 1 0) (stroke (width 0) (type solid)) (fill solid) (layer "F.SilkS"))
+    (fp_arc (start 1 0) (mid 0 1) (end -1 0) (stroke (width 0.1) (type solid)) (layer "F.SilkS"))
+    (fp_poly (pts (xy 0 0) (xy 1 0) (xy 0 1)) (stroke (width 0.1) (type solid)) (fill none) (layer "F.SilkS"))
+    (fp_text user "+" (at 2 0 135) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12)) (justify left)))
+    (fp_text user "${REFERENCE}" (at 0 0 45) (layer "F.Fab"))
+    (fp_circle (center 0 0) (end 3 0) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+    (pad "1" smd roundrect (at -1 0 75) (size 1 2) (layers "F.Cu") (roundrect_rratio 0.25))
+    (pad "2" thru_hole oval (at 1 0 45) (size 1.2 2.2) (drill oval 0.6 1.6) (layers "*.Cu"))
+    (pad "3" smd rect (at 3 0 45) (size 1 1) (layers "B.Cu"))
+    (pad "4" smd custom (at 5 0 45) (size 0.5 0.5) (layers "F.Cu") (options (clearance outline) (anchor circle))
+      (primitives (gr_poly (pts (xy 0 0) (xy 1 0) (xy 0 1)) (width 0) (fill yes)))))
   (footprint "Mine:TWO" (layer "B.Cu") (at 120 50 90)
     (fp_text reference "R2" (at 0 0) (layer "B.SilkS"))
     (fp_line (start -1 -1) (end 1 -1) (width 0.12) (layer "B.SilkS"))
     (fp_rect (start -2 1.5) (end 2 -1.5) (layer "B.CrtYd"))
     (pad "1" smd roundrect (at -1 -0.5 90) (size 1 2) (layers "B.Cu" "B.Mask") (net 1 "A"))
-    (pad "2" thru_hole circle (at 1 0 90) (size 1.6 1.6) (drill 0.8) (layers "*.Cu")))
+    (pad "2" thru_hole circle (at 1 0 90) (size 1.6 1.6) (drill 0.8) (layers "*.Cu"))
+    (pad "" np_thru_hole circle (at 0 0) (size 3 3) (drill 3) (layers "*.Cu")))
   (gr_line (start 90 40) (end 130 40) (layer "Edge.Cuts"))
   (gr_line (start 130 40) (end 130 60) (layer "Edge.Cuts"))
   (gr_line (start 130 60) (end 90 60) (layer "Edge.Cuts"))
@@ -347,6 +364,71 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108)
   (via (at 105 50) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1))
   (zone (net 1) (layer "F.Cu")))
 "#;
+
+fn size(width: f64, height: f64) -> Size {
+    let Point { x, y } = mm(width, height);
+    Size {
+        width: x,
+        height: y,
+    }
+}
+
+#[test]
+fn takes_over_every_shape_of_a_footprint() {
+    let dir = TempDir::new();
+    let design = import_design(dir.write("a.kicad_pcb", BOARD)).unwrap();
+    let mut footprints = design.project.libraries.footprints.iter();
+    let shapes = footprints.find(|f| f.name == "SHAPES").unwrap();
+
+    let [round, slot, back, center, custom] = &shapes.lands[..] else {
+        panic!("{:?}", shapes.lands);
+    };
+    // The file gives the angles as they are seen on the board.
+    assert_eq!((round.turn, round.corner), (30_000, 250_000));
+    assert_eq!(
+        (slot.shape, slot.drill),
+        (LandShape::Oval, Some(size(0.6, 1.6)))
+    );
+    assert_eq!(back.kind, LandKind::Back);
+    // A land of its own shape is one around its anchor and one for each piece.
+    assert_eq!(
+        (center.shape, center.size),
+        (LandShape::Circle, size(0.5, 0.5))
+    );
+    assert_eq!(
+        (custom.shape, custom.at),
+        (LandShape::Polygon, mm(5.0, 0.0))
+    );
+    assert_eq!((center.number.as_str(), custom.number.as_str()), ("4", "4"));
+    let corners = [mm(0.0, 0.0), mm(1.0, 0.0), mm(0.0, 1.0)];
+    assert_eq!(custom.outline.points(), corners);
+
+    let [dot, arc, triangle, plus] = &shapes.ink[..] else {
+        panic!("{:?}", shapes.ink);
+    };
+    let filled = InkShape::Circle {
+        at: mm(0.0, 0.0),
+        radius: 1_000_000,
+        filled: true,
+    };
+    assert_eq!((&dot.shape, dot.width), (&filled, 0));
+    let over = mm(0.0, 1.0);
+    assert!(matches!(arc.shape, InkShape::Arc { over: at, .. } if at == over));
+    assert!(
+        matches!(&triangle.shape, InkShape::Polygon { contour, filled: false }
+        if contour.points() == corners)
+    );
+    let text = Text {
+        text: "+".into(),
+        at: mm(2.0, 0.0),
+        align: Align::Left,
+        size: 800_000,
+        turn: 90_000,
+    };
+    assert_eq!((&plus.shape, plus.width), (&InkShape::Text(text), 120_000));
+    let keepout = Contour::circle(mm(0.0, 0.0), 3_000_000);
+    assert_eq!(shapes.keepout, Some(keepout));
+}
 
 #[test]
 fn takes_over_a_board() {
@@ -366,14 +448,17 @@ fn takes_over_a_board() {
     assert_eq!(front.footprint.as_deref(), Some("TWO"));
     assert_eq!(back.footprint, front.footprint);
     let footprints = &design.project.libraries.footprints;
-    assert_eq!(footprints.len(), 1);
-    let footprint = &footprints[0];
+    assert_eq!(footprints.len(), 2);
+    let footprint = footprints.iter().find(|f| f.name == "TWO").unwrap();
     assert_eq!(footprint.lands[0].at, mm(-1.0, 0.5));
-    let size = footprint.lands[0].size;
-    assert_eq!((size.width, size.height), (1_000_000, 2_000_000));
-    assert_eq!(footprint.lands[1].drill, Some(800_000));
+    assert_eq!(footprint.lands[0].size, size(1.0, 2.0));
+    // KiCad rounds a quarter of the shorter side unless it is told how much.
+    assert_eq!(footprint.lands[0].corner, 250_000);
+    assert_eq!(footprint.lands[1].drill, Some(size(0.8, 0.8)));
     assert_eq!(footprint.ink.len(), 1);
-    assert_eq!(footprint.keepout.unwrap().from, mm(-2.0, -1.5));
+    assert_eq!(footprint.holes[0].drill, size(3.0, 3.0));
+    let keepout = footprint.keepout.as_ref().unwrap();
+    assert_eq!(keepout.as_rectangle().unwrap().from, mm(-2.0, -1.5));
     // Seen from above a part on the back is mirrored left to right and then
     // turned. In KiCad its second pad is 1 mm to the right of the middle
     // before turning, so it is above the middle.
@@ -387,7 +472,7 @@ fn takes_over_a_board() {
     let straight = board.tracks.values().filter(|t| t.side == Side::Top);
     assert_eq!(straight.count(), 1);
     assert!(board.tracks.len() > 3, "the arc is drawn in pieces");
-    for left_out in ["1 via", "1 track", "1 zone", "1 hole"] {
+    for left_out in ["1 via", "1 track", "1 zone"] {
         assert!(
             design.notes.iter().any(|note| note.contains(left_out)),
             "{left_out}: {:?}",
@@ -549,7 +634,7 @@ fn a_small_file_cannot_fill_the_memory() {
     };
     let start = "(kicad_sch (version 20231120) (lib_symbols (symbol \"x:A\" (symbol \"A_1_1\"";
     let uses = "(symbol (lib_id \"x:A\") (at 0 0 0))".repeat(1000);
-    let circles = "(circle (center 0 0) (radius 5))".repeat(1000);
+    let circles = "(circle (center 0 0) (radius 5))".repeat(3000);
     fails(&format!("{start} {circles}))) {uses})"));
     let about = format!("(property \"Description\" \"{}\")", "a".repeat(200_000));
     fails(&format!("{start}) {about})) {uses})"));

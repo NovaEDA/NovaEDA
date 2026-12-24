@@ -10,14 +10,14 @@ mod schematic;
 use std::fmt;
 use std::path::Path;
 
-use nova_core::Project;
+use nova_core::{Align, Project, Text};
 use roxmltree::{Document, ParsingOptions};
 
 use super::build::board::{Footprints, link_by_reference};
 use super::build::page::Place;
 use super::build::schematic::upward_point;
 use super::build::{Notes, millidegrees};
-use super::curves::{self, Spot};
+use super::curves::{self, Curve, Spot};
 use super::{ImportError, ImportedDesign, kicad};
 
 type Xml<'a> = roxmltree::Node<'a, 'a>;
@@ -217,25 +217,32 @@ fn place(node: Xml) -> Result<Place, Wrong> {
 }
 
 /// The line that a drawing consists of. `None` if it draws none, such as text.
-fn outline(node: Xml) -> Result<Option<Vec<Spot>>, Wrong> {
+fn curve(node: Xml) -> Result<Option<Curve>, Wrong> {
     Ok(Some(match node.tag_name().name() {
         "wire" => {
             let curve = optional(node, "curve")?.unwrap_or_default();
             let (from, to) = (spot(node, "x1", "y1")?, spot(node, "x2", "y2")?);
-            curves::arc_by_angle(from, to, curve)
+            Curve::by_angle(from, to, curve)
         }
-        "circle" => curves::circle(spot(node, "x", "y")?, number(node, "radius")?),
+        "circle" => Curve::Circle {
+            center: spot(node, "x", "y")?,
+            radius: number(node, "radius")?,
+        },
         "rectangle" => {
             let (a, b) = (spot(node, "x1", "y1")?, spot(node, "x2", "y2")?);
             // It is turned around its middle.
             let middle = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
-            let rotation = rotation(node)?;
-            let (sin, cos) = (f64::from(rotation.turn) / 1000.0).to_radians().sin_cos();
+            let turn = rotation(node)?.turn;
+            let corners = [a, (b.0, a.1), b, (a.0, b.1)];
+            if turn == 0 {
+                return Ok(Some(Curve::Closed(corners.to_vec())));
+            }
+            let (sin, cos) = (f64::from(turn) / 1000.0).to_radians().sin_cos();
             let corner = |(x, y): Spot| {
                 let (x, y) = (x - middle.0, y - middle.1);
                 (middle.0 + x * cos - y * sin, middle.1 + x * sin + y * cos)
             };
-            [a, (b.0, a.1), b, (a.0, b.1), a].map(corner).to_vec()
+            Curve::Closed(corners.map(corner).to_vec())
         }
         "polygon" => {
             let corners: Vec<Xml> = children(node, "vertex").collect();
@@ -244,12 +251,51 @@ fn outline(node: Xml) -> Result<Option<Vec<Spot>>, Wrong> {
                 let next = corners[(index + 1) % corners.len()];
                 let curve = optional(*corner, "curve")?.unwrap_or_default();
                 let (from, to) = (spot(*corner, "x", "y")?, spot(next, "x", "y")?);
-                spots.extend(curves::arc_by_angle(from, to, curve));
+                let points = Curve::by_angle(from, to, curve).points();
+                spots.extend(points.into_iter().map(curves::spot));
             }
-            spots
+            Curve::Closed(spots)
         }
         _ => return Ok(None),
     }))
+}
+
+/// Whether the inside of a drawing is filled. A circle without a line is.
+fn is_filled(node: Xml) -> Result<bool, Wrong> {
+    Ok(match node.tag_name().name() {
+        "rectangle" | "polygon" => true,
+        "circle" => optional(node, "width")? == Some(0.0),
+        _ => false,
+    })
+}
+
+/// Reads `<text x="0" y="0" size="1" ratio="8" align="center">+</text>`, whose
+/// `y` grows upward. Texts such as `>NAME` stand for something else.
+fn drawn_text(node: Xml) -> Result<Option<Text>, Wrong> {
+    let says = node.text().unwrap_or_default();
+    if says.starts_with('>') {
+        return Ok(None);
+    }
+    let size = number(node, "size")?;
+    let rotation = rotation(node)?;
+    // Which part of the text is at its position, and how far its middle is
+    // above that.
+    let align = node.attribute("align").unwrap_or("bottom-left");
+    let above = match align {
+        _ if align.starts_with("bottom") => size / 2.0,
+        _ if align.starts_with("top") => -size / 2.0,
+        _ => 0.0,
+    };
+    let side = match align {
+        _ if align.ends_with("left") => Align::Left,
+        _ if align.ends_with("right") => Align::Right,
+        _ => Align::Middle,
+    };
+    let (sin, cos) = (f64::from(rotation.turn) / 1000.0).to_radians().sin_cos();
+    let (x, y) = spot(node, "x", "y")?;
+    let side_way = if rotation.mirror { -1.0 } else { 1.0 };
+    let at = (x - above * sin * side_way, -(y + above * cos));
+    Ok(curves::text(says, at, side, size, rotation.turn))
 }
 
 /// A name as Nova writes it. EAGLE begins and ends a bar over a name with
