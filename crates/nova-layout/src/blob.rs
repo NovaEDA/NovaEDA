@@ -145,6 +145,11 @@ impl Blob {
         best
     }
 
+    /// Whether a straight line between any two points of it stays inside.
+    pub fn is_convex(&self) -> bool {
+        self.core.len() < 3 || is_convex(&self.core)
+    }
+
     /// Closed lines whose insides together are the blob. Straight pieces stand
     /// for what is round, none further than `error` from it: outside of it if
     /// `beyond`, and else inside.
@@ -152,7 +157,7 @@ impl Blob {
         if self.radius <= 0 {
             return vec![self.core.clone()];
         }
-        if self.core.len() < 3 || is_convex(&self.core) {
+        if self.is_convex() {
             return vec![around(&self.core, self.radius, error, beyond)];
         }
         let sides = self.sides();

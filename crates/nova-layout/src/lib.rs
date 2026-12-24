@@ -9,5 +9,5 @@ mod draw;
 mod footprint;
 
 pub use blob::{Blob, Gap};
-pub use draw::{Figure, Film, Mark, Place, drill, footprint_marks, land};
+pub use draw::{Figure, Film, Mark, Place, area_of, drill, footprint_marks, land};
 pub use footprint::{FootprintEditor, FootprintError, FootprintTool, Piece, PieceId};

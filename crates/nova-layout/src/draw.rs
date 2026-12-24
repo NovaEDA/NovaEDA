@@ -95,6 +95,12 @@ impl Mark {
     }
 }
 
+/// The rectangle around marks, if there are any.
+pub fn area_of<'m>(marks: impl IntoIterator<Item = &'m Mark>) -> Option<Area> {
+    let areas = marks.into_iter().map(Mark::area);
+    Area::around(areas.flat_map(|area| [area.from, area.to]))
+}
+
 /// Where a footprint is on a board.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Place {

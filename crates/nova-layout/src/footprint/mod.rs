@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use nova_core::{Area, Footprint, Land, LandKind, LandShape, Point, Steps, next_pin_number, snap};
 
-use crate::{Mark, Place};
+use crate::{Mark, Place, area_of};
 
 use piece::{add, get, ids, marks_of, put};
 
@@ -87,7 +87,7 @@ impl FootprintEditor {
 
     /// The rectangle around everything.
     pub fn area(&self) -> Option<Area> {
-        around(self.marks.iter().flat_map(|(_, marks)| marks))
+        area_of(self.marks.iter().flat_map(|(_, marks)| marks))
     }
 
     /// A number that is another one after every change of the footprint.
@@ -310,7 +310,7 @@ impl FootprintEditor {
                 PieceId::Ink(_) => 1,
                 PieceId::Keepout => 2,
             };
-            let area = around(marks)?;
+            let area = area_of(marks)?;
             let size = (area.to.x - area.from.x).saturating_add(area.to.y - area.from.y);
             (away <= tolerance as f64).then_some(((away > 0.0, rank, size), *id))
         });
@@ -321,7 +321,7 @@ impl FootprintEditor {
     /// if `b` is left of `a`, those the rectangle touches.
     pub fn hit_box(&self, a: Point, b: Point) -> Vec<PieceId> {
         let hit = (self.marks.iter())
-            .filter(|(_, marks)| around(marks).is_some_and(|area| is_in_box(area, a, b)));
+            .filter(|(_, marks)| area_of(marks).is_some_and(|area| is_in_box(area, a, b)));
         hit.map(|(id, _)| *id).collect()
     }
 
@@ -425,7 +425,7 @@ impl FootprintEditor {
             }
         }
         let marks = self.selection.iter().flat_map(|&id| self.marks(id));
-        let area = around(marks).unwrap_or_default();
+        let area = area_of(marks).unwrap_or_default();
         let middle = Point {
             x: area.from.x / 2 + area.to.x / 2,
             y: area.from.y / 2 + area.to.y / 2,
@@ -461,12 +461,6 @@ const MM: i64 = 1_000_000;
 
 fn next_number(footprint: &Footprint) -> String {
     next_pin_number(footprint.lands.iter().map(|land| &*land.number))
-}
-
-/// The rectangle around marks.
-fn around<'m>(marks: impl IntoIterator<Item = &'m Mark>) -> Option<Area> {
-    let areas = marks.into_iter().map(Mark::area);
-    Area::around(areas.flat_map(|area| [area.from, area.to]))
 }
 
 /// Whether something with this area is in the rectangle from `a` to `b`:
