@@ -161,6 +161,72 @@ impl Contour {
         points
     }
 
+    /// Leaves out what is inside of another contour. The way around then goes
+    /// to the hole, around it, and back the same way.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nova_core::{Contour, Point, is_inside};
+    ///
+    /// let at = |x, y| Point { x, y };
+    /// let mut plate = Contour::rectangle(at(0, 0), at(90, 90));
+    /// plate.cut_out(&Contour::rectangle(at(30, 30), at(60, 60)));
+    /// assert!(is_inside(at(10, 40), &plate.points()));
+    /// assert!(!is_inside(at(40, 40), &plate.points()));
+    /// ```
+    pub fn cut_out(&mut self, hole: &Contour) {
+        let far = |a: Point, b: Point| {
+            let part = |a: i64, b: i64| i128::from(a) - i128::from(b);
+            (part(a.x, b.x) as f64).hypot(part(a.y, b.y) as f64)
+        };
+        let nearest = |corners: &[Corner], to: Point| {
+            let corners = corners.iter().enumerate();
+            let away = corners.map(|(index, corner)| (index, far(corner.at, to)));
+            away.min_by(|a, b| a.1.total_cmp(&b.1))
+        };
+        let Some(first) = hole.corners.first() else {
+            return;
+        };
+        let Some((from, _)) = nearest(&self.corners, first.at) else {
+            return;
+        };
+        let start = self.corners[from];
+        let (first, _) = nearest(&hole.corners, start.at).unwrap_or_default();
+        let count = hole.corners.len();
+        let straight = |at| Corner { at, over: None };
+        let mut way = vec![straight(start.at)];
+        if self.goes_right() == hole.goes_right() {
+            // Backward, where the way from a corner is that to it.
+            way.extend((0..count).map(|step| {
+                let at = (first + count - step) % count;
+                Corner {
+                    at: hole.corners[at].at,
+                    over: hole.corners[(at + count - 1) % count].over,
+                }
+            }));
+        } else {
+            way.extend((0..count).map(|step| hole.corners[(first + step) % count]));
+        }
+        way.push(straight(hole.corners[first].at));
+        // The way back ends at the corner, which goes on as before.
+        self.corners.splice(from..from, way);
+    }
+
+    /// Whether the way around it is clockwise on the screen.
+    fn goes_right(&self) -> bool {
+        let points = self.points();
+        let origin = points.first().copied().unwrap_or_default();
+        let place = |point: &Point| {
+            let part = |a: i64, b: i64| (i128::from(a) - i128::from(b)) as f64;
+            (part(point.x, origin.x), part(point.y, origin.y))
+        };
+        let ends = points
+            .windows(2)
+            .map(|ends| (place(&ends[0]), place(&ends[1])));
+        ends.map(|(a, b)| a.0 * b.1 - a.1 * b.0).sum::<f64>() > 0.0
+    }
+
     /// The contour with every point moved.
     pub fn map(&self, point: impl Fn(Point) -> Point) -> Self {
         let corners = self.corners.iter().map(|corner| Corner {
@@ -480,6 +546,7 @@ pub struct Ink {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::is_inside;
 
     const MM: i64 = 1_000_000;
 
@@ -537,6 +604,48 @@ mod tests {
         let mut round = rectangle;
         round.corners[0].over = Some(at(3, 0));
         assert_eq!(round.as_rectangle(), None);
+    }
+
+    #[test]
+    fn a_hole_is_no_longer_inside_of_the_contour() {
+        let winds = |points: &[Point]| -> i64 {
+            let ends = points.iter().zip(points.iter().cycle().skip(1));
+            ends.map(|(a, b)| a.x * b.y - a.y * b.x).sum()
+        };
+        let plate = Contour::rectangle(at(0, 0), at(900, 900));
+        let holes = [
+            Contour::circle(at(200, 200), 100),
+            Contour::rectangle(at(500, 500), at(700, 600)),
+            Contour::polygon([at(500, 100), at(500, 300), at(700, 100)]),
+        ];
+        // Whichever way either of them goes around.
+        for turned in 0..4 {
+            let turn = |contour: &Contour, turned: bool| match turned {
+                true => contour.map(|point| at(point.y, point.x)),
+                false => contour.clone(),
+            };
+            let mut cut = turn(&plate, turned & 1 != 0);
+            let size = winds(&cut.points()).abs();
+            let mut taken = 0;
+            for hole in &holes {
+                let hole = turn(hole, turned & 2 != 0);
+                taken += winds(&hole.points()).abs();
+                cut.cut_out(&hole);
+                let points = hole.points();
+                let area = Area::around(points).unwrap();
+                let inner = at(area.from.x + 50, area.from.y + 50);
+                assert!(!is_inside(inner, &cut.points()), "{turned} {hole:?}");
+            }
+            assert!(is_inside(at(800, 800), &cut.points()));
+            assert_eq!(winds(&cut.points()).abs(), size - taken, "{turned}");
+        }
+        // Nothing is left of nothing.
+        let mut empty = Contour::default();
+        empty.cut_out(&plate);
+        assert_eq!(empty, Contour::default());
+        let mut whole = plate.clone();
+        whole.cut_out(&Contour::default());
+        assert_eq!(whole, plate);
     }
 
     #[test]
