@@ -1,0 +1,381 @@
+//! Whether a board can be made as it is, and does what the schematic says.
+//!
+//! Every rule is looked at by a function of its own, which returns what is
+//! against it.
+
+mod edges;
+mod ends;
+mod metal;
+mod parts;
+mod print;
+mod sizes;
+
+use std::collections::HashMap;
+
+use nova_core::units::format_mm;
+use nova_core::{Board, FindingKind, Footprint, Id, Layer, Limits, Point, Project};
+
+use crate::copper::{Copper, Metal, Owner, in_parallel};
+use crate::{BoardItem, Filler, Layers, Scene};
+
+/// How much less than what is asked for is still enough, in nanometers. Places
+/// are rounded, here and in the files of others.
+pub(crate) const SLACK: f64 = 500.0;
+
+/// What a board is checked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rule {
+    /// The board has an edge, which does not cross itself.
+    Outline,
+    /// Everything is inside of the edge.
+    Outside,
+    /// Copper of different nets does not touch.
+    Short,
+    /// Copper of different nets stays apart.
+    Clearance,
+    /// Copper stays away from the holes of others.
+    HoleClearance,
+    /// Holes stay away from each other.
+    HoleGap,
+    /// Copper and holes stay away from the edge.
+    EdgeClearance,
+    /// Copper is wide enough.
+    Width,
+    /// Vias are large enough.
+    ViaSize,
+    /// Holes are large enough.
+    Drill,
+    /// There is enough copper around holes.
+    Ring,
+    /// Nothing is where it is kept out.
+    Keepout,
+    /// Parts do not overlap.
+    Courtyard,
+    /// Everything on a net is connected.
+    Open,
+    /// The design says nothing that cannot be.
+    Design(FindingKind),
+    /// No pins come out where a part is on the other side.
+    PinBelow,
+    /// Tracks go from something to something.
+    LooseEnd,
+    /// Vias connect layers.
+    LooseVia,
+    /// Zones have copper.
+    EmptyZone,
+    /// It is said which of two zones comes first.
+    ZoneRank,
+    /// A pad in a zone does not hang on one spoke.
+    Spokes,
+    /// There is solder mask between pads.
+    MaskBridge,
+    /// Nothing is printed on pads or over the edge.
+    Print,
+    /// The rules of nets do not go below the limits.
+    Limits,
+    /// The board is as the schematic says.
+    Schematic,
+}
+
+/// How bad something is that a check finds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    /// The board cannot be made, or does not work.
+    Error,
+    /// It may be meant like that.
+    Warning,
+}
+
+impl Rule {
+    /// Every rule but those of the design, from the worst to the least.
+    pub fn all() -> impl Iterator<Item = Rule> {
+        [
+            Rule::Outline,
+            Rule::Outside,
+            Rule::Short,
+            Rule::Clearance,
+            Rule::HoleClearance,
+            Rule::HoleGap,
+            Rule::EdgeClearance,
+            Rule::Width,
+            Rule::ViaSize,
+            Rule::Drill,
+            Rule::Ring,
+            Rule::Keepout,
+            Rule::Courtyard,
+            Rule::Open,
+            Rule::PinBelow,
+            Rule::LooseEnd,
+            Rule::LooseVia,
+            Rule::EmptyZone,
+            Rule::ZoneRank,
+            Rule::Spokes,
+            Rule::MaskBridge,
+            Rule::Print,
+            Rule::Limits,
+            Rule::Schematic,
+        ]
+        .into_iter()
+    }
+
+    /// How bad it is to be against it.
+    pub fn level(self) -> Level {
+        match self {
+            Rule::Outline
+            | Rule::Outside
+            | Rule::Short
+            | Rule::Clearance
+            | Rule::HoleClearance
+            | Rule::HoleGap
+            | Rule::EdgeClearance
+            | Rule::Width
+            | Rule::ViaSize
+            | Rule::Drill
+            | Rule::Ring
+            | Rule::Keepout
+            | Rule::Courtyard
+            | Rule::Open
+            | Rule::Design(_) => Level::Error,
+            Rule::PinBelow
+            | Rule::LooseEnd
+            | Rule::LooseVia
+            | Rule::EmptyZone
+            | Rule::ZoneRank
+            | Rule::Spokes
+            | Rule::MaskBridge
+            | Rule::Print
+            | Rule::Limits
+            | Rule::Schematic => Level::Warning,
+        }
+    }
+
+    /// What it is called in the output for other programs, such as
+    /// `hole-clearance`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Rule::Outline => "outline",
+            Rule::Outside => "outside",
+            Rule::Short => "short",
+            Rule::Clearance => "clearance",
+            Rule::HoleClearance => "hole-clearance",
+            Rule::HoleGap => "hole-gap",
+            Rule::EdgeClearance => "edge-clearance",
+            Rule::Width => "width",
+            Rule::ViaSize => "via-size",
+            Rule::Drill => "drill",
+            Rule::Ring => "ring",
+            Rule::Keepout => "keepout",
+            Rule::Courtyard => "courtyard",
+            Rule::Open => "open",
+            Rule::Design(kind) => kind.name(),
+            Rule::PinBelow => "pin-below",
+            Rule::LooseEnd => "loose-end",
+            Rule::LooseVia => "loose-via",
+            Rule::EmptyZone => "empty-zone",
+            Rule::ZoneRank => "zone-rank",
+            Rule::Spokes => "spokes",
+            Rule::MaskBridge => "mask-bridge",
+            Rule::Print => "print",
+            Rule::Limits => "limits",
+            Rule::Schematic => "schematic",
+        }
+    }
+}
+
+/// Something on a board that is against a rule.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fault {
+    /// The rule.
+    pub rule: Rule,
+    /// What it is about.
+    pub items: Vec<BoardItem>,
+    /// Where to look, if it is at one place.
+    pub at: Option<Point>,
+    /// The layer of copper that it is on, if it is on one.
+    pub layer: Option<Layer>,
+    /// What is wrong, to show to the user.
+    pub message: String,
+}
+
+impl Fault {
+    /// A fault without a place.
+    fn new(rule: Rule, message: String) -> Self {
+        Fault {
+            rule,
+            items: Vec::new(),
+            at: None,
+            layer: None,
+            message,
+        }
+    }
+
+    /// The same about things that copper and holes belong to.
+    fn of(mut self, owners: impl IntoIterator<Item = Owner>) -> Self {
+        for owner in owners {
+            let item = BoardItem::Object(owner.id());
+            if !self.items.contains(&item) {
+                self.items.push(item);
+            }
+        }
+        self
+    }
+
+    /// The same at a place.
+    fn at(mut self, at: Point) -> Self {
+        self.at = Some(at);
+        self
+    }
+
+    /// The same on a layer.
+    fn on(mut self, layer: Option<Layer>) -> Self {
+        self.layer = layer;
+        self
+    }
+
+    /// How bad it is.
+    pub fn level(&self) -> Level {
+        self.rule.level()
+    }
+}
+
+/// Finds everything on the board of a design that is against a rule. Errors
+/// come before warnings, and what is against the same rule is together. The
+/// order is the same every time.
+///
+/// # Examples
+///
+/// ```
+/// use nova_core::{Id, Project, Via};
+/// use nova_layout::{Rule, drc};
+///
+/// let mut project = Project::default();
+/// assert!(drc(&project).is_empty());
+/// project.board.vias.insert(Id::new_v4(), Via::default());
+/// assert_eq!(drc(&project)[0].rule, Rule::Outline);
+/// ```
+pub fn drc(project: &Project) -> Vec<Fault> {
+    Scene::new(project, &mut Filler::default()).check(project)
+}
+
+impl Scene {
+    /// As [`drc`], for a design whose board is already looked at.
+    pub fn check(&self, project: &Project) -> Vec<Fault> {
+        let check = Check::new(project, self);
+        let rules: [fn(&Check) -> Vec<Fault>; 19] = [
+            edges::outline,
+            edges::outside,
+            edges::clearance,
+            metal::clearance,
+            metal::zones,
+            metal::hole_gap,
+            sizes::copper,
+            sizes::holes,
+            sizes::limits,
+            parts::keepouts,
+            parts::courtyards,
+            parts::design,
+            ends::open,
+            ends::tracks,
+            ends::vias,
+            ends::zones,
+            ends::spokes,
+            print::mask,
+            print::print,
+        ];
+        let mut faults: Vec<Fault> = in_parallel(&rules, |rule| rule(&check)).concat();
+        // What is against one rule stays in the order it was found in.
+        let order: HashMap<&str, usize> = (Rule::all().map(Rule::name)).zip(0..).collect();
+        faults.sort_by_key(|fault| {
+            let of_rule = order.get(fault.rule.name()).copied();
+            // Those of the design are the last of the errors.
+            (fault.level(), of_rule.unwrap_or(usize::MAX))
+        });
+        faults
+    }
+}
+
+/// A board while it is checked.
+struct Check<'p> {
+    project: &'p Project,
+    board: &'p Board,
+    limits: &'p Limits,
+    scene: &'p Scene,
+    metal: &'p Metal,
+    /// The footprints of the parts that have one.
+    footprints: HashMap<Id, &'p Footprint>,
+}
+
+impl<'p> Check<'p> {
+    fn new(project: &'p Project, scene: &'p Scene) -> Self {
+        let board = &project.board;
+        // Many parts share a footprint, which is then looked up once.
+        let mut known: HashMap<&str, Option<&Footprint>> = HashMap::new();
+        let mut footprints = HashMap::new();
+        for (id, part) in &board.parts {
+            if let Some(name) = part.footprint.as_deref()
+                && let Some(footprint) =
+                    *(known.entry(name)).or_insert_with(|| project.libraries.footprint(name))
+            {
+                footprints.insert(*id, footprint);
+            }
+        }
+        Check {
+            project,
+            board,
+            limits: &board.rules.limits,
+            scene,
+            metal: &scene.metal,
+            footprints,
+        }
+    }
+
+    fn name(&self, owner: Owner) -> String {
+        owner.name(self.project)
+    }
+
+    /// What a hole is called: that of a via is not the via itself.
+    fn hole_name(&self, owner: Owner) -> String {
+        match owner {
+            Owner::PartHole(..) | Owner::Hole(_) => self.name(owner),
+            _ => format!("the hole of {}", self.name(owner)),
+        }
+    }
+
+    /// The first of some layers, from the front.
+    fn layer(&self, layers: Layers) -> Option<Layer> {
+        let mut copper = self.board.copper().enumerate();
+        copper.find_map(|(number, layer)| layers.has(number).then_some(layer))
+    }
+
+    /// The number of the pin that a land is for.
+    fn pin(&self, owner: Owner) -> Option<(Id, &str)> {
+        let Owner::Land(id, at) = owner else {
+            return None;
+        };
+        let land = self.footprints.get(&id)?.lands.get(at)?;
+        Some((id, &land.number))
+    }
+
+    /// Whether two pieces of copper may touch.
+    fn belong_together(&self, one: &Copper, two: &Copper) -> bool {
+        match (one.net, two.net) {
+            (None, None) => match (self.pin(one.owner), self.pin(two.owner)) {
+                // Two pins that nothing is said about are not the same.
+                (Some(one), Some(two)) => one == two,
+                _ => true,
+            },
+            (one, two) => one == two,
+        }
+    }
+}
+
+/// Such as `0.1mm of 0.2mm`, for what is less than it has to be.
+fn less(is: f64, wanted: i64) -> String {
+    let is = (is.round() as i64).max(0);
+    format!("{} of {}", format_mm(is), format_mm(wanted))
+}
+
+/// Whether something is less than it has to be.
+fn is_less(is: f64, wanted: i64) -> bool {
+    is + SLACK < wanted as f64
+}

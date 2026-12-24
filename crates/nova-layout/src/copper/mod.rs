@@ -7,7 +7,9 @@ mod links;
 
 use std::collections::HashMap;
 
-use nova_core::{Area, Board, Contour, Footprint, Id, Ink, Joint, LandKind, Layer, Plane, Project};
+use nova_core::{
+    Area, Board, Contour, Footprint, Id, Ink, Joint, LandKind, Layer, Plane, Project, Side,
+};
 
 use crate::draw::ink_figure;
 use crate::shape::{Tree, grown};
@@ -15,6 +17,7 @@ use crate::{Blob, Figure, Place, drill, land as land_copper};
 
 pub(crate) use coast::Coast;
 pub use fill::{Fill, Filler, fill};
+pub(crate) use fill::{in_parallel, spokes_of};
 pub use links::{Air, Links};
 
 /// Which layers of a board something is on.
@@ -381,40 +384,40 @@ pub(crate) fn is_same_net(a: Option<u32>, b: Option<u32>) -> bool {
 
 /// What is drawn in copper. A text counts as all of the rectangle around it.
 fn ink_copper(ink: &Ink, layer: Layer) -> impl Iterator<Item = Blob> {
-    let place = Place {
-        side: layer.side().unwrap_or_default(),
-        ..Place::LIBRARY
-    };
-    let mut blobs = Vec::new();
-    match ink_figure(ink, &Place::LIBRARY) {
-        Figure::Blob(blob) => blobs.push(blob),
+    let mut figure = ink_figure(ink, &Place::LIBRARY);
+    if let Figure::Text(text) = &mut figure
+        && layer.side() == Some(Side::Bottom)
+    {
+        *text = text.turned(0, true);
+    }
+    figure_blobs(&figure).into_iter()
+}
+
+/// What a figure is made of. A text counts as all of the rectangle around it.
+pub(crate) fn figure_blobs(figure: &Figure) -> Vec<Blob> {
+    match figure {
+        Figure::Blob(blob) => vec![blob.clone()],
         Figure::Path {
             points,
             closed,
             filled,
             width,
         } => {
-            if filled {
-                blobs.push(Blob {
-                    core: points,
+            if *filled {
+                return vec![Blob {
+                    core: points.clone(),
                     radius: width / 2,
-                });
-            } else {
-                let back = points.last().copied().zip(points.first().copied());
-                let lines = points.windows(2).map(|ends| (ends[0], ends[1]));
-                let lines = lines.chain(back.filter(|_| closed));
-                blobs.extend(lines.map(|(from, to)| Blob::line(from, to, width)));
+                }];
             }
+            let back = points.last().copied().zip(points.first().copied());
+            let lines = points.windows(2).map(|ends| (ends[0], ends[1]));
+            let lines = lines.chain(back.filter(|_| *closed));
+            lines
+                .map(|(from, to)| Blob::line(from, to, *width))
+                .collect()
         }
-        Figure::Text(text) => {
-            let text = match place.side {
-                nova_core::Side::Top => text,
-                nova_core::Side::Bottom => text.turned(0, true),
-            };
-            blobs.push(Blob::polygon(text.corners().to_vec()));
-        }
+        Figure::Text(text) => vec![Blob::polygon(text.corners().to_vec())],
     }
-    blobs.into_iter()
 }
 
 /// The straight lines that a board is cut along.

@@ -105,6 +105,45 @@ impl Coast {
         islands.map(|sides| (sides[0].2, sides[0].0))
     }
 
+    /// The rectangle around all islands, if there are any.
+    pub(crate) fn area(&self) -> Option<Area> {
+        self.tree.area()
+    }
+
+    /// How far a blob is from the nearest island, which is nothing for one that
+    /// touches it. What is further than `beyond` is not looked for.
+    pub(crate) fn gap(&self, blob: &Blob, beyond: i64) -> f64 {
+        let first = blob.core.first();
+        if first.is_some_and(|point| self.island_at(*point).is_some()) {
+            return 0.0;
+        }
+        let mut nearest = f64::INFINITY;
+        self.sides_near(blob, beyond, |_, gap| nearest = nearest.min(gap));
+        nearest
+    }
+
+    /// How near the islands come to those of another coast, and where. What is
+    /// further than `beyond` is not looked for.
+    pub(crate) fn narrowest(&self, other: &Coast, beyond: i64) -> Option<(f64, Point)> {
+        let mut inside = (self.starts().map(|(_, at)| (other, at)))
+            .chain(other.starts().map(|(_, at)| (self, at)));
+        if let Some((_, at)) = inside.find(|(around, at)| around.island_at(*at).is_some()) {
+            return Some((0.0, at));
+        }
+        let area = crate::shape::grown(other.area()?, beyond);
+        let mut nearest: Option<(f64, Point)> = None;
+        self.tree.near(&area, |side| {
+            let (from, to, _) = self.sides[side];
+            let line = Blob::line(from, to, 0);
+            other.sides_near(&line, beyond, |_, gap| {
+                if nearest.is_none_or(|(known, _)| gap < known) {
+                    nearest = Some((gap, line.middle()));
+                }
+            });
+        });
+        nearest
+    }
+
     /// Calls `found` with the island and the gap for every line that is near a
     /// blob, up to `beyond`.
     pub(crate) fn sides_near(&self, blob: &Blob, beyond: i64, mut found: impl FnMut(u32, f64)) {

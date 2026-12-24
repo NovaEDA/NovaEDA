@@ -126,13 +126,20 @@ fn nets<'p>(project: &'p Project, reference: &str) -> Vec<(&'p str, &'p str)> {
         .collect()
 }
 
+/// What an update changes.
+fn said(update: &BoardUpdate) -> Vec<&str> {
+    (update.changes.iter())
+        .map(|change| change.what.as_str())
+        .collect()
+}
+
 #[test]
 fn new_parts_come_beside_the_board() {
     let mut project = project();
     project.board.outline = Some(Contour::rectangle(mm(0, 0), mm(50, 40)));
     let update = apply(&mut project, ALL);
     assert_eq!(
-        update.changes,
+        said(&update),
         ["Add R1 (R_0603)", "Add R2 (R_0603)", "Add R3 (R_0603)"]
     );
     assert_eq!(update.step.unwrap().name, "Update the board");
@@ -172,7 +179,7 @@ fn new_parts_come_beside_the_board() {
 fn a_board_that_is_up_to_date_needs_nothing() {
     let project = laid_out();
     let update = update_board(&project, ALL);
-    assert_eq!(update.changes, [""; 0]);
+    assert_eq!(said(&update), [""; 0]);
     assert!(update.step.is_none() && update.problems.is_empty());
 }
 
@@ -212,7 +219,7 @@ fn known_parts_stay_where_they_are() {
     symbols.get_mut(&id(1)).unwrap().footprint = Some("R_1206".into());
     let update = apply(&mut project, ALL);
     assert_eq!(
-        update.changes,
+        said(&update),
         [
             "Rename R1 to R9",
             "Change the footprint of R9 from R_0603 to R_1206"
@@ -234,7 +241,7 @@ fn footprints_can_be_kept() {
         keeps_footprints: true,
         ..ALL
     };
-    assert_eq!(update_board(&project, keeping).changes, [""; 0]);
+    assert_eq!(update_board(&project, keeping).changes, []);
     assert_eq!(update_board(&project, ALL).changes.len(), 1);
 }
 
@@ -252,9 +259,10 @@ fn parts_without_their_symbol_go_only_if_asked_for() {
         removes: false,
         ..ALL
     };
-    assert_eq!(update_board(&project, keeping).changes, [""; 0]);
+    assert_eq!(update_board(&project, keeping).changes, []);
     let update = apply(&mut project, ALL);
-    assert_eq!(update.changes, ["Remove R3"]);
+    assert_eq!(said(&update), ["Remove R3"]);
+    assert!(update.changes[0].part.is_some());
     let left: Vec<&str> = (project.board.parts.values())
         .map(|part| part.reference.as_str())
         .collect();
@@ -269,7 +277,7 @@ fn a_part_that_names_no_symbol_is_found_by_its_reference() {
     r2.symbol = None;
     let at = r2.at;
     let update = apply(&mut project, ALL);
-    assert_eq!(update.changes, ["Join R2 with its symbol"]);
+    assert_eq!(said(&update), ["Join R2 with its symbol"]);
     assert_eq!(project.board.parts.len(), 3);
     assert_eq!(part(&project, "R2").symbol, Some(id(2)));
     assert_eq!(part(&project, "R2").at, at);
@@ -309,7 +317,7 @@ fn copper_goes_with_the_net_of_its_pads() {
     }
     let update = apply(&mut project, ALL);
     assert_eq!(
-        update.changes,
+        said(&update),
         [
             "Change the net of R1.1 from SDA to DATA",
             "Change the net of R2.1 from SDA to DATA",
@@ -324,7 +332,7 @@ fn copper_goes_with_the_net_of_its_pads() {
     assert_eq!(board.vias[&id(102)].net, data);
     assert_eq!(board.zones[&id(103)].net, data);
     assert_eq!(board.rules.classes[0].nets, ["DATA"]);
-    assert_eq!(update_board(&project, ALL).changes, [""; 0]);
+    assert_eq!(update_board(&project, ALL).changes, []);
 }
 
 #[test]
@@ -366,7 +374,7 @@ fn copper_keeps_a_net_that_is_still_there() {
     // Only one of three pads leaves the net.
     project.schematic.labels.get_mut(&id(13)).unwrap().name = "SCL".into();
     let update = apply(&mut project, ALL);
-    assert_eq!(update.changes, ["Change the net of R3.1 from SDA to SCL"]);
+    assert_eq!(said(&update), ["Change the net of R3.1 from SDA to SCL"]);
     assert_eq!(project.board.tracks[&id(100)].net.as_deref(), Some("SDA"));
 }
 
@@ -381,7 +389,7 @@ fn nets_without_a_label_keep_the_name_that_the_board_has() {
     let alone = "unconnected-(R3-Pad2)";
     let nets = &mut part_mut(&mut project, "R3").nets;
     nets.insert("2".into(), alone.into());
-    assert_eq!(update_board(&project, ALL).changes, [""; 0]);
+    assert_eq!(update_board(&project, ALL).changes, []);
 
     // One more pin joins; the net keeps its name.
     let wire = Wire {
@@ -391,7 +399,7 @@ fn nets_without_a_label_keep_the_name_that_the_board_has() {
     project.schematic.wires.insert(id(21), wire);
     let update = apply(&mut project, ALL);
     assert_eq!(
-        update.changes,
+        said(&update),
         [format!(
             "Change the net of R3.2 from {alone} to Net-(R1-Pad2)"
         )]
@@ -400,7 +408,7 @@ fn nets_without_a_label_keep_the_name_that_the_board_has() {
     project.schematic.wires.remove(&id(21));
     let update = apply(&mut project, ALL);
     let gone = "Take R3.2 out of the net Net-(R1-Pad2)";
-    assert_eq!(update.changes, [gone]);
+    assert_eq!(said(&update), [gone]);
     assert_eq!(project.board.parts.len(), 3);
 }
 

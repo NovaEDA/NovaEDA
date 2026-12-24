@@ -166,6 +166,26 @@ impl Blob {
         best
     }
 
+    /// How far the edge of a hole is inside of this blob, where it is nearest
+    /// to that of the blob. It is negative if the hole goes beyond. The core
+    /// of a hole is a point or a line.
+    pub(crate) fn margin(&self, hole: &Blob) -> f64 {
+        let is_in = |point: &Point| self.core.len() > 2 && is_inside(*point, &self.core);
+        let nearest = |a: (Point, Point)| {
+            let sides = self.sides().map(|side| between_lines(a, side).0);
+            sides.fold(f64::INFINITY, f64::min)
+        };
+        let core = hole.core.iter();
+        let depth = match hole.core.iter().all(is_in) {
+            // A corner of the edge can be nearest to the middle of the line.
+            true => hole.sides().map(nearest).fold(f64::INFINITY, f64::min),
+            false => (core.filter(|point| !is_in(point)))
+                .map(|point| -nearest((*point, *point)))
+                .fold(0.0, f64::min),
+        };
+        depth + self.radius as f64 - hole.radius as f64
+    }
+
     /// Whether a straight line between any two points of it stays inside.
     pub fn is_convex(&self) -> bool {
         self.core.len() < 3 || is_convex(&self.core)

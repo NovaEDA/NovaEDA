@@ -197,6 +197,11 @@ impl Scene {
         found.into_iter().map(|number| &self.marks[number])
     }
 
+    /// The parts and the area that each takes.
+    pub(crate) fn bodies(&self) -> &[(BoardItem, Blob)] {
+        &self.bodies
+    }
+
     /// The parts that take the place of a point.
     pub(super) fn bodies_at(&self, point: Point) -> impl Iterator<Item = &(BoardItem, Blob)> {
         let mut found = Vec::new();

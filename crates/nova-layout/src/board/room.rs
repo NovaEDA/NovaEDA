@@ -4,12 +4,9 @@ use nova_core::units::format_mm;
 use nova_core::{Barred, Board, Limits, Project};
 
 use super::Scene;
+use crate::check::SLACK;
 use crate::copper::edge_lines;
 use crate::{Blob, Layers, Owner};
-
-/// How much less than what is asked for is still enough, in nanometers. Places
-/// are rounded, here and in the files of others.
-pub(crate) const SLACK: f64 = 500.0;
 
 /// What copper stays away from that is not copper itself.
 #[derive(Debug, Default)]

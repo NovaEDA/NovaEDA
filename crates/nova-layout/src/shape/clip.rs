@@ -8,8 +8,9 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use nova_core::Point;
+use nova_core::{Area, Point};
 
+use super::Blob;
 use super::cells::Cells;
 
 /// How many kinds of areas can be told apart.
@@ -131,6 +132,27 @@ impl Clip {
         let lines = joined(cut(self.lines));
         islands(&border(&lines, keep))
     }
+}
+
+/// The middle of what two blobs both take, if that is wider than `least`.
+/// Without that, blobs side by side whose places are rounded would share
+/// something.
+pub(crate) fn common(one: &Blob, two: &Blob, least: f64) -> Option<Point> {
+    if one.gap(two).width > 0.0 {
+        return None;
+    }
+    let mut clip = Clip::default();
+    for (group, blob) in [one, two].into_iter().enumerate() {
+        for line in blob.outlines(1_000.0, false) {
+            clip.add_around(group, &line);
+        }
+    }
+    let islands = clip.islands(|counts| counts[0] != 0 && counts[1] != 0);
+    let largest = (islands.iter()).max_by(|a, b| a.size().total_cmp(&b.size()))?;
+    let area = Blob::polygon(largest.outline.clone());
+    let Area { from, to } = area.area();
+    let long = (to.x - from.x).max(to.y - from.y) as f64;
+    (largest.size() > least * long).then(|| area.middle())
 }
 
 /// Cuts lines where they meet, until they have only ends in common.

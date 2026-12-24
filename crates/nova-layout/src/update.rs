@@ -38,11 +38,20 @@ pub struct UpdateOptions {
     pub keeps_footprints: bool,
 }
 
+/// Something that is not on the board as the schematic says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    /// The part that it is about, if that is on the board.
+    pub part: Option<Id>,
+    /// What is to be done, such as `Add R1 (R_0603)`.
+    pub what: String,
+}
+
 /// What is to be done so that the board fits the schematic.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BoardUpdate {
-    /// Everything that changes, such as `Add R1 (R_0603)`.
-    pub changes: Vec<String>,
+    /// Everything that changes.
+    pub changes: Vec<Change>,
     /// What does not go and why, such as `R1: it has no footprint`.
     pub problems: Vec<String>,
     /// The parts that are new.
@@ -83,11 +92,19 @@ pub fn update_board(project: &Project, options: UpdateOptions) -> BoardUpdate {
         }
         if let Some(part) = pairs.part_of.get(id) {
             let known = known.filter(|_| !options.keeps_footprints);
-            if let Some(part) = changed.get_mut(part) {
-                refresh(part, *id, symbol, known, &mut update.changes);
+            if let Some(now) = changed.get_mut(part) {
+                let changes = refresh(now, *id, symbol, known);
+                let of_part = |what| Change {
+                    part: Some(*part),
+                    what,
+                };
+                update.changes.extend(changes.into_iter().map(of_part));
             }
         } else if let Some(name) = known {
-            update.changes.push(format!("Add {named} ({name})"));
+            update.changes.push(Change {
+                part: None,
+                what: format!("Add {named} ({name})"),
+            });
             let part = Part {
                 symbol: Some(*id),
                 footprint: Some(name.to_string()),
@@ -103,10 +120,13 @@ pub fn update_board(project: &Project, options: UpdateOptions) -> BoardUpdate {
     }
     if options.removes {
         let symbols = &project.schematic.symbols;
-        changed.retain(|_, part| {
+        changed.retain(|id, part| {
             let is_gone = part.symbol.is_some_and(|id| !symbols.contains_key(&id));
             if is_gone {
-                update.changes.push(format!("Remove {}", part.reference));
+                update.changes.push(Change {
+                    part: Some(*id),
+                    what: format!("Remove {}", part.reference),
+                });
             }
             !is_gone
         });
@@ -147,14 +167,9 @@ pub fn update_board(project: &Project, options: UpdateOptions) -> BoardUpdate {
     update
 }
 
-/// Gives a part what its symbol says, but for its nets.
-fn refresh(
-    part: &mut Part,
-    id: Id,
-    symbol: &PlacedSymbol,
-    footprint: Option<&str>,
-    changes: &mut Vec<String>,
-) {
+/// Gives a part what its symbol says, but for its nets. Returns what changes.
+fn refresh(part: &mut Part, id: Id, symbol: &PlacedSymbol, footprint: Option<&str>) -> Vec<String> {
+    let mut changes = Vec::new();
     if part.symbol != Some(id) {
         part.symbol = Some(id);
         changes.push(format!("Join {} with its symbol", part.reference));
@@ -173,6 +188,7 @@ fn refresh(
         });
         part.footprint = Some(name.to_string());
     }
+    changes
 }
 
 /// The symbols and the parts that stand for them.
@@ -311,7 +327,7 @@ impl Wiring {
         pairs: &Pairs,
         parts: &mut BTreeMap<Id, Part>,
         new: &mut [(Id, Part)],
-        changes: &mut Vec<String>,
+        changes: &mut Vec<Change>,
     ) {
         for (_, part) in new {
             let nets = part.symbol.and_then(|id| self.nets.get(&id));
@@ -322,7 +338,8 @@ impl Wiring {
             *lands.entry(net.clone()).or_default() += 1;
         }
         for (id, symbol) in &pairs.symbols {
-            let part = pairs.part_of.get(id).and_then(|part| parts.get_mut(part));
+            let own = pairs.part_of.get(id).copied();
+            let part = own.and_then(|part| parts.get_mut(&part));
             // Without its pins, nothing is known about the nets of a symbol.
             let (Some(part), Some(_)) = (part, pairs.info(symbol)) else {
                 continue;
@@ -339,7 +356,7 @@ impl Wiring {
             numbers.dedup();
             for number in numbers {
                 let land = format!("{}.{number}", part.reference);
-                changes.push(match (part.nets.get(number), nets.get(number)) {
+                let what = match (part.nets.get(number), nets.get(number)) {
                     (before, after) if before == after => continue,
                     (Some(before), Some(after)) => {
                         format!("Change the net of {land} from {before} to {after}")
@@ -349,7 +366,8 @@ impl Wiring {
                         let after = after.map_or("", String::as_str);
                         format!("Put {land} on the net {after}")
                     }
-                });
+                };
+                changes.push(Change { part: own, what });
             }
             part.nets = nets;
         }
@@ -383,7 +401,7 @@ impl Wiring {
 fn rename(
     board: &Board,
     renamed: &BTreeMap<String, String>,
-    changes: &mut Vec<String>,
+    changes: &mut Vec<Change>,
 ) -> Vec<Command> {
     let mut commands = Vec::new();
     for (before, after) in renamed {
@@ -412,11 +430,12 @@ fn rename(
             drawing.net = net;
             replace(id, Object::Drawing(drawing));
         }
-        changes.push(match commands.len() - first {
+        let what = match commands.len() - first {
             0 => continue,
             1 => format!("Rename the net {before} to {after} on 1 thing"),
             count => format!("Rename the net {before} to {after} on {count} things"),
-        });
+        };
+        changes.push(Change { part: None, what });
     }
     let mut rules = board.rules.clone();
     for (before, after) in renamed {

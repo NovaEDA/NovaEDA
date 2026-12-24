@@ -6,13 +6,15 @@
 //! least width can draw.
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::FRAC_PI_2;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nova_core::{Area, Barred, Board, Id, Joint, LandShape, Layer, Point, Project, Side, Zone};
+use nova_core::{
+    Area, Barred, Board, Id, Joint, LandShape, Layer, Point, Project, Side, Zone, distance,
+};
 
 use super::{Coast, Copper, Metal, Owner, edge_lines, is_same_net, joint_of};
 use crate::Blob;
@@ -145,7 +147,7 @@ impl Filler {
 
 /// Does the same with all of them, on as many threads as the computer can run
 /// at once.
-fn in_parallel<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub(crate) fn in_parallel<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     let next = AtomicUsize::new(0);
     let work_on = || {
@@ -211,6 +213,57 @@ fn tasks<'p>(board: &'p Board, metal: &Metal) -> Vec<Task<'p>> {
         }
     }
     tasks
+}
+
+/// How many spokes each land has that is on the copper of a zone by those, by
+/// the number of its copper.
+pub(crate) fn spokes_of(
+    project: &Project,
+    metal: &Metal,
+    fills: &[Fill],
+) -> BTreeMap<usize, usize> {
+    let ground = Ground {
+        project,
+        board: &project.board,
+        metal,
+        edges: Vec::new(),
+    };
+    let mut counts = BTreeMap::new();
+    for fill in fills {
+        let zone = &project.board.zones[&fill.zone];
+        let Some(area) = fill.coast.area() else {
+            continue;
+        };
+        let (layer, half) = (metal.layer_number(fill.layer), zone.width.max(0) / 2);
+        for number in metal.copper_near(&area, metal.most_clearance()) {
+            let copper = &metal.copper[number];
+            let Joint::Thermal { gap, spoke } = joint_of(zone.joint, copper.owner) else {
+                continue;
+            };
+            if !copper.layers.has(layer) || !is_same_net(fill.net, copper.net) {
+                continue;
+            }
+            // Between the land and the copper around there is only the spoke.
+            let back = (half + gap / 2) as f64 + 2.0 * ERROR;
+            let spokes = ground.spokes(copper, gap + half, spoke).into_iter();
+            let made = spokes.filter(|spoke| {
+                let ends = spoke.core.first().zip(spoke.core.last());
+                ends.is_some_and(|(from, to)| fill.has(towards(*to, *from, back)))
+            });
+            *counts.entry(number).or_default() += made.count();
+        }
+    }
+    counts
+}
+
+/// The point that is so far from one on the way to another.
+fn towards(from: Point, to: Point, away: f64) -> Point {
+    let length = distance(from, to).max(1.0);
+    let part = |from: i64, to: i64| from + ((to - from) as f64 / length * away).round() as i64;
+    Point {
+        x: part(from.x, to.x),
+        y: part(from.y, to.y),
+    }
 }
 
 /// All that the copper of a zone on a layer depends on.
