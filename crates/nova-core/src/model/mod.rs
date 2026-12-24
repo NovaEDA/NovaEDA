@@ -9,5 +9,5 @@ pub use board::{
     Barred, Board, Caption, Drawing, Joint, Keepout, Layer, Part, Plane, Side, Track, Via, Zone,
 };
 pub use project::{Libraries, Project};
-pub use rules::{Limits, NetClass, Rules, Sizes};
+pub use rules::{Limits, Making, NetClass, Rules, Sizes};
 pub use schematic::{Label, LabelKind, NoConnect, PlacedSymbol, Schematic, Wire};

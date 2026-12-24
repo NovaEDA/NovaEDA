@@ -9,6 +9,8 @@ pub struct Rules {
     pub classes: Vec<NetClass>,
     /// What nothing may go below, whatever a class says.
     pub limits: Limits,
+    /// How the board is made.
+    pub making: Making,
 }
 
 /// How the copper of a net is drawn.
@@ -82,6 +84,27 @@ impl Default for Limits {
             hole_clearance: 200_000,
             edge_clearance: 300_000,
             mask: 50_000,
+        }
+    }
+}
+
+/// How a board is made, apart from what is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Making {
+    /// From the front to the back, more than zero.
+    pub thickness: i64,
+    /// How much further inside than the edge of a land the solder paste ends.
+    pub paste: i64,
+    /// Whether vias are left out of the solder mask, which else covers them.
+    pub open_vias: bool,
+}
+
+impl Default for Making {
+    fn default() -> Self {
+        Making {
+            thickness: 1_600_000,
+            paste: 0,
+            open_vias: false,
         }
     }
 }

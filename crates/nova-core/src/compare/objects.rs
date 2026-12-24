@@ -264,6 +264,8 @@ impl Compared for Setup {
 
     fn properties(&self) -> Vec<Property> {
         let (defaults, limits) = (&self.rules.defaults, &self.rules.limits);
+        let making = &self.rules.making;
+        let vias = if making.open_vias { "open" } else { "covered" };
         let length = |length| Some(format_mm(length));
         let classes = self.rules.classes.iter().map(|class| {
             let (nets, sizes) = (class.nets.join(" "), &class.sizes);
@@ -288,6 +290,9 @@ impl Compared for Setup {
             ("least hole clearance", length(limits.hole_clearance)),
             ("least edge clearance", length(limits.edge_clearance)),
             ("mask", length(limits.mask)),
+            ("thickness", length(making.thickness)),
+            ("paste", length(making.paste)),
+            ("vias", Some(vias.to_string())),
         ]
     }
 }
