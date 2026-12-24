@@ -57,6 +57,26 @@ macro_rules! objects {
             None
         }
 
+        /// What makes the objects of `from` those of `to`.
+        fn differences(from: &Project, to: &Project) -> Vec<Command> {
+            // First those that go, as another kind of object can have the ID.
+            let mut commands = Vec::new();
+            $(for id in from.$($place).+.keys() {
+                if !to.$($place).+.contains_key(id) {
+                    commands.push(Command::Remove(*id));
+                }
+            })+
+            $(for (id, object) in &to.$($place).+ {
+                let object = || Object::$kind(object.clone());
+                match from.$($place).+.get(id) {
+                    Some(old) if *old == to.$($place).+[id] => {}
+                    Some(_) => commands.push(Command::Replace(*id, object())),
+                    None => commands.push(Command::Add(*id, object())),
+                }
+            })+
+            commands
+        }
+
         /// Stores `object` under `id`, in place of an object of the same kind.
         fn insert(project: &mut Project, id: Id, object: Object) {
             match object {
@@ -131,6 +151,29 @@ pub enum CommandError {
 }
 
 impl Command {
+    /// The commands that make the schematic and the board of one design those
+    /// of another one. There are none if they are the same.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nova_core::{Command, Project};
+    ///
+    /// let (from, mut to) = (Project::default(), Project::default());
+    /// to.board.layers = 4;
+    /// assert_eq!(Command::between(&from, &to), [Command::SetLayers(4)]);
+    /// ```
+    pub fn between(from: &Project, to: &Project) -> Vec<Command> {
+        let mut commands = differences(from, to);
+        commands.extend([
+            Command::SetOutline(to.board.outline.clone()),
+            Command::SetLayers(to.board.layers),
+            Command::SetRules(to.board.rules.clone()),
+        ]);
+        commands.retain(|command| command.changes(from));
+        commands
+    }
+
     /// Applies the command and returns the command that takes it back.
     ///
     /// Editors use [`History::execute`](crate::History::execute), which keeps
