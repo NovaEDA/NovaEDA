@@ -15,7 +15,7 @@ const MM: i64 = 1_000_000;
 const TEXT: i64 = 1_270_000;
 
 /// The height of the names and numbers of pins.
-const PIN_TEXT: i64 = 900_000;
+pub(crate) const PIN_TEXT: i64 = 900_000;
 
 /// The radius of the dot where wires join.
 const DOT: i64 = 350_000;

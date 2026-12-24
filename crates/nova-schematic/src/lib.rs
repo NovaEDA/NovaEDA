@@ -23,7 +23,7 @@ pub use highlight::Highlight;
 pub use nova_core::snap;
 pub use pdf::to_pdf;
 pub use svg::to_svg;
-pub use symbol::{FINE_GRID, SymbolEditor, SymbolError, SymbolTool};
+pub use symbol::{FINE_GRID, PinLine, SymbolEditor, SymbolError, SymbolTool, read_pin_lines};
 pub use tool::Tool;
 
 /// The symbol library that a new project starts with, named `std`.

@@ -1,5 +1,6 @@
 //! A symbol of a library being drawn.
 
+mod pins;
 mod shapes;
 mod tool;
 
@@ -13,12 +14,16 @@ use crate::draw::{around, shape_items, title_items};
 use crate::pick::distance_from;
 use crate::{Drawing, GRID, Layer};
 
-use shapes::{mirrored, name_of, turned};
+use shapes::{Names, mirrored, name_of, turned};
 
+pub use pins::{PinLine, read_pin_lines};
 pub use tool::SymbolTool;
 
 /// The grid that the lines and boxes of symbols are on, `0.254mm`.
 pub const FINE_GRID: i64 = GRID / 5;
+
+/// The most shapes that one step can make.
+const MOST: usize = 1000;
 
 /// Why a shape cannot be changed. The symbol is then as it was.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -33,6 +38,9 @@ pub enum SymbolError {
     /// A pin would be shorter than nothing.
     #[error("a pin length must not be negative")]
     NegativeLength,
+    /// Repeating would make too many shapes.
+    #[error("that would be more than {MOST} shapes")]
+    TooMany,
     /// The shape to change is not there.
     #[error("there is no such shape")]
     Missing,
@@ -187,12 +195,7 @@ impl SymbolEditor {
     /// pin is among it.
     pub fn move_selection(&mut self, by: Point) {
         let by = snap(by, self.step());
-        self.change_selected("Move", |shape| {
-            shape.map(|point| Point {
-                x: point.x.saturating_add(by.x),
-                y: point.y.saturating_add(by.y),
-            })
-        });
+        self.change_selected("Move", |shape| moved(shape, by));
     }
 
     /// Turns the pin in hand, or else what is selected, by a quarter
@@ -248,6 +251,65 @@ impl SymbolEditor {
         let kept = kept.map(|(_, shape)| shape.clone()).collect();
         self.selection.clear();
         self.set_shapes(name, kept);
+    }
+
+    /// Makes a copy of what is selected beside it, and selects that instead.
+    /// Pins get the next free numbers, and names that end with one go on too:
+    /// after `D0` comes `D1`.
+    pub fn duplicate(&mut self) {
+        let name = self.step_name("Duplicate");
+        let mut shapes = self.shapes().to_vec();
+        let first = shapes.len();
+        self.copy_selected(&mut shapes, Point { x: GRID, y: GRID });
+        let copies = first..shapes.len();
+        self.set_shapes(name, shapes);
+        self.select(copies);
+    }
+
+    /// Repeats what is selected in columns and rows, each so far from the one
+    /// before, row by row. Pins get numbers and names as when they are
+    /// duplicated.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SymbolError::TooMany`] if that would be a great many.
+    pub fn repeat(&mut self, columns: usize, rows: usize, pitch: Point) -> Result<(), SymbolError> {
+        let count = columns.checked_mul(rows);
+        let count = count.and_then(|count| count.checked_mul(self.selection.len()));
+        if count.is_none_or(|count| count > MOST) {
+            return Err(SymbolError::TooMany);
+        }
+        let name = self.step_name("Repeat");
+        let pitch = snap(pitch, self.step());
+        let mut shapes = self.shapes().to_vec();
+        let first = shapes.len();
+        for row in 0..rows {
+            for column in (0..columns).filter(|column| (row, *column) != (0, 0)) {
+                let by = Point {
+                    x: pitch.x.saturating_mul(column as i64),
+                    y: pitch.y.saturating_mul(row as i64),
+                };
+                self.copy_selected(&mut shapes, by);
+            }
+        }
+        let all: Vec<usize> = (self.selection.iter().copied())
+            .chain(first..shapes.len())
+            .collect();
+        self.set_shapes(name, shapes);
+        self.select(all);
+        Ok(())
+    }
+
+    /// Adds copies of what is selected.
+    fn copy_selected(&self, shapes: &mut Vec<Shape>, by: Point) {
+        let mut names = Names::of(shapes);
+        for &index in &self.selection {
+            let mut shape = moved(&self.shapes()[index], by);
+            if let Shape::Pin(pin) = &mut shape {
+                names.rename(pin);
+            }
+            shapes.push(shape);
+        }
     }
 
     /// The selected shapes.
@@ -454,6 +516,13 @@ impl SymbolEditor {
             flip: false,
         }
     }
+}
+
+fn moved(shape: &Shape, by: Point) -> Shape {
+    shape.map(|point| Point {
+        x: point.x.saturating_add(by.x),
+        y: point.y.saturating_add(by.y),
+    })
 }
 
 fn is_within(point: Point, a: Point, b: Point) -> bool {
