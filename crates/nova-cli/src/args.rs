@@ -375,6 +375,9 @@ pub(crate) enum LibCommand {
     },
 
     /// Create a library file with one part to start from.
+    ///
+    /// A footprint with the name of one that comes with the program, such as
+    /// `SOIC-8` or `Header_1x04`, is that one.
     New {
         kind: library::make::Kind,
         /// Name of the library and of its file.

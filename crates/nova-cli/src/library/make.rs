@@ -4,6 +4,7 @@ use std::path::Path;
 
 use clap::ValueEnum;
 use nova_core::{Entry, Footprint, Module, ModuleLibrary, SymbolInfo, SymbolLibrary};
+use nova_layout::packages::find;
 use nova_parser::parser::fp_parser::serialize_fp;
 use nova_parser::parser::mod_parser::serialize_mod;
 use nova_parser::parser::sym_parser::serialize_sym;
@@ -22,7 +23,7 @@ pub(crate) enum Kind {
 }
 
 /// Creates a library called `name` in the current folder, with one part to
-/// start from.
+/// start from. A footprint that comes with the program has all its lands.
 pub(crate) fn run(kind: Kind, name: &str) -> Result<Outcome, String> {
     if !is_valid_file_name(name) {
         return Err(format!("{name:?} cannot be used as a library name"));
@@ -36,10 +37,10 @@ pub(crate) fn run(kind: Kind, name: &str) -> Result<Outcome, String> {
             ..SymbolInfo::default()
         })],
     };
-    let footprint = Footprint {
+    let footprint = find(name).cloned().unwrap_or_else(|| Footprint {
         name: name.to_string(),
         ..Footprint::default()
-    };
+    });
     let (extension, text) = match kind {
         Kind::Symbol => ("nva_sym", serialize_sym(&symbols(None)).map_err(text)?),
         Kind::Footprint => ("nva_fp", serialize_fp(&footprint).map_err(text)?),
