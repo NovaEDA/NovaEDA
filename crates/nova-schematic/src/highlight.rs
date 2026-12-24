@@ -56,6 +56,46 @@ impl Editor {
         self.highlight.is_some()
     }
 
+    /// Highlights the net of a name. Without one of it, nothing is highlighted
+    /// any more. Returns whether there was one.
+    pub fn highlight_net(&mut self, name: &str) -> bool {
+        let net = (nets(self.project()).into_iter()).find(|net| net.name == name);
+        self.highlight = net.and_then(|net| {
+            let from = parts(&net).next()?;
+            Some(Highlight::new(self.project(), self.drawing(), net, from))
+        });
+        self.highlight.is_some()
+    }
+
+    /// The nearest pin within `tolerance` of a point.
+    pub fn pin_at(&self, point: Point, tolerance: i64) -> Option<NetPin> {
+        let pins = (self.drawing().items.iter()).filter(|item| item.layer == Layer::Pin);
+        let near =
+            pins.filter_map(|item| Some((item.id?, item.pin?, distance_from(&item.figure, point))));
+        let (symbol, pin, _) = near
+            .filter(|(.., distance)| *distance <= tolerance)
+            .min_by_key(|(.., distance)| *distance)?;
+        self.pin_of(symbol, pin)
+    }
+
+    /// Where the end of a pin is that wires are connected to.
+    pub fn pin_end(&self, pin: &NetPin) -> Option<Point> {
+        let symbol = self.project().schematic.symbols.get(&pin.symbol)?;
+        let info = self.project().libraries.symbol(symbol.lib.as_deref()?)?;
+        let at = info.shapes.into_iter().find_map(|shape| match shape {
+            Shape::Pin(found) if found.number == pin.number => Some(found.at),
+            _ => None,
+        })?;
+        symbol.place(at)
+    }
+
+    /// The pin with this place in the drawing of its symbol.
+    fn pin_of(&self, symbol: Id, pin: usize) -> Option<NetPin> {
+        let lib = (self.project().schematic.symbols.get(&symbol)?.lib).as_deref()?;
+        let number = pin_numbers(self.project(), lib).into_iter().nth(pin)?;
+        Some(NetPin { symbol, number })
+    }
+
     /// The net that is highlighted.
     pub fn highlight(&self) -> Option<&Highlight> {
         self.highlight.as_ref()
@@ -73,10 +113,7 @@ impl Editor {
             return;
         };
         let nets = nets(self.project());
-        let others = (old.pins.into_iter().map(Part::Pin))
-            .chain(old.labels.into_iter().map(Part::Label))
-            .chain(old.wires.into_iter().map(Part::Wire));
-        let found = ([from].into_iter().chain(others))
+        let found = ([from].into_iter().chain(parts(&old)))
             .find_map(|part| Some((nets.iter().find(|net| has(net, &part))?, part)));
         if let Some((net, from)) = found {
             let shown = Highlight::new(self.project(), self.drawing(), net.clone(), from);
@@ -100,14 +137,17 @@ impl Editor {
         let id = item.id?;
         match (item.layer, item.pin) {
             (Layer::Wire, _) => Some(Part::Wire(id)),
-            (Layer::Pin, Some(pin)) => {
-                let lib = self.project().schematic.symbols.get(&id)?.lib.as_deref()?;
-                let number = pin_numbers(self.project(), lib).into_iter().nth(pin)?;
-                Some(Part::Pin(NetPin { symbol: id, number }))
-            }
+            (Layer::Pin, Some(pin)) => self.pin_of(id, pin).map(Part::Pin),
             _ => Some(Part::Label(id)),
         }
     }
+}
+
+/// What a net is made of, pins first.
+fn parts(net: &Net) -> impl Iterator<Item = Part> {
+    (net.pins.iter().cloned().map(Part::Pin))
+        .chain(net.labels.iter().copied().map(Part::Label))
+        .chain(net.wires.iter().copied().map(Part::Wire))
 }
 
 fn has(net: &Net, part: &Part) -> bool {

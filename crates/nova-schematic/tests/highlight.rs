@@ -1,6 +1,6 @@
 //! Showing one net apart from the others.
 
-use nova_core::{Id, LabelKind, Point, Project};
+use nova_core::{Id, LabelKind, NetPin, Point, Project};
 use nova_parser::parser::sym_parser::parse_sym_str;
 use nova_schematic::{DEFAULT_SYMBOLS, Editor, Figure, GRID, Layer, Tool};
 
@@ -161,4 +161,34 @@ fn the_drawing_says_which_pin_a_figure_is_of() {
         item.pin == Some(1) && matches!(item.figure, Figure::Line { from, .. } if from == g(0, 3))
     });
     assert_eq!(ends.count(), 1);
+}
+
+#[test]
+fn a_net_is_highlighted_by_its_name() {
+    let (mut editor, _) = editor();
+    assert!(editor.highlight_net("N_R1_2"));
+    assert_eq!(name(&editor), Some("N_R1_2"));
+    let by_name = highlighted(&editor);
+    editor.highlight_at(g(0, 5), NEAR);
+    assert_eq!(highlighted(&editor), by_name);
+    // It is found again after a change, as one that was clicked is.
+    editor.highlight_net("N_R1_2");
+    editor.add_wire(g(5, 9), g(9, 9)).unwrap();
+    assert_eq!(name(&editor), Some("N_R1_2"));
+    assert!(!editor.highlight_net("GND"));
+    assert_eq!(name(&editor), None);
+}
+
+#[test]
+fn pins_are_found_by_place_and_places_by_pin() {
+    let (editor, [first, ..]) = editor();
+    let pin = editor.pin_at(g(0, 3), NEAR).unwrap();
+    assert_eq!((pin.symbol, pin.number.as_str()), (first, "2"));
+    assert_eq!(editor.pin_end(&pin), Some(g(0, 3)));
+    assert_eq!(editor.pin_at(g(0, 6), NEAR), None, "only a wire is there");
+    let none = NetPin {
+        number: "9".into(),
+        ..pin
+    };
+    assert_eq!(editor.pin_end(&none), None);
 }
