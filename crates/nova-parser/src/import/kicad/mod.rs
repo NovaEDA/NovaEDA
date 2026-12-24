@@ -70,6 +70,7 @@ pub(super) fn import(file: &Path) -> Result<ImportedDesign, ImportError> {
             part.symbol = path.and_then(|path| symbols.get(path)).copied();
         }
         link_by_reference(&mut project);
+        footprints.follow_board(&mut project);
     }
     project.libraries.footprints = footprints.finish();
     Ok(ImportedDesign {

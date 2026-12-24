@@ -47,6 +47,26 @@ impl Footprints {
         footprint.name
     }
 
+    /// Gives the symbols the footprints that their parts have on the board,
+    /// where the other program has one name for both.
+    pub(crate) fn follow_board(&self, project: &mut Project) {
+        let mut kinds: HashMap<&str, &str> = HashMap::new();
+        for (full_name, indices) in &self.known {
+            kinds.extend((indices.iter()).map(|index| (&*self.all[*index].name, &**full_name)));
+        }
+        for part in project.board.parts.values() {
+            let symbol = part.symbol.as_ref();
+            let symbol = symbol.and_then(|id| project.schematic.symbols.get_mut(id));
+            let Some(symbol) = symbol else {
+                continue;
+            };
+            let kind = |name: &Option<String>| kinds.get(name.as_deref()?).copied();
+            if kind(&symbol.footprint).is_some_and(|known| kind(&part.footprint) == Some(known)) {
+                symbol.footprint.clone_from(&part.footprint);
+            }
+        }
+    }
+
     /// All of them by name, as they are when the design is opened again.
     pub(crate) fn finish(mut self) -> Vec<Footprint> {
         self.all.sort_by(|a, b| a.name.cmp(&b.name));

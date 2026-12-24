@@ -806,6 +806,39 @@ fn a_part_without_a_path_is_found_by_its_reference() {
 }
 
 #[test]
+fn a_symbol_has_the_footprint_that_its_part_has_on_the_board() {
+    let dir = TempDir::new();
+    let named = |name: &str| format!("(property \"Footprint\" \"{name}\")");
+    let items = [
+        symbol("Device:R", "R1", "", "50 50 0", &named("Mine:TWO")),
+        symbol("Device:R", "R2", "", "80 50 0", &named("Mine:TWO")),
+        symbol("Device:R", "R3", "", "90 50 0", &named("Mine:OTHER")),
+    ];
+    dir.write("a.kicad_sch", &sheet(&items.concat()));
+    // The second was changed on the board; the third was not brought there yet.
+    let part = |reference: &str, x: i64, pad: i64| {
+        format!(
+            "(footprint \"Mine:TWO\" (layer \"F.Cu\") (at {x} 50)
+               (property \"Reference\" \"{reference}\" (at 0 0) (layer \"F.SilkS\"))
+               (pad \"1\" smd rect (at 0 0) (size {pad} 1) (layers \"F.Cu\")))"
+        )
+    };
+    let parts = [part("R1", 10, 1), part("R2", 20, 2), part("R3", 30, 1)];
+    dir.write("a.kicad_pcb", &format!("(kicad_pcb {})", parts.concat()));
+    let project = dir.import("a.kicad_sch").project;
+    let names = |reference: &str| {
+        let mut symbols = project.schematic.symbols.values();
+        let symbol = symbols.find(|symbol| symbol.reference == reference);
+        let part = (project.board.parts.values()).find(|part| part.reference == reference);
+        let names = [&symbol.unwrap().footprint, &part.unwrap().footprint];
+        names.map(|name| name.clone().unwrap())
+    };
+    assert_eq!(names("R1"), ["TWO", "TWO"]);
+    assert_eq!(names("R2"), ["TWO_2", "TWO_2"]);
+    assert_eq!(names("R3"), ["OTHER", "TWO"]);
+}
+
+#[test]
 fn a_power_flag_becomes_a_power_label_of_its_net() {
     let dir = TempDir::new();
     let items = [
