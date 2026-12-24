@@ -1,26 +1,28 @@
 //! The tools of the board, in the column on its left.
 
-use eframe::egui::{self, Button, ComboBox, Key, Modifiers};
+use eframe::egui::{self, Button, ComboBox};
 use nova_core::units::format_mm;
 use nova_core::{Layer, PenKind, Project};
 use nova_layout::{BoardEditor, BoardTool, DrawnAs};
 
 use crate::app::{Action, NovaApp};
+use crate::keys::Deed;
 use crate::language::Texts;
+use crate::panels::on_hover;
 
 /// The tools with their keys, in the order they are listed.
-const TOOLS: [(&str, ToolKind); 11] = [
-    ("Esc", ToolKind::Select),
-    ("X", ToolKind::Route),
-    ("V", ToolKind::Via),
-    ("H", ToolKind::Hole),
-    ("`", ToolKind::Highlight),
-    ("L", ToolKind::Pen(PenKind::Line)),
-    ("A", ToolKind::Pen(PenKind::Arc)),
-    ("C", ToolKind::Pen(PenKind::Circle)),
-    ("B", ToolKind::Pen(PenKind::Box)),
-    ("G", ToolKind::Pen(PenKind::Polygon)),
-    ("T", ToolKind::Pen(PenKind::Text)),
+const TOOLS: [(Deed, ToolKind); 11] = [
+    (Deed::Cancel, ToolKind::Select),
+    (Deed::Route, ToolKind::Route),
+    (Deed::Via, ToolKind::Via),
+    (Deed::Hole, ToolKind::Hole),
+    (Deed::Highlight, ToolKind::Highlight),
+    (Deed::Line, ToolKind::Pen(PenKind::Line)),
+    (Deed::Arc, ToolKind::Pen(PenKind::Arc)),
+    (Deed::Circle, ToolKind::Pen(PenKind::Circle)),
+    (Deed::Box, ToolKind::Pen(PenKind::Box)),
+    (Deed::Polygon, ToolKind::Pen(PenKind::Polygon)),
+    (Deed::BoardText, ToolKind::Pen(PenKind::Text)),
 ];
 
 /// What a figure can become, in the order it is listed.
@@ -73,6 +75,12 @@ impl ToolKind {
         }
     }
 
+    /// The tool that something with a key takes in hand.
+    pub(crate) fn with_key(deed: Deed) -> Option<Self> {
+        let tool = TOOLS.iter().find(|(own, _)| *own == deed)?;
+        Some(tool.1)
+    }
+
     /// The tool to go on with if figures become something else from now on.
     pub(super) fn for_drawing(tool: &BoardTool, what: DrawnAs) -> Self {
         match ToolKind::of(tool) {
@@ -83,7 +91,7 @@ impl ToolKind {
     }
 
     /// Whether what it draws can become this.
-    pub(super) fn can_draw(self, what: DrawnAs) -> bool {
+    pub(crate) fn can_draw(self, what: DrawnAs) -> bool {
         let is_closed = !matches!(
             self,
             ToolKind::Pen(PenKind::Line | PenKind::Arc | PenKind::Text)
@@ -124,37 +132,6 @@ pub(super) fn beyond(layer: Layer) -> Layer {
 }
 
 impl NovaApp {
-    /// The keys that only a board has.
-    pub(crate) fn board_keys(&self) -> Vec<(Modifiers, Key, Action)> {
-        let Some(page) = self.board_page() else {
-            return Vec::new();
-        };
-        let layers = page.editor.layers();
-        let present = (layers.iter()).position(|layer| *layer == page.editor.layer());
-        let present = present.unwrap_or_default();
-        let next = (present + 1) % layers.len();
-        let before = (present + layers.len() - 1) % layers.len();
-        let keys = [
-            (Key::PageUp, Action::WorkOn(layers[0])),
-            (Key::PageDown, Action::WorkOn(layers[layers.len() - 1])),
-            (Key::Plus, Action::WorkOn(layers[next])),
-            (Key::Minus, Action::WorkOn(layers[before])),
-            (Key::Slash, Action::Bend),
-            (Key::Enter, Action::Finish),
-            // What is under the pointer, without the tool of this key.
-            (Key::Backtick, Action::Highlight),
-            (Key::K, Action::Lock),
-        ];
-        let tools = TOOLS.iter().filter_map(|(key, kind)| {
-            // Escape does more than to put the tool away.
-            let key = Key::from_name(key).filter(|key| *key != Key::Escape)?;
-            (kind.can_draw(page.drawn_as)).then_some((key, Action::BoardTool(*kind)))
-        });
-        let keys = keys.into_iter().chain(tools);
-        keys.map(|(key, action)| (Modifiers::NONE, key, action))
-            .collect()
-    }
-
     pub(super) fn board_tools(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let Some(page) = self.board_page() else {
             return;
@@ -163,7 +140,7 @@ impl NovaApp {
         let present = (!self.is_measuring()).then(|| ToolKind::of(page.editor.tool()));
         ui.add_space(4.0);
         ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
-            for (key, kind) in TOOLS {
+            for (deed, kind) in TOOLS {
                 if kind == ToolKind::Pen(PenKind::Line) {
                     self.measure_button(ui, actions);
                     ui.separator();
@@ -184,7 +161,8 @@ impl NovaApp {
                 }
                 let button = Button::selectable(Some(kind) == present, kind.name(texts));
                 let button = ui.add_enabled(kind.can_draw(page.drawn_as), button);
-                if button.on_hover_text(key).clicked() {
+                let keys = self.settings.keys.text(ui.ctx(), deed);
+                if on_hover(button, &keys).clicked() {
                     actions.push(Action::BoardTool(kind));
                 }
             }

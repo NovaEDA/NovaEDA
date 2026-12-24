@@ -8,8 +8,8 @@ use nova_layout::Film;
 
 use super::fields::{layer_name, rows_of, title};
 use crate::app::{Action, NovaApp};
-use crate::canvas::mark_color;
-use crate::panels::{action_button, choose_grid};
+use crate::language::BoardTexts;
+use crate::panels::choose_grid;
 
 impl NovaApp {
     pub(crate) fn board_panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -77,18 +77,18 @@ impl NovaApp {
             ui.separator();
             self.undo_buttons(ui, actions);
             let update = &self.texts.update.ask;
-            action_button(ui, actions, update, "F8", Action::UpdateBoard);
+            self.action_button(ui, actions, update, Action::UpdateBoard);
             let set_up = &self.texts.setup.ask;
-            action_button(ui, actions, set_up, "", Action::SetUpBoard);
+            self.action_button(ui, actions, set_up, Action::SetUpBoard);
             ui.separator();
             let texts = &self.texts.actions;
-            for (name, key, action) in [
-                (&texts.rotate, "R", Action::Rotate),
-                (&texts.flip, "F", Action::Flip),
-                (&texts.check, "", Action::Check),
-                (&texts.fit, "Home", Action::ZoomToFit),
+            for (name, action) in [
+                (&texts.rotate, Action::Rotate),
+                (&texts.flip, Action::Flip),
+                (&texts.check, Action::Check),
+                (&texts.fit, Action::ZoomToFit),
             ] {
-                action_button(ui, actions, name, key, action);
+                self.action_button(ui, actions, name, action);
             }
             ui.separator();
             if let Some(grid) = choose_grid(ui, &self.texts.footprint.grid, editor.grid()) {
@@ -100,13 +100,7 @@ impl NovaApp {
 
     /// What goes from the sheet to the board and back.
     pub(crate) fn board_button(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        action_button(
-            ui,
-            actions,
-            self.other_side(),
-            "Ctrl+B",
-            Action::ToggleBoard,
-        );
+        self.action_button(ui, actions, self.other_side(), Action::ToggleBoard);
     }
 
     /// What going from the sheet to the board and back is called.
@@ -138,16 +132,8 @@ impl NovaApp {
         ]);
         for film in films {
             let name = match film {
-                Film::Copper(layer) => layer_name(layer, texts),
-                Film::Drill => texts.drill.clone(),
-                Film::Ink(Side::Top) => texts.ink_top.clone(),
-                Film::Ink(Side::Bottom) => texts.ink_bottom.clone(),
-                Film::Courtyard(Side::Top) => texts.courtyard_top.clone(),
-                Film::Courtyard(Side::Bottom) => texts.courtyard_bottom.clone(),
-                Film::Edge => texts.edge.clone(),
-                Film::Note => texts.note.clone(),
                 Film::Air => texts.air.replace("{count}", &open),
-                _ => texts.thru.clone(),
+                film => film_name(film, texts),
             };
             ui.horizontal(|ui| {
                 let mut is_shown = editor.is_shown(film);
@@ -161,7 +147,7 @@ impl NovaApp {
                 let color = match film {
                     // Holes are as dark as what is around the board.
                     Film::Drill => egui::Color32::BLACK,
-                    film => mark_color(film, false),
+                    film => self.settings.colors.mark(film, false),
                 };
                 ui.painter().rect_filled(patch, 2.0, color);
                 match film {
@@ -177,5 +163,20 @@ impl NovaApp {
                 }
             });
         }
+    }
+}
+
+/// What is on a film.
+pub(crate) fn film_name(film: Film, texts: &BoardTexts) -> String {
+    match film {
+        Film::Copper(layer) => layer_name(layer, texts),
+        Film::Drill => texts.drill.clone(),
+        Film::Ink(Side::Top) => texts.ink_top.clone(),
+        Film::Ink(Side::Bottom) => texts.ink_bottom.clone(),
+        Film::Courtyard(Side::Top) => texts.courtyard_top.clone(),
+        Film::Courtyard(Side::Bottom) => texts.courtyard_bottom.clone(),
+        Film::Edge => texts.edge.clone(),
+        Film::Note => texts.note.clone(),
+        _ => texts.thru.clone(),
     }
 }

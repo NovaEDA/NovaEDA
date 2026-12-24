@@ -8,9 +8,6 @@ use eframe::egui;
 use super::{Dialog, NovaApp};
 use crate::language::Texts;
 
-/// How often a copy of what is not saved is made, if nothing else is said.
-pub(super) const EVERY: Duration = Duration::from_secs(5 * 60);
-
 impl NovaApp {
     /// Sets how long changes stay without a copy, or that none is made.
     pub fn set_autosave(&mut self, every: Option<Duration>) {

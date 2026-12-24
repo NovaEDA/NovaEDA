@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use eframe::egui::{self, Event, Key, KeyboardShortcut, Modifiers, Popup, ViewportCommand};
+use eframe::egui::{self, Event, Popup, ViewportCommand};
 use nova_core::{Alike, Arrangement, Id, LabelKind, Layer, Point};
 use nova_layout::{DrawnAs, Film, FootprintTool, PieceId};
 use nova_schematic::{Editor, SymbolTool, Tool};
@@ -12,6 +12,8 @@ use super::{Dialog, Export, NovaApp};
 use crate::board::ToolKind;
 use crate::canvas::Gesture;
 use crate::chooser::Chooser;
+use crate::keys::Place;
+use crate::panels::Part;
 
 /// Something the user asked for, by a menu, a button or a key.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +26,10 @@ pub(crate) enum Action {
     Save,
     CloseProject,
     Quit,
+    /// Asks how the program is to look and behave.
+    Settings,
+    /// Shows which keys do what.
+    ListKeys,
     Export(Export),
     /// Asks which files to make for the factory.
     Fabricate,
@@ -218,6 +224,8 @@ impl NovaApp {
                 }
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
+            Action::Settings => self.ask_for_settings(Part::General),
+            Action::ListKeys => self.ask_for_settings(Part::Keys),
             Action::Export(kind) => {
                 let Some(document) = &self.document else {
                     return;
@@ -408,82 +416,8 @@ impl NovaApp {
         if self.dialog.is_some() || Popup::is_any_open(ctx) {
             return;
         }
-        const COMMAND: Modifiers = Modifiers::COMMAND;
-        const SHIFT_COMMAND: Modifiers = Modifiers {
-            shift: true,
-            ..Modifiers::COMMAND
-        };
-        // Those with Shift come first, as a key without it matches them too.
-        let files = [
-            (SHIFT_COMMAND, Key::Z, Action::Redo),
-            (COMMAND, Key::N, Action::New),
-            (COMMAND, Key::O, Action::Open),
-            (COMMAND, Key::S, Action::Save),
-            (COMMAND, Key::Q, Action::Quit),
-        ];
-        let mut actions = Vec::new();
-        let mut take = |ctx: &egui::Context, keys: &[(Modifiers, Key, Action)]| {
-            for (modifiers, key, action) in keys {
-                let shortcut = KeyboardShortcut::new(*modifiers, *key);
-                if ctx.input_mut(|input| input.consume_shortcut(&shortcut)) {
-                    actions.push(action.clone());
-                }
-            }
-        };
-        take(ctx, &files);
-        if self.document.is_some() && self.page.is_none() {
-            let keys = [
-                (COMMAND, Key::F, Action::Find),
-                (SHIFT_COMMAND, Key::B, Action::ToggleSplit),
-                (COMMAND, Key::B, Action::ToggleBoard),
-                (Modifiers::NONE, Key::F8, Action::UpdateBoard),
-            ];
-            take(ctx, &keys);
-        }
-        let typing = ctx.text_edit_focused();
-        let none = Modifiers::NONE;
-        if !typing && (self.document.is_some() || self.plots.is_some()) {
-            take(
-                ctx,
-                &[
-                    (COMMAND, Key::Z, Action::Undo),
-                    (COMMAND, Key::Y, Action::Redo),
-                    (COMMAND, Key::A, Action::SelectAll),
-                    (COMMAND, Key::Plus, Action::ZoomIn),
-                    (COMMAND, Key::Equals, Action::ZoomIn),
-                    (COMMAND, Key::Minus, Action::ZoomOut),
-                    (none, Key::Escape, Action::Cancel),
-                    (none, Key::Delete, Action::Delete),
-                    (none, Key::Backspace, Action::Delete),
-                    (none, Key::Home, Action::ZoomToFit),
-                    (none, Key::R, Action::Rotate),
-                    (none, Key::F, Action::Flip),
-                    (none, Key::M, Action::Measure),
-                ],
-            );
-        }
-        if !typing && self.page.is_some() {
-            take(ctx, &self.page_keys());
-        } else if !typing && self.board_page().is_some() {
-            take(ctx, &self.board_keys());
-        } else if !typing && self.document.is_some() {
-            let label = |kind| {
-                Action::Tool(Tool::Label {
-                    name: String::new(),
-                    kind,
-                })
-            };
-            take(
-                ctx,
-                &[
-                    (COMMAND, Key::D, Action::Duplicate),
-                    (none, Key::W, Action::Tool(Tool::Wire { from: None })),
-                    (none, Key::L, label(LabelKind::Signal)),
-                    (none, Key::Q, Action::Tool(Tool::NoConnect)),
-                    (none, Key::Backtick, Action::Highlight),
-                    (none, Key::P, Action::ChooseSymbol),
-                ],
-            );
+        let mut actions = self.asked_by_keys(ctx);
+        if self.place() == Some(Place::Sheet) && !ctx.text_edit_focused() {
             // The system gives these instead of the keys.
             ctx.input(|input| {
                 for event in &input.events {

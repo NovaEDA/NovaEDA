@@ -10,6 +10,7 @@ use nova_layout::{FootprintEditor, FootprintTool, PieceId};
 use crate::app::{Action, Dialog, NovaApp, Page};
 use crate::canvas::View;
 use crate::chooser::{Chooser, Purpose};
+use crate::keys::Deed;
 use crate::language::Texts;
 use crate::panels::{Target, ToolButton, Values};
 
@@ -37,8 +38,8 @@ impl FootprintPage {
     /// The drawing tools, in the order they are listed.
     pub(crate) fn tools<'t>(&self, texts: &'t Texts) -> Vec<ToolButton<'t>> {
         let present = ToolKind::of(self.editor.tool());
-        let tools = TOOLS.iter().map(|(key, kind)| ToolButton {
-            key,
+        let tools = TOOLS.iter().map(|(deed, kind)| ToolButton {
+            deed: *deed,
             name: kind.name(texts),
             is_present: *kind == present,
             action: Action::FootprintTool(kind.tool(&self.editor)),
@@ -81,8 +82,10 @@ impl NovaApp {
     }
 
     fn show_footprint(&mut self, footprint: Footprint) {
+        let mut editor = FootprintEditor::new(footprint);
+        editor.set_grid(self.settings.grid);
         self.show_page(Page::Footprint(FootprintPage {
-            editor: FootprintEditor::new(footprint),
+            editor,
             beside: None,
             view: View::new(UNIT),
             values: Values::default(),
@@ -176,18 +179,18 @@ impl NovaApp {
 }
 
 /// The drawing tools with their keys, in the order they are listed.
-const TOOLS: [(&str, ToolKind); 11] = [
-    ("Esc", ToolKind::Select),
-    ("P", ToolKind::Land(LandKind::Smd)),
-    ("T", ToolKind::Land(LandKind::Thru)),
-    ("H", ToolKind::Hole),
-    ("L", ToolKind::Pen(PenKind::Line)),
-    ("A", ToolKind::Pen(PenKind::Arc)),
-    ("C", ToolKind::Pen(PenKind::Circle)),
-    ("B", ToolKind::Pen(PenKind::Box)),
-    ("G", ToolKind::Pen(PenKind::Polygon)),
-    ("X", ToolKind::Pen(PenKind::Text)),
-    ("K", ToolKind::Courtyard),
+const TOOLS: [(Deed, ToolKind); 11] = [
+    (Deed::Cancel, ToolKind::Select),
+    (Deed::Pad, ToolKind::Land(LandKind::Smd)),
+    (Deed::ThroughPad, ToolKind::Land(LandKind::Thru)),
+    (Deed::Hole, ToolKind::Hole),
+    (Deed::Line, ToolKind::Pen(PenKind::Line)),
+    (Deed::Arc, ToolKind::Pen(PenKind::Arc)),
+    (Deed::Circle, ToolKind::Pen(PenKind::Circle)),
+    (Deed::Box, ToolKind::Pen(PenKind::Box)),
+    (Deed::Polygon, ToolKind::Pen(PenKind::Polygon)),
+    (Deed::Text, ToolKind::Pen(PenKind::Text)),
+    (Deed::Courtyard, ToolKind::Courtyard),
 ];
 
 /// What a tool is for, whatever is in it.

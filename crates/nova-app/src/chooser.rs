@@ -5,13 +5,13 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use eframe::egui::collapsing_header::paint_default_icon;
-use eframe::egui::{self, Align, Button, Color32, Key, Layout, RichText, ScrollArea, Sense, Vec2};
+use eframe::egui::{self, Align, Button, Key, Layout, RichText, ScrollArea, Sense, Vec2};
 use nova_core::reference::natural_cmp;
 use nova_core::{Footprint, Libraries, PlacedSymbol, Point, SymbolInfo, SymbolLibrary};
 use nova_layout::{Place, area_of, footprint_marks};
 use nova_schematic::{Drawing, GRID, symbol_items};
 
-use crate::canvas::{BOARD, View, is_double_click, paint_drawing, paint_marks};
+use crate::canvas::{BOARD, Colors, View, is_double_click, paint_drawing, paint_marks};
 use crate::footprint::UNIT;
 use crate::language::Texts;
 
@@ -235,6 +235,7 @@ impl Chooser {
         ctx: &egui::Context,
         texts: &Texts,
         libraries: &Libraries,
+        colors: &Colors,
     ) -> Chosen {
         let (title, take, edit, make) = match self.purpose {
             Purpose::Place => (
@@ -279,7 +280,7 @@ impl Chooser {
                 ui.allocate_ui_with_layout(picture, column, |ui| {
                     ui.set_min_size(picture);
                     ui.set_max_size(picture);
-                    self.picture(ui, texts, libraries);
+                    self.picture(ui, texts, libraries, colors);
                 });
             });
             ui.separator();
@@ -404,12 +405,12 @@ impl Chooser {
     }
 
     /// What the chosen one looks like and is for.
-    fn picture(&self, ui: &mut egui::Ui, texts: &Texts, libraries: &Libraries) {
+    fn picture(&self, ui: &mut egui::Ui, texts: &Texts, libraries: &Libraries, colors: &Colors) {
         let size = Vec2::new(ui.available_width(), ui.available_height() - 96.0);
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         let painter = ui.painter_at(rect);
         let of_footprints = self.purpose != Purpose::Place;
-        let paper = if of_footprints { BOARD } else { Color32::WHITE };
+        let paper = if of_footprints { BOARD } else { colors.sheet() };
         painter.rect_filled(rect, 4.0, paper);
         let Some(lib) = &self.chosen else {
             return;
@@ -419,7 +420,7 @@ impl Chooser {
                 let marks = footprint_marks(footprint, &Place::LIBRARY);
                 let bounds = area_of(&marks).map(|area| (area.from, area.to));
                 let view = View::fitting(rect, bounds, UNIT);
-                paint_marks(&painter, &view, &marks);
+                paint_marks(&painter, &view, &marks, colors);
                 ui.strong(lib);
                 ui.label(footprint.about.as_deref().unwrap_or_default());
             }
@@ -430,7 +431,7 @@ impl Chooser {
         };
         let drawing = drawing_of(lib, &info);
         let view = View::fitting(rect, drawing.bounds(), GRID);
-        paint_drawing(&painter, &view, &drawing);
+        paint_drawing(&painter, &view, &drawing, colors);
         ui.strong(lib);
         let area = ScrollArea::vertical().id_salt("about").auto_shrink(false);
         area.show(ui, |ui| {

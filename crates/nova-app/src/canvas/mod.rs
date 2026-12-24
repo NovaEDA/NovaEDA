@@ -1,11 +1,13 @@
 //! The sheet: how it is shown, and what the pointer does on it.
 
 mod areas;
+mod colors;
 mod film;
 mod pointer;
 
 pub(crate) use areas::Areas;
-pub(crate) use film::{BOARD, mark_color, paint_figure, paint_mark, paint_marks};
+pub(crate) use colors::{BOARD, Colors};
+pub(crate) use film::{paint_figure, paint_mark, paint_marks};
 pub(crate) use pointer::{Drawn, Gesture, follow_pointer, shift_of};
 
 use std::collections::BTreeSet;
@@ -271,8 +273,9 @@ impl NovaApp {
         };
         let painter = ui.painter_at(rect);
         let view = &self.view;
-        painter.rect_filled(rect, 0.0, Color32::WHITE);
-        paint_grid(&painter, view, GRID, Color32::from_gray(0xc4));
+        let colors = &self.settings.colors;
+        painter.rect_filled(rect, 0.0, colors.sheet());
+        paint_grid(&painter, view, GRID, colors.dot(0x3b));
 
         let shift = shift_of(self.gesture, GRID);
         for (number, item) in editor.drawing().items.iter().enumerate() {
@@ -281,7 +284,7 @@ impl NovaApp {
             let color = match (selected, highlighted) {
                 (true, _) => SELECTED,
                 (false, true) => HIGHLIGHTED,
-                (false, false) => color_of(item, 255),
+                (false, false) => colors.item(item, 255),
             };
             let by = if selected { shift } else { Point::default() };
             paint_item(&painter, view, item, by, color, selected || highlighted);
@@ -289,7 +292,7 @@ impl NovaApp {
         if let Some(cursor) = cursor {
             let tolerance = view.reach();
             for item in editor.preview(cursor, tolerance) {
-                let color = color_of(&item, 140);
+                let color = colors.item(&item, 140);
                 paint_item(&painter, view, &item, Point::default(), color, false);
             }
         }
@@ -364,22 +367,22 @@ pub(crate) fn is_double_click(response: &egui::Response) -> bool {
 }
 
 /// Draws a drawing by itself.
-pub(crate) fn paint_drawing(painter: &egui::Painter, view: &View, drawing: &Drawing) {
+pub(crate) fn paint_drawing(
+    painter: &egui::Painter,
+    view: &View,
+    drawing: &Drawing,
+    colors: &Colors,
+) {
     for item in &drawing.items {
         paint_item(
             painter,
             view,
             item,
             Point::default(),
-            color_of(item, 255),
+            colors.item(item, 255),
             false,
         );
     }
-}
-
-pub(crate) fn color_of(item: &Item, alpha: u8) -> Color32 {
-    let [red, green, blue] = item.layer.color();
-    Color32::from_rgba_unmultiplied(red, green, blue, alpha)
 }
 
 /// Dots on a grid, as long as they stay apart.

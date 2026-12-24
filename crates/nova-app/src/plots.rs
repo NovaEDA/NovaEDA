@@ -9,7 +9,7 @@ use nova_layout::fab::{Allowance, Plot, PlotKind, Sheet, read_plot_within, unpac
 
 use crate::app::{Action, NovaApp};
 use crate::board::sheet_name;
-use crate::canvas::{Areas, BOARD, View, mark_color, paint_dark_grid, surface};
+use crate::canvas::{Areas, BOARD, Colors, View, paint_dark_grid, surface};
 use crate::language::Texts;
 
 /// The most bytes that files which are opened together may have.
@@ -98,17 +98,17 @@ fn rank(kind: PlotKind) -> (u8, u8) {
 }
 
 /// The color of a file, through which others are seen.
-fn color(kind: PlotKind) -> Color32 {
+fn color(kind: PlotKind, colors: &Colors) -> Color32 {
     let strong = |color: Color32| color.gamma_multiply(0.8);
     let weak = |red, green, blue| Color32::from_rgb(red, green, blue).gamma_multiply(0.4);
     match kind {
-        PlotKind::Sheet(Sheet::Copper(layer)) => strong(mark_color(Film::Copper(layer), false)),
+        PlotKind::Sheet(Sheet::Copper(layer)) => strong(colors.mark(Film::Copper(layer), false)),
         PlotKind::Sheet(Sheet::Mask(Side::Top)) => weak(0xb0, 0x60, 0xe0),
         PlotKind::Sheet(Sheet::Mask(Side::Bottom)) => weak(0x30, 0xb0, 0xa0),
         PlotKind::Sheet(Sheet::Paste(Side::Top)) => weak(0xd0, 0xd0, 0xd0),
         PlotKind::Sheet(Sheet::Paste(Side::Bottom)) => weak(0x90, 0xa8, 0xc0),
-        PlotKind::Sheet(Sheet::Ink(side)) => strong(mark_color(Film::Ink(side), false)),
-        PlotKind::Sheet(Sheet::Edge) => mark_color(Film::Edge, false),
+        PlotKind::Sheet(Sheet::Ink(side)) => strong(colors.mark(Film::Ink(side), false)),
+        PlotKind::Sheet(Sheet::Edge) => colors.mark(Film::Edge, false),
         PlotKind::Drill { is_plated, .. } => match is_plated {
             Some(false) => Color32::from_rgb(0xff, 0xa0, 0x40),
             _ => Color32::from_rgb(0xf0, 0xf0, 0xf0),
@@ -286,7 +286,8 @@ impl NovaApp {
                     actions.push(Action::ShowPlot(number, is_shown));
                 }
                 let (patch, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-                ui.painter().rect_filled(patch, 2.0, color(plot.kind));
+                ui.painter()
+                    .rect_filled(patch, 2.0, color(plot.kind, &self.settings.colors));
                 ui.vertical(|ui| {
                     let line = ui.add(Button::selectable(false, &plot.name));
                     if line.on_hover_text(&self.texts.plots.only).clicked() {
@@ -321,7 +322,8 @@ impl NovaApp {
         painter.rect_filled(response.rect, 0.0, BOARD);
         paint_dark_grid(&painter, view, GRID);
         for plot in page.plots.iter_mut().filter(|plot| plot.is_shown) {
-            plot.areas.paint(&painter, view, color(plot.kind));
+            plot.areas
+                .paint(&painter, view, color(plot.kind, &self.settings.colors));
         }
         if let Some(ruler) = &mut self.ruler {
             let view = page.view;

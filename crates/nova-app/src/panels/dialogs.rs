@@ -11,7 +11,7 @@ use crate::chooser::{Chosen, Purpose};
 use crate::details::Answer;
 use crate::language::Texts;
 
-use super::{Repeated, Targeted};
+use super::{Changed, Repeated, Targeted};
 use crate::symbol::Typed;
 
 impl NovaApp {
@@ -76,7 +76,8 @@ impl NovaApp {
                 let libraries = &document.editor.project().libraries;
                 let purpose = chooser.purpose();
                 let of_footprints = purpose != Purpose::Place;
-                match chooser.show(ctx, &texts, libraries) {
+                let colors = &self.settings.colors;
+                match chooser.show(ctx, &texts, libraries, colors) {
                     Chosen::Open => self.dialog = Some(Dialog::Choose(chooser)),
                     Chosen::Nothing => {}
                     Chosen::This(name) if purpose == Purpose::TakeFootprint => {
@@ -150,6 +151,11 @@ impl NovaApp {
                         self.dialog = Some(Dialog::Pins(table));
                     }
                 }
+            },
+            Dialog::Settings(mut changing) => match changing.show(ctx, &texts) {
+                Changed::Open => self.dialog = Some(Dialog::Settings(changing)),
+                Changed::Nothing => {}
+                Changed::So => self.change_settings(changing.settings),
             },
             Dialog::Repeat(mut repeat) => match repeat.show(ctx, &texts) {
                 Repeated::Open => self.dialog = Some(Dialog::Repeat(repeat)),

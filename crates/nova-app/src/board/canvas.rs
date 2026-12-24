@@ -14,9 +14,10 @@ use nova_schematic::Editor;
 use super::BoardPage;
 use crate::app::{Action, NovaApp, parts_of};
 use crate::canvas::{
-    Areas, BOARD, Drawn, Gesture, SELECTED, View, follow_pointer, mark_color, paint_area,
+    Areas, BOARD, Colors, Drawn, Gesture, SELECTED, View, follow_pointer, paint_area,
     paint_dark_grid, paint_figure, paint_ring, shift_of, surface,
 };
+use crate::keys::Deed;
 use crate::language::Texts;
 use crate::panels::menu_point;
 
@@ -30,6 +31,7 @@ impl NovaApp {
         let (Some(document), Some(page)) = (&mut self.document, &mut self.board) else {
             return;
         };
+        let colors = &self.settings.colors;
         let bounds = || page.editor.scene().area().map(|area| (area.from, area.to));
         let response = surface(ui, &self.texts.board.canvas, &mut page.view, bounds);
         let painter = ui.painter_at(response.rect);
@@ -40,7 +42,7 @@ impl NovaApp {
         };
         if is_beside {
             // The sheet is worked on while both are shown.
-            page.paint(&painter, document.editor.project(), Gesture::None);
+            page.paint(&painter, document.editor.project(), Gesture::None, colors);
             if let Some(pad) = pad(&page.editor, document.editor.project()) {
                 paint_ring(&painter, &page.view, pad);
             }
@@ -54,7 +56,7 @@ impl NovaApp {
             let project = document.editor.project();
             let spot = |at| page.editor.spot(project, at, view.reach());
             let cursor = ruler.follow(ui, &response, &view, spot);
-            page.paint(&painter, project, Gesture::None);
+            page.paint(&painter, project, Gesture::None, colors);
             self.paint_ruler(ui, &response, &view, cursor);
             return;
         }
@@ -67,22 +69,27 @@ impl NovaApp {
         if let Err(error) = follow_pointer(ui, &response, &view, &mut laid, &mut self.gesture) {
             self.message = error;
         }
-        page.paint(&painter, document.editor.project(), self.gesture);
+        page.paint(&painter, document.editor.project(), self.gesture, colors);
         if let Some(pad) = pad(&page.editor, document.editor.project()) {
             paint_ring(&painter, &page.view, pad);
         }
         if let Some(faults) = &page.faults {
             faults.paint(&painter, &page.view, self.cursor);
         }
-        page.paint_plan(&painter, document.editor.project(), self.cursor);
+        page.paint_plan(&painter, document.editor.project(), self.cursor, colors);
         if page.editor.is_routing() {
             let at = response.rect.left_bottom() + Vec2::new(8.0, -8.0);
-            say(
-                &painter,
-                at,
-                &self.texts.board.route_keys,
-                Color32::LIGHT_GRAY,
-            );
+            let mut keys = self.texts.board.route_keys.clone();
+            for (gap, deed) in [
+                ("{via}", Deed::Via),
+                ("{bend}", Deed::Bend),
+                ("{back}", Deed::Delete),
+                ("{end}", Deed::Finish),
+                ("{give_up}", Deed::Cancel),
+            ] {
+                keys = keys.replace(gap, &self.settings.keys.text(ui.ctx(), deed));
+            }
+            say(&painter, at, &keys, Color32::LIGHT_GRAY);
         }
         let is_selecting = *page.editor.tool() == BoardTool::Select;
         if let Some(at) = response.interact_pointer_pos()
@@ -152,7 +159,13 @@ impl Drawn for Laid<'_> {
 }
 
 impl BoardPage {
-    fn paint(&mut self, painter: &egui::Painter, project: &Project, gesture: Gesture) {
+    fn paint(
+        &mut self,
+        painter: &egui::Painter,
+        project: &Project,
+        gesture: Gesture,
+        colors: &Colors,
+    ) {
         let (editor, view) = (&self.editor, &self.view);
         let rect = painter.clip_rect();
         painter.rect_filled(rect, 0.0, BOARD);
@@ -183,10 +196,10 @@ impl BoardPage {
             if let Film::Fill(layer) = film {
                 // What is below is seen through it.
                 let strength = if layer == editor.layer() { 0.45 } else { 0.25 };
-                let color = mark_color(film, false).gamma_multiply(strength * rest);
+                let color = colors.mark(film, false).gamma_multiply(strength * rest);
                 self.pictures.paint(painter, view, film, color);
             }
-            let color = mark_color(film, false).gamma_multiply(rest);
+            let color = colors.mark(film, false).gamma_multiply(rest);
             for mark in scene.on(film) {
                 if goes_with(mark.item, selection) {
                     above.push(mark);
@@ -199,7 +212,7 @@ impl BoardPage {
         }
         if let Some((copper, fills)) = net {
             for film in editor.films() {
-                let color = mark_color(film, false);
+                let color = colors.mark(film, false);
                 match film {
                     Film::Fill(layer) => {
                         let zones = fills.iter().filter(|fill| fill.layer == layer);
@@ -223,7 +236,7 @@ impl BoardPage {
             }
         }
         if editor.is_shown(Film::Air) {
-            let stroke = Stroke::new(1.0, mark_color(Film::Air, false).gamma_multiply(0.7));
+            let stroke = Stroke::new(1.0, colors.mark(Film::Air, false).gamma_multiply(0.7));
             for air in &scene.air {
                 // The lines go along with what is dragged.
                 let end = |at: Point, owner: Owner| {
@@ -240,7 +253,7 @@ impl BoardPage {
         }
         for track in trails.values().flatten() {
             let mark = track_mark(track);
-            let color = mark_color(mark.film, true);
+            let color = colors.mark(mark.film, true);
             paint_figure(painter, view, &mark, Point::default(), color);
         }
         for BoardMark { item, mark, .. } in above {
@@ -249,7 +262,7 @@ impl BoardPage {
             } else {
                 shift
             };
-            paint_figure(painter, view, mark, by, mark_color(mark.film, true));
+            paint_figure(painter, view, mark, by, colors.mark(mark.film, true));
         }
         if let Gesture::Box { from, to } = gesture {
             paint_area(painter, view, from, to);
@@ -259,7 +272,13 @@ impl BoardPage {
 
 impl BoardPage {
     /// Shows what a click would put on the board, or why it cannot be there.
-    fn paint_plan(&self, painter: &egui::Painter, project: &Project, cursor: Option<Point>) {
+    fn paint_plan(
+        &self,
+        painter: &egui::Painter,
+        project: &Project,
+        cursor: Option<Point>,
+        colors: &Colors,
+    ) {
         let (editor, view) = (&self.editor, &self.view);
         if let BoardTool::Draw { pen, .. } = editor.tool() {
             for point in pen.begun() {
@@ -273,7 +292,7 @@ impl BoardPage {
         for mark in &preview.marks {
             let color = match (&preview.clash, mark.film) {
                 (Some(_), film) if film != Film::Drill => CLASH,
-                (_, film) => mark_color(film, false),
+                (_, film) => colors.mark(film, false),
             };
             let color = color.gamma_multiply(0.8);
             paint_figure(painter, view, mark, Point::default(), color);

@@ -22,6 +22,7 @@ use canvas::Pictures;
 use check::Faults;
 
 pub(crate) use fabricate::{Fabricated, Fabricating, sheet_name};
+pub(crate) use panels::film_name;
 pub(crate) use setup::{SetUp, Setup};
 pub(crate) use tools::ToolKind;
 pub(crate) use update::{Updated, Updating};
@@ -59,7 +60,9 @@ impl NovaApp {
         };
         if self.board.is_none() {
             let editor = &document.editor;
-            let editor = BoardEditor::new(editor.project(), editor.revision());
+            let mut editor = BoardEditor::new(editor.project(), editor.revision());
+            editor.set_grid(self.settings.grid);
+            editor.set_trailing(self.settings.is_trailing);
             let mut view = View::new(editor.grid());
             view.fit_pending = true;
             self.board = Some(BoardPage {
@@ -268,6 +271,11 @@ impl NovaApp {
 }
 
 impl BoardPage {
+    /// What figures that are drawn become.
+    pub(crate) fn drawn_as(&self) -> DrawnAs {
+        self.drawn_as
+    }
+
     /// Whether it is worked on, if nothing covers it.
     pub(crate) fn is_in_front(&self) -> bool {
         self.is_shown

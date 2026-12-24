@@ -6,6 +6,7 @@ mod form;
 mod inspector;
 mod page;
 mod repeat;
+mod settings;
 mod target;
 
 pub(crate) use context::menu_point;
@@ -13,15 +14,17 @@ pub(crate) use form::{Reader, Rows, Values, choose_grid};
 pub(crate) use inspector::{Edited, arrow_button, text_field};
 pub(crate) use page::{ToolButton, numbered_list};
 pub(crate) use repeat::{Repeat, Repeated};
+pub(crate) use settings::{Changed, Changing, Part};
 pub(crate) use target::{Target, Targeted};
 
 use std::rc::Rc;
 
-use eframe::egui::{self, Button, Key, KeyboardShortcut, Modifiers};
+use eframe::egui::{self, Button, Response};
 use nova_core::{Arrangement, LabelKind};
 use nova_schematic::Tool;
 
 use crate::app::{Action, Export, NovaApp, Page};
+use crate::keys::Deed;
 
 impl NovaApp {
     pub(crate) fn panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -85,7 +88,7 @@ impl NovaApp {
         show(right, true);
     }
 
-    fn menu(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    fn menu(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         // What is behind files that are looked at is out of reach.
         let on_plots = self.plots.is_some();
         let open = self.document.is_some() && !on_plots;
@@ -95,9 +98,9 @@ impl NovaApp {
         let texts = &self.texts.menu;
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button(&texts.file, |ui| {
-                entry(ui, actions, &texts.new, "Ctrl+N", Action::New);
-                entry(ui, actions, &texts.open, "Ctrl+O", Action::Open);
-                entry(ui, actions, &texts.import, "", Action::Import);
+                self.entry(ui, actions, &texts.new, Action::New);
+                self.entry(ui, actions, &texts.open, Action::Open);
+                self.entry(ui, actions, &texts.import, Action::Import);
                 ui.menu_button(&texts.recent, |ui| {
                     for path in self.recent.paths() {
                         if ui.button(path.display().to_string()).clicked() {
@@ -107,48 +110,47 @@ impl NovaApp {
                 });
                 if open {
                     ui.separator();
-                    entry(ui, actions, &texts.save, "Ctrl+S", Action::Save);
+                    self.entry(ui, actions, &texts.save, Action::Save);
                 }
                 if let Some(page) = self.page.as_ref().filter(|_| open) {
                     let (save_as, close) = match page {
                         Page::Symbol(_) => (&texts.save_symbol_as, &texts.close_symbol),
                         Page::Footprint(_) => (&texts.save_footprint_as, &texts.close_footprint),
                     };
-                    entry(ui, actions, save_as, "", Action::SaveAs);
-                    entry(ui, actions, close, "", Action::ClosePage);
+                    self.entry(ui, actions, save_as, Action::SaveAs);
+                    self.entry(ui, actions, close, Action::ClosePage);
                 }
                 if open && on_sheet {
                     let export = Action::Export;
-                    entry(ui, actions, &texts.export_svg, "", export(Export::Svg));
-                    entry(ui, actions, &texts.export_pdf, "", export(Export::Pdf));
-                    entry(
-                        ui,
-                        actions,
-                        &texts.export_netlist,
-                        "",
-                        export(Export::Netlist),
-                    );
+                    self.entry(ui, actions, &texts.export_svg, export(Export::Svg));
+                    self.entry(ui, actions, &texts.export_pdf, export(Export::Pdf));
+                    let netlist = &texts.export_netlist;
+                    self.entry(ui, actions, netlist, export(Export::Netlist));
                 }
                 if open && self.page.is_none() {
-                    entry(ui, actions, &self.texts.fab.ask, "", Action::Fabricate);
+                    self.entry(ui, actions, &self.texts.fab.ask, Action::Fabricate);
                 }
                 ui.separator();
                 let plots = &self.texts.plots;
-                entry(ui, actions, &plots.open, "", Action::OpenPlots);
-                entry(ui, actions, &plots.open_folder, "", Action::OpenPlotFolder);
+                self.entry(ui, actions, &plots.open, Action::OpenPlots);
+                self.entry(ui, actions, &plots.open_folder, Action::OpenPlotFolder);
                 if on_plots {
-                    entry(ui, actions, &plots.close, "", Action::ClosePage);
+                    self.entry(ui, actions, &plots.close, Action::ClosePage);
                 }
                 ui.separator();
+                let settings = &self.texts.settings;
+                self.entry(ui, actions, &settings.ask, Action::Settings);
+                self.entry(ui, actions, &settings.ask_keys, Action::ListKeys);
+                ui.separator();
                 if open {
-                    entry(ui, actions, &texts.close, "", Action::CloseProject);
+                    self.entry(ui, actions, &texts.close, Action::CloseProject);
                 }
-                entry(ui, actions, &texts.quit, "Ctrl+Q", Action::Quit);
+                self.entry(ui, actions, &texts.quit, Action::Quit);
             });
             let zoom = |ui: &mut egui::Ui, actions: &mut Vec<Action>| {
-                entry(ui, actions, &texts.zoom_in, "Ctrl++", Action::ZoomIn);
-                entry(ui, actions, &texts.zoom_out, "Ctrl+-", Action::ZoomOut);
-                entry(ui, actions, &texts.zoom_to_fit, "Home", Action::ZoomToFit);
+                self.entry(ui, actions, &texts.zoom_in, Action::ZoomIn);
+                self.entry(ui, actions, &texts.zoom_out, Action::ZoomOut);
+                self.entry(ui, actions, &texts.zoom_to_fit, Action::ZoomToFit);
             };
             if on_plots {
                 ui.menu_button(&texts.view, |ui| zoom(ui, actions));
@@ -164,57 +166,57 @@ impl NovaApp {
                     Some(step) => &texts.undo_step.replace("{step}", step),
                     None => &texts.undo,
                 };
-                entry(ui, actions, undo, "Ctrl+Z", Action::Undo);
+                self.entry(ui, actions, undo, Action::Undo);
                 let redo = match redo {
                     Some(step) => &texts.redo_step.replace("{step}", step),
                     None => &texts.redo,
                 };
-                entry(ui, actions, redo, "Ctrl+Shift+Z", Action::Redo);
+                self.entry(ui, actions, redo, Action::Redo);
                 ui.separator();
                 if on_sheet {
-                    entry(ui, actions, &texts.cut, "Ctrl+X", Action::Cut);
-                    entry(ui, actions, &texts.copy, "Ctrl+C", Action::Copy);
-                    entry(ui, actions, &texts.paste, "Ctrl+V", Action::Paste);
+                    self.entry(ui, actions, &texts.cut, Action::Cut);
+                    self.entry(ui, actions, &texts.copy, Action::Copy);
+                    self.entry(ui, actions, &texts.paste, Action::Paste);
                 }
                 if !on_board {
-                    entry(ui, actions, &texts.duplicate, "Ctrl+D", Action::Duplicate);
+                    self.entry(ui, actions, &texts.duplicate, Action::Duplicate);
                 }
-                entry(ui, actions, &texts.delete, "Del", Action::Delete);
-                entry(ui, actions, &texts.select_all, "Ctrl+A", Action::SelectAll);
+                self.entry(ui, actions, &texts.delete, Action::Delete);
+                self.entry(ui, actions, &texts.select_all, Action::SelectAll);
                 if on_sheet || on_board {
-                    entry(ui, actions, &self.texts.find.ask, "Ctrl+F", Action::Find);
+                    self.entry(ui, actions, &self.texts.find.ask, Action::Find);
                 }
                 ui.separator();
-                entry(ui, actions, &texts.rotate, "R", Action::Rotate);
-                entry(ui, actions, &texts.flip, "F", Action::Flip);
+                self.entry(ui, actions, &texts.rotate, Action::Rotate);
+                self.entry(ui, actions, &texts.flip, Action::Flip);
                 self.arrange_menu(ui, actions);
                 if on_board {
                     let lock = &self.texts.board.lock;
-                    entry(ui, actions, lock, "K", Action::Lock);
+                    self.entry(ui, actions, lock, Action::Lock);
                 }
                 ui.separator();
                 let measure = &self.texts.ruler.measure;
-                entry(ui, actions, measure, "M", Action::Measure);
+                self.entry(ui, actions, measure, Action::Measure);
             });
             ui.menu_button(&texts.view, |ui| {
                 zoom(ui, actions);
                 if on_sheet || on_board {
                     ui.separator();
                     let name = self.other_side();
-                    entry(ui, actions, name, "Ctrl+B", Action::ToggleBoard);
+                    self.entry(ui, actions, name, Action::ToggleBoard);
                     let split = match self.is_split {
                         true => &self.texts.board.show_one,
                         false => &self.texts.board.show_both,
                     };
-                    entry(ui, actions, split, "Ctrl+Shift+B", Action::ToggleSplit);
+                    self.entry(ui, actions, split, Action::ToggleSplit);
                     let update = &self.texts.update.ask;
-                    entry(ui, actions, update, "F8", Action::UpdateBoard);
+                    self.entry(ui, actions, update, Action::UpdateBoard);
                 }
             });
             if on_board {
                 ui.menu_button(&texts.design, |ui| {
-                    entry(ui, actions, &texts.check, "", Action::Check);
-                    entry(ui, actions, &self.texts.setup.ask, "", Action::SetUpBoard);
+                    self.entry(ui, actions, &texts.check, Action::Check);
+                    self.entry(ui, actions, &self.texts.setup.ask, Action::SetUpBoard);
                 });
             }
             if !on_sheet {
@@ -222,18 +224,18 @@ impl NovaApp {
             }
             let selected = self.selected_lib();
             ui.menu_button(&texts.design, |ui| {
-                entry(ui, actions, &texts.number, "", Action::Annotate);
-                entry(ui, actions, &texts.check, "", Action::Check);
+                self.entry(ui, actions, &texts.number, Action::Annotate);
+                self.entry(ui, actions, &texts.check, Action::Check);
                 ui.separator();
-                entry(ui, actions, &texts.new_symbol, "", Action::NewSymbol);
+                self.entry(ui, actions, &texts.new_symbol, Action::NewSymbol);
                 ui.add_enabled_ui(selected.is_some(), |ui| {
                     let action = Action::EditSymbol(selected.unwrap_or_default());
-                    entry(ui, actions, &texts.edit_symbol, "", action);
+                    self.entry(ui, actions, &texts.edit_symbol, action);
                 });
                 ui.separator();
-                entry(ui, actions, &texts.new_footprint, "", Action::NewFootprint);
+                self.entry(ui, actions, &texts.new_footprint, Action::NewFootprint);
                 let action = Action::ChooseFootprint;
-                entry(ui, actions, &texts.edit_footprint, "", action);
+                self.entry(ui, actions, &texts.edit_footprint, action);
             });
         });
     }
@@ -258,7 +260,7 @@ impl NovaApp {
                 };
                 let is_enough = self.selected_count() >= how.least();
                 ui.add_enabled_ui(is_enough, |ui| {
-                    entry(ui, actions, name, "", Action::Arrange(how));
+                    self.entry(ui, actions, name, Action::Arrange(how));
                 });
             }
         });
@@ -276,7 +278,8 @@ impl NovaApp {
     /// The button that takes the ruler in hand, in a column of tools.
     pub(crate) fn measure_button(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let button = Button::selectable(self.is_measuring(), &self.texts.ruler.measure);
-        if ui.add(button).on_hover_text("M").clicked() {
+        let keys = self.keys_of(ui.ctx(), &Action::Measure);
+        if on_hover(ui.add(button), &keys).clicked() {
             actions.push(Action::Measure);
         }
     }
@@ -313,27 +316,15 @@ impl NovaApp {
         let texts = &self.texts.actions;
         let (steps, position) = self.steps();
         let (undo, redo) = (position > 0, position < steps.len());
-        for (name, history, key, enabled, action) in [
-            (
-                &texts.undo,
-                &texts.undo_history,
-                "Ctrl+Z",
-                undo,
-                Action::Undo,
-            ),
-            (
-                &texts.redo,
-                &texts.redo_history,
-                "Ctrl+Shift+Z",
-                redo,
-                Action::Redo,
-            ),
+        for (name, history, enabled, action) in [
+            (&texts.undo, &texts.undo_history, undo, Action::Undo),
+            (&texts.redo, &texts.redo_history, redo, Action::Redo),
         ] {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 1.0;
                 let button = ui.add_enabled(enabled, Button::new(name));
-                let button = button.on_hover_text(shortcut_text(ui.ctx(), key));
-                if button.clicked() {
+                let keys = self.keys_of(ui.ctx(), &action);
+                if on_hover(button, &keys).clicked() {
                     actions.push(action);
                 }
                 self.history_popup(ui, history, actions);
@@ -385,22 +376,20 @@ impl NovaApp {
         let texts = &self.texts.tools;
         ui.add_space(4.0);
         ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
-            for (name, key, choice) in [
-                (&texts.select, "Esc", Tool::Select),
-                (&texts.symbol, "P", place),
-                (&texts.wire, "W", Tool::Wire { from: None }),
-                (&texts.label, "L", label(LabelKind::Signal)),
-                (&texts.power, "", label(LabelKind::Power)),
-                (&texts.ground, "", label(LabelKind::Ground)),
-                (&texts.no_connect, "Q", Tool::NoConnect),
-                (&texts.highlight, "`", Tool::Highlight),
+            for (name, deed, choice) in [
+                (&texts.select, Deed::Cancel, Tool::Select),
+                (&texts.symbol, Deed::Symbol, place),
+                (&texts.wire, Deed::Wire, Tool::Wire { from: None }),
+                (&texts.label, Deed::Label, label(LabelKind::Signal)),
+                (&texts.power, Deed::Power, label(LabelKind::Power)),
+                (&texts.ground, Deed::Ground, label(LabelKind::Ground)),
+                (&texts.no_connect, Deed::NoConnect, Tool::NoConnect),
+                (&texts.highlight, Deed::Highlight, Tool::Highlight),
             ] {
                 let is_present = !self.is_measuring() && is_same_tool(&choice, tool);
-                let mut button = ui.selectable_label(is_present, name);
-                if !key.is_empty() {
-                    button = button.on_hover_text(key);
-                }
-                if button.clicked() {
+                let button = ui.selectable_label(is_present, name);
+                let keys = self.settings.keys.text(ui.ctx(), deed);
+                if on_hover(button, &keys).clicked() {
                     actions.push(match choice {
                         // Which symbol is asked first.
                         Tool::Place { .. } => Action::ChooseSymbol,
@@ -424,14 +413,14 @@ impl NovaApp {
             self.board_button(ui, actions);
             ui.separator();
             self.undo_buttons(ui, actions);
-            for (name, key, action) in [
-                (&texts.rotate, "R", Action::Rotate),
-                (&texts.flip, "F", Action::Flip),
-                (&texts.number, "", Action::Annotate),
-                (&texts.check, "", Action::Check),
-                (&texts.fit, "Home", Action::ZoomToFit),
+            for (name, action) in [
+                (&texts.rotate, Action::Rotate),
+                (&texts.flip, Action::Flip),
+                (&texts.number, Action::Annotate),
+                (&texts.check, Action::Check),
+                (&texts.fit, Action::ZoomToFit),
             ] {
-                action_button(ui, actions, name, key, action);
+                self.action_button(ui, actions, name, action);
             }
             if let Tool::Label { name, kind } = &tool {
                 ui.separator();
@@ -487,54 +476,45 @@ fn is_same_tool(a: &Tool, b: &Tool) -> bool {
     }
 }
 
-/// A button of the row above a drawing, with the keys that do the same.
-pub(crate) fn action_button(
-    ui: &mut egui::Ui,
-    actions: &mut Vec<Action>,
-    name: &str,
-    keys: &str,
-    action: Action,
-) {
-    let mut button = ui.button(name);
-    if !keys.is_empty() {
-        button = button.on_hover_text(shortcut_text(ui.ctx(), keys));
+impl NovaApp {
+    /// A button of the row above a drawing, with the keys that do the same.
+    pub(crate) fn action_button(
+        &self,
+        ui: &mut egui::Ui,
+        actions: &mut Vec<Action>,
+        name: &str,
+        action: Action,
+    ) {
+        let button = ui.button(name);
+        if on_hover(button, &self.keys_of(ui.ctx(), &action)).clicked() {
+            actions.push(action);
+        }
     }
-    if button.clicked() {
-        actions.push(action);
+
+    /// One line of a menu, with the keys that do the same.
+    fn entry(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>, name: &str, action: Action) {
+        let mut button = Button::new(name);
+        let keys = self.keys_of(ui.ctx(), &action);
+        if !keys.is_empty() {
+            button = button.shortcut_text(keys);
+        }
+        if ui.add(button).clicked() {
+            actions.push(action);
+        }
+    }
+
+    /// The keys that ask for an action, as they are shown. Empty if there are
+    /// none.
+    fn keys_of(&self, ctx: &egui::Context, action: &Action) -> String {
+        let deed = Deed::of(action);
+        deed.map_or(String::new(), |deed| self.settings.keys.text(ctx, deed))
     }
 }
 
-/// One line of a menu. The keys are shown as this system writes them.
-fn entry(ui: &mut egui::Ui, actions: &mut Vec<Action>, name: &str, keys: &str, action: Action) {
-    let mut button = Button::new(name);
-    if !keys.is_empty() {
-        button = button.shortcut_text(shortcut_text(ui.ctx(), keys));
+/// Shows keys while the pointer is on something, if there are any.
+pub(crate) fn on_hover(response: Response, keys: &str) -> Response {
+    match keys {
+        "" => response,
+        keys => response.on_hover_text(keys),
     }
-    if ui.add(button).clicked() {
-        actions.push(action);
-    }
-}
-
-/// `Ctrl+S` as `⌘S` on a Mac.
-fn shortcut_text(ctx: &egui::Context, keys: &str) -> String {
-    let Some(rest) = keys.strip_prefix("Ctrl+") else {
-        return keys.to_string();
-    };
-    let (shift, key) = match rest.strip_prefix("Shift+") {
-        Some(key) => (true, key),
-        None => (false, rest),
-    };
-    let key = match key {
-        "+" => Some(Key::Plus),
-        "-" => Some(Key::Minus),
-        other => Key::from_name(other),
-    };
-    let Some(key) = key else {
-        return keys.to_string();
-    };
-    let modifiers = Modifiers {
-        shift,
-        ..Modifiers::COMMAND
-    };
-    ctx.format_shortcut(&KeyboardShortcut::new(modifiers, key))
 }

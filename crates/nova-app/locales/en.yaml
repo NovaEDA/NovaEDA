@@ -465,7 +465,44 @@ board:
   track_width: Track width
   by_rules: By the rules
   # The keys while a track is led.
-  route_keys: "V: via to the other side   /: bend   Backspace: back   Enter: end   Esc: give up"
+  route_keys: "{via}: via to the other side   {bend}: bend   {back}: back   {end}: end   {give_up}: give up"
+  # What keys do.
+  bend: Bend the other way
+  finish: End the track
+  front_layer: Work on the front
+  back_layer: Work on the back
+  next_layer: Work on the next layer
+  layer_before: Work on the layer before
+
+# The window in which the user chooses how the program looks and behaves.
+settings:
+  ask: Settings…
+  ask_keys: Shortcuts…
+  title: Settings
+  general: General
+  colors: Colors
+  keys: Shortcuts
+  # What the keys are listed under.
+  files: Files and window
+  drawing: Drawing
+  theme: Theme
+  system: As the system
+  light: Light
+  dark: Dark
+  grid_note: for boards and footprints that are opened from now on
+  autosave: Keep a copy of changes every
+  never: Never
+  one_minute: Minute
+  minutes: "{count} minutes"
+  trailing: Tracks follow parts that are moved
+  dark_sheet: Dark sheet
+  air: Open connections
+  press: Press a key. Esc keeps the one there is.
+  no_key: none
+  taken: That was the key of {name}.
+  fixed: "{key} is always the key of {name}."
+  reset: Reset
+  reset_all: Reset all
 
 # The popup with the layers and the rules of the board.
 setup:

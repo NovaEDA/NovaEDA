@@ -8,8 +8,8 @@ use nova_layout::{Film, FootprintEditor, FootprintTool, PieceId};
 
 use crate::app::{Action, NovaApp, Page};
 use crate::canvas::{
-    BOARD, Drawn, Gesture, SELECTED, follow_pointer, mark_color, paint_area, paint_dark_grid,
-    paint_mark, shift_of, surface,
+    BOARD, Drawn, Gesture, SELECTED, follow_pointer, paint_area, paint_dark_grid, paint_mark,
+    shift_of, surface,
 };
 use crate::panels::menu_point;
 
@@ -47,6 +47,7 @@ impl NovaApp {
             return;
         };
         let painter = ui.painter_at(rect);
+        let colors = &self.settings.colors;
         painter.rect_filled(rect, 0.0, BOARD);
         paint_dark_grid(&painter, view, editor.grid());
         // The origin, which is where a part is on a board.
@@ -62,12 +63,12 @@ impl NovaApp {
             // The number of a pad with a hole is on the hole, which stays dark.
             let on_hole = matches!(mark.film, Film::Number(_))
                 && matches!(id, PieceId::Land(at) if editor.footprint().lands[at].drill.is_some());
-            let color = mark_color(mark.film, selected && !on_hole);
+            let color = colors.mark(mark.film, selected && !on_hole);
             paint_mark(&painter, view, mark, by, color);
         }
         if let Some(cursor) = self.cursor {
             for mark in editor.preview(cursor) {
-                let color = mark_color(mark.film, false).gamma_multiply(0.6);
+                let color = colors.mark(mark.film, false).gamma_multiply(0.6);
                 paint_mark(&painter, view, &mark, Point::default(), color);
             }
         }

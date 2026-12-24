@@ -12,10 +12,12 @@ mod details;
 mod document;
 mod find;
 mod footprint;
+mod keys;
 mod language;
 mod panels;
 mod plots;
 mod ruler;
+mod settings;
 mod symbol;
 
 pub use app::{Export, NovaApp};

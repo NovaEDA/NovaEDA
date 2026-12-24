@@ -21,9 +21,10 @@ use crate::canvas::{Gesture, View};
 use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
 use crate::find::Finder;
-use crate::panels::{Repeat, Target};
+use crate::panels::{Changing, Part, Repeat, Target};
 use crate::plots::PlotPage;
 use crate::ruler::Ruler;
+use crate::settings::Settings;
 use crate::symbol::PinTable;
 use crate::{Document, Recent, Texts};
 
@@ -60,6 +61,8 @@ pub(crate) enum Dialog {
     Setup(Box<Setup>),
     /// Which files to make for the factory.
     Fabrication(Box<Fabricating>),
+    /// How the program looks and behaves.
+    Settings(Box<Changing>),
 }
 
 /// The texts of the properties panel while they are being edited.
@@ -103,6 +106,10 @@ pub struct NovaApp {
     /// Files for a factory that are looked at, in front of all the rest.
     pub(crate) plots: Option<PlotPage>,
     pub(crate) recent: Recent,
+    /// What the user chose for the window.
+    pub(crate) settings: Settings,
+    /// The folder that is kept in, if it is kept at all.
+    config: Option<PathBuf>,
     /// What the window says, in its language.
     pub(crate) texts: Rc<Texts>,
     pub(crate) view: View,
@@ -143,19 +150,22 @@ pub struct NovaApp {
 }
 
 impl NovaApp {
-    /// A window in English with nothing open. `config` is the folder for the list of
-    /// recent projects; without one the list is forgotten at the end.
+    /// A window in English with nothing open. `config` is the folder for the
+    /// settings and the list of recent projects; without one they are
+    /// forgotten at the end.
     pub fn new(config: Option<PathBuf>) -> Self {
+        let (settings, error) = Settings::load(config.as_deref());
+        let recent = config.as_ref().map(|folder| folder.join("recent"));
         NovaApp {
             document: None,
             board: None,
             page: None,
             plots: None,
-            recent: Recent::load(config.map(|folder| folder.join("recent"))),
+            recent: Recent::load(recent),
             texts: Rc::default(),
             view: View::default(),
             gesture: Gesture::None,
-            message: String::new(),
+            message: error.unwrap_or_default(),
             dialog: None,
             findings: None,
             catalog: Rc::default(),
@@ -166,7 +176,7 @@ impl NovaApp {
             cursor: None,
             quitting: false,
             title: String::new(),
-            autosave: Some(rescue::EVERY),
+            autosave: settings.autosave(),
             copy_due: None,
             is_split: false,
             linked: Picked::default(),
@@ -174,12 +184,36 @@ impl NovaApp {
             finder: None,
             ruler: None,
             menu_at: None,
+            settings,
+            config,
         }
     }
 
     /// Shows the window in another language than English.
     pub fn set_language(&mut self, texts: Texts) {
         self.texts = Rc::new(texts);
+    }
+
+    /// Asks how the program is to look and behave.
+    pub(crate) fn ask_for_settings(&mut self, part: Part) {
+        self.commit_fields();
+        let changing = Changing::new(self.settings.clone(), part);
+        self.dialog = Some(Dialog::Settings(Box::new(changing)));
+    }
+
+    /// Takes over what the user chose, and keeps it.
+    pub(crate) fn change_settings(&mut self, settings: Settings) {
+        if settings == self.settings {
+            return;
+        }
+        self.set_autosave(settings.autosave());
+        if let Some(page) = &mut self.board {
+            page.editor_mut().set_trailing(settings.is_trailing);
+        }
+        self.settings = settings;
+        if let Err(error) = self.settings.save(self.config.as_deref()) {
+            self.report(error);
+        }
     }
 
     /// The design being edited.
@@ -345,6 +379,7 @@ impl NovaApp {
 impl eframe::App for NovaApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        ctx.set_theme(self.settings.theme);
         self.watch_window(&ctx);
         self.shortcuts(&ctx);
         self.change_sides(&ctx);

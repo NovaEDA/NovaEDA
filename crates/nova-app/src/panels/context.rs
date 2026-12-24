@@ -4,7 +4,6 @@ use eframe::egui;
 use nova_core::{Alike, Id, Point};
 use nova_layout::BoardItem;
 
-use super::entry;
 use crate::app::{Action, Dialog, NovaApp, Page};
 use crate::canvas::{Drawn, View};
 use crate::details::Details;
@@ -60,35 +59,35 @@ impl NovaApp {
             && let Some(symbol) = symbols.get(id)
         {
             let details = &texts.details.ask;
-            entry(ui, actions, details, "", Action::Details(*id));
+            self.entry(ui, actions, details, Action::Details(*id));
             if let Some(lib) = &symbol.lib {
                 let action = Action::EditSymbol(lib.clone());
-                entry(ui, actions, &menu.edit_symbol, "", action);
+                self.entry(ui, actions, &menu.edit_symbol, action);
             }
         }
         if has_symbols {
             let pick = &texts.footprint.pick;
-            entry(ui, actions, pick, "", Action::PickFootprint);
+            self.entry(ui, actions, pick, Action::PickFootprint);
             ui.separator();
         }
         if !selection.is_empty() {
-            entry(ui, actions, &menu.rotate, "R", Action::Rotate);
-            entry(ui, actions, &menu.flip, "F", Action::Flip);
+            self.entry(ui, actions, &menu.rotate, Action::Rotate);
+            self.entry(ui, actions, &menu.flip, Action::Flip);
             self.arrange_menu(ui, actions);
             let has_lines = selection.iter().any(|id| !symbols.contains_key(id));
             self.alike_menu(ui, actions, has_symbols, has_lines);
             ui.separator();
-            entry(ui, actions, &menu.cut, "Ctrl+X", Action::Cut);
-            entry(ui, actions, &menu.copy, "Ctrl+C", Action::Copy);
+            self.entry(ui, actions, &menu.cut, Action::Cut);
+            self.entry(ui, actions, &menu.copy, Action::Copy);
         }
-        entry(ui, actions, &menu.paste, "Ctrl+V", Action::Paste);
+        self.entry(ui, actions, &menu.paste, Action::Paste);
         if !selection.is_empty() {
-            entry(ui, actions, &menu.duplicate, "Ctrl+D", Action::Duplicate);
-            entry(ui, actions, &menu.delete, "Del", Action::Delete);
+            self.entry(ui, actions, &menu.duplicate, Action::Duplicate);
+            self.entry(ui, actions, &menu.delete, Action::Delete);
         }
         ui.separator();
         let highlight = &texts.net.highlight;
-        entry(ui, actions, highlight, "`", Action::Highlight);
+        self.entry(ui, actions, highlight, Action::Highlight);
         self.general_menu(ui, actions, selection.is_empty());
     }
 
@@ -103,24 +102,24 @@ impl NovaApp {
         let has_parts = selection.iter().any(is_part);
         if let Some(name) = self.selected_footprint() {
             let edit = &menu.edit_footprint;
-            entry(ui, actions, edit, "", Action::EditFootprint(name));
+            self.entry(ui, actions, edit, Action::EditFootprint(name));
             ui.separator();
         }
         if !selection.is_empty() {
-            entry(ui, actions, &menu.rotate, "R", Action::Rotate);
-            entry(ui, actions, &menu.flip, "F", Action::Flip);
+            self.entry(ui, actions, &menu.rotate, Action::Rotate);
+            self.entry(ui, actions, &menu.flip, Action::Flip);
             self.arrange_menu(ui, actions);
             if has_parts {
-                entry(ui, actions, &texts.board.lock, "K", Action::Lock);
+                self.entry(ui, actions, &texts.board.lock, Action::Lock);
             }
             let has_lines = selection.iter().any(|item| !is_part(item));
             self.alike_menu(ui, actions, has_parts, has_lines);
             ui.separator();
-            entry(ui, actions, &menu.delete, "Del", Action::Delete);
+            self.entry(ui, actions, &menu.delete, Action::Delete);
             ui.separator();
         }
         let highlight = &texts.net.highlight;
-        entry(ui, actions, highlight, "`", Action::Highlight);
+        self.entry(ui, actions, highlight, Action::Highlight);
         self.general_menu(ui, actions, selection.is_empty());
     }
 
@@ -128,14 +127,14 @@ impl NovaApp {
         let (menu, texts) = (&self.texts.menu, &self.texts);
         let is_nothing = page.selected_count() == 0;
         if !is_nothing {
-            entry(ui, actions, &menu.rotate, "R", Action::Rotate);
-            entry(ui, actions, &menu.flip, "F", Action::Flip);
+            self.entry(ui, actions, &menu.rotate, Action::Rotate);
+            self.entry(ui, actions, &menu.flip, Action::Flip);
             self.arrange_menu(ui, actions);
             let repeat = format!("{}…", texts.repeat.title);
-            entry(ui, actions, &repeat, "", Action::Repeat);
+            self.entry(ui, actions, &repeat, Action::Repeat);
             ui.separator();
-            entry(ui, actions, &menu.duplicate, "Ctrl+D", Action::Duplicate);
-            entry(ui, actions, &menu.delete, "Del", Action::Delete);
+            self.entry(ui, actions, &menu.duplicate, Action::Duplicate);
+            self.entry(ui, actions, &menu.delete, Action::Delete);
         }
         self.general_menu(ui, actions, is_nothing);
     }
@@ -144,10 +143,10 @@ impl NovaApp {
     fn general_menu(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>, is_nothing: bool) {
         if is_nothing {
             let menu = &self.texts.menu;
-            entry(ui, actions, &menu.select_all, "Ctrl+A", Action::SelectAll);
-            entry(ui, actions, &menu.zoom_to_fit, "Home", Action::ZoomToFit);
+            self.entry(ui, actions, &menu.select_all, Action::SelectAll);
+            self.entry(ui, actions, &menu.zoom_to_fit, Action::ZoomToFit);
             let measure = &self.texts.ruler.measure;
-            entry(ui, actions, measure, "M", Action::Measure);
+            self.entry(ui, actions, measure, Action::Measure);
         }
     }
 
@@ -168,7 +167,7 @@ impl NovaApp {
                     Alike::Net => (&texts.net, has_lines),
                 };
                 ui.add_enabled_ui(is_possible, |ui| {
-                    entry(ui, actions, name, "", Action::SelectAlike(how));
+                    self.entry(ui, actions, name, Action::SelectAlike(how));
                 });
             }
         });
