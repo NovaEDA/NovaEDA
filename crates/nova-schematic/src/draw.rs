@@ -5,10 +5,8 @@ use std::collections::HashMap;
 use nova_core::reference::natural_cmp;
 use nova_core::{
     Align, Area, Direction, Id, Label, LabelKind, PlacedSymbol, Point, PointIndex, Project, Shape,
-    SymbolInfo, arc_points,
+    SymbolInfo, arc_points, beside, text_width,
 };
-
-use crate::text;
 
 /// One millimeter in nanometers.
 const MM: i64 = 1_000_000;
@@ -144,7 +142,7 @@ impl Figure {
                 anchor,
                 turn,
             } => {
-                let width = text::width(text, *size);
+                let width = text_width(text, *size);
                 let left = match anchor {
                     Anchor::Start => 0,
                     Anchor::Middle => width / 2,
@@ -217,15 +215,6 @@ fn offset(point: Point, x: i64, y: i64) -> Point {
         x: point.x.saturating_add(x),
         y: point.y.saturating_add(y),
     }
-}
-
-/// The point that is so far right of and below another one, if both are turned
-/// counter-clockwise about that one.
-fn beside(point: Point, turn: u32, x: i64, y: i64) -> Point {
-    let (sin, cos) = (f64::from(turn) / 1000.0).to_radians().sin_cos();
-    let (x, y) = (x as f64, y as f64);
-    let (right, down) = (x * cos + y * sin, y * cos - x * sin);
-    offset(point, right.round() as i64, down.round() as i64)
 }
 
 /// Draws the whole schematic: wires, symbols, dots, labels and marks.
@@ -438,12 +427,14 @@ pub(crate) fn shape_items(
         Shape::Text(text) => {
             let at = shown(symbol, text.at);
             let text = text.turned(symbol.turn, symbol.flip);
+            // A line of text is higher than its capital letters.
+            let size = text.line_size();
             let figure = Figure::Text {
                 // Its middle is at the point, and it stands half its height
                 // below that.
                 at: beside(at, text.turn, 0, text.size / 2),
                 text: text.text,
-                size: text.size,
+                size,
                 anchor: match text.align {
                     Align::Left => Anchor::Start,
                     Align::Middle => Anchor::Middle,

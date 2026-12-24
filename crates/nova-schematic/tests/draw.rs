@@ -191,14 +191,14 @@ fn curves_and_texts_follow_the_turn_of_their_symbol() {
             y: 6 * MM,
         },
         text: "NPN".into(),
-        size: MM,
+        size: 1_428_571,
         anchor: Anchor::Start,
         turn: 90_000,
     };
     assert_eq!(*text, written);
     let (low, high) = text.bounds();
     assert!(high.y == 6 * MM && low.y < 5 * MM, "{low:?} {high:?}");
-    assert!(high.x - low.x < 2 * MM, "{low:?} {high:?}");
+    assert!(high.x - low.x < 2 * MM + MM / 2, "{low:?} {high:?}");
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn curves_and_turned_texts_are_exported() {
     assert!(svg.contains("transform=\"rotate(-90 10.5 6)\""), "{svg}");
     let pdf = to_pdf(&drawing);
     assert!(
-        pdf.contains("BT /F1 2.83 Tf 0.0000 1.0000 -1.0000 0.0000 "),
+        pdf.contains("BT /F1 4.05 Tf 0.0000 1.0000 -1.0000 0.0000 "),
         "{pdf}"
     );
     // The triangle is closed, filled and has an edge.

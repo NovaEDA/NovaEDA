@@ -6,9 +6,9 @@
 
 use std::fmt::Write;
 
-use nova_core::Point;
+use nova_core::{Point, text_width};
 
-use crate::{Anchor, Drawing, Figure, text};
+use crate::{Anchor, Drawing, Figure};
 
 /// The size of the page and its margin, in millimeters.
 const PAGE: (f64, f64) = (297.0, 210.0);
@@ -130,7 +130,7 @@ fn content(drawing: &Drawing) -> String {
                 turn,
             } => {
                 let text = readable(text);
-                let wide = text::width(&text, *size);
+                let wide = text_width(&text, *size);
                 let shift = match anchor {
                     Anchor::Start => 0,
                     Anchor::Middle => wide / 2,
