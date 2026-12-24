@@ -1,14 +1,15 @@
 //! The board of a design being laid out.
 
 mod item;
+mod net;
 mod room;
 mod route;
 pub(crate) mod scene;
 mod tool;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use nova_core::{Area, Command, Id, Layer, Point, Project, snap};
+use nova_core::{Area, Board, Command, Footprint, Id, Layer, Point, Project, snap};
 
 use crate::footprint::is_in_box;
 use crate::{Filler, Film};
@@ -42,6 +43,7 @@ pub struct Step {
 pub struct BoardEditor {
     /// The state of the design that is shown.
     revision: u64,
+    seen: Seen,
     scene: Scene,
     filler: Filler,
     selection: BTreeSet<BoardItem>,
@@ -61,6 +63,46 @@ pub struct BoardEditor {
     hidden: BTreeSet<Film>,
     /// What the selection turns about, kept while it is turned again.
     pivot: Option<Point>,
+    /// The net that is shown apart from the others.
+    highlight: Option<String>,
+}
+
+/// What the scene was made of.
+#[derive(Debug, PartialEq)]
+struct Seen {
+    board: Board,
+    /// The footprints of its parts, as far as there are some.
+    footprints: BTreeMap<String, Option<Footprint>>,
+}
+
+impl Seen {
+    fn new(project: &Project) -> Self {
+        let mut footprints = BTreeMap::new();
+        for name in names(&project.board) {
+            if !footprints.contains_key(name) {
+                let footprint = project.libraries.footprint(name).cloned();
+                footprints.insert(name.to_string(), footprint);
+            }
+        }
+        Seen {
+            board: project.board.clone(),
+            footprints,
+        }
+    }
+
+    /// Whether the same would come of a design.
+    fn is_of(&self, project: &Project) -> bool {
+        // The names are the same if the boards are.
+        self.board == project.board
+            && (self.footprints.iter())
+                .all(|(name, seen)| project.libraries.footprint(name) == seen.as_ref())
+    }
+}
+
+/// The names of the footprints of all parts.
+fn names(board: &Board) -> impl Iterator<Item = &str> {
+    let parts = board.parts.values();
+    parts.filter_map(|part| part.footprint.as_deref())
 }
 
 impl BoardEditor {
@@ -69,6 +111,7 @@ impl BoardEditor {
         let mut filler = Filler::default();
         BoardEditor {
             revision,
+            seen: Seen::new(project),
             scene: Scene::new(project, &mut filler),
             filler,
             selection: BTreeSet::new(),
@@ -82,6 +125,7 @@ impl BoardEditor {
             grid: GRID,
             hidden: BTreeSet::new(),
             pivot: None,
+            highlight: None,
         }
     }
 
@@ -91,6 +135,10 @@ impl BoardEditor {
             return;
         }
         self.revision = revision;
+        if self.seen.is_of(project) {
+            return;
+        }
+        self.seen = Seen::new(project);
         self.scene = Scene::new(project, &mut self.filler);
         self.layers = project.board.copper().collect();
         if !self.layers.contains(&self.layer) {

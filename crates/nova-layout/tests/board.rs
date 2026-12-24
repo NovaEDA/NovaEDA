@@ -6,7 +6,7 @@ use nova_core::{
     Caption, Command, Contour, Drawing, Footprint, History, Id, Ink, InkShape, Keepout, Land,
     LandKind, LandShape, Layer, Part, Plane, Point, Project, Side, Size, Text, Track, Via, Zone,
 };
-use nova_layout::{BoardEditor, BoardItem, Figure, Film, Place, Step, films_of};
+use nova_layout::{BoardEditor, BoardItem, BoardTool, Figure, Film, Place, Step, films_of};
 
 const MM: i64 = 1_000_000;
 
@@ -507,4 +507,64 @@ fn the_values_of_an_item_are_set_in_a_step() {
     (History::default().execute_group(&mut project, step.name, step.commands)).unwrap();
     assert_eq!(project.board.tracks[&id(TRACK)].width, MM);
     assert_eq!(editor.set(&project, item(999), command), None);
+}
+
+#[test]
+fn a_net_is_shown_apart_from_the_others() {
+    let mut project = project();
+    let part = project.board.parts.get_mut(&id(PART)).unwrap();
+    part.symbol = Some(id(77));
+    part.nets = [("1".to_string(), "IN".to_string())].into();
+    let mut editor = BoardEditor::new(&project, 0);
+    let pad = part_of(&project).at;
+    let one = Point {
+        x: pad.x - 2 * MM,
+        ..pad
+    };
+    assert_eq!(editor.net_at(&project, one, MM / 10).as_deref(), Some("IN"));
+    assert_eq!(
+        editor.pad_at(&project, one, MM / 10),
+        Some((id(PART), "1".to_string()))
+    );
+    assert_eq!(
+        editor.pad_area(&project, id(PART), "1").unwrap().from.x,
+        one.x - MM / 2
+    );
+    assert_eq!(editor.pad_at(&project, pad, MM / 10), None);
+    assert_eq!(editor.pad_area(&project, id(PART), "9"), None);
+
+    editor.set_tool(BoardTool::Highlight);
+    editor.click(&project, one, MM / 10, false).unwrap();
+    assert_eq!(editor.highlight(), Some("IN"));
+    assert!(editor.selection().is_empty());
+    // It stays through changes, and goes once nothing else is to be put away.
+    editor.follow(&project, 1);
+    editor.cancel();
+    assert_eq!(
+        (editor.tool(), editor.highlight()),
+        (&BoardTool::Select, Some("IN"))
+    );
+    editor.cancel();
+    assert_eq!(editor.highlight(), None);
+}
+
+fn part_of(project: &Project) -> &Part {
+    &project.board.parts[&id(PART)]
+}
+
+#[test]
+fn a_change_beside_the_board_does_not_look_at_it_again() {
+    let mut project = project();
+    let mut editor = BoardEditor::new(&project, 0);
+    let place = |editor: &BoardEditor| std::ptr::from_ref(&editor.scene().marks()[0]);
+    let before = place(&editor);
+    project.name = "other".into();
+    editor.follow(&project, 1);
+    assert_eq!(editor.revision(), 1);
+    assert_eq!(place(&editor), before);
+    // A footprint that it uses is a part of it.
+    project.libraries.footprints[0].lands.pop();
+    let count = editor.scene().marks().len();
+    editor.follow(&project, 2);
+    assert!(editor.scene().marks().len() < count);
 }

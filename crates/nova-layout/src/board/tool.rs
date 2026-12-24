@@ -37,6 +37,8 @@ pub enum BoardTool {
     Via,
     /// Places holes without copper.
     Hole,
+    /// Shows the net that is clicked apart from the others.
+    Highlight,
     /// Draws figures. See [`BoardEditor::pen_tool`].
     Draw {
         /// What draws them.
@@ -160,6 +162,10 @@ impl BoardEditor {
                 self.pick(at, reach, add);
                 Ok(None)
             }
+            BoardTool::Highlight => {
+                self.highlight = self.net_at(project, at, reach);
+                Ok(None)
+            }
             BoardTool::Route(None) => {
                 let route = self.begin_route(project, at, reach);
                 self.set_route(route);
@@ -211,7 +217,12 @@ impl BoardEditor {
     }
 
     /// Where a click puts a via, and its net.
-    fn via_at(&self, project: &Project, at: Point, reach: i64) -> (Point, Option<String>) {
+    pub(super) fn via_at(
+        &self,
+        project: &Project,
+        at: Point,
+        reach: i64,
+    ) -> (Point, Option<String>) {
         let target = self.target(at, reach, |_| true);
         match target.on {
             Some((net, _)) => (target.at, net),
@@ -346,7 +357,7 @@ impl BoardEditor {
     pub fn preview(&self, project: &Project, cursor: Point, reach: i64) -> Preview {
         let on_grid = snap(cursor, self.grid);
         let marks = match &self.tool {
-            BoardTool::Select | BoardTool::Route(None) => Vec::new(),
+            BoardTool::Select | BoardTool::Highlight | BoardTool::Route(None) => Vec::new(),
             BoardTool::Route(Some(route)) => {
                 let (led, _, clash) = self.led(project, route, cursor, reach);
                 let marks = self.route_marks(project, &led);
@@ -405,7 +416,9 @@ impl BoardEditor {
             _ => false,
         };
         if !had_begun && std::mem::take(&mut self.tool) == BoardTool::Select {
+            // Both are put away at once, as on the schematic.
             self.select([]);
+            self.highlight = None;
         }
     }
 }
