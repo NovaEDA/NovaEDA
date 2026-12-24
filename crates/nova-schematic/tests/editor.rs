@@ -1,4 +1,6 @@
-use nova_core::{Command, Footprint, Id, LabelKind, Point, Project, Shape, SymbolLibrary, nets};
+use nova_core::{
+    Arrangement, Command, Footprint, Id, LabelKind, Point, Project, Shape, SymbolLibrary, nets,
+};
 use nova_parser::parser::sym_parser::parse_sym_str;
 use nova_schematic::{DEFAULT_SYMBOLS, Editor, GRID, Tool, snap};
 
@@ -208,6 +210,34 @@ fn moving_a_symbol_takes_the_wires_on_its_pins_along() {
     }
     assert!(editor.undo());
     assert_eq!(wires(&editor), [(g(0, 3), g(0, 17))]);
+}
+
+#[test]
+fn symbols_are_lined_up_and_their_wires_follow() {
+    let mut editor = editor();
+    let ids = [g(0, 0), g(10, 4), g(23, -3)].map(|at| place(&mut editor, at));
+    editor.add_wire(g(0, 3), g(10, 7)).unwrap();
+    editor.add_wire(g(10, 7), g(23, 0)).unwrap();
+    // The name of one is longer, which does not count.
+    editor.set_reference(ids[1], "R_with_a_long_name").unwrap();
+    let before = connected(&editor);
+    editor.select(ids);
+    editor.arrange_selection(Arrangement::Top).unwrap();
+    let places = |editor: &Editor| {
+        let symbols = &editor.project().schematic.symbols;
+        ids.map(|id| symbols[&id].at)
+    };
+    assert_eq!(places(&editor), [g(0, -3), g(10, -3), g(23, -3)]);
+    assert_eq!(connected(&editor), before);
+    assert_eq!(last_step(&editor), "Align 3 objects");
+
+    editor.arrange_selection(Arrangement::Across).unwrap();
+    // Half a step of the grid is no place for a pin.
+    assert_eq!(places(&editor), [g(0, -3), g(12, -3), g(23, -3)]);
+    assert_eq!(connected(&editor), before);
+    let steps = editor.history().len();
+    editor.arrange_selection(Arrangement::Middle).unwrap();
+    assert_eq!(editor.history().len(), steps, "they are so already");
 }
 
 #[test]

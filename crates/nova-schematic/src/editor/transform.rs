@@ -1,10 +1,11 @@
 //! Moving, turning and flipping what is selected.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap};
 
-use nova_core::{Command, Id, Object, PlacedSymbol, Point, Wire, snap};
+use nova_core::{Area, Arrangement, Command, Id, Object, PlacedSymbol, Point, Wire, arrange, snap};
 
 use super::{EditError, Editor, FULL_TURN, GRID, map_points};
+use crate::Layer;
 
 impl Editor {
     /// Moves what is selected. Wires on the pins of moved symbols and on the
@@ -18,43 +19,97 @@ impl Editor {
         if by == Point::default() {
             return Ok(());
         }
-        let moved = |point: Point| Point {
+        let moves = self.selection.iter().map(|id| (*id, by)).collect();
+        let name = self.step_name("Move");
+        self.move_each(name, &moves)
+    }
+
+    /// Lines up the selected symbols, labels and marks, or spreads them
+    /// evenly. They stay on the grid, and what is on their pins goes along.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::Command`] if an object cannot be changed.
+    pub fn arrange_selection(&mut self, how: Arrangement) -> Result<(), EditError> {
+        let framed = self.selection.iter();
+        let framed = framed.filter_map(|id| Some((*id, self.frame_of(*id)?)));
+        let (ids, areas): (Vec<Id>, Vec<Area>) = framed.unzip();
+        let moves = arrange(&areas, how).into_iter().map(|by| snap(by, GRID));
+        let moves: BTreeMap<Id, Point> = (ids.into_iter().zip(moves))
+            .filter(|(_, by)| *by != Point::default())
+            .collect();
+        if moves.is_empty() {
+            return Ok(());
+        }
+        let verb = match how {
+            Arrangement::Across | Arrangement::Down => "Spread",
+            _ => "Align",
+        };
+        let name = self.step_name(verb);
+        self.move_each(name, &moves)
+    }
+
+    /// What of an object is lined up with others: a symbol without its texts,
+    /// and of a label or a mark where it is.
+    fn frame_of(&self, id: Id) -> Option<Area> {
+        let at = match self.object(id)? {
+            Object::Symbol(symbol) => {
+                let items = self.drawing.items.iter();
+                let body = items.filter(|item| {
+                    item.id == Some(id) && matches!(item.layer, Layer::Symbol | Layer::Pin)
+                });
+                let ends = body.map(|item| item.figure.bounds());
+                let area = Area::around(ends.flat_map(|(low, high)| [low, high]));
+                return area.or(Area::around([symbol.at]));
+            }
+            Object::Label(label) => label.at,
+            Object::NoConnect(mark) => mark.at,
+            _ => return None,
+        };
+        Area::around([at])
+    }
+
+    /// Moves objects, each by its own way, together with what is on them.
+    fn move_each(&mut self, name: String, moves: &BTreeMap<Id, Point>) -> Result<(), EditError> {
+        let moved = |point: Point, by: Point| Point {
             x: point.x.saturating_add(by.x),
             y: point.y.saturating_add(by.y),
         };
-        let selected = self.selected();
-        let mut pins = HashSet::new();
-        let mut ends = HashSet::new();
-        for (id, object) in &selected {
-            match object {
+        // How far the pins and the ends of wires go that are at a place.
+        let mut pins = HashMap::new();
+        let mut ends = HashMap::new();
+        let mut commands = Vec::new();
+        for (id, by) in moves {
+            let Some(object) = self.object(*id) else {
+                continue;
+            };
+            match &object {
                 Object::Symbol(_) => {
                     let ends = self.index.pins.get(id).into_iter().flatten();
-                    pins.extend(ends.map(|point| (point.x, point.y)));
+                    pins.extend(ends.map(|point| ((point.x, point.y), *by)));
                 }
                 Object::Wire(wire) => {
-                    ends.extend([wire.from, wire.to].map(|point| (point.x, point.y)));
+                    ends.extend([wire.from, wire.to].map(|point| ((point.x, point.y), *by)));
                 }
                 _ => {}
             }
+            let object = map_points(object, &|point| moved(point, *by));
+            commands.push(Command::Replace(*id, object));
         }
-        ends.extend(pins.iter().copied());
-
-        let mut commands: Vec<Command> = (selected.into_iter())
-            .map(|(id, object)| Command::Replace(id, map_points(object, &moved)))
-            .collect();
+        ends.extend(pins.iter().map(|(place, by)| (*place, *by)));
 
         let schematic = &self.project.schematic;
-        let unselected = |id: &&Id| !self.selection.contains(id);
-        for id in schematic.wires.keys().filter(unselected) {
+        let stays = |id: &&Id| !moves.contains_key(id);
+        for id in schematic.wires.keys().filter(stays) {
             let wire = schematic.wires[id];
-            let goes = |point: Point| ends.contains(&(point.x, point.y));
-            let (from, to) = (goes(wire.from), goes(wire.to));
-            if !from && !to {
+            let way = |point: Point| ends.get(&(point.x, point.y)).copied();
+            let (from, to) = (way(wire.from), way(wire.to));
+            if from.is_none() && to.is_none() {
                 continue;
             }
             let new = Wire {
-                from: if from { moved(wire.from) } else { wire.from },
-                to: if to { moved(wire.to) } else { wire.to },
+                from: moved(wire.from, from.unwrap_or_default()),
+                to: moved(wire.to, to.unwrap_or_default()),
             };
             let bent = new.from.x != new.to.x && new.from.y != new.to.y;
             let level = wire.from.y == wire.to.y;
@@ -63,10 +118,9 @@ impl Editor {
                 commands.push(Command::Remove(*id));
             } else if bent && (level || upright) && from != to {
                 // Go on from the end that stays as before, then turn.
-                let (fixed, end) = if from {
-                    (new.to, new.from)
-                } else {
-                    (new.from, new.to)
+                let (fixed, end) = match from {
+                    Some(_) => (new.to, new.from),
+                    None => (new.from, new.to),
                 };
                 let corner = if level {
                     Point {
@@ -93,23 +147,21 @@ impl Editor {
                 commands.push(Command::Replace(*id, Object::Wire(new)));
             }
         }
-        let on_pin = |point: Point| pins.contains(&(point.x, point.y));
-        for id in schematic.labels.keys().filter(unselected) {
+        let pin_at = |point: Point| pins.get(&(point.x, point.y)).copied();
+        for id in schematic.labels.keys().filter(stays) {
             let label = &schematic.labels[id];
-            if on_pin(label.at) {
-                let label = map_points(Object::Label(label.clone()), &moved);
+            if let Some(by) = pin_at(label.at) {
+                let label = map_points(Object::Label(label.clone()), &|at| moved(at, by));
                 commands.push(Command::Replace(*id, label));
             }
         }
-        for id in schematic.no_connects.keys().filter(unselected) {
+        for id in schematic.no_connects.keys().filter(stays) {
             let mark = schematic.no_connects[id];
-            if on_pin(mark.at) {
-                let mark = map_points(Object::NoConnect(mark), &moved);
+            if let Some(by) = pin_at(mark.at) {
+                let mark = map_points(Object::NoConnect(mark), &|at| moved(at, by));
                 commands.push(Command::Replace(*id, mark));
             }
         }
-
-        let name = self.step_name("Move");
         self.execute(name, commands)
     }
 
