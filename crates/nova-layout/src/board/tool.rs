@@ -7,7 +7,7 @@ use nova_core::{
     Measure, Object, Pen, PenKind, Plane, Point, Project, Size, Via, Zone, is_inside, snap,
 };
 
-use super::route::{Route, via_marks};
+use super::route::{Route, RouteMode, via_marks};
 use super::scene::drawn_mark;
 use super::{BoardEditor, BoardItem, Step};
 use crate::draw::{THIN, hole_mark, ink_figure};
@@ -138,6 +138,16 @@ impl BoardEditor {
     /// Lets tracks bend at the other end of their way from now on.
     pub fn bend_otherwise(&mut self) {
         self.straight_first = !self.straight_first;
+    }
+
+    /// What tracks do where something is in their way.
+    pub fn mode(&self) -> RouteMode {
+        self.mode
+    }
+
+    /// Lets tracks do something else where something is in their way.
+    pub fn set_mode(&mut self, mode: RouteMode) {
+        self.mode = mode;
     }
 
     /// The route that is begun.

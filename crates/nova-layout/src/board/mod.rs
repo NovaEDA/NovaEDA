@@ -9,6 +9,7 @@ pub(crate) mod scene;
 mod tool;
 mod trail;
 mod twins;
+mod walk;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,7 +25,7 @@ use item::Change;
 
 pub use explain::Explained;
 pub use item::{BoardItem, object_of};
-pub use route::Route;
+pub use route::{Route, RouteMode};
 pub use scene::{BoardMark, Scene, films_of};
 pub use tool::{BoardTool, DrawnAs, Preview};
 pub use trail::Trails;
@@ -63,6 +64,7 @@ pub struct BoardEditor {
     width: Option<i64>,
     /// Whether tracks go along the grid before they bend, and not after.
     straight_first: bool,
+    mode: RouteMode,
     /// Whether tracks go along with what they end at.
     trailing: bool,
     /// The zone that was drawn last.
@@ -130,6 +132,7 @@ impl BoardEditor {
             tool: BoardTool::Select,
             width: None,
             straight_first: true,
+            mode: RouteMode::default(),
             trailing: true,
             last_zone: None,
             layer: Layer::Top,

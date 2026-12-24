@@ -417,20 +417,42 @@ impl Metal {
     /// The numbers of the copper whose surroundings, up to `beyond`, touch an
     /// area.
     pub fn copper_near(&self, area: &Area, beyond: i64) -> Vec<usize> {
-        near(&self.copper_tree, area, beyond)
+        in_area(&self.copper_tree, area, beyond)
+    }
+
+    /// The numbers of the copper that may be within `beyond` of a blob.
+    pub(crate) fn copper_by(&self, blob: &Blob, beyond: i64) -> Vec<usize> {
+        near(&self.copper_tree, blob, beyond)
+    }
+
+    /// The numbers of the holes that may be within `beyond` of a blob.
+    pub(crate) fn bores_by(&self, blob: &Blob, beyond: i64) -> Vec<usize> {
+        near(&self.bore_tree, blob, beyond)
     }
 
     /// The numbers of the holes whose surroundings, up to `beyond`, touch an
     /// area.
     pub fn bores_near(&self, area: &Area, beyond: i64) -> Vec<usize> {
-        near(&self.bore_tree, area, beyond)
+        in_area(&self.bore_tree, area, beyond)
     }
 }
 
-fn near(tree: &Tree, area: &Area, beyond: i64) -> Vec<usize> {
+fn in_area(tree: &Tree, area: &Area, beyond: i64) -> Vec<usize> {
     let mut found = Vec::new();
     tree.near(&grown(*area, beyond), |number| found.push(number));
     // So that nothing depends on how the tree was made.
+    found.sort_unstable();
+    found
+}
+
+/// The numbers of what may be within `beyond` of a blob.
+pub(crate) fn near(tree: &Tree, blob: &Blob, beyond: i64) -> Vec<usize> {
+    let [from, to] = blob.core[..] else {
+        return in_area(tree, &blob.area(), beyond);
+    };
+    let mut found = Vec::new();
+    let beyond = beyond.saturating_add(blob.radius);
+    tree.near_line(from, to, beyond, |number| found.push(number));
     found.sort_unstable();
     found
 }

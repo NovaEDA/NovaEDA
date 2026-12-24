@@ -4,14 +4,17 @@ use nova_core::units::format_mm;
 use nova_core::{Barred, Board, Kind, Project, Quantity};
 
 use super::Scene;
+use super::walk::{Hurdle, corners_around};
 use crate::check::SLACK;
-use crate::copper::{Case, Demand, edge_lines};
+use crate::copper::{Case, edge_lines, near};
+use crate::shape::Tree;
 use crate::{Blob, Layers, Owner};
 
 /// What copper stays away from that is not copper itself.
 #[derive(Debug, Default)]
 pub(super) struct Bounds {
     edges: Vec<Blob>,
+    edge_tree: Tree,
     keepouts: Vec<Barrier>,
 }
 
@@ -31,8 +34,10 @@ impl Bounds {
             barred: keepout.barred.iter().copied().collect(),
         });
         let edges = edge_lines(board).into_iter();
+        let edges: Vec<Blob> = edges.map(|(_, line)| line).collect();
         Bounds {
-            edges: edges.map(|(_, line)| line).collect(),
+            edge_tree: Tree::new(&edges.iter().map(Blob::area).collect::<Vec<_>>()),
+            edges,
             keepouts: keepouts.collect(),
         }
     }
@@ -53,71 +58,157 @@ pub(super) struct Planned {
     pub net: Option<u32>,
 }
 
-impl Scene {
-    /// Why planned copper cannot be on the board, if it cannot.
-    pub(super) fn clash(&self, project: &Project, planned: &Planned) -> Option<String> {
-        let near = |owner: Owner, gap: f64, wanted: Demand| {
-            is_near(gap, wanted).then(|| too_near(&owner.name(project), gap, wanted.least))
+/// Something that is in the way of planned copper.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Blocker<'b> {
+    what: What,
+    /// Its form.
+    pub blob: &'b Blob,
+    gap: f64,
+    wanted: i64,
+    /// How far the middle of what is planned has to be from that form.
+    pub away: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum What {
+    Of(Owner),
+    Edge,
+    Keepout,
+}
+
+impl Blocker<'_> {
+    /// The pieces of it that are in the way, and the corners around each. One
+    /// that is hollow has a piece on every side.
+    pub(super) fn hurdles(&self, planned: &Planned) -> impl Iterator<Item = (Blob, Hurdle)> {
+        let pieces = match self.blob.is_convex() {
+            true => vec![self.blob.clone()],
+            false => {
+                let sides = self.blob.sides();
+                let sides = sides.map(|(from, to)| Blob {
+                    core: vec![from, to],
+                    radius: self.blob.radius,
+                });
+                let away = (self.away - planned.blob.radius) as f64;
+                sides
+                    .filter(|side| side.gap(&planned.blob).width < away)
+                    .collect()
+            }
+        };
+        let away = self.away;
+        pieces.into_iter().map(move |piece| {
+            let corners = corners_around(&piece, away);
+            (piece, corners)
+        })
+    }
+
+    /// What is said about it.
+    fn message(&self, project: &Project) -> String {
+        let what = match self.what {
+            What::Of(owner) => owner.name(project),
+            What::Edge => "the edge".to_string(),
+            What::Keepout => return "In a keepout".to_string(),
+        };
+        too_near(&what, self.gap, self.wanted)
+    }
+}
+
+/// The board that copper is planned for.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Ground<'b> {
+    scene: &'b Scene,
+}
+
+impl<'b> Ground<'b> {
+    pub(super) fn new(scene: &'b Scene) -> Self {
+        Ground { scene }
+    }
+
+    /// Everything that is in the way of planned copper.
+    pub(super) fn blockers(&self, planned: &Planned) -> Vec<Blocker<'b>> {
+        let mut found = Vec::new();
+        let mut check = |what: What, blob: &'b Blob, own: &Blob, wanted: i64| {
+            let gap = blob.gap(own).width;
+            if is_near(gap, wanted) {
+                found.push(Blocker {
+                    what,
+                    blob,
+                    gap,
+                    wanted,
+                    away: wanted.saturating_add(own.radius),
+                });
+            }
         };
         let Planned { blob, net, .. } = planned;
-        let metal = &self.metal;
+        let metal = &self.scene.metal;
         let demands = metal.demands();
-        let case = self.case(planned);
-        let copper = metal.copper_near(&blob.area(), metal.most_clearance());
-        let found = copper.into_iter().find_map(|number| {
+        let case = self.scene.case(planned);
+        for number in metal.copper_by(blob, metal.most_clearance()) {
             let other = &metal.copper[number];
             let layers = other.layers.common(planned.layers);
             if other.net == *net || layers.is_empty() {
-                return None;
+                continue;
             }
             let two = metal.copper_case(number);
             let wanted = demands.between(Quantity::Clearance, &case, two, layers);
-            near(other.owner, other.blob.gap(blob).width, wanted)
-        });
-        if found.is_some() {
-            return found;
+            check(What::Of(other.owner), &other.blob, blob, wanted.least);
         }
-        let quantity = Quantity::HoleClearance;
-        let bores = metal.bores_near(&blob.area(), demands.most(quantity));
-        let found = bores.into_iter().find_map(|number| {
-            let bore = &metal.bores[number];
-            let layers = bore.layers.common(planned.layers);
-            let is_own = bore.is_plated && bore.net == *net;
-            if is_own || layers.is_empty() {
-                return None;
-            }
-            let wanted = demands.between(quantity, &case, metal.bore_case(number), layers);
-            near(bore.owner, bore.blob.gap(blob).width, wanted)
-        });
-        if found.is_some() {
-            return found;
-        }
-        if let Some(drill) = &planned.drill {
-            let quantity = Quantity::HoleGap;
-            let bores = metal.bores_near(&drill.area(), demands.most(quantity));
-            let found = bores.into_iter().find_map(|number| {
+        let mut holes = |quantity: Quantity, own: &Blob, is_connected: bool| {
+            for number in metal.bores_by(own, demands.most(quantity)) {
                 let bore = &metal.bores[number];
                 let layers = bore.layers.common(planned.layers);
+                let is_own = is_connected && bore.is_plated && bore.net == *net;
+                if is_own || layers.is_empty() {
+                    continue;
+                }
                 let wanted = demands.between(quantity, &case, metal.bore_case(number), layers);
-                near(bore.owner, bore.blob.gap(drill).width, wanted)
-            });
-            if found.is_some() {
-                return found;
+                check(What::Of(bore.owner), &bore.blob, own, wanted.least);
+            }
+        };
+        holes(Quantity::HoleClearance, blob, true);
+        if let Some(drill) = &planned.drill {
+            holes(Quantity::HoleGap, drill, false);
+        }
+        let bounds = &self.scene.bounds;
+        let wanted = demands.of(Quantity::EdgeClearance, &case, planned.layers);
+        for number in near(&bounds.edge_tree, blob, wanted.least) {
+            check(What::Edge, &bounds.edges[number], blob, wanted.least);
+        }
+        for keepout in &bounds.keepouts {
+            let is_for = keepout.barred.contains(&planned.kind)
+                && !keepout.layers.common(planned.layers).is_empty();
+            let gap = match is_for {
+                true => keepout.area.gap(blob).width,
+                false => continue,
+            };
+            if gap < 0.0 {
+                found.push(Blocker {
+                    what: What::Keepout,
+                    blob: &keepout.area,
+                    gap,
+                    wanted: 0,
+                    away: blob.radius,
+                });
             }
         }
-        let gaps = self.bounds.edges.iter().map(|edge| edge.gap(blob).width);
-        let gap = gaps.fold(f64::INFINITY, f64::min);
-        let wanted = demands.of(Quantity::EdgeClearance, &case, planned.layers);
-        if is_near(gap, wanted) {
-            return Some(too_near("the edge", gap, wanted.least));
-        }
-        let mut keepouts = self.bounds.keepouts.iter();
-        let is_barred = keepouts.any(|keepout| {
-            keepout.barred.contains(&planned.kind)
-                && !keepout.layers.common(planned.layers).is_empty()
-                && keepout.area.gap(blob).width < 0.0
-        });
-        is_barred.then(|| "In a keepout".to_string())
+        found
+    }
+
+    /// Why planned copper cannot be on the board, if it cannot.
+    pub(super) fn clash(&self, project: &Project, planned: &Planned) -> Option<String> {
+        let found = self.blockers(planned);
+        let first = found.first()?;
+        // Of the edge it is the nearest place.
+        let same = found.iter().filter(|other| other.what == first.what);
+        let nearest = same.min_by(|a, b| a.gap.total_cmp(&b.gap));
+        nearest.map(|blocker| blocker.message(project))
+    }
+}
+
+impl Scene {
+    /// Why planned copper cannot be on the board, if it cannot.
+    pub(super) fn clash(&self, project: &Project, planned: &Planned) -> Option<String> {
+        Ground::new(self).clash(project, planned)
     }
 
     /// What the rules ask about copper that is planned.
@@ -140,13 +231,13 @@ impl Scene {
         let (case, other) = (self.case(one), self.case(two));
         let demands = self.metal.demands();
         let wanted = demands.between(Quantity::HoleGap, &case, &other, layers);
-        is_near(gap, wanted).then(|| too_near("another via", gap, wanted.least))
+        is_near(gap, wanted.least).then(|| too_near("another via", gap, wanted.least))
     }
 }
 
 /// Whether a gap is less than what is wanted, or not there at all.
-fn is_near(gap: f64, wanted: Demand) -> bool {
-    gap <= 0.0 || gap + SLACK < wanted.least as f64
+fn is_near(gap: f64, wanted: i64) -> bool {
+    gap <= 0.0 || gap + SLACK < wanted as f64
 }
 
 /// Such as `Only 0.1mm from R1.2, which takes 0.2mm`.

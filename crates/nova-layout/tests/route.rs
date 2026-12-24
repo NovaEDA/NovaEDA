@@ -7,7 +7,7 @@ use nova_core::{
     LandKind, Layer, NetClass, Object, Part, PenKind, Plane, Point, Project, Quantity, Rules, Side,
     Size, Sizes, Span, Track, Via, Zone,
 };
-use nova_layout::{Blob, BoardEditor, BoardItem, BoardTool, DrawnAs, Owner, Step};
+use nova_layout::{Blob, BoardEditor, BoardItem, BoardTool, DrawnAs, Owner, RouteMode, Step};
 
 const MM: i64 = 1_000_000;
 
@@ -78,10 +78,68 @@ impl Bench {
             via: MM,
             drill: MM / 2,
         };
+        let mut editor = BoardEditor::new(&project, 0);
+        editor.set_mode(RouteMode::Stop);
         Bench {
-            editor: BoardEditor::new(&project, 0),
+            editor,
             project,
             revision: 0,
+        }
+    }
+
+    /// The same, with other copper on it, where tracks go around that.
+    fn around(objects: Vec<Object>) -> Self {
+        let mut bench = Bench::new();
+        let commands = objects.into_iter().enumerate();
+        let commands = commands.map(|(at, object)| Command::Add(id(100 + at as u128), object));
+        bench.take(Step {
+            name: String::new(),
+            commands: commands.collect(),
+        });
+        bench.editor.set_mode(RouteMode::Around);
+        bench
+    }
+
+    /// The tracks of a net.
+    fn of(&self, net: &str) -> Vec<&Track> {
+        let mut tracks = self.tracks();
+        tracks.retain(|track| track.net.as_deref() == Some(net));
+        tracks
+    }
+
+    /// Fails if copper is nearer to other copper or to the edge than it may
+    /// be.
+    fn check(&self) {
+        let metal = &self.editor.scene().metal;
+        let edges: Vec<Blob> = (Contour::rectangle(mm(0, 0), mm(60, 40)).points().windows(2))
+            .map(|ends| Blob::line(ends[0], ends[1], 0))
+            .collect();
+        let limits = self.project.board.rules.limits;
+        for (number, one) in metal.copper.iter().enumerate() {
+            for two in &metal.copper[number + 1..] {
+                if one.net != two.net && !one.layers.common(two.layers).is_empty() {
+                    let gap = one.blob.gap(&two.blob).width;
+                    assert!(
+                        gap >= (MM / 5) as f64 - 1_000.0,
+                        "{one:?} and {two:?}: {gap}"
+                    );
+                }
+            }
+            if !matches!(one.owner, Owner::Land(..)) {
+                for edge in &edges {
+                    let gap = one.blob.gap(edge).width;
+                    assert!(gap >= limits.edge_clearance as f64 - 1_000.0);
+                }
+            }
+        }
+        for (number, one) in metal.bores.iter().enumerate() {
+            for two in &metal.bores[number + 1..] {
+                let gap = one.blob.gap(&two.blob).width;
+                assert!(
+                    gap >= limits.hole_gap as f64 - 1_000.0,
+                    "{one:?} and {two:?}"
+                );
+            }
         }
     }
 
@@ -654,6 +712,143 @@ fn ink_and_holes_are_drawn() {
     assert!(hole.at == mm(55, 35) && hole.drill.width > 0);
 }
 
+/// How long tracks are together, in millimeters.
+fn length(tracks: &[&Track]) -> f64 {
+    let lengths = tracks.iter().map(|track| {
+        let (x, y) = (track.to.x - track.from.x, track.to.y - track.from.y);
+        (x as f64).hypot(y as f64) / MM as f64
+    });
+    lengths.sum()
+}
+
+/// A track of the net `B`.
+fn wall(from: Point, to: Point) -> Object {
+    Object::Track(Track {
+        from,
+        to,
+        width: MM,
+        layer: Layer::Top,
+        net: Some("B".into()),
+    })
+}
+
+#[test]
+fn a_track_goes_around_what_is_in_its_way() {
+    let mut bench = Bench::around(vec![wall(mm(20, 5), mm(20, 25))]);
+    bench.route();
+    bench.click(mm(8, 10)).unwrap();
+    let preview = bench.editor.preview(&bench.project, mm(28, 20), 0);
+    assert_eq!(preview.clash, None);
+    assert_eq!(bench.click(mm(28, 20)), Ok(Some("Route A".into())));
+    assert_eq!(bench.open("A"), 0);
+    let tracks = bench.of("A");
+    assert!(tracks.iter().all(|track| is_neat(track)), "{tracks:?}");
+    // Below it is the shorter way: down by 15.825 mm, of which 11.658 mm are
+    // halfway between, along the end of it, and 5.825 mm up again.
+    let length = length(&tracks);
+    assert!(length < 31.41, "{length}: {tracks:?}");
+    assert_eq!(tracks.len(), 4, "{tracks:?}");
+    bench.check();
+}
+
+#[test]
+fn a_track_finds_its_way_out_of_a_corner() {
+    // A box around the pad that is open on the far side.
+    let walls = vec![
+        wall(mm(13, 5), mm(13, 17)),
+        wall(mm(13, 17), mm(4, 17)),
+        wall(mm(13, 5), mm(4, 5)),
+    ];
+    let mut bench = Bench::around(walls);
+    bench.route();
+    bench.click(mm(8, 10)).unwrap();
+    assert!(bench.click(mm(28, 20)).unwrap().is_some());
+    assert_eq!(bench.open("A"), 0);
+    bench.check();
+}
+
+#[test]
+fn a_track_that_has_no_way_says_what_is_there() {
+    let mut bench = Bench::around(vec![fence(Layer::Top)]);
+    bench.route();
+    bench.click(mm(8, 10)).unwrap();
+    bench.click(mm(8, 15)).unwrap();
+    let error = bench.click(mm(28, 20)).unwrap_err();
+    assert!(error.contains("track (B)"), "{error}");
+    let preview = bench.editor.preview(&bench.project, mm(28, 20), 0);
+    assert_eq!(preview.clash, Some(error));
+}
+
+#[test]
+fn a_track_goes_as_near_as_it_can() {
+    let mut bench = Bench::around(vec![wall(mm(20, 5), mm(20, 25))]);
+    bench.route();
+    bench.click(mm(8, 10)).unwrap();
+    // On the wall, a little left of its middle.
+    let at = Point {
+        x: 20 * MM - 1,
+        y: 15 * MM,
+    };
+    assert_eq!(bench.click(at), Ok(None));
+    let end = bench.editor.route().unwrap().end();
+    assert_eq!((end.x, end.y), (20 * MM - 825_000, 15 * MM));
+    let step = bench.editor.finish(&bench.project);
+    bench.done(step);
+    bench.check();
+}
+
+#[test]
+fn a_click_is_taken_back_with_all_that_it_led_around() {
+    let mut bench = Bench::around(vec![wall(mm(20, 5), mm(20, 25))]);
+    bench.route();
+    bench.click(mm(8, 10)).unwrap();
+    bench.click(mm(8, 12)).unwrap();
+    assert_eq!(bench.click(mm(30, 12)), Ok(None));
+    assert!(bench.editor.step_back());
+    assert_eq!(bench.editor.route().unwrap().end(), mm(8, 12));
+    assert!(bench.editor.step_back());
+    assert_eq!(bench.editor.route().unwrap().end(), mm(8, 10));
+}
+
+#[test]
+fn nothing_that_was_led_around_is_too_near() {
+    let mut seed = 11;
+    let mut accepted = 0;
+    for _ in 0..20 {
+        let posts = (0..12).map(|_| {
+            Object::Via(Via {
+                at: Point {
+                    x: 14 * MM + random(&mut seed, 12) * MM,
+                    y: 3 * MM + random(&mut seed, 34) * MM,
+                },
+                size: MM,
+                drill: MM / 2,
+                net: Some("B".into()),
+                ..Via::default()
+            })
+        });
+        let mut bench = Bench::around(posts.collect());
+        for (from, to) in [(mm(8, 10), mm(28, 20)), (mm(10, 14), mm(30, 24))] {
+            bench.route();
+            bench.click(from).unwrap();
+            accepted += usize::from(bench.click(to).is_ok());
+        }
+        let metal = &bench.editor.scene().metal;
+        let own = metal
+            .copper
+            .iter()
+            .filter(|copper| matches!(copper.owner, Owner::Track(_)));
+        for one in own {
+            for two in metal.copper.iter().filter(|two| two.net != one.net) {
+                let gap = one.blob.gap(&two.blob).width;
+                let is_apart = one.layers.common(two.layers).is_empty();
+                assert!(is_apart || gap >= (MM / 5) as f64 - 1_000.0, "{gap}");
+            }
+        }
+    }
+    assert!(accepted > 30, "{accepted}");
+}
+
 /// Numbers that look random and are the same every time.
 fn random(seed: &mut u64, below: i64) -> i64 {
     *seed = seed
@@ -701,37 +896,7 @@ fn nothing_that_is_accepted_is_too_near() {
             let step = bench.editor.finish(&bench.project);
             bench.done(step);
         }
-        let metal = &bench.editor.scene().metal;
-        let edges: Vec<Blob> = (Contour::rectangle(mm(0, 0), mm(60, 40)).points().windows(2))
-            .map(|ends| Blob::line(ends[0], ends[1], 0))
-            .collect();
-        let limits = bench.project.board.rules.limits;
-        for (number, one) in metal.copper.iter().enumerate() {
-            for two in &metal.copper[number + 1..] {
-                if one.net != two.net && !one.layers.common(two.layers).is_empty() {
-                    let gap = one.blob.gap(&two.blob).width;
-                    assert!(
-                        gap >= (MM / 5) as f64 - 1_000.0,
-                        "{one:?} and {two:?}: {gap}"
-                    );
-                }
-            }
-            if !matches!(one.owner, Owner::Land(..)) {
-                for edge in &edges {
-                    let gap = one.blob.gap(edge).width;
-                    assert!(gap >= limits.edge_clearance as f64 - 1_000.0);
-                }
-            }
-        }
-        for (number, one) in metal.bores.iter().enumerate() {
-            for two in &metal.bores[number + 1..] {
-                let gap = one.blob.gap(&two.blob).width;
-                assert!(
-                    gap >= limits.hole_gap as f64 - 1_000.0,
-                    "{one:?} and {two:?}"
-                );
-            }
-        }
+        bench.check();
     }
     assert!(accepted > 100 && refused > 100, "{accepted} and {refused}");
 }
