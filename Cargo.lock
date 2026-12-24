@@ -2146,6 +2146,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova-layout"
+version = "0.1.0"
+dependencies = [
+ "nova-core",
+ "nova-parser",
+ "thiserror 2.0.22",
+]
+
+[[package]]
 name = "nova-parser"
 version = "0.1.0"
 dependencies = [

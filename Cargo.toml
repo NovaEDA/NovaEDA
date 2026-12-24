@@ -4,6 +4,7 @@ members = [
     "crates/nova-parser",
     "crates/nova-core",
     "crates/nova-schematic",
+    "crates/nova-layout",
     "crates/nova-cli",
     "crates/nova-app",
 ]
