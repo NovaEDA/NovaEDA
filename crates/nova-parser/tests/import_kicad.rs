@@ -568,6 +568,75 @@ fn a_small_file_cannot_fill_the_memory() {
 }
 
 #[test]
+fn a_long_name_is_not_copied_without_end() {
+    let dir = TempDir::new();
+    let fails = |what: &str, text: &str| {
+        dir.write("a.kicad_sch", text);
+        let error = import_design(dir.0.join("a.kicad_sch")).err();
+        let error = error.unwrap_or_else(|| panic!("{what}: nothing is wrong"));
+        assert!(error.message.contains("too large"), "{what}: {error}");
+    };
+    let long = "a".repeat(100_000);
+    let many = |item: &dyn Fn(usize) -> String| (0..2000).map(item).collect::<String>();
+    let label = |i| format!("(label \"N{i}\" (at {i} 0 0))");
+
+    // The name of a sheet is in front of the names on it.
+    dir.write("child.kicad_sch", &sheet(&many(&label)));
+    let child = |name: &str| sub_sheet(name, "child.kicad_sch", 5, "IN", "0 0");
+    fails("labels of a sheet", &sheet(&child(&long)));
+    let power = "(symbol (lib_id \"power:GND\") (at 0 0 0) (property \"Value\" \"V\"))";
+    let local = sheet(&power.repeat(2000)).replace("(power)", "(power local)");
+    dir.write("child.kicad_sch", &local);
+    fails("supplies of a sheet", &sheet(&child(&long)));
+    let inner = many(&|i| sub_sheet(&format!("S{i}"), "b.kicad_sch", 6, "", "0 0"));
+    let inner = inner.replace("(pin \"\" input (at 0 0 180))", "");
+    dir.write("child.kicad_sch", &sheet(&inner));
+    fails("sheets of a sheet", &sheet(&child(&long)));
+
+    // So is its ID in front of what is on it.
+    dir.write(
+        "child.kicad_sch",
+        &sheet(&"(symbol (lib_id \"Device:R\") (at 0 0 0))".repeat(2000)),
+    );
+    let id = Uuid::from_u128(5).to_string();
+    fails(
+        "symbols of a sheet",
+        &sheet(&child("S").replace(&id, &long)),
+    );
+
+    // One symbol with many pins.
+    let pins = |kind: &str, number: &str| {
+        many(&|i| {
+            format!("(pin {kind} line (at {i} 0 0) (length 1) (name \"\") (number \"{number}\"))")
+        })
+    };
+    let one = |mark: &str, kind: &str, properties: &str| {
+        let pins = pins(kind, "1");
+        format!(
+            "(kicad_sch (version 20231120) (lib_symbols (symbol \"x:A\" {mark} \
+             (symbol \"A_1_1\" {pins}))) (symbol (lib_id \"x:A\") (at 0 0 0) {properties}))"
+        )
+    };
+    let value = format!("(property \"Value\" \"{long}\")");
+    fails("a supply", &one("(power)", "power_in", &value));
+    let reference = format!("(property \"Reference\" \"{long}\")");
+    fails("pins of one number", &one("", "passive", &reference));
+
+    // Labels that get the name of their net.
+    let links = many(&|i| format!("(hierarchical_label \"H{i}\" (at {i} 0 0))"));
+    let net = format!(
+        "{} (global_label \"{long}\" (at 0 0 0)) {links}",
+        wire("0 0", "2000 0")
+    );
+    fails("labels of a net", &sheet(&net));
+
+    // Buses that are one take the names of the first.
+    let buses = many(&|i| format!("(label \"{{B{i}}}\" (at {i} 0 0))"));
+    let bus = format!("(bus (pts (xy 0 0) (xy 2000 0))) (label \"{{{long}}}\" (at 0 0 0)) {buses}");
+    fails("buses", &sheet(&bus));
+}
+
+#[test]
 fn what_is_taken_over_can_be_saved_and_opened() {
     let dir = TempDir::new();
     let items = [

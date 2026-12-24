@@ -511,6 +511,37 @@ fn a_small_file_cannot_fill_the_memory() {
 }
 
 #[test]
+fn a_long_name_is_not_copied_without_end() {
+    let dir = TempDir::new();
+    let fails = |what: &str, text: &str| {
+        dir.write("a.sch", text);
+        let error = import_design(dir.0.join("a.sch")).err();
+        let error = error.unwrap_or_else(|| panic!("{what}: nothing is wrong"));
+        assert!(error.message.contains("too large"), "{what}: {error}");
+    };
+    let long = "a".repeat(100_000);
+    let wires: Vec<String> = (0..2000)
+        .map(|i| wire(0.0, f64::from(i), 1.0, f64::from(i)))
+        .collect();
+    let wires: Vec<&str> = wires.iter().map(String::as_str).collect();
+    fails(
+        "pieces of a net",
+        &schematic("", &[("", &net(&long, &wires))]),
+    );
+
+    // Pins that connect themselves by their name.
+    let parts: String = (0..2000)
+        .map(|i| part(&format!("G{i}"), "GND", "", ""))
+        .collect();
+    let instances: String = (0..2000)
+        .map(|i| instance(&format!("G{i}"), "1", 0.0, 0.0, "R0"))
+        .collect();
+    let text = schematic(&parts, &[(&instances, "")]);
+    let text = text.replace("pin name=\"GND\"", &format!("pin name=\"{long}\""));
+    fails("supplies", &text);
+}
+
+#[test]
 fn what_is_taken_over_can_be_saved_and_opened() {
     let dir = TempDir::new();
     let parts =

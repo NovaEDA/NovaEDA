@@ -72,10 +72,9 @@ pub(super) fn read(
     for sheet in members(node, "sheets", "sheet") {
         reader.sheet(sheet)?;
     }
-    reader.name_nets();
+    (reader.name_nets()).map_err(|why| Wrong::new(node, why))?;
     reader.connect_supplies()?;
-    reader.finish(project);
-    Ok(())
+    (reader.finish(project)).map_err(|why| Wrong::new(node, why))
 }
 
 struct Reader<'a, 'r> {
@@ -268,7 +267,7 @@ impl<'a> Reader<'a, '_> {
 
     /// Puts labels where a net is in several pieces or has a name that
     /// somebody gave it.
-    fn name_nets(&mut self) {
+    fn name_nets(&mut self) -> Result<(), &'static str> {
         for (net, pieces) in std::mem::take(&mut self.pieces) {
             let name = self.names.of(net);
             // `N$12` is what EAGLE calls a net that was given no name.
@@ -284,10 +283,12 @@ impl<'a> Reader<'a, '_> {
                 if labels.is_empty() && needs_name {
                     labels.extend(piece.spots.first().map(|at| (*at, LabelKind::Signal)));
                 }
+                self.room.take(labels.len(), name.len())?;
                 let labels = labels.into_iter().map(|(at, kind)| label(&name, kind, at));
                 self.pages[piece.page].labels.extend(labels);
             }
         }
+        Ok(())
     }
 
     /// Connects pins for power by their name if nothing is attached to them,
@@ -304,6 +305,7 @@ impl<'a> Reader<'a, '_> {
                 let mut labels = Vec::new();
                 for pin in powers {
                     let name = self.names.of(pin.supply_name());
+                    (self.room.take(1, name.len())).map_err(|why| Wrong::new(used.node, why))?;
                     let found = self.pins.get(&(part, gate.name, pin.name));
                     let at = found.map_or(pin.pin.at, |(_, at)| *at);
                     labels.push(label(&name, supply_kind(&name), at));
@@ -346,7 +348,7 @@ impl<'a> Reader<'a, '_> {
         Ok(())
     }
 
-    fn finish(mut self, project: &mut Project) {
+    fn finish(mut self, project: &mut Project) -> Result<(), &'static str> {
         // What EAGLE says about each pin, by its ID and number in Nova.
         let mut wanted: HashMap<(Id, &str), OnNet> = HashMap::new();
         for (&part, used) in &self.used {
@@ -377,7 +379,8 @@ impl<'a> Reader<'a, '_> {
             self.pages,
             Vec::new(),
             &mut self.ids,
-        );
+            &mut self.room,
+        )?;
         let joined = (nets(project).iter())
             .filter(|net| {
                 let pins = net.pins.iter();
@@ -391,6 +394,7 @@ impl<'a> Reader<'a, '_> {
                  joined to it"
             ));
         }
+        Ok(())
     }
 }
 

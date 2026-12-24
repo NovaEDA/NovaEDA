@@ -164,8 +164,9 @@ impl<'a> Libraries<'a> {
             };
             for node in symbol.children() {
                 if node.has_tag_name("pin") {
-                    let (role, pin) = pin(node)?;
                     let name = text(node, "name")?;
+                    (room.take_texts([name])).map_err(|why| Wrong::new(part, why))?;
+                    let (role, pin) = pin(node)?;
                     let numbers = pads.remove(&(own.name, name));
                     // Without a pad the name has to do.
                     let numbers = numbers.filter(|numbers| !numbers.is_empty());

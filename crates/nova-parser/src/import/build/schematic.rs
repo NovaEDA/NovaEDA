@@ -8,7 +8,7 @@ use nova_core::{
 };
 
 use super::page::{NewLabel, Page, Place, Reach, arrange};
-use super::{Ids, point, unused};
+use super::{Ids, Room, point, unused};
 use crate::import::curves::Spot;
 
 /// A part of the schematic. Its units are on the pages.
@@ -61,6 +61,7 @@ pub(crate) type NetName = (String, Reach);
 
 /// Makes the schematic and the symbol library `library` of a project.
 /// `same_nets` are pairs of names that are one net although no label shows it.
+/// It fails if there is too little `room` for the names of the nets.
 pub(crate) fn finish_schematic(
     project: &mut Project,
     library: &str,
@@ -68,7 +69,8 @@ pub(crate) fn finish_schematic(
     pages: Vec<Page>,
     mut same_nets: Vec<[NetName; 2]>,
     ids: &mut Ids,
-) {
+    room: &mut Room,
+) -> Result<(), &'static str> {
     let page = arrange(pages);
     let mut labels = page.labels;
     let mut units: Vec<Vec<(Vec<Shape>, Place)>> = parts.iter().map(|_| Vec::new()).collect();
@@ -82,7 +84,7 @@ pub(crate) fn finish_schematic(
         let Some(&(_, first)) = units.first() else {
             continue;
         };
-        let (mut shapes, place) = if units.len() == 1 {
+        let (mut shapes, place): (Vec<Shape>, _) = if units.len() == 1 {
             (
                 units.into_iter().flat_map(|(shapes, _)| shapes).collect(),
                 first,
@@ -99,6 +101,9 @@ pub(crate) fn finish_schematic(
             };
             (units.into_iter().flat_map(put).collect(), place)
         };
+        // Nets are named after the parts on them, one for each pin at most.
+        let pins = shapes.iter().filter(|shape| matches!(shape, Shape::Pin(_)));
+        room.take(pins.count(), part.reference.len())?;
         keep_first_pins(&mut shapes, &part.reference, &place, &mut labels);
         let lib = part.info.map(|info| {
             let name = symbols.add(&part.group, SymbolInfo { shapes, ..info });
@@ -157,7 +162,7 @@ pub(crate) fn finish_schematic(
     if !symbols.groups.is_empty() {
         project.libraries.symbols.push(symbols.finish(library));
     }
-    settle_names(project, &reaches, &same_nets);
+    settle_names(project, &reaches, &same_nets, room)
 }
 
 /// Leaves only the first pin of each number. Pins of one number are one pin,
@@ -259,7 +264,8 @@ fn settle_names(
     project: &mut Project,
     reaches: &HashMap<String, Reach>,
     same_nets: &[[NetName; 2]],
-) {
+    room: &mut Room,
+) -> Result<(), &'static str> {
     let found = nets(project);
     // Names that are one net, as a forest.
     let mut numbers: HashMap<&str, usize> = HashMap::new();
@@ -316,8 +322,12 @@ fn settle_names(
             && let Some(&best) = best.get(&root(&mut parents, item))
             && best != item
         {
+            room.take(1, names[best].len())?;
             renamed.insert(names[item].to_string(), names[best].to_string());
         }
+    }
+    for label in project.schematic.labels.values() {
+        room.take(1, renamed.get(&label.name).map_or(0, String::len))?;
     }
     let mut seen = HashSet::new();
     project.schematic.labels.retain(|_, label| {
@@ -329,4 +339,5 @@ fn settle_names(
         }
         seen.insert((label.at, label.name.clone()))
     });
+    Ok(())
 }

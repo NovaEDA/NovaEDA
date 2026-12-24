@@ -71,7 +71,9 @@ pub(super) fn read(
         reader.pages,
         reader.same_nets,
         &mut ids,
-    );
+        &mut reader.room,
+    )
+    .map_err(|why| ImportError::new(file, why))?;
     Ok(reader.symbols)
 }
 
@@ -230,6 +232,7 @@ impl Reader<'_> {
                         .map_err(|why| node.error(why))?;
                 }
                 "sheet" => {
+                    (self.room.take(1, path.len() + scope.len())).map_err(|why| node.error(why))?;
                     let sheet = inner_sheet(node, items, scope, &mut names)?;
                     for (node, items) in children(items, "pin") {
                         let text = net_name(node, items)?;
@@ -258,7 +261,7 @@ impl Reader<'_> {
         }
         self.look_for_touching(&page, &junctions);
         page.join_at(&junctions, &mut self.ids);
-        buses.finish(&mut self.same_nets);
+        (buses.finish(&mut self.same_nets, &mut self.room)).map_err(|why| root.error(why))?;
         self.pages.push(page);
         Ok(inner)
     }
@@ -331,6 +334,9 @@ impl Reader<'_> {
         add_properties(&mut properties, items);
         let texts = properties.iter().flat_map(|(name, value)| [*name, *value]);
         (self.room.take_texts(texts)).map_err(|why| node.error(why))?;
+        // The path of the symbol is made of those of its sheets.
+        let path_length = self.root.as_ref().map_or(0, String::len) + path.len();
+        (self.room.take(1, path_length)).map_err(|why| node.error(why))?;
         let property = |wanted: &str| {
             let found = properties.iter().find(|(name, _)| *name == wanted);
             found.map(|(_, value)| clean(value))
@@ -370,16 +376,17 @@ impl Reader<'_> {
         if power.is_some() || reference.starts_with('#') {
             // It is no part. Its supply pins name the net they are on.
             let is_local = power.is_some_and(|rest| rest.first().and_then(word) == Some("local"));
+            let supply = plain_name(&value);
+            let kind = supply_kind(&supply);
             for shape in &shapes {
                 let (Some(_), Shape::Pin(pin)) = (power, shape) else {
                     continue;
                 };
-                let name = plain_name(&value);
-                let kind = supply_kind(&name);
+                (self.room.take(1, scope.len() + supply.len())).map_err(|why| node.error(why))?;
                 let (name, reach) = match pin.kind {
-                    PinKind::PowerIn if name.is_empty() => continue,
-                    PinKind::PowerIn if is_local => (scoped(scope, &name), Reach::Local),
-                    PinKind::PowerIn => (name, Reach::Global),
+                    PinKind::PowerIn if supply.is_empty() => continue,
+                    PinKind::PowerIn if is_local => (scoped(scope, &supply), Reach::Local),
+                    PinKind::PowerIn => (supply.clone(), Reach::Global),
                     // A flag that only says that the net is supplied. It
                     // becomes a power label with the name of the net.
                     PinKind::PowerOut => {

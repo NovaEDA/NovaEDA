@@ -72,8 +72,8 @@ pub(super) const PADS_ON_BOTH_SIDES: &str =
 
 /// How many bytes may still be copied from one place of a file to many.
 ///
-/// Every use of a symbol takes a copy of it. Without a limit a small file
-/// could fill the memory that way.
+/// Every use of a symbol takes a copy of it, and every label one of the name
+/// of its net. Without a limit a small file could fill the memory that way.
 #[derive(Debug)]
 pub(super) struct Room(usize);
 
