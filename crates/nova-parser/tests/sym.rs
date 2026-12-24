@@ -120,7 +120,8 @@ fn accepts_web_addresses_and_relative_paths_only() {
 fn rejects_mistakes() {
     let pin = |n: &str| format!("(pin {n} :passive :at 0mm 0mm :len 1mm :toward up)");
     for (body, expected) in [
-        ("(circle)".to_string(), "unknown"),
+        ("(blob)".to_string(), "unknown"),
+        ("(circle :at 0mm 0mm)".into(), "needs `:radius`"),
         (
             "(symbol \"a\" :colour \"red\")".into(),
             "unexpected `:colour`",
@@ -299,4 +300,30 @@ fn resolves_every_symbol_in_file_order() {
     for (path, symbol) in &all {
         assert_eq!(library.resolve(path).as_ref(), Some(symbol), "{path}");
     }
+}
+
+#[test]
+fn reads_and_writes_every_figure() {
+    let text = r#"(symbols "test"
+  (format 1)
+  (symbol "drawn"
+    (box :from 0mm 0mm :to 1mm 1mm)
+    (stroke :from 0mm 0mm :to 1mm 1mm)
+    (arc :from 1mm 0mm :over 0mm 1mm :to -1mm 0mm)
+    (circle :at 0mm 0mm :radius 1mm)
+    (circle :at 0mm 0mm :radius 0.2mm :filled)
+    (polygon :points 0mm 0mm 1mm 0mm 0mm 1mm :filled)
+    (text "+" :at 1mm 2mm :size 1.27mm)
+    (text "IN" :at 1mm 2mm :size 1.27mm :turn 90deg :align right)))
+"#;
+    let library = parse_sym_str(text).unwrap();
+    assert_eq!(serialize_sym(&library).unwrap(), text);
+    let symbol = library.resolve("drawn").unwrap();
+    let is_filled = |index: usize| match &symbol.shapes[index] {
+        Shape::Circle { filled, .. } | Shape::Polygon { filled, .. } => *filled,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!([3, 4, 5].map(is_filled), [false, true, true]);
+    let mistake = text.replace(":radius 1mm", ":radius 0mm");
+    assert!(message(&mistake).contains("more than zero"));
 }

@@ -149,6 +149,18 @@ impl<'a> Form<'a> {
             .map_err(|_| node.error(format!("`{label}` takes {N} value(s)")))
     }
 
+    /// Whether a label is there and was not taken yet.
+    pub fn has(&self, label: &str) -> bool {
+        self.labels.iter().any(|(_, name, _)| *name == label)
+    }
+
+    /// Takes a label with however many values follow it, if it is there.
+    pub fn values(&mut self, label: &str) -> Option<(&'a Node<'a>, &'a [Node<'a>])> {
+        let index = self.labels.iter().position(|(_, name, _)| *name == label)?;
+        let (node, _, values) = self.labels.remove(index);
+        Some((node, values))
+    }
+
     /// Takes a label that must be there, and its `N` values.
     ///
     /// # Errors
