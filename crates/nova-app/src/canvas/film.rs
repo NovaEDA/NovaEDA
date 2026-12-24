@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Color32, Pos2, Shape, Stroke};
 use nova_core::{Align, Layer, Point, Side, Text, beside};
-use nova_layout::{Blob, Figure, Film, Mark};
+use nova_layout::{Blob, Figure, Film, Mark, letters};
 
 use super::{View, fill, write};
 
@@ -11,6 +11,9 @@ pub(crate) const BOARD: Color32 = Color32::from_rgb(0x10, 0x18, 0x22);
 
 /// The color of the edge of a hole.
 const RIM: Color32 = Color32::from_rgb(0x8a, 0x98, 0xa6);
+
+/// How high letters have to be on the screen for each of them to be shown.
+const SMALLEST: f32 = 3.0;
 
 /// The colors of the layers inside of a board, which are used again after
 /// the last one.
@@ -120,6 +123,19 @@ pub(crate) fn paint_figure(
             });
         }
         Figure::Text(text) => paint_text(painter, view, text, color, at),
+        Figure::Letters { text, width, .. } => {
+            let stroke = Stroke::new(view.length(*width).max(1.0), color);
+            if view.length(text.size) < SMALLEST {
+                // Too small to be read.
+                let [from, to, ..] = text.corners();
+                let middle = |corner| beside(corner, text.turn, 0, text.size / 2);
+                painter.line_segment([at(middle(from)), at(middle(to))], stroke);
+                return;
+            }
+            for line in letters(text) {
+                painter.add(Shape::line(line.into_iter().map(at).collect(), stroke));
+            }
+        }
     }
 }
 
