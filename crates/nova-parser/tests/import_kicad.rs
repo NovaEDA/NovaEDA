@@ -665,7 +665,9 @@ fn takes_over_what_is_drawn_on_a_board() {
     let text = Text {
         text: "Rev".into(),
         at: mm(5.0, 15.0),
-        align: Align::Left,
+        // It is mirrored first, so that it leads down to the left, and is read
+        // from there.
+        align: Align::Right,
         size: 1_000_000,
         turn: 45_000,
     };

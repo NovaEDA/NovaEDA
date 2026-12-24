@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use nova_core::{
     Barred, Board, Caption, Drawing, Id, Ink, InkShape, Joint, Keepout, Layer, Part, Plane, Point,
-    Side, Track, Via, Zone,
+    Side, Text, Track, Via, Zone,
 };
 
 use super::library::{Libraries, hole};
@@ -152,6 +152,14 @@ impl<'a> Reader<'a, '_> {
             let ratio = optional(node, "ratio")?.unwrap_or(8.0) / 100.0;
             // Texts such as `>DRAWING_NAME` stand for something else.
             let text = placed_text(node, says)?.filter(|_| !says.starts_with('>'));
+            let rotation = rotation(node)?;
+            let text = text.map(|text| match rotation.mirror {
+                true => {
+                    let turn = rotation.turn;
+                    Text { turn, ..text }.turned(0, true)
+                }
+                false => text,
+            });
             inks.extend(text.map(|text| Ink {
                 width: ((text.size as f64 * ratio) as i64).max(1),
                 shape: InkShape::Text(text),

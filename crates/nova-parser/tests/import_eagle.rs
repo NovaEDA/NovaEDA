@@ -638,9 +638,10 @@ fn takes_over_the_copper_of_a_board() {
     let text = Text {
         text: "Back".into(),
         at: mm(1.0, -2.0),
+        // It is turned first, and then still leads up.
         align: Align::Left,
         size: 1_000_000,
-        turn: 270_000,
+        turn: 90_000,
     };
     assert_eq!(drawings[0].plane, Plane::Ink(Side::Bottom));
     assert_eq!(drawings[0].ink.shape, InkShape::Text(text));

@@ -134,6 +134,8 @@ struct Effects {
     size: f64,
     pen: f64,
     align: Align,
+    /// Whether it is mirrored left to right, before it is turned.
+    is_mirrored: bool,
     is_hidden: bool,
 }
 
@@ -158,6 +160,7 @@ fn effects(items: &[Node]) -> Result<Effects, ParseError> {
             (false, true) => Align::Right,
             _ => Align::Middle,
         },
+        is_mirrored: has("mirror"),
         is_hidden: is_yes(items, "hide")
             || is_yes(effects, "hide")
             || (items.iter().chain(effects)).any(|node| word(node) == Some("hide")),

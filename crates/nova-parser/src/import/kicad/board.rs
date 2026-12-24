@@ -333,6 +333,11 @@ impl Reader<'_> {
             let says = items.first().and_then(word).unwrap_or_default();
             let at = pair(node, items, "at")?;
             let text = curves::text(says, at, effects.align, effects.size, angle(items)?);
+            // Seen from the front it leads the other way.
+            let text = text.map(|text| match effects.is_mirrored {
+                true => text.turned(180_000, false),
+                false => text,
+            });
             inks.extend(text.map(|text| Ink {
                 shape: InkShape::Text(text),
                 width: length(effects.pen).max(1),
