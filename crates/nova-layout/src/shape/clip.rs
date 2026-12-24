@@ -138,8 +138,19 @@ impl Clip {
 
     /// All places for whose counts `keep` is true.
     pub(crate) fn islands(self, keep: impl Fn(&Counts) -> bool) -> Vec<Island> {
-        let lines = joined(cut(self.lines));
-        islands(&border(&lines, keep))
+        self.islands_while(keep, |_| true).unwrap_or_default()
+    }
+
+    /// The same, given up as soon as `goes_on` returns `false`. It is told
+    /// again and again how much was done since the last time, in points that
+    /// were made or that take as long as making them.
+    pub(crate) fn islands_while(
+        self,
+        keep: impl Fn(&Counts) -> bool,
+        goes_on: impl Fn(usize) -> bool + Sync,
+    ) -> Option<Vec<Island>> {
+        let lines = joined(cut(self.lines, goes_on)?);
+        Some(islands(&border(&lines, keep)))
     }
 }
 
@@ -164,8 +175,12 @@ pub(crate) fn common(one: &Blob, two: &Blob, least: f64) -> Option<Point> {
     (largest.size() > least * long).then(|| area.middle())
 }
 
-/// Cuts lines where they meet, until they have only ends in common.
-fn cut(mut lines: Vec<Line>) -> Vec<Line> {
+/// How many pairs of lines are looked at in the time that making a point takes.
+const PAIRS: usize = 100;
+
+/// Cuts lines where they meet, until they have only ends in common, or until
+/// `goes_on` returns `false`.
+fn cut(mut lines: Vec<Line>, goes_on: impl Fn(usize) -> bool + Sync) -> Option<Vec<Line>> {
     for _ in 0..ROUNDS {
         let ends: Vec<(Point, Point)> = lines.iter().map(|line| (line.from, line.to)).collect();
         let cells = Cells::new(&ends);
@@ -173,8 +188,17 @@ fn cut(mut lines: Vec<Line>) -> Vec<Line> {
         let parts: Vec<&[usize]> = new.chunks(MANY).collect();
         let cuts = parallel::map(&parts, usize::MAX, |part| {
             let mut cuts: Vec<(u32, Point)> = Vec::new();
+            let (mut pairs, mut told) = (0, 0);
             for &number in *part {
+                let much = pairs / PAIRS + cuts.len() - told;
+                if much > PAIRS {
+                    if !goes_on(much) {
+                        return None;
+                    }
+                    told += much;
+                }
                 cells.near(ends[number], |other| {
+                    pairs += 1;
                     // Two new ones find each other, which is once too often.
                     if other == number || (lines[other].is_new && other < number) {
                         return;
@@ -185,9 +209,9 @@ fn cut(mut lines: Vec<Line>) -> Vec<Line> {
                     cuts.extend(others.into_iter().filter_map(|at| named(other, at)));
                 });
             }
-            cuts
+            Some(cuts)
         });
-        let mut cuts = cuts.concat();
+        let mut cuts = cuts.into_iter().collect::<Option<Vec<_>>>()?.concat();
         if cuts.is_empty() {
             break;
         }
@@ -214,7 +238,7 @@ fn cut(mut lines: Vec<Line>) -> Vec<Line> {
             lines.extend(pieces);
         }
     }
-    lines
+    Some(lines)
 }
 
 /// A piece of a line that was cut. Rounding can turn a level one around.

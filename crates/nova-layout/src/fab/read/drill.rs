@@ -64,7 +64,10 @@ pub(super) fn read(text: &str, allowance: &Allowance) -> Result<Plot, ReadError>
             break;
         }
     }
-    reader.lift();
+    reader.lift().map_err(|what| ReadError {
+        line: text.lines().count(),
+        what,
+    })?;
     let kind = PlotKind::Drill {
         is_plated: reader.is_plated,
         span: None,
@@ -125,7 +128,7 @@ impl Reader<'_> {
         for (letter, number) in words(line) {
             match (letter, number.parse::<u32>().unwrap_or(u32::MAX)) {
                 ('G', 0) => {
-                    self.lift();
+                    self.lift()?;
                     self.is_route = true;
                 }
                 ('G', 1) => {}
@@ -134,13 +137,13 @@ impl Reader<'_> {
                     self.notes.insert(note.to_string());
                 }
                 ('G', 5 | 81) => {
-                    self.lift();
+                    self.lift()?;
                     self.is_route = false;
                 }
                 ('G', 90) => self.is_relative = false,
                 ('G', 91) => self.is_relative = true,
                 ('M', 15) => self.line = Some(vec![self.point()?]),
-                ('M', 16 | 17) => self.lift(),
+                ('M', 16 | 17) => self.lift()?,
                 ('M', 71) => self.unit = MM,
                 ('M', 72) => self.unit = INCH,
                 ('X' | 'Y', _) => has_place = true,
@@ -211,7 +214,9 @@ impl Reader<'_> {
         if self.is_head {
             return Some(Ok(()));
         }
-        self.lift();
+        if let Err(error) = self.lift() {
+            return Some(Err(error));
+        }
         self.tool = self.tools.get(&number).copied();
         // `T0` puts the last one away.
         Some(match number == 0 || self.tool.is_some() {
@@ -265,12 +270,13 @@ impl Reader<'_> {
     }
 
     /// Lifts the tool. What was milled is complete then.
-    fn lift(&mut self) {
+    fn lift(&mut self) -> Result<(), String> {
         if let Some(points) = self.line.take()
             && let Some(width) = self.tool
         {
-            _ = self.add(Form::Line { points, width });
+            self.add(Form::Line { points, width })?;
         }
+        Ok(())
     }
 
     fn add(&mut self, form: Form) -> Result<(), String> {

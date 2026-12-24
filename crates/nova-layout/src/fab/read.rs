@@ -139,10 +139,13 @@ fn together<L: IntoIterator<Item = Vec<Point>>>(
                 clip.add_around(1, &line);
             }
         }
-        islands = clip.islands(|counts| match is_there {
-            true => counts[0] != 0 || counts[1] != 0,
-            false => counts[0] != 0 && counts[1] == 0,
-        });
+        islands = clip.islands_while(
+            |counts| match is_there {
+                true => counts[0] != 0 || counts[1] != 0,
+                false => counts[0] != 0 && counts[1] == 0,
+            },
+            |much| allowance.spend(much),
+        )?;
     }
     Some(islands)
 }
@@ -475,6 +478,15 @@ mod tests {
         assert!(plot.islands_within(&Allowance::new(10_000)).is_none());
         assert_eq!(plot.islands().unwrap().len(), 300);
 
+        // Lines that all cross each other are cut at very many places.
+        let mut text = HEAD.to_string();
+        for at in 1..500 {
+            text += &format!("X{at}000000Y0D02*\nX{at}000000Y500000000D01*\n");
+            text += &format!("X0Y{at}000000D02*\nX500000000Y{at}000000D01*\n");
+        }
+        let plot = read("a.gtl", &(text + "M02*\n")).unwrap();
+        assert!(plot.islands_within(&Allowance::new(200_000)).is_none());
+
         // What is round has many corners, and more of them the larger it is.
         let large = "%ADD11C,9000000*%\nD11*\nX0Y0D03*\n";
         let plot = read("a.gtl", &format!("{HEAD}{large}M02*\n")).unwrap();
@@ -501,5 +513,21 @@ mod tests {
         let holes = format!("M48\nMETRIC\nT1C1\n%\nT1\n{}M30\n", "X1Y1\n".repeat(400));
         assert!(read_plot_within("a.drl", &holes, &Allowance::new(500)).is_err());
         assert!(read_plot_within("a.drl", &holes, &Allowance::new(5_000)).is_ok());
+        // What was milled counts when the tool is lifted, if only at the end.
+        let slot = format!(
+            "M48\nMETRIC\nT1C1\n%\nT1\nG00X0Y0\nM15\n{}",
+            "G01X9Y9\nG01X1Y1\n".repeat(400)
+        );
+        for end in ["M16\nM30\n", "T1\nM30\n", ""] {
+            let slot = format!("{slot}{end}");
+            assert!(
+                read_plot_within("a.drl", &slot, &Allowance::new(500)).is_err(),
+                "{end}"
+            );
+            assert!(
+                read_plot_within("a.drl", &slot, &Allowance::new(50_000)).is_ok(),
+                "{end}"
+            );
+        }
     }
 }
