@@ -3,7 +3,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use nova_core::{Id, Ink, InkShape, NoConnect, PinKind, Point, PointIndex, Project, Shape, Wire};
+use nova_core::{
+    FIRST_SHEET, Id, Ink, InkShape, NoConnect, PinKind, Point, PointIndex, Project, Shape, Wire,
+};
 
 use super::board::id_of;
 use super::buses::Buses;
@@ -14,7 +16,7 @@ use super::texts::{text, text_box};
 use super::{children, find, is_filled, is_yes, list, number, pair, points, sheet_curve, word};
 use crate::import::build::board::Footprints;
 use crate::import::build::page::{NewLabel, Page, Place, Reach, Unit};
-use crate::import::build::schematic::{NetName, Part, finish_schematic, supply_kind};
+use crate::import::build::schematic::{Drawn, NetName, Part, finish_schematic, supply_kind};
 use crate::import::build::{
     Ids, NOT_FITTED, Notes, PICTURE, Room, clean, millidegrees, point, unused,
 };
@@ -101,11 +103,14 @@ pub(super) fn read(
     finish_schematic(
         project,
         LIBRARY,
-        reader.parts,
-        reader.pages,
-        reader.same_nets,
+        Drawn {
+            parts: reader.parts,
+            pages: reader.pages,
+            same_nets: reader.same_nets,
+        },
         &mut ids,
         &mut reader.room,
+        reader.notes,
     )
     .map_err(|why| ImportError::new(file, why))?;
     Ok(reader.symbols)
@@ -223,7 +228,10 @@ impl Reader<'_> {
             .filter_map(|(_, rest)| Some((word(rest.first()?)?, rest)))
             .collect();
 
-        let mut page = Page::default();
+        let mut page = Page {
+            name: scope.to_string(),
+            ..Page::default()
+        };
         let mut junctions = Vec::new();
         let mut buses = Buses::new(items);
         let mut inner = Vec::new();
@@ -238,11 +246,12 @@ impl Reader<'_> {
                     let ends: Vec<Point> = (points(node, items)?.into_iter()).map(point).collect();
                     for ends in ends.windows(2).filter(|ends| ends[0] != ends[1]) {
                         let wire = Wire {
+                            sheet: FIRST_SHEET,
                             from: ends[0],
                             to: ends[1],
                         };
                         if name == "bus" {
-                            buses.wires.push(wire);
+                            buses.add(wire);
                         } else {
                             page.wires.push((self.ids.take(id_of(items)), wire));
                         }
@@ -252,7 +261,13 @@ impl Reader<'_> {
                 "no_connect" => {
                     let at = point(pair(node, items, "at")?);
                     let id = self.ids.take(id_of(items));
-                    page.no_connects.push((id, NoConnect { at }));
+                    page.no_connects.push((
+                        id,
+                        NoConnect {
+                            sheet: FIRST_SHEET,
+                            at,
+                        },
+                    ));
                 }
                 "label" | "global_label" | "hierarchical_label" => {
                     let text = net_name(node, items)?;

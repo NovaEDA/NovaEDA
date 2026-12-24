@@ -261,7 +261,7 @@ fn full_name(set: &str, variant: &str, technology: &str) -> String {
 }
 
 /// The first paragraph of a description, which is HTML.
-fn about(node: Xml) -> Option<String> {
+pub(super) fn about(node: Xml) -> Option<String> {
     let html = child(node, "description")?.text()?;
     let mut text = String::new();
     let mut rest = html;

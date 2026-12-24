@@ -3,9 +3,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use nova_core::{
-    Align, Barred, Caption, Contour, Dimension, Drawing, Ink, InkShape, Joint, LabelKind, LandKind,
-    LandShape, Layer, Limits, Making, Measure, Net, NetClass, Part, Plane, Point, Shape, Side,
-    Size, Sizes, Text, Via, check_design, erc, is_inside, nets,
+    Align, Barred, Caption, Contour, Dimension, Drawing, FIRST_SHEET, Ink, InkShape, Joint,
+    LabelKind, LandKind, LandShape, Layer, Limits, Making, Measure, Net, NetClass, Part, Plane,
+    Point, Shape, Side, Size, Sizes, Text, Via, check_design, erc, is_inside, nets,
 };
 use nova_parser::import::{ImportedDesign, import_design, save_design};
 use nova_parser::parser::project::open_project;
@@ -424,6 +424,89 @@ fn a_sheet_that_is_used_twice_is_there_twice() {
         .filter(|finding| finding.message.contains("also named"))
         .collect();
     assert_eq!(conflicts, []);
+
+    // Each use is a sheet of its own, on which all is where it was.
+    let schematic = &design.project.schematic;
+    let sheets: Vec<(&str, &str)> = (schematic.sheets.iter())
+        .map(|sheet| (sheet.name.as_str(), sheet.file.as_str()))
+        .collect();
+    let left = ("Left", "sheets/Left.nva_sch");
+    assert_eq!(sheets, [("", ""), left, ("Right", "sheets/Right.nva_sch")]);
+    let mut labels: Vec<_> = (schematic.labels.values())
+        .map(|label| {
+            let sheet = schematic.sheet(label.sheet).unwrap();
+            (sheet.name.as_str(), label.name.as_str(), label.kind)
+        })
+        .collect();
+    labels.sort_by_key(|(sheet, name, _)| (*sheet, *name));
+    use LabelKind::{Global, Signal};
+    assert_eq!(
+        labels,
+        [
+            // The pin of the sheet, on which nothing else is.
+            ("", "Right/IN", Global),
+            ("", "SIGNAL", Global),
+            ("", "SIGNAL", Global),
+            ("Left", "ALL", Global),
+            ("Left", "LOW", Signal),
+            ("Left", "SIGNAL", Global),
+            ("Right", "ALL", Global),
+            ("Right", "LOW", Signal),
+            ("Right", "Right/IN", Global),
+        ]
+    );
+    let resistors: Vec<_> = (schematic.symbols.values())
+        .filter(|symbol| ["R1", "R2"].contains(&symbol.reference.as_str()))
+        .map(|symbol| symbol.at)
+        .collect();
+    assert_eq!(resistors, [mm(50.8, 50.8); 2]);
+}
+
+#[test]
+fn the_units_of_a_part_come_together_on_one_sheet() {
+    let dir = TempDir::new();
+    let child = [
+        symbol("Mine:Dual", "U1", "LM", "101.6 76.2 180", "(unit 2)"),
+        wire("106.68 76.2", "120 76.2"),
+        "(label \"HERE\" (at 120 76.2 0))".to_string(),
+    ];
+    dir.write("child.kicad_sch", &sheet(&child.concat()));
+    let main = [
+        symbol("Mine:Dual", "U1", "LM", "50.8 50.8 0", "(unit 1)"),
+        wire("55.88 50.8", "106.68 50.8"),
+        sub_sheet("Sub", "child.kicad_sch", 21, "IN", "150 50"),
+    ];
+    dir.write("a.kicad_sch", &sheet(&main.concat()));
+    let design = dir.import("a.kicad_sch");
+    let schematic = &design.project.schematic;
+    let symbols: Vec<_> = schematic.symbols.values().collect();
+    assert_eq!(symbols.len(), 1);
+    assert_eq!(
+        (symbols[0].sheet, symbols[0].at),
+        (FIRST_SHEET, mm(50.8, 50.8))
+    );
+    let found = connections(&design);
+    // Where the unit was, its pins are named.
+    let pins = ["U1.3".to_string()];
+    let here = found.values().filter(|net| net[..] == pins).count();
+    assert_eq!(here, 1, "{found:?}");
+    let labels: Vec<_> = schematic.labels.values().collect();
+    let named =
+        |name: &str, sheet| (labels.iter()).any(|label| label.name == name && label.sheet == sheet);
+    let sub = schematic.sheets[1].id;
+    assert!(
+        named("Sub/HERE", sub) && named("Sub/HERE", FIRST_SHEET),
+        "{labels:?}"
+    );
+    assert!(
+        named("U1.4", sub) && named("U1.4", FIRST_SHEET),
+        "{labels:?}"
+    );
+    assert!(
+        (design.notes.iter()).any(|note| note.contains("U1") && note.contains("one sheet")),
+        "{:?}",
+        design.notes
+    );
 }
 
 #[test]
@@ -1398,13 +1481,19 @@ fn what_is_taken_over_can_be_saved_and_opened() {
         "(label \"~{RESET}\" (at 50.8 46.99 0))".into(),
         "(label \"A{slash}B\" (at 50.8 54.61 0))".into(),
     ];
-    dir.write("a.kicad_sch", &sheet(&items.concat()));
+    let further = sub_sheet("My: sheet/1", "b.kicad_sch", 21, "IN", "100 50");
+    dir.write("a.kicad_sch", &sheet(&(items.concat() + &further)));
+    dir.write("b.kicad_sch", &sheet(&items[1..].concat()));
     dir.write("a.kicad_pcb", BOARD);
     let design = dir.import("a.kicad_sch");
-    expect(&design, &[("/RESET", &["R1.1"]), ("A/B", &["R1.2"])]);
+    let nets = connections(&design);
+    assert_eq!(nets["/RESET"], ["R1.1"]);
+    assert_eq!(nets["A/B"], ["R1.2"]);
     let folder = dir.0.join("taken");
     save_design(&folder, "taken", &design.project).unwrap();
-    let opened = open_project(&folder).unwrap().project;
+    let mut opened = open_project(&folder).unwrap().project;
+    let first = std::mem::take(&mut opened.schematic.sheets[0].file);
+    assert_eq!(first, "taken.nva_sch");
     assert_eq!(opened.schematic, design.project.schematic);
     assert_eq!(opened.board, design.project.board);
     assert_eq!(opened.libraries, design.project.libraries);
@@ -1415,6 +1504,11 @@ fn what_is_taken_over_can_be_saved_and_opened() {
     assert_eq!(opened.board, copper.project.board);
     // Nothing that is there is written over.
     assert!(save_design(&folder, "taken", &design.project).is_err());
+    let other = dir.0.join("other");
+    let file = dir.write("other/sheets/My_ sheet_1.nva_sch", "mine");
+    let error = save_design(&other, "other", &design.project).unwrap_err();
+    assert!(error.to_string().contains("already exists"), "{error}");
+    assert_eq!(fs::read_to_string(file).unwrap(), "mine");
 }
 
 #[test]

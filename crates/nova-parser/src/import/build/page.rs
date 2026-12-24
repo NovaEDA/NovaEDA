@@ -3,17 +3,17 @@
 use std::collections::HashSet;
 
 use nova_core::{
-    Area, Direction, Id, Ink, InkShape, LabelKind, NoConnect, PlacedSymbol, Point, PointIndex,
-    Shape, Sketch, Wire,
+    Area, Direction, FIRST_SHEET, Id, Ink, InkShape, LabelKind, NoConnect, PlacedSymbol, Point,
+    PointIndex, Shape, Sketch, Wire,
 };
 
 use super::Ids;
 
-/// The space between sheets that are put side by side.
-const SHEET_GAP: i64 = 25_400_000;
+/// The space between a page and what is put beside it.
+const PAGE_GAP: i64 = 25_400_000;
 
-/// Sheets are moved by multiples of this, so that things stay on the grid.
-const SHEET_GRID: i64 = 2_540_000;
+/// Pages are moved by multiples of this, so that things stay on the grid.
+const PAGE_GRID: i64 = 2_540_000;
 
 /// Where a drawing is put, as for [`PlacedSymbol`].
 #[derive(Debug, Clone, Copy)]
@@ -28,6 +28,7 @@ impl Place {
     /// Where a point of the drawing is.
     pub(crate) fn point(&self, point: Point) -> Point {
         let symbol = PlacedSymbol {
+            sheet: FIRST_SHEET,
             lib: None,
             reference: String::new(),
             value: String::new(),
@@ -118,6 +119,8 @@ pub(crate) struct NewLabel {
 /// What is on one sheet.
 #[derive(Debug, Default)]
 pub(crate) struct Page {
+    /// The name of the sheet. That of the first one can be empty.
+    pub(crate) name: String,
     pub(crate) units: Vec<Unit>,
     pub(crate) wires: Vec<(Id, Wire)>,
     pub(crate) labels: Vec<NewLabel>,
@@ -151,7 +154,7 @@ impl Page {
     pub(crate) fn add_beside(&mut self, mut other: Page) {
         if let (Some((low, high)), Some((other_low, _))) = (self.bounds(), other.bounds()) {
             other.shift(Point {
-                x: on_grid(high.x.saturating_add(SHEET_GAP), other_low.x),
+                x: on_grid(high.x.saturating_add(PAGE_GAP), other_low.x),
                 y: on_grid(low.y, other_low.y),
             });
         }
@@ -163,7 +166,7 @@ impl Page {
         if let (Some((low, high)), Some((other_low, _))) = (self.bounds(), other.bounds()) {
             other.shift(Point {
                 x: on_grid(low.x, other_low.x),
-                y: on_grid(high.y.saturating_add(SHEET_GAP), other_low.y),
+                y: on_grid(high.y.saturating_add(PAGE_GAP), other_low.y),
             });
         }
         self.add(other);
@@ -204,8 +207,13 @@ impl Page {
             if matches!(ink.shape, InkShape::Text(_)) {
                 ink.width = 0;
             }
-            self.sketches
-                .push((ids.take(wanted.take()), Sketch { ink }));
+            self.sketches.push((
+                ids.take(wanted.take()),
+                Sketch {
+                    sheet: FIRST_SHEET,
+                    ink,
+                },
+            ));
         }
     }
 
@@ -229,7 +237,14 @@ impl Page {
             for at in cuts {
                 let to = std::mem::replace(&mut self.wires[last].1.to, at);
                 last = self.wires.len();
-                self.wires.push((ids.take(None), Wire { from: at, to }));
+                self.wires.push((
+                    ids.take(None),
+                    Wire {
+                        sheet: FIRST_SHEET,
+                        from: at,
+                        to,
+                    },
+                ));
             }
         }
     }
@@ -238,19 +253,5 @@ impl Page {
 /// How far to move something from `from` to get to `to` or just beyond it, in
 /// whole steps of the grid.
 fn on_grid(to: i64, from: i64) -> i64 {
-    from.saturating_sub(to).div_euclid(SHEET_GRID) * -SHEET_GRID
-}
-
-/// Puts the pages side by side in rows. The first one stays where it is.
-pub(super) fn arrange(pages: Vec<Page>) -> Page {
-    let columns = (pages.len() as f64).sqrt().ceil() as usize;
-    let mut all = Page::default();
-    let mut pages = pages.into_iter();
-    while let Some(mut row) = pages.next() {
-        for page in pages.by_ref().take(columns - 1) {
-            row.add_beside(page);
-        }
-        all.add_below(row);
-    }
-    all
+    from.saturating_sub(to).div_euclid(PAGE_GRID) * -PAGE_GRID
 }

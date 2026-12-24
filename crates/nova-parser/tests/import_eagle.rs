@@ -307,6 +307,22 @@ fn nets_go_over_all_sheets() {
     dir.write("a.sch", schematic(&parts, &sheets));
     let design = dir.import("a.sch");
     expect(&design, &[("N$1", &["R1.2", "R2.1", "R2.2"])]);
+    // Names reach everywhere in EAGLE.
+    let schematic = &design.project.schematic;
+    let kinds: Vec<_> = schematic.labels.values().map(|label| label.kind).collect();
+    assert_eq!(kinds, [LabelKind::Global; 3]);
+    let sheets: Vec<(&str, &str)> = (schematic.sheets.iter())
+        .map(|sheet| (sheet.name.as_str(), sheet.file.as_str()))
+        .collect();
+    let second = ("Sheet 2", "sheets/Sheet 2.nva_sch");
+    assert_eq!(sheets, [("", ""), second]);
+    let places: Vec<_> = (schematic.symbols.values())
+        .map(|symbol| (symbol.reference.as_str(), symbol.at, symbol.sheet))
+        .collect();
+    let at = mm(20.32, -50.8);
+    for (reference, place) in [("R1", 0), ("R2", 1)] {
+        assert!(places.contains(&(reference, at, schematic.sheets[place].id)));
+    }
 }
 
 #[test]
@@ -416,6 +432,7 @@ fn takes_over_a_board() {
             land.x
         };
         let place = nova_core::PlacedSymbol {
+            sheet: nova_core::FIRST_SHEET,
             lib: None,
             reference: String::new(),
             value: String::new(),
@@ -938,7 +955,8 @@ fn what_is_taken_over_can_be_saved_and_opened() {
     }
     let folder = dir.0.join("taken");
     save_design(&folder, "taken", project).unwrap();
-    let opened = open_project(&folder).unwrap().project;
+    let mut opened = open_project(&folder).unwrap().project;
+    opened.schematic.sheets[0].file.clear();
     assert_eq!(opened.schematic, project.schematic);
     assert_eq!(opened.board, project.board);
     assert_eq!(opened.libraries, project.libraries);

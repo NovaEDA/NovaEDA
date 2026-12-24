@@ -17,7 +17,7 @@ const MOST_MEMBERS: usize = 4096;
 /// The buses of a sheet. They are not in the Nova design, but they can say
 /// that nets of two sheets are one.
 pub(super) struct Buses {
-    pub(super) wires: Vec<Wire>,
+    wires: Vec<(usize, Wire)>,
     /// Names of buses, with where they are attached.
     names: Vec<(Point, Vec<NetName>)>,
     /// What a name in a group stands for, if it is not one net.
@@ -40,6 +40,11 @@ impl Buses {
             names: Vec::new(),
             aliases,
         }
+    }
+
+    /// Adds a piece of a bus.
+    pub(super) fn add(&mut self, wire: Wire) {
+        self.wires.push((self.wires.len(), wire));
     }
 
     /// Adds a label to the page, or, if it names several nets, a bus.
