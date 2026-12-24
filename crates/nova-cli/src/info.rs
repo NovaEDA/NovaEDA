@@ -30,6 +30,9 @@ pub(crate) fn run(path: &Path, verbose: bool) -> Result<Outcome, String> {
         ("wires", schematic.wires.len().to_string()),
         ("parts", board.parts.len().to_string()),
         ("tracks", board.tracks.len().to_string()),
+        ("vias", board.vias.len().to_string()),
+        ("zones", board.zones.len().to_string()),
+        ("layers", board.layers.to_string()),
         ("outline", if outline { "yes" } else { "no" }.to_string()),
         (
             "libraries",
@@ -65,6 +68,9 @@ pub(crate) fn run(path: &Path, verbose: bool) -> Result<Outcome, String> {
             "wires": schematic.wires.len(),
             "parts": board.parts.len(),
             "tracks": board.tracks.len(),
+            "vias": board.vias.len(),
+            "zones": board.zones.len(),
+            "layers": board.layers,
             "outline": outline,
             "libraries": {
                 "symbols": symbols,

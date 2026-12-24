@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use common::{KICAD_SHEET, TempDir};
 use nova_app::{Document, Recent};
-use nova_core::{Board, Footprint, Id, Part, Point, Side, SymbolInfo};
+use nova_core::{Board, Footprint, Id, Part, Point, SymbolInfo};
 use nova_parser::parser::pcb_parser::{parse_pcb, save_pcb};
 use nova_parser::parser::sym_parser::{parse_sym, save_sym};
 
@@ -86,11 +86,8 @@ fn renaming_a_symbol_saves_the_part_on_the_board_too() {
     let board_file = folder.join("blink.nva_pcb");
     let part = Part {
         symbol: Some(id),
-        footprint: None,
         reference: "R1".into(),
-        at: Point::default(),
-        turn: 0,
-        side: Side::Top,
+        ..Part::default()
     };
     let board = Board {
         parts: BTreeMap::from([(Id::new_v4(), part)]),

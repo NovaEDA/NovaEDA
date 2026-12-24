@@ -2,14 +2,14 @@
 
 use std::path::Path;
 
-use nova_core::Side;
 use nova_core::reference::natural_cmp;
 use nova_core::units::{format_deg, format_mm};
+use nova_core::{Area, Layer, Side, Zone};
 use serde_json::json;
 
 use crate::{Outcome, cell, count, open, point_json, point_text, table};
 
-/// Lists the parts of the board, then its tracks.
+/// Lists the parts of the board, then its tracks, vias and zones.
 pub(crate) fn list(path: &Path) -> Result<Outcome, String> {
     let board = open(path)?.board;
     let mut parts: Vec<_> = board.parts.iter().collect();
@@ -26,23 +26,44 @@ pub(crate) fn list(path: &Path) -> Result<Outcome, String> {
             ]
         })
         .collect();
-    let track_rows: Vec<_> = (board.tracks.values())
-        .map(|track| {
-            vec![
-                "track".to_string(),
-                format!("{} -> {}", point_text(track.from), point_text(track.to)),
-                format_mm(track.width),
-                side_name(track.side).to_string(),
-            ]
-        })
-        .collect();
+    let tracks = board.tracks.values().map(|track| {
+        vec![
+            "track".to_string(),
+            format!("{} -> {}", point_text(track.from), point_text(track.to)),
+            format_mm(track.width),
+            track.layer.to_string(),
+            cell(track.net.as_deref()),
+        ]
+    });
+    let vias = board.vias.values().map(|via| {
+        vec![
+            "via".to_string(),
+            point_text(via.at),
+            format!("{}/{}", format_mm(via.size), format_mm(via.drill)),
+            names(&[via.from, via.to]).join(" "),
+            cell(via.net.as_deref()),
+        ]
+    });
+    let zones = board.zones.values().map(|zone| {
+        let area = area_of(zone);
+        vec![
+            "zone".to_string(),
+            format!("{} -> {}", point_text(area.from), point_text(area.to)),
+            format_mm(zone.width),
+            names(&zone.layers).join(" "),
+            cell(zone.net.as_deref()),
+        ]
+    });
+    let copper: Vec<_> = tracks.chain(vias).chain(zones).collect();
     let mut lines = table(&part_rows);
-    lines.extend(table(&track_rows));
-    let summary = format!(
-        "{}, {}",
-        count(part_rows.len(), "part"),
-        count(track_rows.len(), "track")
-    );
+    lines.extend(table(&copper));
+    let summary = [
+        count(board.parts.len(), "part"),
+        count(board.tracks.len(), "track"),
+        count(board.vias.len(), "via"),
+        count(board.zones.len(), "zone"),
+    ]
+    .join(", ");
 
     Ok(Outcome {
         lines,
@@ -62,11 +83,38 @@ pub(crate) fn list(path: &Path) -> Result<Outcome, String> {
                 "from": point_json(track.from),
                 "to": point_json(track.to),
                 "width": format_mm(track.width),
-                "side": side_name(track.side),
+                "layer": track.layer.to_string(),
+                "net": track.net,
+            })).collect::<Vec<_>>(),
+            "vias": board.vias.iter().map(|(id, via)| json!({
+                "id": id.to_string(),
+                "at": point_json(via.at),
+                "size": format_mm(via.size),
+                "drill": format_mm(via.drill),
+                "layers": names(&[via.from, via.to]),
+                "net": via.net,
+            })).collect::<Vec<_>>(),
+            "zones": board.zones.iter().map(|(id, zone)| json!({
+                "id": id.to_string(),
+                "from": point_json(area_of(zone).from),
+                "to": point_json(area_of(zone).to),
+                "width": format_mm(zone.width),
+                "layers": names(&zone.layers),
+                "net": zone.net,
             })).collect::<Vec<_>>(),
         }),
         found: false,
     })
+}
+
+/// Layers as written in the files.
+fn names<'a>(layers: impl IntoIterator<Item = &'a Layer>) -> Vec<String> {
+    layers.into_iter().map(Layer::to_string).collect()
+}
+
+/// The rectangle around a zone.
+fn area_of(zone: &Zone) -> Area {
+    Area::around(zone.contour.points()).unwrap_or_default()
 }
 
 /// A side as written in the files.

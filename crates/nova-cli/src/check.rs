@@ -87,6 +87,7 @@ pub(crate) fn finding_json(finding: &Finding) -> Value {
         FindingKind::DuplicateReference => "duplicate-reference",
         FindingKind::ZeroLength => "zero-length",
         FindingKind::NonPositiveWidth => "non-positive-width",
+        FindingKind::MissingLayer => "missing-layer",
         FindingKind::MissingLibrarySymbol => "missing-library-symbol",
         FindingKind::MissingFootprint => "missing-footprint",
         FindingKind::MissingSymbol => "missing-symbol",
