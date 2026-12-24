@@ -486,3 +486,19 @@ fn the_editor_follows_the_design() {
     assert_eq!(desk.editor.layer(), Layer::Top);
     assert!(desk.editor.selection().is_empty());
 }
+
+#[test]
+fn the_values_of_an_item_are_set_in_a_step() {
+    let mut project = project();
+    let editor = BoardEditor::new(&project, 0);
+    let track = Track {
+        width: MM,
+        ..project.board.tracks[&id(TRACK)].clone()
+    };
+    let command = Command::Replace(id(TRACK), nova_core::Object::Track(track));
+    let step = editor.set(&project, item(TRACK), command.clone()).unwrap();
+    assert_eq!(step.name, "Change track SDA");
+    (History::default().execute_group(&mut project, step.name, step.commands)).unwrap();
+    assert_eq!(project.board.tracks[&id(TRACK)].width, MM);
+    assert_eq!(editor.set(&project, item(999), command), None);
+}

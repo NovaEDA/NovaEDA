@@ -88,8 +88,8 @@ impl Change {
     }
 }
 
-/// The object with an id, copied.
-pub(super) fn object(board: &Board, id: Id) -> Option<Object> {
+/// The object of a board with an id, copied.
+pub fn object_of(board: &Board, id: Id) -> Option<Object> {
     let copper = || {
         let part = board.parts.get(&id).cloned().map(Object::Part);
         let track = || board.tracks.get(&id).cloned().map(Object::Track);
@@ -122,7 +122,7 @@ pub(super) fn name(board: &Board, item: BoardItem) -> String {
         Some(net) => format!("{kind} {net}"),
         None => kind.to_string(),
     };
-    match object(board, id) {
+    match object_of(board, id) {
         Some(Object::Part(part)) => part.reference,
         Some(Object::Track(track)) => of("track", &track.net),
         Some(Object::Via(via)) => of("via", &via.net),
@@ -153,7 +153,7 @@ pub(super) fn changed(board: &Board, item: BoardItem, change: Change) -> Option<
             Some(Command::Replace(id, Object::Part(part)))
         }
         BoardItem::Object(id) => {
-            let object = changed_object(board, object(board, id)?, change);
+            let object = changed_object(board, object_of(board, id)?, change);
             Some(Command::Replace(id, object))
         }
     }
@@ -252,6 +252,6 @@ pub(super) fn removed(board: &Board, item: BoardItem) -> Option<Command> {
             part.caption.take()?;
             Some(Command::Replace(id, Object::Part(part)))
         }
-        BoardItem::Object(id) => object(board, id).map(|_| Command::Remove(id)),
+        BoardItem::Object(id) => object_of(board, id).map(|_| Command::Remove(id)),
     }
 }

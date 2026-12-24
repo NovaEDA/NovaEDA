@@ -438,6 +438,25 @@ fn is_automatic(net: &str) -> bool {
     AUTOMATIC.iter().any(|start| net.starts_with(start))
 }
 
+/// Where the reference of a part is printed to begin with: above it.
+pub fn caption_of(project: &Project, part: &Part) -> Caption {
+    let name = part.footprint.as_deref();
+    let footprint = name.and_then(|name| project.libraries.footprint(name));
+    let marks = footprint.map(|footprint| footprint_marks(footprint, &Place::LIBRARY));
+    caption_above(marks.and_then(|marks| area_of(&marks)).unwrap_or_default())
+}
+
+fn caption_above(area: Area) -> Caption {
+    Caption {
+        at: Point {
+            x: area.from.x / 2 + area.to.x / 2,
+            y: area.from.y - LETTERS,
+        },
+        size: LETTERS,
+        turn: 0,
+    }
+}
+
 /// Puts parts right of the board, in rows, each with its reference above it.
 fn place_beside(project: &Project, parts: &mut [(Id, Part)]) {
     let libraries = &project.libraries;
@@ -469,14 +488,7 @@ fn place_beside(project: &Project, parts: &mut [(Id, Part)]) {
     let sizes: Vec<Area> = (parts.iter_mut())
         .map(|(_, part)| {
             let own = area(part, part.footprint.as_deref()).unwrap_or_default();
-            let caption = Caption {
-                at: Point {
-                    x: own.from.x / 2 + own.to.x / 2,
-                    y: own.from.y - LETTERS,
-                },
-                size: LETTERS,
-                turn: 0,
-            };
+            let caption = caption_above(own);
             part.caption = Some(caption);
             let text = Text {
                 text: part.reference.clone(),

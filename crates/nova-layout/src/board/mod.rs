@@ -12,7 +12,7 @@ use crate::{Filler, Film};
 
 use item::Change;
 
-pub use item::BoardItem;
+pub use item::{BoardItem, object_of};
 pub use scene::{BoardMark, Scene, films_of};
 
 /// The grid that a new editor puts things on, `0.1mm`.
@@ -259,6 +259,15 @@ impl BoardEditor {
             .changing()
             .filter_map(|item| item::removed(board, item));
         self.step("Delete", project, commands.collect())
+    }
+
+    /// Changes the values of an item, which `command` does.
+    pub fn set(&self, project: &Project, item: BoardItem, command: Command) -> Option<Step> {
+        let is_there = self.scene.has(item);
+        is_there.then(|| Step {
+            name: format!("Change {}", item::name(&project.board, item)),
+            commands: vec![command],
+        })
     }
 
     fn change(&self, verb: &str, project: &Project, change: Change) -> Option<Step> {
