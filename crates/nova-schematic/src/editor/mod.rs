@@ -8,8 +8,8 @@ mod transform;
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Alike, Command, CommandError, Footprint, History, Id, Object, PlacedSymbol, Point, Project,
-    SymbolLibrary, nets,
+    Alike, Command, CommandError, Footprint, History, Id, Module, Object, PlacedSymbol, Point,
+    Project, SymbolLibrary, nets,
 };
 
 use crate::pick::Index;
@@ -123,6 +123,17 @@ impl Editor {
         {
             Some(known) => *known = library,
             None => libraries.push(library),
+        }
+        self.changed();
+    }
+
+    /// Uses a module in the place of the one of its name, or beside the others.
+    /// This is not a step either.
+    pub fn set_library_module(&mut self, module: Module) {
+        let modules = &mut self.project.libraries.modules.modules;
+        match modules.iter_mut().find(|known| known.name == module.name) {
+            Some(known) => *known = module,
+            None => modules.push(module),
         }
         self.changed();
     }
