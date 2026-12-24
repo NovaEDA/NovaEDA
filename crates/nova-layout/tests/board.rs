@@ -138,6 +138,12 @@ struct Desk {
 }
 
 impl Desk {
+    /// Clicks with the tool that selects.
+    fn pick(&mut self, at: Point, add: bool) {
+        let step = self.editor.click(&self.project, at, 0, add);
+        assert_eq!(step, Ok(None));
+    }
+
     fn new(project: Project) -> Self {
         Desk {
             editor: BoardEditor::new(&project, 0),
@@ -272,15 +278,15 @@ fn the_copper_worked_on_is_hit_first() {
 fn clicks_select_one_thing_or_add_to_the_others() {
     let mut desk = Desk::new(project());
     let selected = |desk: &Desk| desk.editor.selection().iter().copied().collect::<Vec<_>>();
-    desk.editor.click(mm(20, 20), 0, false);
+    desk.pick(mm(20, 20), false);
     assert_eq!(selected(&desk), [item(PART)]);
-    desk.editor.click(mm(10, 5), 0, true);
+    desk.pick(mm(10, 5), true);
     assert_eq!(selected(&desk), [item(VIA), item(PART)]);
-    desk.editor.click(mm(20, 20), 0, true);
+    desk.pick(mm(20, 20), true);
     assert_eq!(selected(&desk), [item(VIA)]);
-    desk.editor.click(mm(25, 25), 0, true);
+    desk.pick(mm(25, 25), true);
     assert_eq!(selected(&desk), [item(VIA)]);
-    desk.editor.click(mm(25, 25), 0, false);
+    desk.pick(mm(25, 25), false);
     assert_eq!(selected(&desk), []);
 }
 

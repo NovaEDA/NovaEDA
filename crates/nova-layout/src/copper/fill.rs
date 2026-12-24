@@ -36,6 +36,13 @@ pub struct Fill {
     pub(crate) coast: Arc<Coast>,
 }
 
+impl Fill {
+    /// Whether there is copper at a point.
+    pub fn has(&self, point: Point) -> bool {
+        self.coast.island_at(point).is_some()
+    }
+}
+
 /// Fills all zones of the board, layer by layer from the front to the back.
 ///
 /// Copper that is connected to nothing of its net is left out.

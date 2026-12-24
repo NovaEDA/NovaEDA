@@ -11,7 +11,10 @@ mod footprint;
 mod shape;
 mod update;
 
-pub use board::{BoardEditor, BoardItem, BoardMark, Scene, Step, films_of, object_of};
+pub use board::{
+    BoardEditor, BoardItem, BoardMark, BoardTool, DrawnAs, Preview, Route, Scene, Step, films_of,
+    object_of,
+};
 pub use copper::{Air, Bore, Copper, Fill, Filler, Layers, Links, Metal, Owner, fill};
 pub use draw::{Figure, Film, Mark, Place, area_of, drill, footprint_marks, land};
 pub use footprint::{FootprintEditor, FootprintError, FootprintTool, Piece, PieceId};

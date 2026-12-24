@@ -1,11 +1,14 @@
 //! The board of a design being laid out.
 
 mod item;
+mod room;
+mod route;
 mod scene;
+mod tool;
 
 use std::collections::BTreeSet;
 
-use nova_core::{Area, Command, Layer, Point, Project, snap};
+use nova_core::{Area, Command, Id, Layer, Point, Project, snap};
 
 use crate::footprint::is_in_box;
 use crate::{Filler, Film};
@@ -13,7 +16,9 @@ use crate::{Filler, Film};
 use item::Change;
 
 pub use item::{BoardItem, object_of};
+pub use route::Route;
 pub use scene::{BoardMark, Scene, films_of};
+pub use tool::{BoardTool, DrawnAs, Preview};
 
 /// The grid that a new editor puts things on, `0.1mm`.
 const GRID: i64 = 100_000;
@@ -40,6 +45,15 @@ pub struct BoardEditor {
     scene: Scene,
     filler: Filler,
     selection: BTreeSet<BoardItem>,
+    /// What was made last, which is selected once it is on the board.
+    fresh: Option<BoardItem>,
+    tool: BoardTool,
+    /// How wide new tracks are, if not as the rules say.
+    width: Option<i64>,
+    /// Whether tracks go along the grid before they bend, and not after.
+    straight_first: bool,
+    /// The zone that was drawn last.
+    last_zone: Option<Id>,
     layer: Layer,
     /// The layers of the board.
     layers: Vec<Layer>,
@@ -58,6 +72,11 @@ impl BoardEditor {
             scene: Scene::new(project, &mut filler),
             filler,
             selection: BTreeSet::new(),
+            fresh: None,
+            tool: BoardTool::Select,
+            width: None,
+            straight_first: true,
+            last_zone: None,
             layer: Layer::Top,
             layers: project.board.copper().collect(),
             grid: GRID,
@@ -79,6 +98,11 @@ impl BoardEditor {
         }
         // What is not there any more cannot stay selected.
         self.selection.retain(|item| self.scene.has(*item));
+        if let Some(item) = self.fresh.take() {
+            self.select([item]);
+        }
+        // Nor can a route go on from it.
+        self.take_route();
     }
 
     /// The state of the design that is shown.
@@ -161,20 +185,15 @@ impl BoardEditor {
         self.pivot = None;
     }
 
-    /// Clears the selection.
-    pub fn cancel(&mut self) {
-        self.select([]);
-    }
-
     /// Whether anything of an item is shown.
     fn is_seen(&self, item: BoardItem) -> bool {
         let mut marks = self.scene.marks_of(item);
         marks.any(|mark| self.is_shown(mark.mark.film))
     }
 
-    /// Clicks at a point: selects what is there and nothing else, or with
-    /// `add` puts it to the selection or takes it from there.
-    pub fn click(&mut self, at: Point, reach: i64, add: bool) {
+    /// Selects what is at a point and nothing else, or with `add` puts it to
+    /// the selection or takes it from there.
+    fn pick(&mut self, at: Point, reach: i64, add: bool) {
         let mut selection = match add {
             true => self.selection.clone(),
             false => BTreeSet::new(),

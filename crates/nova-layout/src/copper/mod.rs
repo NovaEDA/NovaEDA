@@ -35,6 +35,12 @@ impl Layers {
         Layers(within.fold(0, |bits, (number, _)| bits | 1 << number))
     }
 
+    /// Some of them. What the board does not have is left out.
+    pub fn of<'l>(board: &Board, layers: impl IntoIterator<Item = &'l Layer>) -> Self {
+        let layers = layers.into_iter().map(|layer| Layers::only(board, *layer));
+        Layers(layers.fold(0, |bits, layer| bits | layer.0))
+    }
+
     /// Only this layer, or none if the board does not have it.
     pub fn only(board: &Board, layer: Layer) -> Self {
         Layers::between(board, layer, layer)
@@ -86,6 +92,52 @@ impl Owner {
             | Owner::Zone(id)
             | Owner::PartHole(id, _)
             | Owner::Hole(id) => id,
+        }
+    }
+
+    /// What it is called for the user, such as `R1.2 (GND)` or `track (GND)`.
+    pub fn name(self, project: &Project) -> String {
+        let board = &project.board;
+        let part = |id: Id| board.parts.get(&id);
+        let (what, net) = match self {
+            Owner::Land(id, at) => {
+                let footprint = part(id).and_then(|part| part.footprint.as_deref());
+                let footprint = footprint.and_then(|name| project.libraries.footprint(name));
+                let land = footprint.and_then(|footprint| footprint.lands.get(at));
+                let number = land.map_or("", |land| &land.number);
+                let reference = part(id).map_or("", |part| &part.reference);
+                let what = match number {
+                    "" => format!("a pad of {reference}"),
+                    number => format!("{reference}.{number}"),
+                };
+                (what, part(id).and_then(|part| part.nets.get(number)))
+            }
+            Owner::PartHole(id, _) => {
+                let reference = part(id).map_or("", |part| &part.reference);
+                (format!("a hole of {reference}"), None)
+            }
+            Owner::Track(id) => {
+                let net = board.tracks.get(&id).and_then(|track| track.net.as_ref());
+                ("track".to_string(), net)
+            }
+            Owner::Via(id) => {
+                let net = board.vias.get(&id).and_then(|via| via.net.as_ref());
+                ("via".to_string(), net)
+            }
+            Owner::Drawing(id) => {
+                let drawing = board.drawings.get(&id);
+                let net = drawing.and_then(|drawing| drawing.net.as_ref());
+                ("copper drawing".to_string(), net)
+            }
+            Owner::Zone(id) => {
+                let net = board.zones.get(&id).and_then(|zone| zone.net.as_ref());
+                ("zone".to_string(), net)
+            }
+            Owner::Hole(_) => ("hole".to_string(), None),
+        };
+        match net {
+            Some(net) => format!("{what} ({net})"),
+            None => what,
         }
     }
 }

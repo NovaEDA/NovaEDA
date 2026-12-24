@@ -6,6 +6,7 @@ use std::ops::Range;
 use nova_core::{Area, Contour, Footprint, Layer, Part, Plane, Point, Project, Side, Text};
 
 use super::BoardItem;
+use super::room::Bounds;
 use crate::copper::Metal;
 use crate::draw::{FULL_TURN, THIN, hole_mark, ink_figure, number_mark};
 use crate::shape::{Tree, grown};
@@ -34,6 +35,8 @@ pub struct Scene {
     /// The parts and the area that each takes.
     bodies: Vec<(BoardItem, Blob)>,
     body_tree: Tree,
+    /// What else copper stays away from.
+    pub(super) bounds: Bounds,
     /// The copper but that of zones, and the holes.
     pub metal: Metal,
     /// The copper of the zones.
@@ -125,6 +128,7 @@ impl Scene {
         Scene {
             tree: Tree::new(&areas),
             body_tree: Tree::new(&body_areas),
+            bounds: Bounds::new(board),
             marks,
             films,
             of,

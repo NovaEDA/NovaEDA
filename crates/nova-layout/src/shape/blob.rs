@@ -88,6 +88,18 @@ impl Blob {
         (nearest - self.radius as f64).max(0.0)
     }
 
+    /// The point in the middle of a line that is nearest to another one.
+    pub(crate) fn nearest_of_line(&self, point: Point) -> Point {
+        let Some((from, to)) = self.sides().next() else {
+            return point;
+        };
+        let (x, y) = nearest_on_line(point, from, to);
+        Point {
+            x: x.round() as i64,
+            y: y.round() as i64,
+        }
+    }
+
     /// The straight lines that the core is made of. A point is one that goes
     /// nowhere.
     pub(crate) fn sides(&self) -> impl Iterator<Item = (Point, Point)> + Clone {
