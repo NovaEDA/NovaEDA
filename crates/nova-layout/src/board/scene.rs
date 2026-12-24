@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
-use nova_core::{Area, Contour, Footprint, Layer, Part, Plane, Point, Project, Side, Text};
+use nova_core::{Area, Contour, Footprint, Ink, Layer, Part, Plane, Point, Project, Side, Text};
 
 use super::BoardItem;
 use super::room::Bounds;
@@ -45,6 +45,27 @@ pub struct Scene {
     pub links: Links,
     /// What is not connected yet.
     pub air: Vec<Air>,
+}
+
+/// How something looks that is drawn on a plane.
+pub(super) fn drawn_mark(plane: Plane, mut ink: Ink) -> Mark {
+    let film = match plane {
+        Plane::Copper(layer) => Film::Copper(layer),
+        Plane::Ink(side) => Film::Ink(side),
+        Plane::Note => Film::Note,
+    };
+    if ink.width == 0 && !ink.shape.is_filled() {
+        ink.width = THIN;
+    }
+    let mut figure = ink_figure(&ink, &Place::LIBRARY);
+    if let Figure::Letters { side, .. } = &mut figure {
+        *side = match plane {
+            Plane::Copper(layer) => layer.side().unwrap_or_default(),
+            Plane::Ink(side) => side,
+            Plane::Note => Side::Top,
+        };
+    }
+    Mark { film, figure }
 }
 
 impl Scene {
@@ -90,24 +111,14 @@ impl Scene {
             sketch.add(BoardItem::Object(*id), hole_mark(hole, &Place::LIBRARY));
         }
         for (id, drawing) in &board.drawings {
-            let film = match drawing.plane {
-                Plane::Copper(layer) => Film::Copper(layer),
-                Plane::Ink(side) => Film::Ink(side),
-                Plane::Note => Film::Note,
-            };
-            let mut ink = drawing.ink.clone();
-            if ink.width == 0 && !ink.shape.is_filled() {
-                ink.width = THIN;
+            let mark = drawn_mark(drawing.plane, drawing.ink.clone());
+            sketch.add(BoardItem::Object(*id), mark);
+        }
+        for (id, dimension) in &board.dimensions {
+            for ink in dimension.inks() {
+                let mark = drawn_mark(dimension.plane, ink);
+                sketch.add(BoardItem::Object(*id), mark);
             }
-            let mut figure = ink_figure(&ink, &Place::LIBRARY);
-            if let Figure::Letters { side, .. } = &mut figure {
-                *side = match drawing.plane {
-                    Plane::Copper(layer) => layer.side().unwrap_or_default(),
-                    Plane::Ink(side) => side,
-                    Plane::Note => Side::Top,
-                };
-            }
-            sketch.add(BoardItem::Object(*id), Mark { film, figure });
         }
         for (id, contour) in board.edges() {
             let item = id.map_or(BoardItem::Outline, BoardItem::Object);

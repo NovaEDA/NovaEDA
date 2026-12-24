@@ -118,17 +118,18 @@ const LETTERS: [&str; 94] = [
 ];
 
 /// What there is beyond those.
-const MORE: [(char, &str); 13] = [
-    ('\u{b0}', "BaDaEbEdDeBeAdAbBa"),            // degree
-    ('\u{b1}', "EbEi AfIf AmIm"),                // plus or minus
-    ('\u{b2}', "AbBaCaDbDcAfDf"),                // squared
-    ('\u{b5}', "AeAq AjBlCmEmGlHk HeHm"),        // micro
-    ('\u{b7}', "AgAh"),                          // dot in the middle
-    ('\u{d7}', "AdGj GdAj"),                     // times
-    ('\u{f7}', "AgIg EcEd EjEk"),                // divided by
-    ('\u{3a9}', "AmCmCkAhAdBbDaFaHbIdIhGkGmIm"), // Omega
-    ('\u{3bc}', "AeAq AjBlCmEmGlHk HeHm"),       // mu
-    ('\u{2013}', "AgIg"),                        // dashes
+const MORE: [(char, &str); 14] = [
+    ('\u{b0}', "BaDaEbEdDeBeAdAbBa"),                // degree
+    ('\u{b1}', "EbEi AfIf AmIm"),                    // plus or minus
+    ('\u{b2}', "AbBaCaDbDcAfDf"),                    // squared
+    ('\u{b5}', "AeAq AjBlCmEmGlHk HeHm"),            // micro
+    ('\u{b7}', "AgAh"),                              // dot in the middle
+    ('\u{d7}', "AdGj GdAj"),                         // times
+    ('\u{f7}', "AgIg EcEd EjEk"),                    // divided by
+    ('\u{3a9}', "AmCmCkAhAdBbDaFaHbIdIhGkGmIm"),     // Omega
+    ('\u{3bc}', "AeAq AjBlCmEmGlHk HeHm"),           // mu
+    ('\u{2300}', "DaFaHbIdIjHlFmDmBlAjAdBbDa AmIa"), // diameter
+    ('\u{2013}', "AgIg"),                            // dashes
     ('\u{2014}', "AgIg"),
     ('\u{2126}', "AmCmCkAhAdBbDaFaHbIdIhGkGmIm"), // ohm
     ('\u{2212}', "AgIg"),                         // minus
@@ -148,11 +149,21 @@ fn lines_of(letter: char) -> Option<&'static str> {
 
 /// The letters of a text that cannot be printed, for which there is a box.
 pub(crate) fn unknown_letters(text: &str) -> impl Iterator<Item = char> {
-    text.chars().filter(|letter| lines_of(*letter).is_none())
+    let letters = text.chars().filter(|letter| !matches!(letter, '\n' | '\r'));
+    letters.filter(|letter| lines_of(*letter).is_none())
 }
 
 /// The lines that a text is written with, each from point to point.
 pub fn letters(text: &Text) -> Vec<Vec<Point>> {
+    let mut found = Vec::new();
+    for line in text.lines() {
+        write_line(&line, &mut found);
+    }
+    found
+}
+
+/// Adds what a text of one line is written with.
+fn write_line(text: &Text, found: &mut Vec<Vec<Point>>) {
     let font = text.line_size();
     let whole = text_width(&text.text, font);
     let mut left = match text.align {
@@ -160,7 +171,6 @@ pub fn letters(text: &Text) -> Vec<Vec<Point>> {
         Align::Middle => -whole / 2,
         Align::Right => -whole,
     };
-    let mut found = Vec::new();
     let mut buffer = [0; 4];
     for letter in text.text.chars() {
         let width = text_width(letter.encode_utf8(&mut buffer), font);
@@ -190,7 +200,6 @@ pub fn letters(text: &Text) -> Vec<Vec<Point>> {
         }
         left = left.saturating_add(width);
     }
-    found
 }
 
 /// As [`letters`], as they are to be on a side of the board: those on the back
@@ -251,6 +260,22 @@ mod tests {
             size: 1_200_000,
             turn,
         }
+    }
+
+    #[test]
+    fn each_line_is_below_the_one_before() {
+        let lowest = |text: &Text| {
+            let lines = letters(text);
+            lines.iter().flatten().map(|point| point.y).max().unwrap()
+        };
+        let one = text("Rev A", Align::Middle, 0);
+        let two = text("Rev A\nRev B", Align::Middle, 0);
+        assert_eq!(letters(&two).len(), 2 * letters(&one).len());
+        assert!(lowest(&two) > lowest(&one) + one.size);
+        assert_eq!(unknown_letters(&two.text).count(), 0);
+        let area = |text: &Text| Area::around(text.corners()).unwrap();
+        assert!(area(&two).to.y > lowest(&two));
+        assert_eq!(area(&two).from, area(&one).from);
     }
 
     #[test]

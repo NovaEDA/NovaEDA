@@ -384,6 +384,12 @@ fn print(project: &Project, parts: &Parts, side: Side, mask: &[Piece]) -> Vec<Pi
     for drawing in drawings.filter(|drawing| drawing.plane == Plane::Ink(side)) {
         forms.extend(drawn(&drawing.ink, &Place::LIBRARY, side));
     }
+    let dimensions = board.dimensions.values();
+    for dimension in dimensions.filter(|own| own.plane == Plane::Ink(side)) {
+        for ink in dimension.inks() {
+            forms.extend(drawn(&ink, &Place::LIBRARY, side));
+        }
+    }
     let areas: Vec<Area> = forms.iter().filter_map(Form::area).collect();
     let tree = Tree::new(&areas);
     let mut pieces: Vec<Piece> = forms.into_iter().map(plain).collect();

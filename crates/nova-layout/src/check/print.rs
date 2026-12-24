@@ -120,6 +120,7 @@ impl Check<'_> {
                     InkShape::Text(text) => format!("the text {:?}", text.text),
                     _ => "a drawing".to_string(),
                 },
+                (None, None) if board.dimensions.contains_key(id) => "a dimension".to_string(),
                 (None, None) => String::new(),
             },
             BoardItem::Outline => String::new(),

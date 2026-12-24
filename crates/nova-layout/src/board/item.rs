@@ -1,8 +1,8 @@
 //! What a board is made of, and what can be done to it.
 
 use nova_core::{
-    Board, Caption, Command, Contour, Drawing, Hole, Id, InkShape, Layer, Object, Part, Plane,
-    Point, Side, Track, Via, beside,
+    Board, Caption, Command, Contour, Dimension, Drawing, Hole, Id, InkShape, Layer, Object, Part,
+    Plane, Point, Side, Track, Via, beside,
 };
 
 use crate::Place;
@@ -114,7 +114,8 @@ pub fn object_of(board: &Board, id: Id) -> Option<Object> {
         let drawing = || board.drawings.get(&id).cloned().map(Object::Drawing);
         keepout.or_else(hole).or_else(cut).or_else(drawing)
     };
-    copper().or_else(others)
+    let dimension = || board.dimensions.get(&id).cloned().map(Object::Dimension);
+    copper().or_else(others).or_else(dimension)
 }
 
 /// What a step calls an item.
@@ -144,6 +145,7 @@ pub(super) fn name(board: &Board, item: BoardItem) -> String {
             InkShape::Text(_) => "text".to_string(),
             _ => "drawing".to_string(),
         },
+        Some(Object::Dimension(_)) => "dimension".to_string(),
         _ => String::new(),
     }
 }
@@ -232,6 +234,7 @@ fn changed_object(board: &Board, object: Object, change: Change) -> Object {
         }),
         Object::Cut(contour) => Object::Cut(change.contour(&contour)),
         Object::Drawing(drawing) => Object::Drawing(changed_drawing(board, drawing, change)),
+        Object::Dimension(dimension) => Object::Dimension(changed_dimension(&dimension, change)),
         other => other,
     }
 }
@@ -251,6 +254,18 @@ fn changed_drawing(board: &Board, mut drawing: Drawing, change: Change) -> Drawi
         Plane::Note => Plane::Note,
     };
     drawing
+}
+
+fn changed_dimension(dimension: &Dimension, change: Change) -> Dimension {
+    let mut changed = match change {
+        Change::Move(by) => dimension.moved(by),
+        Change::Turn(pivot) => dimension.turned(pivot, 90_000),
+        Change::Flip(pivot) => dimension.mirrored(pivot.x),
+    };
+    if let Plane::Ink(side) = changed.plane {
+        changed.plane = Plane::Ink(change.side(side));
+    }
+    changed
 }
 
 /// What takes an item away, if it is there.

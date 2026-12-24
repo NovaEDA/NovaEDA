@@ -3,11 +3,12 @@
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Barred, Command, Contour, Drawing, Hole, Id, Ink, InkShape, Joint, Keepout, Object, Pen,
-    PenKind, Plane, Point, Project, Size, Via, Zone, is_inside, snap,
+    Barred, Command, Contour, Dimension, Drawing, Hole, Id, Ink, InkShape, Joint, Keepout, Measure,
+    Object, Pen, PenKind, Plane, Point, Project, Size, Via, Zone, is_inside, snap,
 };
 
 use super::route::{Route, via_marks};
+use super::scene::drawn_mark;
 use super::{BoardEditor, BoardItem, Step};
 use crate::draw::{THIN, hole_mark, ink_figure};
 use crate::{Blob, Film, Mark, Place};
@@ -45,6 +46,17 @@ pub enum BoardTool {
         pen: Pen,
         /// What becomes of them.
         what: DrawnAs,
+    },
+    /// Writes sizes on the board: a click at each end of what is measured, or
+    /// in the middle of a circle and on its edge, and one where the line goes.
+    /// See [`BoardEditor::measure_tool`].
+    Measure {
+        /// What it measures.
+        measure: Measure,
+        /// Whether it is printed, or only there for the reader.
+        is_ink: bool,
+        /// The points of the one that is begun.
+        points: Vec<Point>,
     },
 }
 
@@ -101,6 +113,15 @@ impl BoardEditor {
         BoardTool::Draw {
             pen: Pen::new(kind, sizes.next().unwrap_or(LETTERS)),
             what,
+        }
+    }
+
+    /// The tool that writes sizes on the board, printed or for the reader only.
+    pub fn measure_tool(&self, measure: Measure, is_ink: bool) -> BoardTool {
+        BoardTool::Measure {
+            measure,
+            is_ink,
+            points: Vec::new(),
         }
     }
 
@@ -213,6 +234,26 @@ impl BoardEditor {
                 let shape = pen.click(on_grid);
                 Ok(shape.and_then(|shape| self.drawn(project, shape, what)))
             }
+            BoardTool::Measure { points, .. } if points.len() < 2 => {
+                let known = points.first().copied();
+                let spot = self.spot(project, at, reach);
+                if let BoardTool::Measure { points, .. } = &mut self.tool
+                    && known != Some(spot)
+                {
+                    points.push(spot);
+                }
+                Ok(None)
+            }
+            BoardTool::Measure { .. } => {
+                let dimension = self.next_dimension(project, at, reach);
+                if let BoardTool::Measure { points, .. } = &mut self.tool {
+                    points.clear();
+                }
+                Ok(dimension.map(|dimension| {
+                    let name = "Add dimension".to_string();
+                    self.added(name, Object::Dimension(dimension))
+                }))
+            }
         }
     }
 
@@ -243,13 +284,7 @@ impl BoardEditor {
     /// The step that puts a figure on the board.
     fn drawn(&mut self, project: &Project, shape: InkShape, what: DrawnAs) -> Option<Step> {
         if !what.is_area() {
-            let kind = match &shape {
-                InkShape::Line { .. } => "line",
-                InkShape::Arc { .. } => "arc",
-                InkShape::Circle { .. } => "circle",
-                InkShape::Polygon { .. } => "polygon",
-                InkShape::Text(_) => "text",
-            };
+            let kind = shape.name();
             let plane = self.plane_of(what);
             let ink = ink_like(project, shape, plane);
             let net = None;
@@ -301,6 +336,37 @@ impl BoardEditor {
                 }
             }
         })
+    }
+
+    /// The size that is measured if the next click is there: once both of its
+    /// points are known the line goes there.
+    fn next_dimension(&self, project: &Project, at: Point, reach: i64) -> Option<Dimension> {
+        let BoardTool::Measure {
+            measure,
+            is_ink,
+            points,
+        } = &self.tool
+        else {
+            return None;
+        };
+        let what = if *is_ink { DrawnAs::Ink } else { DrawnAs::Note };
+        let like = project.board.dimensions.values().next();
+        let mut dimension = Dimension {
+            plane: self.plane_of(what),
+            measure: *measure,
+            from: *points.first()?,
+            to: match points.get(1) {
+                Some(to) => *to,
+                None => self.spot(project, at, reach),
+            },
+            away: 0,
+            size: like.map_or(LETTERS, |like| like.size),
+            width: like.map_or(INK, |like| like.width),
+        };
+        if points.len() > 1 {
+            dimension.away = dimension.away_at(snap(at, self.grid));
+        }
+        Some(dimension)
     }
 
     /// A zone like the last one that was drawn, or like any there is. Where it
@@ -389,6 +455,12 @@ impl BoardEditor {
                 });
                 shapes.collect()
             }
+            BoardTool::Measure { .. } => {
+                let dimension = self.next_dimension(project, cursor, reach);
+                (dimension.iter())
+                    .flat_map(|own| own.inks().into_iter().map(|ink| drawn_mark(own.plane, ink)))
+                    .collect()
+            }
         };
         Preview { marks, clash: None }
     }
@@ -413,6 +485,7 @@ impl BoardEditor {
         let had_begun = match &mut self.tool {
             BoardTool::Route(route) => route.take().is_some(),
             BoardTool::Draw { pen, .. } => pen.cancel(),
+            BoardTool::Measure { points, .. } => !std::mem::take(points).is_empty(),
             _ => false,
         };
         if !had_begun && std::mem::take(&mut self.tool) == BoardTool::Select {
