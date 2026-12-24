@@ -80,7 +80,7 @@ fn rows_of_land(rows: &mut Rows, land: &Land, texts: &Texts) {
     rows.corners(&land.outline);
 }
 
-fn rows_of_ink(rows: &mut Rows, ink: &Ink, texts: &Texts) {
+pub(crate) fn rows_of_ink(rows: &mut Rows, ink: &Ink, texts: &Texts) {
     let filled = &texts.values.filled;
     if !matches!(ink.shape, InkShape::Text(_)) {
         rows.length(&texts.footprint.line_width, ink.width);
@@ -112,6 +112,18 @@ fn rows_of_ink(rows: &mut Rows, ink: &Ink, texts: &Texts) {
             rows.corners(contour);
         }
         InkShape::Text(text) => rows.written(text, texts),
+    }
+}
+
+/// What the panel calls something that is drawn.
+pub(crate) fn shape_name<'t>(shape: &InkShape, texts: &'t Texts) -> &'t str {
+    let shapes = &texts.shapes;
+    match shape {
+        InkShape::Line { .. } => &shapes.line,
+        InkShape::Arc { .. } => &shapes.arc,
+        InkShape::Circle { .. } => &shapes.circle,
+        InkShape::Polygon { .. } => &shapes.polygon,
+        InkShape::Text(_) => &shapes.text,
     }
 }
 
@@ -187,7 +199,7 @@ fn read_land(form: &mut Reader, known: Land) -> Result<Land, String> {
     })
 }
 
-fn read_ink(form: &mut Reader, known: Ink) -> Result<Ink, String> {
+pub(crate) fn read_ink(form: &mut Reader, known: Ink) -> Result<Ink, String> {
     let width = match known.shape {
         InkShape::Text(_) => known.width,
         _ => form.length()?,

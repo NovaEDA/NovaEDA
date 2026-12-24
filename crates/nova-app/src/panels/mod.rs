@@ -131,6 +131,8 @@ impl NovaApp {
                     ui.separator();
                     let name = self.other_side();
                     entry(ui, actions, name, "Ctrl+B", Action::ToggleBoard);
+                    let update = &self.texts.update.ask;
+                    entry(ui, actions, update, "F8", Action::UpdateBoard);
                 }
             });
             if !on_sheet {

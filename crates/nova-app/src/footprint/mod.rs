@@ -14,6 +14,7 @@ use crate::chooser::Chooser;
 use crate::language::Texts;
 use crate::panels::{Target, Values};
 
+pub(crate) use fields::{read_ink, rows_of_ink, shape_name};
 pub(crate) use repeat::{Repeat, Repeated};
 
 /// What says how large footprints are shown at first, `0.1mm`.

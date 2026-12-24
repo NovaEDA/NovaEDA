@@ -72,6 +72,8 @@ pub(crate) enum Action {
     SetGrid(i64),
     /// Goes to the board, or back to the sheet.
     ToggleBoard,
+    /// Asks whether to bring the board up to date with the schematic.
+    UpdateBoard,
     /// Works on another layer of the board.
     WorkOn(Layer),
     /// Shows or hides what is on a film of the board.
@@ -290,6 +292,7 @@ impl NovaApp {
             | Action::SelectPiece(_)
             | Action::SetGrid(_)
             | Action::ToggleBoard
+            | Action::UpdateBoard
             | Action::WorkOn(_)
             | Action::ShowFilm(..)
             | Action::Repeat => {}
@@ -338,7 +341,11 @@ impl NovaApp {
         };
         take(ctx, &files);
         if self.document.is_some() && self.page.is_none() {
-            take(ctx, &[(COMMAND, Key::B, Action::ToggleBoard)]);
+            let keys = [
+                (COMMAND, Key::B, Action::ToggleBoard),
+                (Modifiers::NONE, Key::F8, Action::UpdateBoard),
+            ];
+            take(ctx, &keys);
         }
         let typing = ctx.text_edit_focused();
         let none = Modifiers::NONE;

@@ -3,14 +3,18 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use common::TempDir;
-use common::window::{Window, button, click_at, command, drag, press, screen, window};
-use eframe::egui::Key;
-use egui_kittest::kittest::Queryable;
+use common::window::{
+    Window, button, click_at, command, drag, is_dialog_open, press, retype, screen, shows, window,
+};
+use eframe::egui::{Key, Role};
+use egui_kittest::kittest::{NodeT, Queryable};
 use nova_app::NovaApp;
 use nova_core::{
-    Command, Contour, Footprint, Id, Land, Layer, Object, Part, Point, Side, Size, Track, Zone,
+    Command, Contour, Drawing, Footprint, Id, Ink, InkShape, Joint, Land, Layer, Object, Part,
+    PlacedSymbol, Plane, Point, Project, Side, Size, Text, Track, Via, Zone,
 };
 use nova_layout::{BoardEditor, BoardItem, Film};
 use nova_parser::parser::fp_parser::save_fp;
@@ -261,4 +265,256 @@ fn the_board_is_saved_with_the_design() {
     window.get_by_label("Schematic");
     button(&mut window, "Show board");
     assert!(editor(&window).scene().marks().is_empty());
+}
+
+fn project(window: &Window) -> &Project {
+    window.state().editor().unwrap().project()
+}
+
+/// Puts the symbols `R1` and `R7` on the sheet, whose footprint is that of the
+/// parts.
+fn draw_symbols(window: &mut Window) {
+    let symbol = |reference: &str, x| {
+        Object::Symbol(PlacedSymbol {
+            lib: Some("std/Passive/R".into()),
+            reference: reference.into(),
+            value: String::new(),
+            footprint: Some("CHIP".into()),
+            at: Point { x, y: 0 },
+            turn: 0,
+            flip: false,
+        })
+    };
+    let symbols = vec![
+        Command::Add(id(71), symbol("R1", 0)),
+        Command::Add(id(77), symbol("R7", 25_400_000)),
+    ];
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.execute("Draw", symbols).unwrap();
+    window.run();
+}
+
+#[test]
+fn the_board_is_brought_up_to_date_after_a_look() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    draw_symbols(&mut window);
+    button(&mut window, "Update from schematic…");
+    assert!(is_dialog_open(&window));
+    for line in ["Join R1 with its symbol", "Add R7 (CHIP)"] {
+        assert!(shows(&window, line), "{line}");
+    }
+    // Nothing happens before the user says so.
+    assert_eq!(project(&window).board.parts.len(), 2);
+    button(&mut window, "Cancel");
+    assert!(!is_dialog_open(&window));
+    assert_eq!(last_step(&window), Some("Draw"));
+
+    press(&mut window, Key::F8);
+    button(&mut window, "Update");
+    assert!(!is_dialog_open(&window));
+    assert_eq!(last_step(&window), Some("Update the board"));
+    let parts = &project(&window).board.parts;
+    let (new, _) = (parts.iter())
+        .find(|(_, part)| part.symbol == Some(id(77)))
+        .expect("the part is there");
+    assert_eq!(parts.len(), 3);
+    // The new one is in hand, and in sight.
+    assert_eq!(selected(&window), [BoardItem::Object(*new)]);
+    let canvas = window.get_by_label("Board drawing").rect();
+    assert!(canvas.contains(screen(&window, parts[new].at)));
+    command(&mut window, Key::Z);
+    assert_eq!(project(&window).board.parts.len(), 2);
+}
+
+#[test]
+fn an_update_is_asked_for_on_the_sheet_and_shows_the_board() {
+    let dir = TempDir::new();
+    let mut window = design(&dir);
+    draw_symbols(&mut window);
+    press(&mut window, Key::F8);
+    button(&mut window, "Update");
+    window.get_by_label("Board drawing");
+    // There is nothing more to do.
+    press(&mut window, Key::F8);
+    assert!(shows(&window, "The board is up to date"));
+    let update = window.get_by_role_and_label(Role::Button, "Update");
+    assert!(update.accesskit_node().is_disabled());
+    press(&mut window, Key::Escape);
+    assert!(!is_dialog_open(&window));
+}
+
+#[test]
+fn what_an_update_does_is_chosen() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    draw_symbols(&mut window);
+    press(&mut window, Key::F8);
+    button(&mut window, "Update");
+    let gone = vec![Command::Remove(id(77))];
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.execute("Take away", gone).unwrap();
+    window.run();
+    press(&mut window, Key::F8);
+    assert!(shows(&window, "Remove R7"));
+    button(&mut window, "Remove parts whose symbol is gone");
+    assert!(!shows(&window, "Remove R7"));
+    button(&mut window, "Remove parts whose symbol is gone");
+    button(&mut window, "Update");
+    assert_eq!(project(&window).board.parts.len(), 2);
+}
+
+#[test]
+fn the_values_of_a_part_are_typed() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    click(&mut window, mm(10, 10));
+    assert!(shows(&window, "Part R1"));
+    retype(&mut window, "X", "12.5");
+    press(&mut window, Key::Enter);
+    let half = Point {
+        x: 12_500_000,
+        y: 10 * MM,
+    };
+    assert_eq!(part(&window, ONE).at, half);
+    assert_eq!(last_step(&window), Some("Change R1"));
+    retype(&mut window, "Rotation", "45");
+    press(&mut window, Key::Enter);
+    assert_eq!(part(&window, ONE).turn, 45_000);
+    // The reference comes and goes.
+    assert!(part(&window, ONE).caption.is_none());
+    button(&mut window, "Print reference");
+    let caption = part(&window, ONE).caption.expect("it is printed");
+    assert!(caption.at.y < 0 && caption.size > 0);
+    button(&mut window, "Print reference");
+    assert!(part(&window, ONE).caption.is_none());
+
+    // What cannot be is said, and changes nothing.
+    retype(&mut window, "X", "wide");
+    press(&mut window, Key::Enter);
+    assert!(window.state().message().contains("not a length"));
+    assert_eq!(part(&window, ONE).at, half);
+    // What is typed is not lost by a click on something else.
+    retype(&mut window, "Y", "11");
+    click(&mut window, mm(20, 30));
+    assert_eq!(part(&window, ONE).at.y, 11 * MM);
+}
+
+#[test]
+fn the_values_of_copper_are_typed() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let via = Via {
+        at: mm(20, 35),
+        size: MM,
+        drill: MM / 2,
+        to: Layer::Bottom,
+        ..Via::default()
+    };
+    let editor = window.state_mut().editor_mut().unwrap();
+    let new = vec![Command::Add(id(9), Object::Via(via))];
+    editor.execute("Drill", new).unwrap();
+    window.run();
+
+    click(&mut window, mm(20, 30));
+    retype(&mut window, "Width", "0.4");
+    press(&mut window, Key::Enter);
+    retype(&mut window, "Net", "OUT");
+    press(&mut window, Key::Enter);
+    let track = &project(&window).board.tracks[&id(TRACK)];
+    assert_eq!((track.width, track.net.as_deref()), (400_000, Some("OUT")));
+    retype(&mut window, "Width", "0");
+    press(&mut window, Key::Enter);
+    assert!(window.state().message().contains("more than zero"));
+
+    click(&mut window, mm(20, 35));
+    retype(&mut window, "Hole", "1.2");
+    press(&mut window, Key::Enter);
+    // A hole that is wider than its via would leave no copper.
+    assert!(window.state().message().contains("hole"));
+    assert_eq!(project(&window).board.vias[&id(9)].drill, MM / 2);
+    retype(&mut window, "Hole", "0.4");
+    press(&mut window, Key::Enter);
+    assert_eq!(project(&window).board.vias[&id(9)].drill, 400_000);
+}
+
+#[test]
+fn the_values_of_a_zone_are_typed() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    // The zone is on the back only, and nothing else is there.
+    click(&mut window, mm(2, 20));
+    assert_eq!(selected(&window), [item(ZONE)]);
+    retype(&mut window, "Clearance", "0.5");
+    press(&mut window, Key::Enter);
+    button(&mut window, "Layer Top");
+    let zone = |window: &Window| project(window).board.zones[&id(ZONE)].clone();
+    assert_eq!(zone(&window).clearance, MM / 2);
+    let both = BTreeSet::from([Layer::Top, Layer::Bottom]);
+    assert_eq!(zone(&window).layers, both);
+    window.get_by_role_and_label(Role::ComboBox, "Pads").click();
+    window.run();
+    button(&mut window, "Thermal bridges");
+    assert!(matches!(zone(&window).joint, Joint::Thermal { gap, spoke } if gap > 0 && spoke > 0));
+    retype(&mut window, "Bridge width", "0.3");
+    press(&mut window, Key::Enter);
+    let joint = zone(&window).joint;
+    assert!(matches!(joint, Joint::Thermal { spoke: 300_000, .. }));
+    // It has to be on a layer.
+    button(&mut window, "Layer Top");
+    button(&mut window, "Layer Bottom");
+    assert_eq!(zone(&window).layers, BTreeSet::from([Layer::Bottom]));
+}
+
+#[test]
+fn the_values_of_a_text_are_typed() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let text = Text {
+        text: "REV 1".into(),
+        at: mm(20, 22),
+        size: 2 * MM,
+        ..Text::default()
+    };
+    let drawing = Drawing {
+        plane: Plane::Ink(Side::Top),
+        net: None,
+        ink: Ink {
+            shape: InkShape::Text(text),
+            width: MM / 5,
+        },
+    };
+    let editor = window.state_mut().editor_mut().unwrap();
+    let new = vec![Command::Add(id(9), Object::Drawing(drawing))];
+    editor.execute("Write", new).unwrap();
+    window.run();
+    click(&mut window, mm(20, 22));
+    retype(&mut window, "Text", "REV 2");
+    press(&mut window, Key::Enter);
+    let drawing = &project(&window).board.drawings[&id(9)];
+    let InkShape::Text(text) = &drawing.ink.shape else {
+        panic!("it is a text");
+    };
+    assert_eq!(text.text, "REV 2");
+}
+
+/// Writes pictures of the window to look at, if `NOVA_PICTURES` names a
+/// folder for them.
+#[test]
+fn pictures_of_the_board() {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(PathBuf::from) else {
+        return;
+    };
+    let write = |window: &mut Window, name: &str| {
+        window.render().unwrap().save(folder.join(name)).unwrap();
+    };
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    draw_symbols(&mut window);
+    click(&mut window, mm(2, 20));
+    write(&mut window, "board-zone.png");
+    press(&mut window, Key::F8);
+    write(&mut window, "board-update.png");
+    button(&mut window, "Update");
+    write(&mut window, "board-updated.png");
 }

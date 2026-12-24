@@ -306,3 +306,51 @@ board:
   note: Notes
   edge: Board edge
   air: "Open connections ({count})"
+  # The headings of the panel for what is selected.
+  outline: Board outline
+  reference: "Reference of {name}"
+  part: "Part {name}"
+  track: Track
+  via: Via
+  zone: Zone
+  keepout: Keepout
+  cut: Cut-out
+  many: "{count} items selected"
+  side: Side
+  layer: Layer
+  on_layer: "Layer {name}"
+  from_layer: From layer
+  to_layer: To layer
+  print_reference: Print reference
+  clearance: Clearance
+  # How narrow the copper of a zone may get.
+  least_width: Smallest width
+  # How the copper of a zone goes to pads.
+  pads: Pads
+  solid: Covered
+  thermal: Thermal bridges
+  apart: Kept clear
+  gap: Gap around pads
+  spoke: Bridge width
+  # Which of two zones comes first where they overlap.
+  rank: Priority
+  no_tracks: No tracks
+  no_vias: No vias
+  no_pads: No pads
+  no_fill: No zones
+  no_parts: No parts
+  no_layer: It has to be on a layer
+  same_layer: A via goes from one layer to another
+  wide_hole: The hole has to be narrower than the copper around it
+  no_rank: "{text}: not a whole number"
+
+# The popup that shows what the board lacks of the schematic.
+update:
+  ask: Update from schematic…
+  title: Update the board from the schematic
+  removes: Remove parts whose symbol is gone
+  keeps_footprints: Keep the footprints that the board has
+  nothing: The board is up to date
+  one: 1 change
+  many: "{count} changes"
+  update: Update

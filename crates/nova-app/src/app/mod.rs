@@ -13,7 +13,7 @@ use nova_parser::utils::open::{link_location, open_document};
 use nova_parser::utils::path::is_url;
 use nova_schematic::{EditError, Editor};
 
-use crate::board::BoardPage;
+use crate::board::{BoardPage, Updating};
 use crate::canvas::{Gesture, View};
 use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
@@ -41,6 +41,8 @@ pub(crate) enum Dialog {
     Target(Target),
     /// How often to repeat a part of a footprint.
     Repeat(Repeat),
+    /// What the board lacks of the schematic.
+    Update(Box<Updating>),
 }
 
 /// The texts of the properties panel while they are being edited.
@@ -183,6 +185,7 @@ impl NovaApp {
 
     /// Puts what was typed in the properties panel into the design.
     pub(crate) fn commit_fields(&mut self) {
+        self.commit_board();
         if !std::mem::take(&mut self.fields.typed) {
             return;
         }

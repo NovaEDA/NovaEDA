@@ -3,14 +3,14 @@
 use std::rc::Rc;
 
 use eframe::egui::{self, Button, Key, Modifiers, ScrollArea};
+use nova_core::Land;
 use nova_core::reference::natural_cmp;
-use nova_core::{InkShape, Land};
 use nova_layout::{Piece, PieceId};
 
 use crate::app::{Action, NovaApp, Page};
 use crate::panels::{choose_grid, shortcut_text};
 
-use super::fields::{kind_name, rows_of};
+use super::fields::{kind_name, rows_of, shape_name};
 use super::{FootprintPage, TOOLS, ToolKind};
 
 impl NovaApp {
@@ -122,19 +122,13 @@ impl NovaApp {
         let Some(Page::Footprint(FootprintPage { editor, values, .. })) = &mut self.page else {
             return;
         };
-        let (words, shapes) = (&texts.footprint, &texts.shapes);
+        let words = &texts.footprint;
         ui.heading(match id.and_then(|id| editor.piece(id)) {
             None => &words.properties,
             Some(Piece::Land(_)) => &words.pad,
             Some(Piece::Hole(_)) => &words.hole,
             Some(Piece::Keepout(_)) => &words.courtyard,
-            Some(Piece::Ink(ink)) => match ink.shape {
-                InkShape::Line { .. } => &shapes.line,
-                InkShape::Arc { .. } => &shapes.arc,
-                InkShape::Circle { .. } => &shapes.circle,
-                InkShape::Polygon { .. } => &shapes.polygon,
-                InkShape::Text(_) => &shapes.text,
-            },
+            Some(Piece::Ink(ink)) => shape_name(&ink.shape, &texts),
         });
         let read = || rows_of(editor, id, &texts);
         if values.show(ui, editor.revision(), id, read) {

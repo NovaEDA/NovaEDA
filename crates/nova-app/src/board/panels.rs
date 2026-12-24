@@ -1,9 +1,12 @@
 //! The buttons and panels around the board.
 
+use std::rc::Rc;
+
 use eframe::egui::{self, Button, Key, Modifiers, Role, ScrollArea, Sense, Vec2, WidgetInfo};
-use nova_core::{Layer, Side};
+use nova_core::Side;
 use nova_layout::Film;
 
+use super::fields::{layer_name, rows_of, title};
 use crate::app::{Action, NovaApp};
 use crate::canvas::mark_color;
 use crate::panels::{choose_grid, shortcut_text};
@@ -21,6 +24,8 @@ impl NovaApp {
             .resizable(true)
             .show(ui, |ui| {
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    self.board_values(ui);
+                    ui.separator();
                     ui.heading(&self.texts.board.layers);
                     self.layer_list(ui, actions);
                     ui.separator();
@@ -28,6 +33,38 @@ impl NovaApp {
                 });
             });
         egui::CentralPanel::no_frame().show(ui, |ui| self.board_canvas(ui));
+    }
+
+    /// The values of what is selected.
+    fn board_values(&mut self, ui: &mut egui::Ui) {
+        let texts = Rc::clone(&self.texts);
+        let Some(page) = self.board_page() else {
+            return;
+        };
+        let mut selected = page.editor.selection().iter().copied();
+        let (item, more) = (selected.next(), selected.next().is_some());
+        let item = item.filter(|_| !more);
+        if !page.values.is_of(item) {
+            self.commit_board();
+        }
+        let (Some(document), Some(page)) = (&self.document, &mut self.board) else {
+            return;
+        };
+        let project = document.editor.project();
+        let Some(item) = item else {
+            ui.heading(&texts.properties.title);
+            let count = page.editor.selection().len().to_string();
+            ui.weak(match more {
+                true => texts.board.many.replace("{count}", &count),
+                false => texts.properties.nothing.clone(),
+            });
+            return;
+        };
+        ui.heading(title(project, item, &texts));
+        let read = || rows_of(project, item, &texts);
+        if (page.values).show(ui, page.editor.revision(), Some(item), read) {
+            self.commit_board();
+        }
     }
 
     /// The keys that only a board has.
@@ -58,6 +95,11 @@ impl NovaApp {
             self.board_button(ui, actions);
             ui.separator();
             self.undo_buttons(ui, actions);
+            let update = ui.button(&self.texts.update.ask).on_hover_text("F8");
+            if update.clicked() {
+                actions.push(Action::UpdateBoard);
+            }
+            ui.separator();
             let texts = &self.texts.actions;
             for (name, key, action) in [
                 (&texts.rotate, "R", Action::Rotate),
@@ -112,11 +154,7 @@ impl NovaApp {
         ]);
         for film in films {
             let name = match film {
-                Film::Copper(Layer::Top) => texts.top.clone(),
-                Film::Copper(Layer::Bottom) => texts.bottom.clone(),
-                Film::Copper(Layer::Inner(number)) => {
-                    texts.inner.replace("{number}", &number.to_string())
-                }
+                Film::Copper(layer) => layer_name(layer, texts),
                 Film::Drill => texts.drill.clone(),
                 Film::Ink(Side::Top) => texts.ink_top.clone(),
                 Film::Ink(Side::Bottom) => texts.ink_bottom.clone(),

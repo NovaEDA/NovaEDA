@@ -6,6 +6,7 @@ use eframe::egui::{self, ScrollArea};
 use nova_schematic::Tool;
 
 use crate::app::{Action, Dialog, NovaApp};
+use crate::board::Updated;
 use crate::chooser::Chosen;
 use crate::details::Answer;
 use crate::footprint::Repeated;
@@ -110,6 +111,16 @@ impl NovaApp {
                     },
                 }
                 self.dialog = Some(Dialog::Target(target));
+            }
+            Dialog::Update(mut updating) => {
+                let Some(document) = &self.document else {
+                    return;
+                };
+                match updating.show(ctx, &texts, document.editor.project()) {
+                    Updated::Open => self.dialog = Some(Dialog::Update(updating)),
+                    Updated::Nothing => {}
+                    Updated::So => self.update_board(*updating),
+                }
             }
             Dialog::Repeat(mut repeat) => match repeat.show(ctx, &texts) {
                 Repeated::Open => self.dialog = Some(Dialog::Repeat(repeat)),

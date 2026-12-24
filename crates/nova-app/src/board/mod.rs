@@ -1,15 +1,21 @@
 //! The board of the design, which is shown in the place of the sheet.
 
 mod canvas;
+mod fields;
 mod panels;
+mod update;
 
 use nova_core::Project;
-use nova_layout::{BoardEditor, Step};
+use nova_layout::{BoardEditor, BoardItem, Step};
 
 use crate::app::{Action, NovaApp};
 use crate::canvas::{Gesture, View};
+use crate::language::Texts;
+use crate::panels::Values;
 
 use canvas::Pictures;
+
+pub(crate) use update::{Updated, Updating};
 
 /// The board as it is shown. It stays as it is while the sheet is in front.
 #[derive(Debug)]
@@ -18,6 +24,7 @@ pub(crate) struct BoardPage {
     editor: BoardEditor,
     pub(crate) view: View,
     pictures: Pictures,
+    values: Values<BoardItem>,
 }
 
 impl NovaApp {
@@ -47,6 +54,7 @@ impl NovaApp {
                 editor,
                 view,
                 pictures: Pictures::default(),
+                values: Values::default(),
             });
         }
         self.commit_fields();
@@ -67,6 +75,19 @@ impl NovaApp {
         }
     }
 
+    /// Puts what was typed in the panel on the board. Returns whether that was
+    /// possible, and says why if it was not.
+    pub(crate) fn commit_board(&mut self) -> bool {
+        let (Some(document), Some(page)) = (&mut self.document, &mut self.board) else {
+            return true;
+        };
+        if let Err(error) = page.commit(&mut document.editor, &self.texts) {
+            self.message = error;
+            return false;
+        }
+        true
+    }
+
     /// Does what was asked for to the board. Returns `false` if that is not in
     /// front, or if it is about something else.
     pub(crate) fn perform_on_board(&mut self, action: &Action) -> bool {
@@ -74,8 +95,16 @@ impl NovaApp {
             self.show_board(self.board_page().is_none());
             return true;
         }
+        if *action == Action::UpdateBoard {
+            self.ask_to_update();
+            return true;
+        }
         if self.board_page().is_none() {
             return false;
+        }
+        if *action != Action::Cancel && !self.commit_board() {
+            // Said why; doing more would hide it.
+            return true;
         }
         let Some(page) = &mut self.board else {
             return false;
@@ -115,6 +144,12 @@ impl NovaApp {
 }
 
 impl BoardPage {
+    /// Puts what was typed in the panel on the board.
+    fn commit(&mut self, editor: &mut nova_schematic::Editor, texts: &Texts) -> Result<(), String> {
+        let step = fields::commit(&mut self.values, &self.editor, editor.project(), texts)?;
+        self.change(editor, |_, _| step)
+    }
+
     /// Makes a step of what the editor of the board says.
     fn change(
         &mut self,
