@@ -1,0 +1,489 @@
+//! Reading `.sch` schematics.
+//!
+//! EAGLE writes for each net which pins are on it. Nova finds that from the
+//! drawing, so labels are added where the drawing alone does not show it.
+
+use std::collections::{HashMap, HashSet};
+
+use nova_core::{Groups, Id, LabelKind, Point, Project, Shape, Wire, nets};
+
+use super::library::{Device, Gate, Libraries, Role};
+use super::{Wrong, Xml, children, members, place, spot, text, without_bars};
+use crate::import::build::board::Footprints;
+use crate::import::build::page::{NewLabel, Page, Place, Reach, Unit};
+use crate::import::build::schematic::{Part, finish_schematic, supply_kind, upward_point};
+use crate::import::build::{Ids, Notes, Room, SHEET_DRAWING, SHEET_TEXT, clean, unused};
+
+/// The name of the symbol library that is made.
+const LIBRARY: &str = "eagle";
+
+/// A pin by the names of its part, its gate and itself.
+type PinName<'a> = (&'a str, &'a str, &'a str);
+
+/// A part that is on some sheet.
+struct Used<'a> {
+    node: Xml<'a>,
+    device: Device<'a>,
+    /// Its index among the parts of the design. `None` if it is the sign of a
+    /// supply.
+    index: Option<usize>,
+    /// The page of its first gate.
+    page: usize,
+    /// The gates that are placed, and on which page.
+    placed: HashMap<&'a str, usize>,
+}
+
+/// A piece of a net on one sheet that hangs together.
+struct Piece {
+    page: usize,
+    /// The ends of its wires, or its pins if it has none.
+    spots: Vec<Point>,
+    /// Where signs of a supply are attached.
+    supplies: Vec<Point>,
+    /// Where the file has labels, on one of the spots.
+    labels: Vec<Point>,
+}
+
+pub(super) fn read(
+    node: Xml,
+    project: &mut Project,
+    footprints: &mut Footprints,
+    notes: &mut Notes,
+) -> Result<(), Wrong> {
+    let mut reader = Reader {
+        libraries: Libraries::new(node),
+        nodes: members(node, "parts", "part")
+            .filter_map(|part| Some((part.attribute("name")?, part)))
+            .collect(),
+        footprints,
+        notes,
+        ids: Ids::default(),
+        used: HashMap::new(),
+        order: Vec::new(),
+        parts: Vec::new(),
+        pins: HashMap::new(),
+        on_net: HashMap::new(),
+        pieces: Vec::new(),
+        piece_index: HashMap::new(),
+        names: Names::default(),
+        pages: Vec::new(),
+        room: Room::default(),
+    };
+    for sheet in members(node, "sheets", "sheet") {
+        reader.sheet(sheet)?;
+    }
+    reader.name_nets();
+    reader.connect_supplies()?;
+    reader.finish(project);
+    Ok(())
+}
+
+struct Reader<'a, 'r> {
+    libraries: Libraries<'a>,
+    /// The parts that the file lists.
+    nodes: HashMap<&'a str, Xml<'a>>,
+    footprints: &'r mut Footprints,
+    notes: &'r mut Notes,
+    ids: Ids,
+    used: HashMap<&'a str, Used<'a>>,
+    /// The names of the used parts, as they were found.
+    order: Vec<&'a str>,
+    parts: Vec<Part>,
+    /// Where the pins are, and on which page.
+    pins: HashMap<PinName<'a>, (usize, Point)>,
+    on_net: HashMap<PinName<'a>, &'a str>,
+    /// The nets and their pieces, as they were found.
+    pieces: Vec<(&'a str, Vec<Piece>)>,
+    /// Where each net is among them.
+    piece_index: HashMap<&'a str, usize>,
+    names: Names,
+    pages: Vec<Page>,
+    room: Room,
+}
+
+impl<'a> Reader<'a, '_> {
+    fn sheet(&mut self, sheet: Xml<'a>) -> Result<(), Wrong> {
+        for node in children(sheet, "plain").flat_map(|plain| plain.children()) {
+            match node.tag_name().name() {
+                "" => {}
+                "text" => self.notes.left_out(SHEET_TEXT),
+                _ => self.notes.left_out(SHEET_DRAWING),
+            }
+        }
+        for _ in members(sheet, "moduleinsts", "moduleinst") {
+            let why = "Nova does not read the modules of EAGLE yet";
+            self.notes.left_out(("module", why));
+        }
+        self.pages.push(Page::default());
+        for node in members(sheet, "instances", "instance") {
+            self.instance(node)?;
+        }
+        let mut junctions = Vec::new();
+        for net in members(sheet, "nets", "net") {
+            let name = text(net, "name")?;
+            for segment in children(net, "segment") {
+                for node in children(segment, "junction") {
+                    junctions.push(upward_point(spot(node, "x", "y")?));
+                }
+                self.segment(name, segment)?;
+            }
+        }
+        if let Some(page) = self.pages.last_mut() {
+            page.join_at(&junctions, &mut self.ids);
+        }
+        Ok(())
+    }
+
+    /// Reads one gate of a part where it is placed.
+    fn instance(&mut self, node: Xml<'a>) -> Result<(), Wrong> {
+        let (name, gate_name) = (text(node, "part")?, text(node, "gate")?);
+        let place = place(node)?;
+        let page = self.pages.len() - 1;
+        if !self.used.contains_key(name) {
+            let part = self.nodes.get(name);
+            let part =
+                *part.ok_or_else(|| Wrong::new(node, format!("there is no part {name:?}")))?;
+            let used = self.part(name, part)?;
+            self.used.insert(name, used);
+            self.order.push(name);
+        }
+        let used = self.used.get_mut(name).expect("it was just added");
+        let gate = (used.device.gates.iter()).find(|gate| gate.name == gate_name);
+        let gate =
+            gate.ok_or_else(|| Wrong::new(node, format!("{name:?} has no gate {gate_name:?}")))?;
+        if used.placed.insert(gate.name, page).is_some() {
+            return Err(Wrong::new(node, "this gate is there twice"));
+        }
+        for pin in &gate.pins {
+            let key = (name, gate.name, pin.name);
+            self.pins.insert(key, (page, place.point(pin.pin.at)));
+        }
+        if let Some(part) = used.index {
+            let shapes = shapes(gate, &mut self.room);
+            let shapes = shapes.map_err(|why| Wrong::new(node, why))?;
+            self.pages[page].units.push(Unit {
+                part,
+                shapes,
+                place,
+            });
+        }
+        Ok(())
+    }
+
+    fn part(&mut self, name: &'a str, node: Xml<'a>) -> Result<Used<'a>, Wrong> {
+        let mut device = self.libraries.device(node, &mut self.room)?;
+        let mut pins = device.gates.iter().flat_map(|gate| &gate.pins).peekable();
+        // Frames and logos are parts too.
+        let is_drawing = device.package.is_none() && pins.peek().is_none();
+        let is_supply = device.package.is_none() && pins.all(|pin| pin.role == Role::Supply);
+        if is_drawing {
+            let why = "a Nova schematic has only parts and nets";
+            self.notes.left_out(("frame", why));
+        }
+        let index = if is_drawing || is_supply {
+            None
+        } else {
+            let footprint = match device.package {
+                Some(package) => {
+                    let (footprints, notes) = (&mut *self.footprints, &mut *self.notes);
+                    Some(self.libraries.footprint(node, package, footprints, notes)?)
+                }
+                None => None,
+            };
+            self.parts.push(Part {
+                id: self.ids.take(None),
+                group: clean(text(node, "library")?),
+                info: Some(std::mem::take(&mut device.info)),
+                reference: clean(name),
+                value: std::mem::take(&mut device.value),
+                footprint,
+            });
+            Some(self.parts.len() - 1)
+        };
+        Ok(Used {
+            node,
+            device,
+            index,
+            page: self.pages.len() - 1,
+            placed: HashMap::new(),
+        })
+    }
+
+    /// Reads one segment of a net: wires, and the pins they lead to.
+    fn segment(&mut self, net: &'a str, segment: Xml<'a>) -> Result<(), Wrong> {
+        let page = self.pages.len() - 1;
+        let mut wires = Vec::new();
+        for node in children(segment, "wire") {
+            let from = upward_point(spot(node, "x1", "y1")?);
+            let to = upward_point(spot(node, "x2", "y2")?);
+            if from != to {
+                wires.push(Wire { from, to });
+            }
+        }
+        let mut pins = Vec::new();
+        for node in children(segment, "pinref") {
+            let key = (text(node, "part")?, text(node, "gate")?, text(node, "pin")?);
+            // The names live as long as those of the parts.
+            let found = self
+                .pins
+                .get_key_value(&key)
+                .filter(|(_, (on, _))| *on == page);
+            let Some((&key, &(_, at))) = found else {
+                let (part, gate, pin) = key;
+                let message = format!("there is no pin {pin:?} of {part:?} {gate:?} on this sheet");
+                return Err(Wrong::new(node, message));
+            };
+            self.on_net.insert(key, net);
+            let used = &self.used[key.0];
+            pins.push((at, used.index.is_none()));
+        }
+        let mut pieces = pieces(page, &wires, &pins);
+
+        for node in children(segment, "label") {
+            // Its text is beside the net, so it goes to the nearest end.
+            let at = upward_point(spot(node, "x", "y")?);
+            let nearest = (pieces.iter_mut())
+                .filter_map(|piece| {
+                    let spots = piece.spots.iter().copied();
+                    let spot = spots.min_by_key(|spot| distance(*spot, at))?;
+                    Some((distance(spot, at), spot, piece))
+                })
+                .min_by_key(|(distance, ..)| *distance);
+            if let Some((_, spot, piece)) = nearest {
+                piece.labels.push(spot);
+            }
+        }
+
+        let ids = &mut self.ids;
+        self.pages[page]
+            .wires
+            .extend(wires.into_iter().map(|wire| (ids.take(None), wire)));
+        let index = *(self.piece_index.entry(net)).or_insert_with(|| {
+            self.pieces.push((net, Vec::new()));
+            self.pieces.len() - 1
+        });
+        self.pieces[index].1.append(&mut pieces);
+        Ok(())
+    }
+
+    /// Puts labels where a net is in several pieces or has a name that
+    /// somebody gave it.
+    fn name_nets(&mut self) {
+        for (net, pieces) in std::mem::take(&mut self.pieces) {
+            let name = self.names.of(net);
+            // `N$12` is what EAGLE calls a net that was given no name.
+            let number = net.strip_prefix("N$").unwrap_or_default();
+            let is_counted = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+            let needs_name = !is_counted || pieces.len() > 1;
+            for piece in pieces {
+                let supply = supply_kind(&name);
+                let mut labels: Vec<_> = piece.supplies.iter().map(|at| (*at, supply)).collect();
+                if labels.is_empty() {
+                    labels.extend(piece.labels.iter().map(|at| (*at, LabelKind::Signal)));
+                }
+                if labels.is_empty() && needs_name {
+                    labels.extend(piece.spots.first().map(|at| (*at, LabelKind::Signal)));
+                }
+                let labels = labels.into_iter().map(|(at, kind)| label(&name, kind, at));
+                self.pages[piece.page].labels.extend(labels);
+            }
+        }
+    }
+
+    /// Connects pins for power by their name if nothing is attached to them,
+    /// as EAGLE does. It does so even for a gate that is on no sheet, which is
+    /// therefore put below the sheet the part is on.
+    fn connect_supplies(&mut self) -> Result<(), Wrong> {
+        let mut below: HashMap<usize, Page> = HashMap::new();
+        for &part in &self.order {
+            let used = &self.used[part];
+            for gate in &used.device.gates {
+                let powers = (gate.pins.iter())
+                    .filter(|pin| pin.role == Role::Power || used.index.is_none())
+                    .filter(|pin| !self.on_net.contains_key(&(part, gate.name, pin.name)));
+                let mut labels = Vec::new();
+                for pin in powers {
+                    let name = self.names.of(pin.supply_name());
+                    let found = self.pins.get(&(part, gate.name, pin.name));
+                    let at = found.map_or(pin.pin.at, |(_, at)| *at);
+                    labels.push(label(&name, supply_kind(&name), at));
+                }
+                if let Some(page) = used.placed.get(gate.name) {
+                    self.pages[*page].labels.extend(labels);
+                    continue;
+                }
+                let Some(part) = used.index else {
+                    continue;
+                };
+                if labels.is_empty() {
+                    if !gate.pins.is_empty() {
+                        self.notes.left_out(("gate", "it is on no sheet"));
+                    }
+                    continue;
+                }
+                let place = Place {
+                    at: Point::default(),
+                    turn: 0,
+                    flip: false,
+                };
+                let shapes =
+                    shapes(gate, &mut self.room).map_err(|why| Wrong::new(used.node, why))?;
+                let page = Page {
+                    units: vec![Unit {
+                        part,
+                        shapes,
+                        place,
+                    }],
+                    labels,
+                    ..Page::default()
+                };
+                below.entry(used.page).or_default().add_beside(page);
+            }
+        }
+        for (page, gates) in below {
+            self.pages[page].add_below(gates);
+        }
+        Ok(())
+    }
+
+    fn finish(mut self, project: &mut Project) {
+        // What EAGLE says about each pin, by its ID and number in Nova.
+        let mut wanted: HashMap<(Id, &str), OnNet> = HashMap::new();
+        for (&part, used) in &self.used {
+            let Some(index) = used.index else {
+                continue;
+            };
+            for gate in &used.device.gates {
+                for pin in &gate.pins {
+                    let key = (part, gate.name, pin.name);
+                    let net = match self.on_net.get(&key) {
+                        Some(net) => OnNet::Named(net),
+                        None if pin.role == Role::Power => OnNet::Named(pin.supply_name()),
+                        None => OnNet::Alone(key),
+                    };
+                    let id = self.parts[index].id;
+                    wanted.extend(
+                        pin.numbers
+                            .iter()
+                            .map(|number| ((id, number.as_str()), net)),
+                    );
+                }
+            }
+        }
+        finish_schematic(
+            project,
+            LIBRARY,
+            self.parts,
+            self.pages,
+            Vec::new(),
+            &mut self.ids,
+        );
+        let joined = (nets(project).iter())
+            .filter(|net| {
+                let pins = net.pins.iter();
+                let nets = pins.filter_map(|pin| wanted.get(&(pin.symbol, pin.number.as_str())));
+                nets.collect::<HashSet<_>>().len() > 1
+            })
+            .count();
+        if joined > 0 {
+            self.notes.say(format!(
+                "{joined} nets join what only touches in EAGLE; in Nova what ends on a wire is \
+                 joined to it"
+            ));
+        }
+    }
+}
+
+/// What a pin is connected to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum OnNet<'a> {
+    Named(&'a str),
+    /// Nothing but itself.
+    Alone(PinName<'a>),
+}
+
+/// The Nova names of nets. They stay different where EAGLE has different ones.
+#[derive(Default)]
+struct Names {
+    known: HashMap<String, String>,
+    taken: HashSet<String>,
+}
+
+impl Names {
+    fn of(&mut self, net: &str) -> String {
+        if let Some(name) = self.known.get(net) {
+            return name.clone();
+        }
+        let name = unused(&mut self.taken, &without_bars(net));
+        self.known.insert(net.to_string(), name.clone());
+        name
+    }
+}
+
+fn label(name: &str, kind: LabelKind, at: Point) -> NewLabel {
+    NewLabel {
+        name: name.to_string(),
+        kind,
+        at,
+        reach: Reach::Global,
+    }
+}
+
+/// The drawing of a gate with its pins, if there is room for it.
+fn shapes(gate: &Gate, room: &mut Room) -> Result<Vec<Shape>, &'static str> {
+    let mut shapes = gate.shapes.clone();
+    for pin in &gate.pins {
+        let name = pin.pin.name.as_deref().unwrap_or_default();
+        room.take(pin.numbers.len(), size_of::<Shape>() + name.len())?;
+        shapes.extend(pin.numbers.iter().map(|number| {
+            Shape::Pin(nova_core::Pin {
+                number: number.clone(),
+                ..pin.pin.clone()
+            })
+        }));
+    }
+    Ok(shapes)
+}
+
+fn distance(a: Point, b: Point) -> u64 {
+    a.x.abs_diff(b.x).saturating_add(a.y.abs_diff(b.y))
+}
+
+/// Divides a segment into what hangs together in Nova. Each of the pins is
+/// with whether it is the sign of a supply.
+fn pieces(page: usize, wires: &[Wire], pins: &[(Point, bool)]) -> Vec<Piece> {
+    // The wires are numbered first, then the pins.
+    let mut groups = Groups::new(wires.len() + pins.len());
+    let places = pins.iter().enumerate();
+    groups.join_touching(
+        wires,
+        places.map(|(number, (at, _))| (*at, wires.len() + number)),
+    );
+    let mut pieces: Vec<Piece> = Vec::new();
+    let mut numbers: HashMap<usize, usize> = HashMap::new();
+    for item in 0..wires.len() + pins.len() {
+        let number = *numbers.entry(groups.of(item)).or_insert(pieces.len());
+        if number == pieces.len() {
+            pieces.push(Piece {
+                page,
+                spots: Vec::new(),
+                supplies: Vec::new(),
+                labels: Vec::new(),
+            });
+        }
+        let piece = &mut pieces[number];
+        match item.checked_sub(wires.len()) {
+            None => piece.spots.extend([wires[item].from, wires[item].to]),
+            Some(pin) => {
+                let (at, is_supply) = pins[pin];
+                if is_supply {
+                    piece.supplies.push(at);
+                }
+                if piece.spots.is_empty() {
+                    piece.spots.push(at);
+                }
+            }
+        }
+    }
+    pieces
+}

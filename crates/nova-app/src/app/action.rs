@@ -1,0 +1,323 @@
+//! What the menus, buttons and keys do.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use eframe::egui::{self, Event, Key, KeyboardShortcut, Modifiers, ViewportCommand};
+use nova_core::{Id, LabelKind, Point};
+use nova_schematic::{Editor, Tool};
+
+use super::{Dialog, Export, NovaApp};
+use crate::canvas::Gesture;
+use crate::chooser::Chooser;
+
+/// Something the user asked for, by a menu, a button or a key.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Action {
+    New,
+    Open,
+    /// Makes a project of a design of another program.
+    Import,
+    OpenPath(PathBuf),
+    Save,
+    CloseProject,
+    Quit,
+    Export(Export),
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    Duplicate,
+    Delete,
+    SelectAll,
+    Rotate,
+    Flip,
+    Cancel,
+    Tool(Tool),
+    ChooseSymbol,
+    Annotate,
+    Check,
+    ZoomIn,
+    ZoomOut,
+    ZoomToFit,
+    /// Goes to where this many steps were taken.
+    GoTo(usize),
+    /// Selects and shows what a finding is about.
+    Show(Vec<Id>),
+    /// Opens a link of a library symbol: the symbol and the target.
+    OpenLink(String, String),
+}
+
+impl NovaApp {
+    /// Runs the action, or first asks about unsaved changes it would lose.
+    pub(crate) fn request(&mut self, action: Action, ctx: &egui::Context) {
+        let discards = matches!(
+            action,
+            Action::New
+                | Action::Open
+                | Action::Import
+                | Action::OpenPath(_)
+                | Action::CloseProject
+                | Action::Quit
+        );
+        if discards {
+            self.commit_fields();
+            if self.is_changed() {
+                self.dialog = Some(Dialog::Unsaved(action));
+                return;
+            }
+        }
+        self.perform(action, ctx);
+    }
+
+    pub(crate) fn perform(&mut self, action: Action, ctx: &egui::Context) {
+        let texts = Rc::clone(&self.texts);
+        let files = &texts.files;
+        match action {
+            Action::New => {
+                let dialog = rfd::FileDialog::new()
+                    .set_title(&files.new_project)
+                    .set_file_name(&files.untitled);
+                if let Some(folder) = dialog.save_file() {
+                    self.create(&folder);
+                }
+            }
+            Action::Open => {
+                let dialog = rfd::FileDialog::new()
+                    .set_title(&files.open_project)
+                    .add_filter(&files.project, &["nva_prj"]);
+                if let Some(file) = dialog.pick_file() {
+                    self.open(&file);
+                }
+            }
+            Action::Import => {
+                let endings = ["kicad_pro", "kicad_sch", "kicad_pcb", "sch", "brd"];
+                let dialog = rfd::FileDialog::new()
+                    .set_title(&files.import)
+                    .add_filter(&files.importable, &endings);
+                let Some(file) = dialog.pick_file() else {
+                    return;
+                };
+                let name = file.file_stem().unwrap_or_default().to_string_lossy();
+                let dialog = rfd::FileDialog::new()
+                    .set_title(&files.new_project)
+                    .set_file_name(name);
+                if let Some(folder) = dialog.save_file() {
+                    self.import(&file, &folder);
+                }
+            }
+            Action::OpenPath(path) => self.open(&path),
+            Action::Save => {
+                self.save();
+            }
+            Action::CloseProject => {
+                self.document = None;
+                self.message.clear();
+            }
+            Action::Quit => {
+                self.quitting = true;
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            Action::Export(kind) => {
+                let Some(document) = &self.document else {
+                    return;
+                };
+                let name = format!("{}.{}", document.name(), kind.extension());
+                let dialog = rfd::FileDialog::new()
+                    .set_title(&files.export)
+                    .set_directory(document.folder())
+                    .set_file_name(name);
+                if let Some(file) = dialog.save_file() {
+                    self.export(kind, &file);
+                }
+            }
+            Action::Undo => {
+                self.commit_fields();
+                if let Some(editor) = self.editor_mut() {
+                    editor.undo();
+                }
+            }
+            Action::Redo => {
+                if let Some(editor) = self.editor_mut() {
+                    editor.redo();
+                }
+            }
+            Action::GoTo(position) => self.edit(|editor| editor.go_to(position)),
+            Action::Copy => self.copy(ctx),
+            Action::Cut => {
+                self.copy(ctx);
+                self.edit(Editor::cut);
+            }
+            Action::Paste => {
+                let at = self.cursor.unwrap_or_else(|| self.view.middle());
+                let at = nova_schematic::snap(at, nova_schematic::GRID);
+                self.edit(|editor| editor.paste(at));
+            }
+            Action::Duplicate => self.edit(Editor::duplicate),
+            Action::Delete => self.edit(Editor::delete_selection),
+            Action::Rotate => self.edit(Editor::rotate),
+            Action::Flip => self.edit(Editor::flip),
+            Action::SelectAll => {
+                if let Some(editor) = self.editor_mut() {
+                    editor.select_all();
+                }
+            }
+            Action::Cancel => {
+                // What is being dragged is put back first.
+                if std::mem::take(&mut self.gesture) == Gesture::None
+                    && let Some(editor) = self.editor_mut()
+                {
+                    editor.cancel();
+                }
+            }
+            Action::Tool(tool) => {
+                let tool = match tool {
+                    Tool::Label { kind, .. } => {
+                        let name = match kind {
+                            LabelKind::Power => "VCC".to_string(),
+                            LabelKind::Ground => "GND".to_string(),
+                            LabelKind::Signal => self.label_name.clone(),
+                        };
+                        self.focus_label = name.is_empty();
+                        Tool::Label { name, kind }
+                    }
+                    other => other,
+                };
+                if let Some(editor) = self.editor_mut() {
+                    editor.set_tool(tool);
+                }
+            }
+            Action::ChooseSymbol => {
+                self.commit_fields();
+                let chooser = Chooser::new(&self.catalog, self.last_symbol.clone());
+                self.dialog = Some(Dialog::Choose(chooser));
+            }
+            Action::Annotate => self.edit(|editor| editor.annotate(false)),
+            Action::Check => {
+                let checked = (self.editor())
+                    .map(|editor| (editor.revision(), nova_core::erc(editor.project())));
+                if let Some((_, found)) = &checked {
+                    self.message = match found.len() {
+                        0 => texts.problems.none.clone(),
+                        1 => texts.problems.one.clone(),
+                        count => texts.problems.many.replace("{count}", &count.to_string()),
+                    };
+                    self.findings = checked;
+                }
+            }
+            Action::ZoomIn => self.view.zoom(1.25),
+            Action::ZoomOut => self.view.zoom(0.8),
+            Action::ZoomToFit => self.view.fit_pending = true,
+            Action::Show(ids) => {
+                let Some(editor) = self.editor_mut() else {
+                    return;
+                };
+                editor.select(ids);
+                let selected: Vec<Id> = editor.selection().iter().copied().collect();
+                let middle = selected
+                    .first()
+                    .and_then(|&id| editor.drawing().bounds_of(id));
+                if let Some((low, high)) = middle {
+                    self.view.center_on(Point {
+                        x: low.x / 2 + high.x / 2,
+                        y: low.y / 2 + high.y / 2,
+                    });
+                }
+            }
+            Action::OpenLink(lib, target) => {
+                if let Err(error) = self.open_link(&lib, &target, ctx) {
+                    self.report(error);
+                }
+            }
+        }
+    }
+
+    fn copy(&mut self, ctx: &egui::Context) {
+        let Some(editor) = self.editor_mut() else {
+            return;
+        };
+        if editor.copy() {
+            // With nothing on the clipboard of the system, its paste key
+            // would not reach the program.
+            let count = editor.selection().len().to_string();
+            ctx.copy_text(self.texts.files.copied.replace("{count}", &count));
+        }
+    }
+
+    /// Turns keys into actions. Keys typed into a text field are left to it.
+    pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
+        if self.dialog.is_some() {
+            return;
+        }
+        const COMMAND: Modifiers = Modifiers::COMMAND;
+        const SHIFT_COMMAND: Modifiers = Modifiers {
+            shift: true,
+            ..Modifiers::COMMAND
+        };
+        // Those with Shift come first, as a key without it matches them too.
+        let files = [
+            (SHIFT_COMMAND, Key::Z, Action::Redo),
+            (COMMAND, Key::N, Action::New),
+            (COMMAND, Key::O, Action::Open),
+            (COMMAND, Key::S, Action::Save),
+            (COMMAND, Key::Q, Action::Quit),
+        ];
+        let mut actions = Vec::new();
+        let mut take = |ctx: &egui::Context, keys: &[(Modifiers, Key, Action)]| {
+            for (modifiers, key, action) in keys {
+                let shortcut = KeyboardShortcut::new(*modifiers, *key);
+                if ctx.input_mut(|input| input.consume_shortcut(&shortcut)) {
+                    actions.push(action.clone());
+                }
+            }
+        };
+        take(ctx, &files);
+        let typing = ctx.text_edit_focused();
+        if !typing && self.document.is_some() {
+            let label = |kind| {
+                Action::Tool(Tool::Label {
+                    name: String::new(),
+                    kind,
+                })
+            };
+            let none = Modifiers::NONE;
+            take(
+                ctx,
+                &[
+                    (COMMAND, Key::Z, Action::Undo),
+                    (COMMAND, Key::Y, Action::Redo),
+                    (COMMAND, Key::A, Action::SelectAll),
+                    (COMMAND, Key::D, Action::Duplicate),
+                    (COMMAND, Key::Plus, Action::ZoomIn),
+                    (COMMAND, Key::Equals, Action::ZoomIn),
+                    (COMMAND, Key::Minus, Action::ZoomOut),
+                    (none, Key::Escape, Action::Cancel),
+                    (none, Key::Delete, Action::Delete),
+                    (none, Key::Backspace, Action::Delete),
+                    (none, Key::Home, Action::ZoomToFit),
+                    (none, Key::W, Action::Tool(Tool::Wire { from: None })),
+                    (none, Key::L, label(LabelKind::Signal)),
+                    (none, Key::Q, Action::Tool(Tool::NoConnect)),
+                    (none, Key::R, Action::Rotate),
+                    (none, Key::F, Action::Flip),
+                    (none, Key::P, Action::ChooseSymbol),
+                ],
+            );
+            // The system gives these instead of the keys.
+            ctx.input(|input| {
+                for event in &input.events {
+                    match event {
+                        Event::Copy => actions.push(Action::Copy),
+                        Event::Cut => actions.push(Action::Cut),
+                        Event::Paste(_) => actions.push(Action::Paste),
+                        _ => {}
+                    }
+                }
+            });
+        }
+        for action in actions {
+            self.request(action, ctx);
+        }
+    }
+}

@@ -10,14 +10,15 @@
 //! | `edit` | Commands that change a design, with undo and redo |
 //!
 //! [`units`] and [`reference`](mod@reference) are helpers that all of them use.
-//! [`check_design`] finds mistakes in a design, [`nets`] says what the
-//! schematic connects, [`erc`] checks its electrical rules and [`annotate`]
+//! [`check_design`] finds mistakes in a design, [`nets()`] says what the
+//! schematic connects, [`erc()`] checks its electrical rules and [`annotate()`]
 //! numbers its parts. [`diff_schematics`] and [`merge_schematics`] compare
 //! designs and put the changes of two people together.
 
 mod annotate;
 mod check;
 mod compare;
+mod connect;
 mod edit;
 mod erc;
 mod library;
@@ -32,6 +33,7 @@ pub use compare::{
     Change, ChangeKind, Conflict, Merged, PropertyChange, diff_boards, diff_schematics,
     merge_boards, merge_schematics,
 };
+pub use connect::{Groups, PointIndex};
 pub use edit::{Command, CommandError, History, Object};
 pub use erc::{erc, netlist_errors};
 pub use library::{

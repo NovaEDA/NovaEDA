@@ -2,7 +2,7 @@ mod common;
 
 use std::collections::BTreeMap;
 
-use common::TempDir;
+use common::{KICAD_SHEET, TempDir};
 use nova_app::{Document, Recent};
 use nova_core::{Board, Id, Part, Point, Side};
 use nova_parser::parser::pcb_parser::{parse_pcb, save_pcb};
@@ -48,6 +48,27 @@ fn nothing_is_created_over_what_is_there_or_with_a_bad_name() {
     assert!(Document::create(&dir.path("taken")).is_err());
     assert!(Document::create(&dir.path("  ")).is_err());
     assert!(Document::open(&dir.path("taken")).is_err());
+}
+
+#[test]
+fn a_design_of_another_program_becomes_a_new_project() {
+    let dir = TempDir::new();
+    let (file, folder) = (dir.path("old.kicad_sch"), dir.path("blink"));
+    std::fs::write(&file, KICAD_SHEET).unwrap();
+    let (document, notes) = Document::import(&file, &folder).unwrap();
+    assert_eq!(document.name(), "blink");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(document.editor.project().schematic.symbols.len(), 1);
+    assert!(!document.editor.is_changed());
+    assert!(folder.join("lib/std.nva_sym").exists());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), KICAD_SHEET);
+
+    // Nothing is written over, and nothing is left of what cannot be read.
+    assert!(Document::import(&file, &folder).is_err());
+    std::fs::write(&file, "(kicad_sch (wire))").unwrap();
+    let error = Document::import(&file, &dir.path("other")).unwrap_err();
+    assert!(error.contains("old.kicad_sch"), "{error}");
+    assert!(!dir.path("other").exists());
 }
 
 #[test]

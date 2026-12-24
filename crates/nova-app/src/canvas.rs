@@ -136,7 +136,7 @@ impl NovaApp {
     pub(crate) fn canvas(&mut self, ui: &mut egui::Ui) {
         let size = ui.available_size();
         let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
-        response.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, "Schematic"));
+        response.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, &self.texts.sheet.name));
         self.view.rect = rect;
         let Some(document) = &mut self.document else {
             return;
@@ -225,7 +225,7 @@ impl NovaApp {
         if selecting
             && is_double_click(&response)
             && let Some(id) = pointer.and_then(|at| editor.hit(at, tolerance))
-            && let Some(details) = Details::of(editor.project(), id)
+            && let Some(details) = Details::of(editor.project(), id, &self.texts)
         {
             editor.select([id]);
             self.dialog = Some(Dialog::Symbol(Box::new(details)));

@@ -9,6 +9,7 @@ use nova_core::{Libraries, PlacedSymbol, Point, SymbolInfo, SymbolLibrary};
 use nova_schematic::{Drawing, symbol_items};
 
 use crate::canvas::{View, is_double_click, paint_drawing};
+use crate::language::Texts;
 
 /// How much further in the contents of a group are.
 const INDENT: f32 = 14.0;
@@ -172,6 +173,7 @@ impl Chooser {
     pub(crate) fn show(
         &mut self,
         ctx: &egui::Context,
+        texts: &Texts,
         catalog: &[Choice],
         libraries: &Libraries,
     ) -> Chosen {
@@ -182,8 +184,8 @@ impl Chooser {
             let room = ui.ctx().content_rect().size() - Vec2::splat(80.0);
             let size = Vec2::new(room.x.min(720.0), room.y.min(480.0));
             ui.set_width(size.x);
-            ui.heading("Choose a symbol");
-            self.search_field(ui, catalog);
+            ui.heading(&texts.symbols.title);
+            self.search_field(ui, texts, catalog);
             // Of a set size, with the line between the columns: a popup that
             // grew with what is in it would move from under the pointer.
             let height = size.y - 100.0;
@@ -194,21 +196,21 @@ impl Chooser {
                 ui.allocate_ui_with_layout(list, column, |ui| {
                     ui.set_min_size(list);
                     ui.set_max_size(list);
-                    taken = self.list_ui(ui, catalog);
+                    taken = self.list_ui(ui, texts, catalog);
                 });
                 ui.separator();
                 let picture = Vec2::new(ui.available_width(), height);
                 ui.allocate_ui_with_layout(picture, column, |ui| {
                     ui.set_min_size(picture);
                     ui.set_max_size(picture);
-                    self.picture(ui, libraries);
+                    self.picture(ui, texts, libraries);
                 });
             });
             ui.separator();
             ui.horizontal(|ui| {
-                let place = Button::new("Place");
+                let place = Button::new(&texts.buttons.place);
                 taken |= ui.add_enabled(self.chosen.is_some(), place).clicked();
-                ui.button("Cancel").clicked()
+                ui.button(&texts.buttons.cancel).clicked()
             })
             .inner
         });
@@ -223,8 +225,8 @@ impl Chooser {
         }
     }
 
-    fn search_field(&mut self, ui: &mut egui::Ui, catalog: &[Choice]) {
-        let field = egui::TextEdit::singleline(&mut self.search).hint_text("Search");
+    fn search_field(&mut self, ui: &mut egui::Ui, texts: &Texts, catalog: &[Choice]) {
+        let field = egui::TextEdit::singleline(&mut self.search).hint_text(&texts.symbols.search);
         let field = ui.add(field.desired_width(f32::INFINITY));
         if std::mem::take(&mut self.focus) {
             field.request_focus();
@@ -245,9 +247,9 @@ impl Chooser {
     }
 
     /// Returns whether a symbol was double-clicked.
-    fn list_ui(&mut self, ui: &mut egui::Ui, catalog: &[Choice]) -> bool {
+    fn list_ui(&mut self, ui: &mut egui::Ui, texts: &Texts, catalog: &[Choice]) -> bool {
         if self.rows.is_empty() {
-            ui.weak("Nothing found");
+            ui.weak(&texts.symbols.nothing);
             return false;
         }
         let height = ui.spacing().interact_size.y;
@@ -313,7 +315,7 @@ impl Chooser {
     }
 
     /// What the chosen symbol looks like and is for.
-    fn picture(&self, ui: &mut egui::Ui, libraries: &Libraries) {
+    fn picture(&self, ui: &mut egui::Ui, texts: &Texts, libraries: &Libraries) {
         let size = Vec2::new(ui.available_width(), ui.available_height() - 96.0);
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         let painter = ui.painter_at(rect);
@@ -337,7 +339,7 @@ impl Chooser {
                 ui.weak(info.tags.join(", "));
             }
             if let Some(footprint) = &info.footprint {
-                ui.weak(format!("Footprint {footprint}"));
+                ui.weak(texts.symbols.footprint.replace("{name}", footprint));
             }
         });
     }

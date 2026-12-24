@@ -1,7 +1,9 @@
 //! Numbering the references of the symbols on a schematic.
 
-use crate::reference::next_reference;
-use crate::{Command, Id, Object, PlacedSymbol, Project};
+use std::collections::HashMap;
+
+use crate::reference::FreeReferences;
+use crate::{Command, Id, Object, Part, PlacedSymbol, Project};
 
 /// The references to give to the symbols that have no number yet, such as
 /// `R?`, or with `all` to every symbol. Only the ones that change are
@@ -23,20 +25,23 @@ pub fn annotate(project: &Project, all: bool) -> Vec<(Id, String)> {
         all || symbol.reference.is_empty() || symbol.reference.ends_with('?')
     };
     let symbols = &project.schematic.symbols;
-    let mut used: Vec<String> = (symbols.values())
-        .filter(|symbol| !unnumbered(symbol))
-        .map(|symbol| symbol.reference.clone())
-        .collect();
+    let numbered = symbols.values().filter(|symbol| !unnumbered(symbol));
+    let mut free = FreeReferences::new(numbered.map(|symbol| symbol.reference.as_str()));
     let mut waiting: Vec<_> = (symbols.iter())
         .filter(|(_, symbol)| unnumbered(symbol))
         .collect();
     waiting.sort_by_key(|(id, symbol)| (symbol.at.y, symbol.at.x, **id));
 
+    // Many parts share a symbol, which is then resolved once.
+    let mut prefixes: HashMap<&str, Option<String>> = HashMap::new();
     let mut changes = Vec::new();
     for (id, symbol) in waiting {
-        let prefix = prefix_of(project, symbol);
-        let reference = next_reference(&prefix, used.iter().map(String::as_str));
-        used.push(reference.clone());
+        let from_library = symbol.lib.as_deref().and_then(|lib| {
+            let prefix =
+                (prefixes.entry(lib)).or_insert_with(|| project.libraries.symbol(lib)?.prefix);
+            prefix.as_deref()
+        });
+        let reference = free.take(from_library.unwrap_or_else(|| prefix_of(&symbol.reference)));
         if reference != symbol.reference {
             changes.push((*id, reference));
         }
@@ -56,6 +61,12 @@ pub fn annotate(project: &Project, all: bool) -> Vec<(Id, String)> {
 /// assert!(annotation_commands(&Project::default(), false).is_empty());
 /// ```
 pub fn annotation_commands(project: &Project, all: bool) -> Vec<Command> {
+    let mut parts_of: HashMap<Id, Vec<(Id, &Part)>> = HashMap::new();
+    for (part_id, part) in &project.board.parts {
+        if let Some(symbol) = part.symbol {
+            parts_of.entry(symbol).or_default().push((*part_id, part));
+        }
+    }
     let mut commands = Vec::new();
     for (id, reference) in annotate(project, all) {
         let Some(symbol) = project.schematic.symbols.get(&id) else {
@@ -64,28 +75,19 @@ pub fn annotation_commands(project: &Project, all: bool) -> Vec<Command> {
         let mut renamed = symbol.clone();
         renamed.reference.clone_from(&reference);
         commands.push(Command::Replace(id, Object::Symbol(renamed)));
-        for (part_id, part) in &project.board.parts {
-            if part.symbol == Some(id) {
-                let mut renamed = part.clone();
-                renamed.reference.clone_from(&reference);
-                commands.push(Command::Replace(*part_id, Object::Part(renamed)));
-            }
+        for (part_id, part) in parts_of.remove(&id).unwrap_or_default() {
+            let mut renamed = part.clone();
+            renamed.reference.clone_from(&reference);
+            commands.push(Command::Replace(part_id, Object::Part(renamed)));
         }
     }
     commands
 }
 
-/// The letters a reference of this symbol starts with.
-fn prefix_of(project: &Project, symbol: &PlacedSymbol) -> String {
-    let library = symbol.lib.as_deref();
-    let from_library = library.and_then(|lib| project.libraries.symbol(lib)?.prefix);
-    from_library.unwrap_or_else(|| {
-        let start = symbol
-            .reference
-            .trim_end_matches(|c: char| c == '?' || c.is_ascii_digit());
-        match start {
-            "" => "U".to_string(),
-            _ => start.to_string(),
-        }
-    })
+/// The letters a reference starts with, or `U` if there are none.
+fn prefix_of(reference: &str) -> &str {
+    match reference.trim_end_matches(|c: char| c == '?' || c.is_ascii_digit()) {
+        "" => "U",
+        start => start,
+    }
 }

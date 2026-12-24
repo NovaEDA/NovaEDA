@@ -1,9 +1,11 @@
 //! A schematic as lines, circles and texts.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use nova_core::reference::natural_cmp;
-use nova_core::{Direction, Id, Label, LabelKind, PlacedSymbol, Point, Project, Shape, SymbolInfo};
+use nova_core::{
+    Direction, Id, Label, LabelKind, PlacedSymbol, Point, PointIndex, Project, Shape, SymbolInfo,
+};
 
 use crate::text;
 
@@ -274,26 +276,25 @@ fn push(items: &mut Vec<Item>, id: Option<Id>, layer: Layer, figure: Figure) {
 /// that runs through a point as two.
 fn junctions(project: &Project, pin_ends: &[Point]) -> Vec<Point> {
     let wires = &project.schematic.wires;
-    let mut ends: BTreeMap<(i64, i64), usize> = BTreeMap::new();
     let wire_ends = wires.values().flat_map(|wire| [wire.from, wire.to]);
-    for point in wire_ends.chain(pin_ends.iter().copied()) {
-        *ends.entry((point.x, point.y)).or_insert(0) += 1;
-    }
-    let mut through: HashMap<(i64, i64), usize> = HashMap::new();
+    let mut all: Vec<Point> = wire_ends.chain(pin_ends.iter().copied()).collect();
+    all.sort_unstable_by_key(|point| (point.x, point.y));
+    // Each point with how many lines leave it.
+    let mut ends: Vec<(Point, usize)> = (all.chunk_by(|a, b| a == b))
+        .map(|same| (same[0], same.len()))
+        .collect();
+    let numbers = (ends.iter().enumerate()).map(|(number, (point, _))| (*point, number));
+    let index = PointIndex::new(numbers);
     for wire in wires.values() {
-        let (a, b) = (wire.from, wire.to);
-        let low = (a.x.min(b.x), a.y.min(b.y));
-        let high = (a.x.max(b.x), a.y.max(b.y));
-        for (&(x, y), _) in ends.range(low..=high) {
-            let point = Point { x, y };
-            if point != a && point != b && wire.contains(point) {
-                *through.entry((x, y)).or_insert(0) += 2;
+        for (point, number) in index.on(wire) {
+            if point != wire.from && point != wire.to {
+                ends[number].1 += 2;
             }
         }
     }
     (ends.into_iter())
-        .filter(|(point, count)| count + through.get(point).copied().unwrap_or(0) >= 3)
-        .map(|((x, y), _)| Point { x, y })
+        .filter(|(_, count)| *count >= 3)
+        .map(|(point, _)| point)
         .collect()
 }
 

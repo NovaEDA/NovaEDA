@@ -1,0 +1,270 @@
+//! The state of the window and what can be done in it.
+
+mod action;
+mod files;
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use eframe::egui::{self, ViewportCommand};
+use nova_core::{Finding, Id, LabelKind, LinkKind, Point};
+use nova_parser::utils::open::{link_location, open_document};
+use nova_parser::utils::path::is_url;
+use nova_schematic::{EditError, Editor};
+
+use crate::canvas::{Gesture, View};
+use crate::chooser::{Choice, Chooser};
+use crate::details::Details;
+use crate::{Document, Recent, Texts};
+
+pub(crate) use action::Action;
+pub use files::Export;
+
+/// A question or message that is in the way until answered.
+#[derive(Debug)]
+pub(crate) enum Dialog {
+    /// The design has unsaved changes and the action would lose them.
+    Unsaved(Action),
+    Error(String),
+    /// What an import left out or changed.
+    Notes(String),
+    /// Everything about one symbol.
+    Symbol(Box<Details>),
+    /// Which symbol to place.
+    Choose(Chooser),
+}
+
+/// The texts of the properties panel while they are being edited.
+#[derive(Debug)]
+pub(crate) struct Fields {
+    /// What they are of, and the state of the design they were read from.
+    pub of: Option<(Id, u64)>,
+    pub reference: String,
+    pub value: String,
+    pub footprint: String,
+    pub name: String,
+    pub kind: LabelKind,
+    /// Whether the user typed something that is not yet in the design.
+    pub typed: bool,
+}
+
+impl Default for Fields {
+    fn default() -> Self {
+        Fields {
+            of: None,
+            reference: String::new(),
+            value: String::new(),
+            footprint: String::new(),
+            name: String::new(),
+            kind: LabelKind::Signal,
+            typed: false,
+        }
+    }
+}
+
+/// The window of the editor.
+pub struct NovaApp {
+    pub(crate) document: Option<Document>,
+    pub(crate) recent: Recent,
+    /// What the window says, in its language.
+    pub(crate) texts: Rc<Texts>,
+    pub(crate) view: View,
+    pub(crate) gesture: Gesture,
+    /// What happened last, shown at the bottom.
+    pub(crate) message: String,
+    pub(crate) dialog: Option<Dialog>,
+    /// What the rules check found, and the state of the design then.
+    pub(crate) findings: Option<(u64, Vec<Finding>)>,
+    pub(crate) catalog: Vec<Choice>,
+    /// The folder of each library, for data sheets named by a path.
+    library_folders: Vec<(String, PathBuf)>,
+    /// The library symbol that was placed last.
+    pub(crate) last_symbol: Option<String>,
+    /// The name the label tool places.
+    pub(crate) label_name: String,
+    pub(crate) focus_label: bool,
+    pub(crate) fields: Fields,
+    /// Where the pointer is on the sheet.
+    pub(crate) cursor: Option<Point>,
+    quitting: bool,
+    title: String,
+}
+
+impl NovaApp {
+    /// A window in English with nothing open. `config` is the folder for the list of
+    /// recent projects; without one the list is forgotten at the end.
+    pub fn new(config: Option<PathBuf>) -> Self {
+        NovaApp {
+            document: None,
+            recent: Recent::load(config.map(|folder| folder.join("recent"))),
+            texts: Rc::default(),
+            view: View::default(),
+            gesture: Gesture::None,
+            message: String::new(),
+            dialog: None,
+            findings: None,
+            catalog: Vec::new(),
+            library_folders: Vec::new(),
+            last_symbol: None,
+            label_name: String::new(),
+            focus_label: false,
+            fields: Fields::default(),
+            cursor: None,
+            quitting: false,
+            title: String::new(),
+        }
+    }
+
+    /// Shows the window in another language than English.
+    pub fn set_language(&mut self, texts: Texts) {
+        self.texts = Rc::new(texts);
+    }
+
+    /// The design being edited.
+    pub fn editor(&self) -> Option<&Editor> {
+        self.document.as_ref().map(|document| &document.editor)
+    }
+
+    /// The design being edited, to change it.
+    pub fn editor_mut(&mut self) -> Option<&mut Editor> {
+        self.document.as_mut().map(|document| &mut document.editor)
+    }
+
+    /// What happened last.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// The title of the window.
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// Where a point of the sheet is on the screen.
+    pub fn screen_position(&self, point: Point) -> egui::Pos2 {
+        self.view.to_screen(point)
+    }
+
+    fn is_changed(&self) -> bool {
+        self.editor().is_some_and(Editor::is_changed)
+    }
+
+    /// Shows an error until the user closes it.
+    fn report(&mut self, error: String) {
+        self.message = error.lines().next().unwrap_or_default().to_string();
+        self.dialog = Some(Dialog::Error(error));
+    }
+
+    /// Runs an edit and says why if it cannot be made.
+    pub(crate) fn edit(&mut self, edit: impl FnOnce(&mut Editor) -> Result<(), EditError>) {
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        if let Err(error) = edit(&mut document.editor) {
+            self.message = error.to_string();
+        }
+    }
+
+    /// Puts what was typed in the properties panel into the design.
+    pub(crate) fn commit_fields(&mut self) {
+        if !std::mem::take(&mut self.fields.typed) {
+            return;
+        }
+        let Some((id, _)) = self.fields.of else {
+            return;
+        };
+        // Read again after the edit.
+        self.fields.of = None;
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        let editor = &mut document.editor;
+        let schematic = &editor.project().schematic;
+        let result = if schematic.symbols.contains_key(&id) {
+            let footprint = Some(self.fields.footprint.clone());
+            editor.set_properties(id, &self.fields.reference, &self.fields.value, footprint)
+        } else if schematic.labels.contains_key(&id) {
+            editor.set_label(id, &self.fields.name, self.fields.kind)
+        } else {
+            Ok(())
+        };
+        if let Err(error) = result {
+            self.message = error.to_string();
+        }
+    }
+
+    /// Shows the document that a library symbol links to.
+    pub(crate) fn open_link(
+        &self,
+        lib: &str,
+        target: &str,
+        ctx: &egui::Context,
+    ) -> Result<(), String> {
+        let library = lib.split('/').next().unwrap_or_default();
+        let folder = (self.library_folders.iter())
+            .find(|(name, _)| name == library)
+            .map_or(Path::new(""), |(_, folder)| folder);
+        let location = link_location(target, folder)?;
+        if is_url(&location) {
+            ctx.open_url(egui::OpenUrl::new_tab(location));
+            return Ok(());
+        }
+        open_document(&location)
+    }
+
+    /// The links to data sheets of a library symbol.
+    pub(crate) fn datasheets(&self, lib: &str) -> Vec<String> {
+        let info = self
+            .editor()
+            .and_then(|editor| editor.project().libraries.symbol(lib));
+        (info.into_iter())
+            .flat_map(|info| info.links)
+            .filter(|link| link.kind == LinkKind::Datasheet)
+            .map(|link| link.target)
+            .collect()
+    }
+
+    /// Keeps the title, and asks before closing loses changes.
+    fn watch_window(&mut self, ctx: &egui::Context) {
+        if ctx.input(|input| input.viewport().close_requested()) && !self.quitting {
+            self.commit_fields();
+            if self.is_changed() {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.dialog = Some(Dialog::Unsaved(Action::Quit));
+            }
+        }
+    }
+
+    fn show_title(&mut self, ctx: &egui::Context) {
+        let title = match &self.document {
+            Some(document) => {
+                let mark = if document.editor.is_changed() {
+                    "*"
+                } else {
+                    ""
+                };
+                format!("{}{mark} - Nova", document.name())
+            }
+            None => "Nova".to_string(),
+        };
+        if title != self.title {
+            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+}
+
+impl eframe::App for NovaApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.watch_window(&ctx);
+        self.shortcuts(&ctx);
+        let mut actions = Vec::new();
+        self.panels(ui, &mut actions);
+        for action in actions {
+            self.request(action, &ctx);
+        }
+        self.dialogs(&ctx);
+        self.show_title(&ctx);
+    }
+}

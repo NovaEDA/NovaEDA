@@ -1,0 +1,250 @@
+//! A design being edited.
+
+mod add;
+mod clipboard;
+mod properties;
+mod transform;
+
+use std::collections::BTreeSet;
+
+use nova_core::{Command, CommandError, History, Id, Object, Point, Project};
+
+use crate::pick::Index;
+use crate::{Drawing, Tool, draw};
+
+pub(crate) use add::path;
+
+/// The grid that pins, wires and labels are on, `1.27mm`.
+pub const GRID: i64 = 1_270_000;
+
+/// One full turn in millidegrees.
+const FULL_TURN: u32 = 360_000;
+
+/// The nearest point of the grid. A grid of zero or less leaves the point.
+///
+/// # Examples
+///
+/// ```
+/// use nova_core::Point;
+/// use nova_schematic::{GRID, snap};
+///
+/// let near = Point { x: GRID + 1, y: -1 };
+/// assert_eq!(snap(near, GRID), Point { x: GRID, y: 0 });
+/// ```
+pub fn snap(point: Point, grid: i64) -> Point {
+    if grid <= 0 {
+        return point;
+    }
+    let round = |value: i64| {
+        (value.saturating_add(grid / 2))
+            .div_euclid(grid)
+            .saturating_mul(grid)
+    };
+    Point {
+        x: round(point.x),
+        y: round(point.y),
+    }
+}
+
+/// Why an edit was not made. The design is then unchanged.
+#[derive(Debug, thiserror::Error)]
+pub enum EditError {
+    /// No library has the symbol.
+    #[error("no symbol {0:?} in the libraries")]
+    UnknownSymbol(String),
+    /// A label or reference was given no name.
+    #[error("the name must not be empty")]
+    EmptyName,
+    /// The object to change is not there.
+    #[error("there is no such object")]
+    Missing,
+    /// A change could not be applied.
+    #[error(transparent)]
+    Command(#[from] CommandError),
+}
+
+/// A design with what editing it needs: the selection, the clipboard, the tool
+/// in hand and the history of named steps.
+#[derive(Debug)]
+pub struct Editor {
+    project: Project,
+    history: History,
+    selection: BTreeSet<Id>,
+    clipboard: Vec<Object>,
+    pub(crate) tool: Tool,
+    drawing: Drawing,
+    pub(crate) index: Index,
+    /// Counts the changes of the design.
+    revision: u64,
+    /// What the selection turns about. It is kept while the same objects are
+    /// turned again, so that four turns bring them back.
+    pivot: Option<Point>,
+}
+
+impl Editor {
+    /// Starts editing a design as it is saved.
+    pub fn new(project: Project) -> Self {
+        let mut history = History::default();
+        history.mark_saved();
+        let drawing = draw(&project);
+        let index = Index::new(&project, &drawing);
+        Editor {
+            project,
+            history,
+            selection: BTreeSet::new(),
+            clipboard: Vec::new(),
+            tool: Tool::Select,
+            drawing,
+            index,
+            revision: 0,
+            pivot: None,
+        }
+    }
+
+    /// The design as it is now.
+    pub fn project(&self) -> &Project {
+        &self.project
+    }
+
+    /// The design as it is drawn now.
+    pub fn drawing(&self) -> &Drawing {
+        &self.drawing
+    }
+
+    /// The steps that were taken, for undoing and redoing by name.
+    pub fn history(&self) -> &History {
+        &self.history
+    }
+
+    /// A number that is another one after every change of the design, so that
+    /// what was worked out from it can be kept until then.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Whether the design differs from the one that was saved.
+    pub fn is_changed(&self) -> bool {
+        self.history.is_changed()
+    }
+
+    /// Records that the design as it is now was saved.
+    pub fn mark_saved(&mut self) {
+        self.history.mark_saved();
+    }
+
+    /// The selected objects.
+    pub fn selection(&self) -> &BTreeSet<Id> {
+        &self.selection
+    }
+
+    /// Selects these objects and no others. IDs of nothing are left out.
+    pub fn select(&mut self, ids: impl IntoIterator<Item = Id>) {
+        self.selection = ids
+            .into_iter()
+            .filter(|id| self.object(*id).is_some())
+            .collect();
+        self.pivot = None;
+    }
+
+    /// Selects everything on the sheet.
+    pub fn select_all(&mut self) {
+        let schematic = &self.project.schematic;
+        let ids: Vec<Id> = (schematic.symbols.keys())
+            .chain(schematic.wires.keys())
+            .chain(schematic.labels.keys())
+            .chain(schematic.no_connects.keys())
+            .copied()
+            .collect();
+        self.select(ids);
+    }
+
+    /// A copy of the object on the schematic with this ID.
+    pub fn object(&self, id: Id) -> Option<Object> {
+        let schematic = &self.project.schematic;
+        (schematic.symbols.get(&id).cloned().map(Object::Symbol))
+            .or_else(|| schematic.wires.get(&id).copied().map(Object::Wire))
+            .or_else(|| schematic.labels.get(&id).cloned().map(Object::Label))
+            .or_else(|| (schematic.no_connects.get(&id).copied()).map(Object::NoConnect))
+    }
+
+    fn selected(&self) -> Vec<(Id, Object)> {
+        (self.selection.iter())
+            .filter_map(|&id| Some((id, self.object(id)?)))
+            .collect()
+    }
+
+    /// Draws the design again and forgets what is no longer there.
+    fn changed(&mut self) {
+        self.revision += 1;
+        self.drawing = draw(&self.project);
+        self.index = Index::new(&self.project, &self.drawing);
+        let mut selection = std::mem::take(&mut self.selection);
+        selection.retain(|id| self.object(*id).is_some());
+        self.selection = selection;
+        self.pivot = None;
+    }
+
+    fn commit(&mut self, name: impl Into<String>, commands: Vec<Command>) -> Result<(), EditError> {
+        self.history
+            .execute_group(&mut self.project, name, commands)?;
+        self.changed();
+        Ok(())
+    }
+
+    /// Such as `Move R1` or `Delete 3 objects`.
+    fn step_name(&self, verb: &str) -> String {
+        match self.selected().as_slice() {
+            [(_, Object::Symbol(symbol))] => format!("{verb} {}", symbol.reference),
+            [(_, Object::Wire(_))] => format!("{verb} wire"),
+            [(_, Object::Label(label))] => format!("{verb} label {}", label.name),
+            [(_, Object::NoConnect(_))] => format!("{verb} no-connect mark"),
+            selected => format!("{verb} {} objects", selected.len()),
+        }
+    }
+
+    fn references(&self) -> impl Iterator<Item = &str> {
+        let symbols = self.project.schematic.symbols.values();
+        symbols.map(|symbol| symbol.reference.as_str())
+    }
+
+    /// Takes back the last step. Returns whether there was one.
+    pub fn undo(&mut self) -> bool {
+        // What takes back a step just taken always applies.
+        let done = self.history.undo(&mut self.project).unwrap_or(false);
+        self.changed();
+        done
+    }
+
+    /// Takes a step that was taken back. Returns whether there was one.
+    pub fn redo(&mut self) -> bool {
+        let done = self.history.redo(&mut self.project).unwrap_or(false);
+        self.changed();
+        done
+    }
+
+    /// Goes to where `position` steps were taken, back or forth.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::Command`] if a step cannot be applied.
+    pub fn go_to(&mut self, position: usize) -> Result<(), EditError> {
+        let result = self.history.go_to(&mut self.project, position);
+        self.changed();
+        Ok(result?)
+    }
+}
+
+/// The object with its points moved.
+fn map_points(mut object: Object, point: &dyn Fn(Point) -> Point) -> Object {
+    match &mut object {
+        Object::Symbol(symbol) => symbol.at = point(symbol.at),
+        Object::Wire(wire) => {
+            wire.from = point(wire.from);
+            wire.to = point(wire.to);
+        }
+        Object::Label(label) => label.at = point(label.at),
+        Object::NoConnect(mark) => mark.at = point(mark.at),
+        _ => {}
+    }
+    object
+}
