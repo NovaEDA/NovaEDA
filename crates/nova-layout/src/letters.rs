@@ -146,6 +146,11 @@ fn lines_of(letter: char) -> Option<&'static str> {
     (LETTERS.get(number as usize).copied()).or_else(|| more().map(|(_, lines)| *lines))
 }
 
+/// The letters of a text that cannot be printed, for which there is a box.
+pub(crate) fn unknown_letters(text: &str) -> impl Iterator<Item = char> {
+    text.chars().filter(|letter| lines_of(*letter).is_none())
+}
+
 /// The lines that a text is written with, each from point to point.
 pub fn letters(text: &Text) -> Vec<Vec<Point>> {
     let font = text.line_size();

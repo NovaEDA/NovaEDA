@@ -53,6 +53,12 @@ impl Layers {
         Layers(self.0 & other.0)
     }
 
+    /// The numbers of the first and of the last one, counted from the front.
+    pub fn ends(self) -> Option<(usize, usize)> {
+        let last = self.0.checked_ilog2()?;
+        Some((self.0.trailing_zeros() as usize, last as usize))
+    }
+
     /// Whether there are none.
     pub fn is_empty(self) -> bool {
         self.0 == 0

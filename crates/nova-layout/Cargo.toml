@@ -5,6 +5,7 @@ edition.workspace = true
 license-file.workspace = true
 
 [dependencies]
+flate2 = "1.1.11"
 nova-core = { path = "../nova-core" }
 thiserror = "2.0.22"
 

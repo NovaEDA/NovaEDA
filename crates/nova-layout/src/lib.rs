@@ -8,6 +8,7 @@ mod board;
 mod check;
 mod copper;
 mod draw;
+pub mod fab;
 mod footprint;
 mod letters;
 mod shape;

@@ -3,7 +3,7 @@
 mod item;
 mod room;
 mod route;
-mod scene;
+pub(crate) mod scene;
 mod tool;
 
 use std::collections::BTreeSet;

@@ -2151,6 +2151,7 @@ dependencies = [
 name = "nova-layout"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "nova-core",
  "nova-parser",
  "thiserror 2.0.22",

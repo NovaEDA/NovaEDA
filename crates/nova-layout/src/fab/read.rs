@@ -1,0 +1,237 @@
+//! Reading the files that a board is made from, also those of other programs.
+
+mod drill;
+mod gerber;
+mod macros;
+
+use nova_core::{Layer, Point, Side};
+use thiserror::Error;
+
+use super::{Form, Sheet};
+
+/// The most pieces that a file may have.
+const MOST: usize = 5_000_000;
+
+/// How many nanometers an inch and a millimeter have.
+const INCH: f64 = 25_400_000.0;
+const MM: f64 = 1_000_000.0;
+
+/// Why a file cannot be read.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("line {line}: {what}")]
+pub struct ReadError {
+    /// The line, counted from one.
+    pub line: usize,
+    /// What is wrong there.
+    pub what: String,
+}
+
+/// What a file is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlotKind {
+    /// A picture of the board.
+    Sheet(Sheet),
+    /// Holes.
+    Drill {
+        /// Whether they get copper inside, if that is known.
+        is_plated: Option<bool>,
+        /// The first and the last layer that they go through, counted from
+        /// one, if that is known.
+        span: Option<(usize, usize)>,
+    },
+    /// Something that the file does not say.
+    Other,
+}
+
+/// A piece of what a file draws.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plotted {
+    /// Its form.
+    pub form: Form,
+    /// Whether it is taken away from what is there before it.
+    pub is_clear: bool,
+}
+
+/// What a file draws. As everywhere `y` grows downward, other than in the file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plot {
+    /// What it is for.
+    pub kind: PlotKind,
+    /// The pieces, of which later ones are on top of others.
+    pub pieces: Vec<Plotted>,
+    /// What was left out or is not known.
+    pub notes: Vec<String>,
+}
+
+/// Reads a Gerber file or an Excellon file with holes. What it is for is known
+/// by its name if it does not say so.
+pub fn read_plot(name: &str, text: &str) -> Result<Plot, ReadError> {
+    let has = |part: &str| text.contains(part);
+    if has("%FS") || has("%AD") || has("%MO") {
+        return gerber::read(name, text);
+    }
+    if text.lines().any(|line| line.trim() == "M48") {
+        return drill::read(text);
+    }
+    Err(ReadError {
+        line: 1,
+        what: "this is neither a Gerber file nor one with places to drill".to_string(),
+    })
+}
+
+/// What a file is for, as its attribute `.FileFunction` says it, such as
+/// `Copper,L1,Top`.
+fn kind_of(function: &str) -> Option<PlotKind> {
+    let words: Vec<&str> = function.split(',').map(str::trim).collect();
+    let side = |word: Option<&&str>| match word {
+        Some(&"Top") => Some(Side::Top),
+        Some(&"Bot") => Some(Side::Bottom),
+        _ => None,
+    };
+    Some(match words[0] {
+        "Copper" => {
+            let number: u8 = words.get(1)?.strip_prefix('L')?.parse().ok()?;
+            let layer = match side(words.get(2)) {
+                Some(side) => side.into(),
+                None => Layer::Inner(number.checked_sub(1)?),
+            };
+            PlotKind::Sheet(Sheet::Copper(layer))
+        }
+        "Soldermask" => PlotKind::Sheet(Sheet::Mask(side(words.get(1))?)),
+        "Paste" => PlotKind::Sheet(Sheet::Paste(side(words.get(1))?)),
+        "Legend" => PlotKind::Sheet(Sheet::Ink(side(words.get(1))?)),
+        "Profile" => PlotKind::Sheet(Sheet::Edge),
+        "Plated" | "NonPlated" => {
+            let number = |at: usize| words.get(at)?.parse().ok();
+            PlotKind::Drill {
+                is_plated: Some(words[0] == "Plated"),
+                span: number(1).zip(number(2)),
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// What the name of a file says that it is for.
+fn kind_by_name(name: &str) -> PlotKind {
+    let name = name.to_lowercase();
+    let (_, end) = name.rsplit_once('.').unwrap_or_default();
+    let (top, bottom) = (Side::Top, Side::Bottom);
+    let inner = |digits: &str| {
+        let number: Option<u8> = digits.parse().ok();
+        number.filter(|number| *number > 0).map(Layer::Inner)
+    };
+    let sheet = match end {
+        "gtl" => Some(Sheet::Copper(Layer::Top)),
+        "gbl" => Some(Sheet::Copper(Layer::Bottom)),
+        "gts" => Some(Sheet::Mask(top)),
+        "gbs" => Some(Sheet::Mask(bottom)),
+        "gtp" => Some(Sheet::Paste(top)),
+        "gbp" => Some(Sheet::Paste(bottom)),
+        "gto" => Some(Sheet::Ink(top)),
+        "gbo" => Some(Sheet::Ink(bottom)),
+        "gko" | "gm1" => Some(Sheet::Edge),
+        _ => end.strip_prefix('g').and_then(inner).map(Sheet::Copper),
+    };
+    let known = [
+        ("f_cu", Sheet::Copper(Layer::Top)),
+        ("b_cu", Sheet::Copper(Layer::Bottom)),
+        ("f_mask", Sheet::Mask(top)),
+        ("b_mask", Sheet::Mask(bottom)),
+        ("f_paste", Sheet::Paste(top)),
+        ("b_paste", Sheet::Paste(bottom)),
+        ("f_silk", Sheet::Ink(top)),
+        ("b_silk", Sheet::Ink(bottom)),
+        ("edge_cuts", Sheet::Edge),
+    ];
+    let named = || known.iter().find(|(part, _)| name.contains(part));
+    let sheet = sheet.or_else(|| named().map(|(_, sheet)| *sheet));
+    sheet.map_or(PlotKind::Other, PlotKind::Sheet)
+}
+
+/// How numbers without a point are written.
+#[derive(Debug, Clone, Copy)]
+struct Digits {
+    /// How many there are before and after the point.
+    whole: usize,
+    part: usize,
+    /// Whether zeros at the end are left out, and not those in front.
+    is_open: bool,
+}
+
+impl Digits {
+    /// Reads a number.
+    fn read(self, text: &str) -> Option<f64> {
+        if text.contains('.') {
+            return text.parse().ok();
+        }
+        let (sign, digits) = match text.as_bytes().first()? {
+            b'-' => (-1.0, &text[1..]),
+            b'+' => (1.0, &text[1..]),
+            _ => (1.0, text),
+        };
+        if digits.is_empty() || digits.len() > 15 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let value: f64 = digits.parse().ok()?;
+        let missing = match self.is_open {
+            true => self.whole as i32 - digits.len() as i32,
+            false => -(self.part as i32),
+        };
+        // A power of ten that is a whole number is exact.
+        let scale = 10_f64.powi(missing.abs());
+        let value = if missing < 0 {
+            value / scale
+        } else {
+            value * scale
+        };
+        Some(sign * value)
+    }
+}
+
+/// A length in nanometers, unless it is far too large.
+fn length(value: f64) -> Option<i64> {
+    (value.abs() < 1e13).then(|| value.round() as i64)
+}
+
+/// The smallest polygon without a notch around points.
+fn hull(mut points: Vec<Point>) -> Vec<Point> {
+    points.sort_unstable_by_key(|point| (point.x, point.y));
+    points.dedup();
+    if points.len() < 3 {
+        return points;
+    }
+    let is_right = |a: Point, b: Point, c: Point| {
+        let part = |a: i64, b: i64| i128::from(a) - i128::from(b);
+        part(b.x, a.x) * part(c.y, a.y) - part(b.y, a.y) * part(c.x, a.x) > 0
+    };
+    let half = |points: &mut dyn Iterator<Item = Point>| {
+        let mut line: Vec<Point> = Vec::new();
+        for point in points {
+            while let [.., a, b] = line[..]
+                && !is_right(a, b, point)
+            {
+                line.pop();
+            }
+            line.push(point);
+        }
+        line.pop();
+        line
+    };
+    let mut around = half(&mut points.iter().copied());
+    around.append(&mut half(&mut points.iter().rev().copied()));
+    around
+}
+
+/// The letters of a command, each with the number behind it.
+fn words(command: &str) -> impl Iterator<Item = (char, &str)> {
+    let mut rest = command;
+    std::iter::from_fn(move || {
+        let letter = rest.chars().next()?;
+        let behind = &rest[letter.len_utf8()..];
+        let is_number = |c: char| c.is_ascii_digit() || matches!(c, '+' | '-' | '.');
+        let end = behind.find(|c| !is_number(c)).unwrap_or(behind.len());
+        rest = &behind[end..];
+        Some((letter, &behind[..end]))
+    })
+}

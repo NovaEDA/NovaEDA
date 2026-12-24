@@ -341,7 +341,7 @@ fn corners(area: Area) -> Vec<Point> {
 const CAPTION_PEN: i64 = 15;
 
 /// The reference that is printed beside a part.
-fn caption_mark(part: &Part) -> Option<Mark> {
+pub(crate) fn caption_mark(part: &Part) -> Option<Mark> {
     let caption = part.caption?;
     let text = Text {
         text: part.reference.clone(),
