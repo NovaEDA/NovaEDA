@@ -11,6 +11,7 @@ mod draw;
 pub mod fab;
 mod footprint;
 mod letters;
+pub mod packages;
 mod shape;
 mod update;
 
