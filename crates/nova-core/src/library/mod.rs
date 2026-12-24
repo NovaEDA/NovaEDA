@@ -7,6 +7,6 @@ mod symbol;
 pub use footprint::{Area, Footprint, Ink, Land, LandKind, LandShape, Size};
 pub use module::{Module, ModuleLibrary};
 pub use symbol::{
-    Direction, Entry, Field, Group, Link, LinkKind, Order, Pin, PinKind, Shape, SymbolInfo,
-    SymbolLibrary,
+    Direction, Entry, Field, Group, Link, LinkKind, Order, Pin, PinKind, PlaceError, Shape,
+    SymbolInfo, SymbolLibrary,
 };
