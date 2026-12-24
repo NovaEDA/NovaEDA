@@ -45,7 +45,7 @@ pub fn pack<C: AsRef<[u8]>>(files: &[(String, C)]) -> Vec<u8> {
         let small = small.ok().filter(|small| small.len() < content.len());
         let (method, data) = match &small {
             Some(small) => (8_u16, &small[..]),
-            None => (0, &content[..]),
+            None => (0, content),
         };
         let mut sum = Crc::new();
         sum.update(content);

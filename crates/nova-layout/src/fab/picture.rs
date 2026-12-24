@@ -7,6 +7,7 @@ use nova_core::{
     Side, is_inside,
 };
 
+use super::one_line;
 use crate::board::scene::caption_mark;
 use crate::copper::{Fill, Layers, Metal};
 use crate::draw::{THIN, ink_figure};
@@ -79,6 +80,27 @@ impl Form {
             Form::Around { contour, width } => (contour.points(), width / 2),
         };
         Area::around(points).map(|area| grown(area, by))
+    }
+
+    /// Lines that go around all of it. They can overlap.
+    pub(super) fn lines(&self) -> Vec<Vec<Point>> {
+        let around = |blob: &Blob| blob.outlines(1_000.0, false);
+        let drawn = |points: &[Point], width: i64| {
+            let ways = points.windows(2).filter(|ends| ends[0] != ends[1]);
+            let lines: Vec<_> = ways
+                .flat_map(|ends| around(&Blob::line(ends[0], ends[1], width)))
+                .collect();
+            match points.first() {
+                Some(only) if lines.is_empty() => around(&Blob::dot(*only, width / 2)),
+                _ => lines,
+            }
+        };
+        match self {
+            Form::Flash(blob) => around(blob),
+            Form::Line { points, width } => drawn(points, *width),
+            Form::Area(island) => vec![one_line(island)],
+            Form::Around { contour, width } => drawn(&closed(contour.points()), *width),
+        }
     }
 
     /// Whether there is something of it at a point.

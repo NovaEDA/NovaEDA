@@ -8,10 +8,12 @@ use nova_core::{Layer, Point, Side};
 use thiserror::Error;
 
 use super::{Form, Sheet};
+use crate::Island;
+use crate::shape::Clip;
 
 /// The most points that all pieces of a file may have, those that are made
 /// on the way counted too. A few lines can ask for any number of them.
-const MOST: usize = 10_000_000;
+const MOST: usize = 20_000_000;
 
 /// What is said if there are more.
 const TOO_MUCH: &str = "there is too much in it";
@@ -67,15 +69,52 @@ pub struct Plot {
     pub notes: Vec<String>,
 }
 
+impl Plot {
+    /// The areas that all pieces together cover.
+    pub fn islands(&self) -> Vec<Island> {
+        let pieces = self.pieces.iter();
+        together(
+            pieces
+                .map(|piece| (!piece.is_clear, piece.form.lines()))
+                .collect(),
+        )
+    }
+}
+
+/// Puts together pieces, given by the lines around each, of which some are
+/// taken away from those before them.
+fn together(pieces: Vec<(bool, Vec<Vec<Point>>)>) -> Vec<Island> {
+    let mut islands: Vec<Island> = Vec::new();
+    for same in pieces.chunk_by(|a, b| a.0 == b.0) {
+        let mut clip = Clip::default();
+        for line in islands.iter().flat_map(Island::lines) {
+            clip.add(0, line);
+        }
+        for line in same.iter().flat_map(|(_, lines)| lines) {
+            clip.add_around(1, line);
+        }
+        let is_there = same[0].0;
+        islands = clip.islands(|counts| match is_there {
+            true => counts[0] != 0 || counts[1] != 0,
+            false => counts[0] != 0 && counts[1] == 0,
+        });
+    }
+    islands
+}
+
 /// Reads a Gerber file or an Excellon file with holes. What it is for is known
 /// by its name if it does not say so.
 pub fn read_plot(name: &str, text: &str) -> Result<Plot, ReadError> {
+    read_within(name, text, MOST)
+}
+
+fn read_within(name: &str, text: &str, most: usize) -> Result<Plot, ReadError> {
     let has = |part: &str| text.contains(part);
     if has("%FS") || has("%AD") || has("%MO") {
-        return gerber::read(name, text);
+        return gerber::read(name, text, most);
     }
     if text.lines().any(|line| line.trim() == "M48") {
-        return drill::read(text);
+        return drill::read(text, most);
     }
     Err(ReadError {
         line: 1,
@@ -252,4 +291,99 @@ fn words(command: &str) -> impl Iterator<Item = (char, &str)> {
         rest = &behind[end..];
         Some((letter, &behind[..end]))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reads a file that may not have much in it.
+    fn read(name: &str, text: &str) -> Result<Plot, ReadError> {
+        read_within(name, text, 100_000)
+    }
+
+    #[test]
+    fn a_small_file_cannot_ask_for_too_much() {
+        let head = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.1*%\nD10*\n";
+        // Nothing, however often it is repeated, is nothing.
+        let nothing = "%SRX4000000000Y4000000000I0J0*%\n%SR*%\nM02*\n";
+        let plot = read("a.gtl", &format!("{head}{nothing}")).unwrap();
+        assert!(plot.pieces.is_empty());
+
+        // Each tool is ten times the one before it.
+        let mut text = head.to_string();
+        let mut before = 10;
+        for tool in 11..40 {
+            text += &format!("%ABD{tool}*%\nD{before}*\n");
+            text += &"X0Y0D03*\n".repeat(10);
+            text += "%AB*%\n";
+            before = tool;
+        }
+        let error = read("a.gtl", &(text + "M02*\n")).unwrap_err();
+        assert!(error.what.contains("too much"), "{error}");
+
+        // Many tools that are each below the limit.
+        let mut text = format!("{head}%ABD11*%\nD10*\n");
+        text += &"X0Y0D03*\n".repeat(1000);
+        text += "%AB*%\n%ABD12*%\nD11*\n";
+        text += &"X0Y0D03*\n".repeat(1000);
+        text += "%AB*%\n";
+        for tool in 13..60 {
+            text += &format!("%ABD{tool}*%\nD12*\nX0Y0D03*\n%AB*%\n");
+        }
+        let error = read("a.gtl", &(text + "M02*\n")).unwrap_err();
+        assert!(error.what.contains("too much"), "{error}");
+
+        // None of something, but very often.
+        for count in ["X4000000000Y0", "X0Y4000000000"] {
+            let own = format!("%SR{count}I0J0*%\nX0Y0D03*\n%SR*%\nM02*\n");
+            let error = read("a.gtl", &format!("{head}{own}")).unwrap_err();
+            assert!(error.what.contains(count), "{error}");
+        }
+
+        // A form with holes that is made again and again.
+        let mut text = format!("{head}%AMRINGS*");
+        for number in 0..400 {
+            text += &format!("1,1,1.0,{number},0*1,0,0.5,{number},0*");
+        }
+        text += "%\n";
+        for tool in 11..2000 {
+            text += &format!("%ADD{tool}RINGS*%\n");
+        }
+        let error = read("a.gtl", &(text + "M02*\n")).unwrap_err();
+        assert!(error.what.contains("too much"), "{error}");
+
+        // One that comes to nothing, but takes long to find that out.
+        let mut text = format!("{head}%AMGONE*{}%\n", "7,0,0,1,0.5,2,0*".repeat(1000));
+        for tool in 11..2000 {
+            text += &format!("%ADD{tool}GONE*%\n");
+        }
+        let error = read("a.gtl", &(text + "M02*\n")).unwrap_err();
+        assert!(error.what.contains("too much"), "{error}");
+
+        // A tool with many corners that is drawn along an arc.
+        let corners: String = (0..3000)
+            .map(|at| {
+                let turn = f64::from(at) * std::f64::consts::TAU / 3000.0;
+                format!("{:.6},{:.6},", turn.cos(), turn.sin())
+            })
+            .collect();
+        let mut text = format!("{head}%AMMANY*4,1,3000,{corners}1,0,0*%\n%ADD11MANY*%\nD11*\n");
+        text += "G75*\nG02*\nX0Y0D02*\n";
+        text += &"X0Y0I900000000J0D01*\n".repeat(100);
+        let error = read("a.gtl", &(text + "M02*\n")).unwrap_err();
+        assert!(error.what.contains("too much"), "{error}");
+
+        // One line without an end, of which every way is a whole turn.
+        let mut text = format!("{head}G75*\nG02*\nX0Y0D02*\n");
+        text += &"X0Y0I900000000J0D01*\n".repeat(200_000);
+        let error = read("a.gtl", &(text + "M02*\n")).unwrap_err();
+        assert!(error.what.contains("too much"), "{error}");
+
+        for count in ["9223372036854775807", "4611686018427387904", "1e300"] {
+            let own = format!("%AMBOX*4,1,{count},0,0,1,0,1,1,0,0,0*%\n%ADD11BOX*%\nM02*\n");
+            let error = read("a.gtl", &format!("{head}{own}")).unwrap_err();
+            assert!(error.what.contains("BOX"), "{error}");
+        }
+    }
 }

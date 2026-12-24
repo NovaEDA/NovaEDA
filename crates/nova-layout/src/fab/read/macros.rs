@@ -5,8 +5,7 @@ use std::collections::HashMap;
 
 use nova_core::{Point, beside};
 
-use super::length;
-use crate::shape::Clip;
+use super::{length, together};
 use crate::{Blob, Island};
 
 /// How far sums can be inside of each other.
@@ -34,23 +33,8 @@ impl Stamp {
             let islands = Vec::new();
             return Stamp { blobs, islands };
         }
-        let mut islands: Vec<Island> = Vec::new();
-        for same in pieces.chunk_by(|a, b| a.0 == b.0) {
-            let mut clip = Clip::default();
-            for line in islands.iter().flat_map(Island::lines) {
-                clip.add(0, line);
-            }
-            for (_, blob) in same {
-                for line in blob.outlines(1_000.0, false) {
-                    clip.add_around(1, &line);
-                }
-            }
-            let is_there = same[0].0;
-            islands = clip.islands(|counts| match is_there {
-                true => counts[0] != 0 || counts[1] != 0,
-                false => counts[0] != 0 && counts[1] == 0,
-            });
-        }
+        let lines = |(is_there, blob): (bool, Blob)| (is_there, blob.outlines(1_000.0, false));
+        let islands = together(pieces.into_iter().map(lines).collect());
         let blobs = Vec::new();
         Stamp { blobs, islands }
     }

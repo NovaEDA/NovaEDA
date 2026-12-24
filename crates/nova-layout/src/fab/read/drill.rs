@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use nova_core::Point;
 
 use super::{
-    Digits, INCH, MM, MOST, Plot, PlotKind, Plotted, ReadError, TOO_MUCH, kind_of, length, words,
+    Digits, INCH, MM, Plot, PlotKind, Plotted, ReadError, TOO_MUCH, kind_of, length, words,
 };
 use crate::Blob;
 use crate::fab::Form;
@@ -26,12 +26,14 @@ struct Reader {
     /// What is milled, while the tool is down.
     line: Option<Vec<Point>>,
     pieces: Vec<Plotted>,
+    /// How many there may be.
+    most: usize,
     is_plated: Option<bool>,
     kind: Option<PlotKind>,
     notes: BTreeSet<String>,
 }
 
-pub(super) fn read(text: &str) -> Result<Plot, ReadError> {
+pub(super) fn read(text: &str, most: usize) -> Result<Plot, ReadError> {
     let mut reader = Reader {
         unit: MM,
         digits: Digits {
@@ -47,6 +49,7 @@ pub(super) fn read(text: &str) -> Result<Plot, ReadError> {
         is_route: false,
         line: None,
         pieces: Vec::new(),
+        most,
         is_plated: None,
         kind: None,
         notes: BTreeSet::new(),
@@ -272,7 +275,7 @@ impl Reader {
     fn add(&mut self, form: Form) -> Result<(), String> {
         let is_clear = false;
         self.pieces.push(Plotted { form, is_clear });
-        match self.pieces.len() > MOST {
+        match self.pieces.len() > self.most {
             true => Err(TOO_MUCH.to_string()),
             false => Ok(()),
         }

@@ -7,8 +7,8 @@ use nova_core::{Point, arc_points, beside};
 
 use super::macros::{Macro, Pieces, Stamp, regular, stamp};
 use super::{
-    Digits, INCH, MM, MOST, Plot, PlotKind, Plotted, ReadError, TOO_MUCH, hull, kind_by_name,
-    kind_of, length, weight, words,
+    Digits, INCH, MM, Plot, PlotKind, Plotted, ReadError, TOO_MUCH, hull, kind_by_name, kind_of,
+    length, weight, words,
 };
 use crate::fab::Form;
 use crate::{Blob, Island};
@@ -64,7 +64,7 @@ struct Reader {
     unit: f64,
     digits: Option<(Digits, Digits)>,
     is_relative: bool,
-    macros: HashMap<String, Macro>,
+    macros: HashMap<String, Rc<Macro>>,
     tools: HashMap<u32, Rc<Tool>>,
     tool: Option<Rc<Tool>>,
     at: Point,
@@ -81,11 +81,13 @@ struct Reader {
     open: Vec<(Until, Vec<Plotted>)>,
     /// How much was made so far, also of what is not in the picture.
     made: usize,
+    /// How much there may be.
+    most: usize,
     kind: Option<PlotKind>,
     notes: BTreeSet<String>,
 }
 
-pub(super) fn read(name: &str, text: &str) -> Result<Plot, ReadError> {
+pub(super) fn read(name: &str, text: &str, most: usize) -> Result<Plot, ReadError> {
     let mut reader = Reader {
         unit: MM,
         digits: None,
@@ -107,6 +109,7 @@ pub(super) fn read(name: &str, text: &str) -> Result<Plot, ReadError> {
         is_area: false,
         open: vec![(Until::End, Vec::new())],
         made: 0,
+        most,
         kind: None,
         notes: BTreeSet::new(),
     };
@@ -168,7 +171,8 @@ impl Reader {
             && let Some(name) = first.strip_prefix("AM")
         {
             let statements = rest.iter().map(|own| own.trim().to_string());
-            self.macros.insert(name.to_string(), statements.collect());
+            self.macros
+                .insert(name.to_string(), Rc::new(statements.collect()));
             return Ok(());
         }
         for statement in statements {
@@ -319,15 +323,18 @@ impl Reader {
             "C" | "R" | "O" | "P" => standard(name.trim(), &sizes, self.unit).ok_or_else(wrong)?,
             name => {
                 let own = self.macros.get(name);
-                let own = own.ok_or_else(|| format!("there is no aperture {name}"))?;
-                stamp(own, &sizes, self.unit)
+                let own = Rc::clone(own.ok_or_else(|| format!("there is no aperture {name}"))?);
+                // Also what comes to nothing has to be worked out.
+                self.made(own.iter().map(|statement| 50 + statement.len()).sum())?;
+                stamp(&own, &sizes, self.unit)
                     .map_err(|part| format!("{part} in the aperture {name} makes no sense"))?
             }
         };
-        // Each change between adding and taking away works on all of it.
+        // Each change between adding and taking away works on all of it, with
+        // many points for what is round.
         let points: usize = pieces.iter().map(|(_, blob)| 1 + blob.core.len()).sum();
         let changes = pieces.windows(2).filter(|two| two[0].0 != two[1].0).count();
-        self.made(points.saturating_mul(1 + changes))?;
+        self.made(points.saturating_mul(1 + 50 * changes))?;
         let stamp = Tool::Stamp(Stamp::new(pieces));
         self.tools.insert(number, Rc::new(stamp));
         Ok(())
@@ -434,7 +441,7 @@ impl Reader {
     /// Counts what is made, and stops if it is too much.
     fn made(&mut self, much: usize) -> Result<(), String> {
         self.made = self.made.saturating_add(much);
-        match self.made > MOST {
+        match self.made > self.most {
             true => Err(TOO_MUCH.to_string()),
             false => Ok(()),
         }
@@ -516,7 +523,14 @@ impl Reader {
             Way::Straight => vec![from, to],
             Way::Round(is_right) => self.arc(from, to, middle, is_right),
         };
-        self.made(points.len())?;
+        // A tool of many corners has them at each of the points.
+        let corners = match self.tool.as_deref() {
+            Some(Tool::Stamp(stamp)) if !self.is_area => {
+                stamp.blobs.iter().map(|blob| blob.core.len()).sum()
+            }
+            _ => 0,
+        };
+        self.made(points.len().saturating_mul(1 + corners))?;
         if self.is_area {
             let is_first = self.line.is_empty();
             self.line.extend(&points[usize::from(!is_first)..]);

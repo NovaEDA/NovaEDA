@@ -653,70 +653,6 @@ fn corners_are_kept_round() {
 }
 
 #[test]
-fn a_small_file_cannot_ask_for_too_much() {
-    let head = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.1*%\nD10*\n";
-    // Nothing, however often it is repeated, is nothing.
-    let nothing = "%SRX4000000000Y4000000000I0J0*%\n%SR*%\nM02*\n";
-    let plot = read_plot("a.gtl", &format!("{head}{nothing}")).unwrap();
-    assert!(plot.pieces.is_empty());
-
-    // Each tool is ten times the one before it.
-    let mut text = head.to_string();
-    let mut before = 10;
-    for tool in 11..40 {
-        text += &format!("%ABD{tool}*%\nD{before}*\n");
-        text += &"X0Y0D03*\n".repeat(10);
-        text += "%AB*%\n";
-        before = tool;
-    }
-    let error = read_plot("a.gtl", &(text + "M02*\n")).unwrap_err();
-    assert!(error.what.contains("too much"), "{error}");
-
-    // Many tools that are each below the limit.
-    let mut text = format!("{head}%ABD11*%\nD10*\n");
-    text += &"X0Y0D03*\n".repeat(1000);
-    text += "%AB*%\n%ABD12*%\nD11*\n";
-    text += &"X0Y0D03*\n".repeat(1000);
-    text += "%AB*%\n";
-    for tool in 13..60 {
-        text += &format!("%ABD{tool}*%\nD12*\nX0Y0D03*\n%AB*%\n");
-    }
-    let error = read_plot("a.gtl", &(text + "M02*\n")).unwrap_err();
-    assert!(error.what.contains("too much"), "{error}");
-
-    // None of something, but very often.
-    for count in ["X4000000000Y0", "X0Y4000000000"] {
-        let own = format!("%SR{count}I0J0*%\nX0Y0D03*\n%SR*%\nM02*\n");
-        let error = read_plot("a.gtl", &format!("{head}{own}")).unwrap_err();
-        assert!(error.what.contains(count), "{error}");
-    }
-
-    // A form with holes that is made again and again.
-    let mut text = format!("{head}%AMRINGS*");
-    for number in 0..400 {
-        text += &format!("1,1,1.0,{number},0*1,0,0.5,{number},0*");
-    }
-    text += "%\n";
-    for tool in 11..2000 {
-        text += &format!("%ADD{tool}RINGS*%\n");
-    }
-    let error = read_plot("a.gtl", &(text + "M02*\n")).unwrap_err();
-    assert!(error.what.contains("too much"), "{error}");
-
-    // One line without an end, of which every way is a whole turn.
-    let mut text = format!("{head}G75*\nG02*\nX0Y0D02*\n");
-    text += &"X0Y0I900000000J0D01*\n".repeat(200_000);
-    let error = read_plot("a.gtl", &(text + "M02*\n")).unwrap_err();
-    assert!(error.what.contains("too much"), "{error}");
-
-    for count in ["9223372036854775807", "4611686018427387904", "1e300"] {
-        let own = format!("%AMBOX*4,1,{count},0,0,1,0,1,1,0,0,0*%\n%ADD11BOX*%\nM02*\n");
-        let error = read_plot("a.gtl", &format!("{head}{own}")).unwrap_err();
-        assert!(error.what.contains("BOX"), "{error}");
-    }
-}
-
-#[test]
 fn the_files_that_are_wanted_are_made() {
     let project = project();
     let fab = Fabrication::new(&project);
@@ -757,4 +693,23 @@ fn the_name_of_a_project_does_not_lead_to_another_folder() {
             assert!(file.starts_with(start), "{file}");
         }
     }
+}
+
+#[test]
+fn what_a_file_draws_is_put_together() {
+    let text = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,2*%\n%ADD11C,1*%\nD10*\nX0Y0D02*\nX4000000D01*\n\
+        X0Y0D03*\n%LPC*%\nD11*\nX0Y0D03*\n%LPD*%\nD10*\nX9000000Y0D03*\nM02*\n";
+    let plot = read_plot("a.gtl", text).unwrap();
+    let islands = plot.islands();
+    assert_eq!(islands.len(), 2, "{islands:?}");
+    let holes: usize = islands.iter().map(|island| island.holes.len()).sum();
+    assert_eq!(holes, 1);
+    let mut widths: Vec<i64> = (islands.iter())
+        .map(|island| {
+            let across = island.outline.iter().map(|point| point.x);
+            (across.clone().max().unwrap() - across.min().unwrap()) / 10_000
+        })
+        .collect();
+    widths.sort_unstable();
+    assert_eq!(widths, [200, 600]);
 }
