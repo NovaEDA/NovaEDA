@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use nova_core::whole;
 use serde_json::json;
 
 use crate::{Outcome, labeled, open};
@@ -10,7 +11,8 @@ use crate::{Outcome, labeled, open};
 /// name.
 pub(crate) fn run(path: &Path, verbose: bool) -> Result<Outcome, String> {
     let project = open(path)?;
-    let (schematic, board) = (&project.schematic, &project.board);
+    let schematic = whole(&project.schematic).schematic;
+    let board = &project.board;
     let libraries = &project.libraries;
     let symbols: Vec<_> = libraries.symbols.iter().map(|found| &found.name).collect();
     let footprints: Vec<_> = libraries

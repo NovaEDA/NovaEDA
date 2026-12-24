@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use nova_core::units::{format_deg, format_mm};
-use nova_core::{Project, Sheet};
+use nova_core::{Place, Project, Schematic, places, whole};
 use nova_layout::Level;
 use nova_layout::fab::{Content, Fabrication, bom_csv, pack, positions_csv};
 use nova_parser::parser::netlist::{listed_nets, serialize_netlist};
@@ -16,16 +16,16 @@ use crate::pcb::side_name;
 use crate::{Outcome, count, open};
 
 /// Draws a sheet of the schematic as an SVG picture, the first one if there is
-/// no name.
+/// no name. One that a block shows is called as the block.
 pub(crate) fn svg(
     path: &Path,
     name: Option<&str>,
     output: Option<&Path>,
 ) -> Result<Outcome, String> {
     let project = open(path)?;
-    let sheets = &project.schematic.sheets;
-    let sheet = find_sheet(sheets, name)?;
-    let text = to_svg(&draw(&project, sheet.id));
+    let places = places(&project.schematic);
+    let (place, title) = find_place(&project.schematic, &places, name)?;
+    let text = to_svg(&draw(&project, place));
     let Some(output) = output else {
         return Ok(Outcome {
             lines: text.lines().map(str::to_string).collect(),
@@ -37,38 +37,51 @@ pub(crate) fn svg(
     let mut outcome = picture(
         output,
         &text,
-        project.schematic.page(sheet.id).symbols.len(),
+        project.schematic.page(place.sheet).symbols.len(),
     )?;
-    if sheets.len() > 1 {
-        outcome.summary += &format!(", sheet {} of {}", sheet.title(), sheets.len());
+    if places.len() > 1 {
+        outcome.summary += &format!(", sheet {title} of {}", places.len());
     }
     Ok(outcome)
 }
 
-/// The sheet of this name, whatever its case, or the first one.
-fn find_sheet<'a>(sheets: &'a [Sheet], name: Option<&str>) -> Result<&'a Sheet, String> {
-    let wanted = name.map(str::to_lowercase);
-    let mut sheets_named = (sheets.iter()).filter(|sheet| {
-        wanted
-            .as_ref()
-            .is_none_or(|it| *it == sheet.title().to_lowercase())
-    });
-    sheets_named.next().ok_or_else(|| {
-        let titles: Vec<&str> = sheets.iter().map(Sheet::title).collect();
-        let name = name.unwrap_or_default();
+/// The place with this title, whatever its case, or if there is none the first
+/// one of the sheet with it. Without a name it is the first of all.
+fn find_place<'a>(
+    schematic: &Schematic,
+    places: &'a [(Place, String)],
+    name: Option<&str>,
+) -> Result<&'a (Place, String), String> {
+    let Some(name) = name else {
+        return Ok(&places[0]);
+    };
+    let is_it = |title: &str| title.to_lowercase() == name.to_lowercase();
+    let of_sheet = |place: &Place| {
+        let sheet = schematic.sheet(place.sheet);
+        sheet.is_some_and(|sheet| is_it(sheet.title()))
+    };
+    let found = places.iter().find(|(_, title)| is_it(title));
+    let found = found.or_else(|| places.iter().find(|(place, _)| of_sheet(place)));
+    found.ok_or_else(|| {
+        let titles: Vec<&str> = places.iter().map(|(_, title)| title.as_str()).collect();
         format!("there is no sheet {name:?}, only {}", titles.join(", "))
     })
 }
 
-/// Draws the schematic, each sheet on a page.
+/// How many symbols the design has, those of a sheet for each time it is used.
+fn count_symbols(project: &Project) -> usize {
+    whole(&project.schematic).schematic.symbols.len()
+}
+
+/// Draws the schematic, each sheet on a page for every time it is used.
 pub(crate) fn pdf(path: &Path, output: &Path) -> Result<Outcome, String> {
     let project = open(path)?;
-    let sheets = project.schematic.sheets.iter();
-    let drawings: Vec<_> = sheets
-        .map(|sheet| (sheet.title(), draw(&project, sheet.id)))
+    let places = places(&project.schematic);
+    let drawings: Vec<_> = (places.iter())
+        .map(|(place, title)| (title.as_str(), draw(&project, place)))
         .collect();
     let text = to_pdf(&drawings);
-    picture(output, &text, project.schematic.symbols.len())
+    picture(output, &text, count_symbols(&project))
 }
 
 fn picture(output: &Path, text: &str, symbols: usize) -> Result<Outcome, String> {
@@ -116,7 +129,7 @@ pub(crate) fn netlist(path: &Path, output: Option<&Path>) -> Result<Outcome, Str
     outcome.json["file"] = shown.to_string().into();
     outcome.summary = format!(
         "wrote {shown}: {}, {}",
-        count(project.schematic.symbols.len(), "part"),
+        count(count_symbols(&project), "part"),
         count(listed_nets(&project).len(), "net")
     );
     Ok(outcome)
@@ -139,7 +152,7 @@ pub(crate) fn bom(path: &Path, output: Option<&Path>) -> Result<Outcome, String>
     let lines = nova_core::bom(&project);
     let wrote = format!(
         "{} in {}",
-        count(project.schematic.symbols.len(), "part"),
+        count(count_symbols(&project), "part"),
         count(lines.len(), "line")
     );
     let json = json!({

@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use nova_core::whole;
 use nova_parser::import::{import_design, save_design};
 use serde_json::json;
 
@@ -19,7 +20,8 @@ pub(crate) fn run(file: &Path, name: Option<&str>, with_git: bool) -> Result<Out
     add_default_symbols(folder)?;
     let git = with_git && set_up_git(folder);
 
-    let (schematic, board) = (&design.project.schematic, &design.project.board);
+    let schematic = whole(&design.project.schematic).schematic;
+    let board = &design.project.board;
     let sheets = schematic.sheets.len();
     let symbols = schematic.symbols.len();
     let wires = schematic.wires.len();

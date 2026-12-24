@@ -4,7 +4,7 @@ use std::path::Path;
 
 use nova_core::reference::natural_cmp;
 use nova_core::units::format_deg;
-use nova_core::{FindingKind, History, check_design};
+use nova_core::{FindingKind, History, check_design, nets_of, whole};
 use nova_parser::parser::pcb_parser::save_pcb;
 use nova_parser::parser::project::{lock_path, open_project, save_schematic};
 use nova_parser::utils::fs::try_lock;
@@ -13,9 +13,11 @@ use serde_json::json;
 use crate::check::finding_json;
 use crate::{Outcome, cell, count, open, point_json, point_text, table};
 
-/// Lists the symbols of the schematic.
+/// Lists the symbols of the schematic, those of a sheet that is used several
+/// times once for each.
 pub(crate) fn list(path: &Path) -> Result<Outcome, String> {
     let schematic = open(path)?.schematic;
+    let schematic = whole(&schematic).schematic;
     let mut symbols: Vec<_> = schematic.symbols.iter().collect();
     symbols.sort_by(|(_, a), (_, b)| natural_cmp(&a.reference, &b.reference));
 
@@ -61,7 +63,8 @@ pub(crate) fn list(path: &Path) -> Result<Outcome, String> {
 /// Lists which pins of the schematic are connected, one net to a line.
 pub(crate) fn nets(path: &Path) -> Result<Outcome, String> {
     let project = open(path)?;
-    let nets = nova_core::nets(&project);
+    let whole = whole(&project.schematic);
+    let nets = nets_of(&whole, &project.libraries);
     // These leave pins out or unconnected, so the list is not the whole circuit.
     let findings: Vec<_> = (check_design(&project).into_iter())
         .filter(|finding| {
@@ -71,7 +74,7 @@ pub(crate) fn nets(path: &Path) -> Result<Outcome, String> {
             )
         })
         .collect();
-    let symbols = &project.schematic.symbols;
+    let symbols = &whole.schematic.symbols;
 
     let rows: Vec<_> = (nets.iter())
         .map(|net| {
@@ -149,10 +152,12 @@ pub(crate) fn annotate(path: &Path, all: bool) -> Result<Outcome, String> {
     let mut opened = open_project(path).map_err(|error| error.to_string())?;
     let changes = nova_core::annotate(&opened.project, all);
     let commands = nova_core::annotation_commands(&opened.project, all);
-    let symbols = &opened.project.schematic.symbols;
+    let whole = whole(&opened.project.schematic);
+    let symbols = &whole.schematic.symbols;
     let renamed: Vec<(String, String)> = (changes.iter())
         .map(|(id, new)| (symbols[id].reference.clone(), new.clone()))
         .collect();
+    drop(whole);
 
     let board = opened.project.board.clone();
     History::default()
