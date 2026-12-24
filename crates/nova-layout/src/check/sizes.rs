@@ -1,64 +1,106 @@
-//! Copper and holes that are too small to be made.
+//! Copper and holes that are too small to be made, or not as a rule wants
+//! them.
 
-use nova_core::{InkShape, NetClass, Plane, Sizes};
+use nova_core::{InkShape, NetClass, Quantity, Sizes};
 
-use super::{Check, Fault, Rule, SLACK, is_less, less};
-use crate::Owner;
+use super::{Check, Fault, Rule, is_less, is_more, less, more};
+use crate::copper::Demand;
+use crate::{Layers, Owner};
 
-/// Tracks, drawings and zones that are too narrow, and vias that are too
-/// small.
+/// Tracks, drawings and zones that are too narrow or too wide, and vias that
+/// are too small or too large.
 pub(super) fn copper(check: &Check) -> Vec<Fault> {
-    let (board, limits) = (check.board, check.limits);
+    let (board, metal) = (check.board, check.metal);
     let mut faults = Vec::new();
-    let mut narrow = |owner: Owner, width: i64, at, layer| {
-        if is_less(width as f64, limits.width) {
-            let less = less(width as f64, limits.width);
-            let message = format!("Too narrow: {}, {less}", check.name(owner));
-            let fault = Fault::new(Rule::Width, message).of([owner]);
-            faults.push(Fault { at, ..fault }.on(layer));
-        }
-    };
-    for (id, track) in &board.tracks {
-        let middle = crate::Blob::line(track.from, track.to, 0).middle();
-        let layer = Some(track.layer);
-        narrow(Owner::Track(*id), track.width, Some(middle), layer);
-    }
-    for (id, drawing) in &board.drawings {
-        let Plane::Copper(layer) = drawing.plane else {
+    // A drawing is made of many pieces, which are all as wide.
+    let mut last = None;
+    for (number, copper) in metal.copper.iter().enumerate() {
+        let (owner, case) = (copper.owner, metal.copper_case(number));
+        if last.replace(owner) == Some(owner) {
             continue;
+        }
+        let (rule, quantity, size, at) = match owner {
+            Owner::Track(id) => {
+                let width = board.tracks[&id].width;
+                (
+                    Rule::Width,
+                    Quantity::Width,
+                    width,
+                    Some(copper.blob.middle()),
+                )
+            }
+            Owner::Drawing(id) => {
+                let ink = &board.drawings[&id].ink;
+                if ink.shape.is_filled() || matches!(ink.shape, InkShape::Text(_)) {
+                    continue;
+                }
+                (Rule::Width, Quantity::Width, ink.width, None)
+            }
+            Owner::Via(id) => {
+                let via = &board.vias[&id];
+                (Rule::ViaSize, Quantity::Via, via.size, Some(via.at))
+            }
+            _ => continue,
         };
-        let ink = &drawing.ink;
-        let is_line = !ink.shape.is_filled() && !matches!(ink.shape, InkShape::Text(_));
-        if is_line {
-            narrow(Owner::Drawing(*id), ink.width, None, Some(layer));
-        }
+        let layer = match rule {
+            Rule::Width => check.layer(copper.layers),
+            _ => None,
+        };
+        let wanted = check.of(quantity, case, copper.layers);
+        let fault = size_fault(check, (rule, owner), size as f64, &wanted);
+        faults.extend(fault.map(|fault| Fault { at, layer, ..fault }));
     }
+    // The least width of a zone is a width, but not a most.
     for (id, zone) in &board.zones {
-        let layer = zone.layers.first().copied();
-        narrow(Owner::Zone(*id), zone.width, None, layer);
-    }
-    for (id, via) in &board.vias {
-        if is_less(via.size as f64, limits.via) {
-            let owner = Owner::Via(*id);
-            let less = less(via.size as f64, limits.via);
-            let message = format!("Too small: {}, {less}", check.name(owner));
-            faults.push(Fault::new(Rule::ViaSize, message).of([owner]).at(via.at));
-        }
+        let layers = Layers::of(board, &zone.layers);
+        let wanted = Demand {
+            most: None,
+            ..check.of(Quantity::Width, metal.zone_case(*id), layers)
+        };
+        let owner = Owner::Zone(*id);
+        let fault = size_fault(check, (Rule::Width, owner), zone.width as f64, &wanted);
+        faults.extend(fault.map(|fault| fault.on(zone.layers.first().copied())));
     }
     faults
 }
 
-/// Holes that are too small, or that have too little copper around them.
+/// What is wrong with a size, if something is.
+fn size_fault(
+    check: &Check,
+    (rule, owner): (Rule, Owner),
+    size: f64,
+    wanted: &Demand,
+) -> Option<Fault> {
+    let name = match rule {
+        Rule::Drill => check.hole_name(owner),
+        _ => check.name(owner),
+    };
+    let [small, large] = match rule {
+        Rule::Width => ["narrow", "wide"],
+        _ => ["small", "large"],
+    };
+    let by = check.by(wanted);
+    let message = if is_less(size, wanted.least) {
+        format!("Too {small}: {name}, {}{by}", less(size, wanted.least))
+    } else if is_more(size, wanted) {
+        format!("Too {large}: {name}, {}{by}", more(size, wanted.most?))
+    } else {
+        return None;
+    };
+    Some(Fault::new(rule, message).of([owner]))
+}
+
+/// Holes that are too small or too large, or that have too little copper
+/// around them.
 pub(super) fn holes(check: &Check) -> Vec<Fault> {
-    let (metal, limits) = (check.metal, check.limits);
+    let metal = check.metal;
     let mut faults = Vec::new();
-    for bore in &metal.bores {
+    for (number, bore) in metal.bores.iter().enumerate() {
         let (width, at) = (2.0 * bore.blob.radius as f64, bore.blob.middle());
-        let name = check.hole_name(bore.owner);
-        if is_less(width, limits.drill) {
-            let message = format!("Too small: {name}, {}", less(width, limits.drill));
-            faults.push(Fault::new(Rule::Drill, message).of([bore.owner]).at(at));
-        }
+        let of = |quantity| check.of(quantity, metal.bore_case(number), bore.layers);
+        let wanted = of(Quantity::Drill);
+        let fault = size_fault(check, (Rule::Drill, bore.owner), width, &wanted);
+        faults.extend(fault.map(|fault| fault.at(at)));
         if !bore.is_plated {
             continue;
         }
@@ -67,10 +109,11 @@ pub(super) fn holes(check: &Check) -> Vec<Fault> {
         let Some(around) = copper.find(|copper| copper.owner == bore.owner) else {
             continue;
         };
-        let ring = around.blob.margin(&bore.blob);
-        if ring + SLACK < limits.ring as f64 {
-            let less = less(ring, limits.ring);
-            let message = format!("Too narrow: the copper around {name}, {less}");
+        let (ring, wanted) = (around.blob.margin(&bore.blob), of(Quantity::Ring));
+        if is_less(ring, wanted.least) {
+            let name = check.hole_name(bore.owner);
+            let (less, by) = (less(ring, wanted.least), check.by(&wanted));
+            let message = format!("Too narrow: the copper around {name}, {less}{by}");
             faults.push(Fault::new(Rule::Ring, message).of([bore.owner]).at(at));
         }
     }

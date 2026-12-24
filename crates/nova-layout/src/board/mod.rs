@@ -1,5 +1,6 @@
 //! The board of a design being laid out.
 
+mod explain;
 mod item;
 mod net;
 mod room;
@@ -21,6 +22,7 @@ use crate::{Filler, Film};
 
 use item::Change;
 
+pub use explain::Explained;
 pub use item::{BoardItem, object_of};
 pub use route::Route;
 pub use scene::{BoardMark, Scene, films_of};

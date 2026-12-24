@@ -3,8 +3,8 @@
 use std::cmp::Reverse;
 
 use nova_core::{
-    Barred, Command, Id, Layer, Object, Point, Project, Sizes, Track, Via, distance, is_inside,
-    snap,
+    Barred, Command, Id, Kind, Layer, Object, Point, Project, Sizes, Track, Via, distance,
+    is_inside, snap,
 };
 
 use super::room::Planned;
@@ -183,16 +183,31 @@ impl BoardEditor {
 
     /// How the copper of a net is drawn: as the rules say, or as wide as the
     /// user wants it.
-    pub(super) fn sizes(&self, project: &Project, net: Option<&str>) -> Sizes {
-        let (rules, limits) = (&project.board.rules, &project.board.rules.limits);
-        let sizes = rules.sizes_of(net);
-        let drill = sizes.drill.max(limits.drill);
+    pub(super) fn sizes(
+        &self,
+        kind: Kind,
+        net: Option<&str>,
+        form: &[Blob],
+        layers: Layers,
+    ) -> Sizes {
+        let demands = self.scene.metal.demands();
+        let case = demands.case_of(kind, net, form, layers);
+        let sizes = demands.sizes(&case, layers);
         Sizes {
-            clearance: sizes.clearance.max(limits.clearance),
-            width: self.width.unwrap_or(sizes.width.max(limits.width)),
-            via: sizes.via.max(limits.via).max(drill + 2 * limits.ring),
-            drill,
+            width: self.width.unwrap_or(sizes.width),
+            ..sizes
         }
+    }
+
+    /// The sizes of a via of a net at a place.
+    pub(super) fn via_sizes(&self, project: &Project, net: Option<&str>, at: Point) -> Sizes {
+        let layers = Layers::all(&project.board);
+        let sizes = |size: i64| {
+            let form = [Blob::dot(at, size / 2)];
+            self.sizes(Kind::Via, net, &form, layers)
+        };
+        // How large it is can say whether it is in an area.
+        sizes(sizes(0).via)
     }
 
     /// Begins a route at a point, on a layer of what is there.
@@ -261,12 +276,17 @@ impl BoardEditor {
         {
             next.net.clone_from(net);
         }
-        let width = self.sizes(project, next.net()).width;
         let way = |straight_first: bool| {
+            let bend = bend(last.at, target.at, straight_first);
+            let corner = bend.unwrap_or(target.at);
+            let ways = [(last.at, corner), (corner, target.at)];
+            let form = ways.map(|(from, to)| Blob::line(from, to, 0));
+            let layers = Layers::only(&project.board, last.layer);
+            let width = self.sizes(Kind::Track, next.net(), &form, layers).width;
             let mut next = next.clone();
             next.stops.push(Stop {
                 at: target.at,
-                bend: bend(last.at, target.at, straight_first),
+                bend,
                 width,
                 layer: last.layer,
                 has_via: false,
@@ -318,16 +338,17 @@ impl BoardEditor {
     fn via_clash(&self, project: &Project, route: &Route, at: Point) -> Option<String> {
         let planned = self.planned_via(project, at, route.net());
         self.scene.clash(project, &planned).or_else(|| {
-            let drill = planned.drill.as_ref()?;
-            let others = route.vias().filter(|other| *other != at);
-            let mut others = others.map(|at| Blob::dot(at, drill.radius));
-            others.find_map(|other| self.scene.holes_clash(drill, &other))
+            let mut others = route.vias().filter(|other| *other != at);
+            others.find_map(|other| {
+                let other = self.planned_via(project, other, route.net());
+                self.scene.holes_clash(&planned, &other)
+            })
         })
     }
 
     /// A via as the rules want it for a net.
     pub(super) fn planned_via(&self, project: &Project, at: Point, net: Option<&str>) -> Planned {
-        let sizes = self.sizes(project, net);
+        let sizes = self.via_sizes(project, net, at);
         Planned {
             kind: Barred::Vias,
             blob: Blob::dot(at, sizes.via / 2),
@@ -391,11 +412,11 @@ impl BoardEditor {
     /// there is anything of it.
     pub fn finish(&mut self, project: &Project) -> Option<Step> {
         let route = self.take_route()?;
-        let sizes = self.sizes(project, route.net());
         let tracks = route.tracks().into_iter().map(Object::Track);
         let mut places: Vec<Point> = route.vias().collect();
         places.dedup();
         let vias = places.into_iter().map(|at| {
+            let sizes = self.via_sizes(project, route.net(), at);
             Object::Via(Via {
                 at,
                 size: sizes.via,

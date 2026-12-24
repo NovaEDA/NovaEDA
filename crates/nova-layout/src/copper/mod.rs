@@ -2,12 +2,15 @@
 //! zones are filled, and what is not yet connected.
 
 mod coast;
+mod demand;
 mod fill;
 mod links;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use nova_core::{Area, Board, Contour, Footprint, Id, Ink, Joint, LandKind, Layer, Plane, Project};
+use nova_core::{
+    Area, Board, Contour, Footprint, Id, Ink, Joint, LandKind, Layer, Plane, Project, Quantity,
+};
 
 use crate::draw::ink_figure;
 use crate::letters::{letters_blob, letters_on};
@@ -15,6 +18,9 @@ use crate::shape::{Tree, grown};
 use crate::{Blob, Figure, Place, drill, land as land_copper};
 
 pub(crate) use coast::Coast;
+use demand::Cases;
+pub use demand::{By, Demand};
+pub(crate) use demand::{Case, Demands};
 pub(crate) use fill::spokes_of;
 pub use fill::{Fill, Filler, fill};
 pub use links::{Air, Links};
@@ -185,14 +191,19 @@ pub struct Metal {
     pub nets: Vec<String>,
     /// The layers of the board from the front to the back.
     layers: Vec<Layer>,
-    /// How far the copper of each net stays from that of others.
-    clearances: Vec<i64>,
-    /// How far copper without a net stays from other copper.
-    clearance: i64,
     /// The copper.
     pub copper: Vec<Copper>,
     /// The holes.
     pub bores: Vec<Bore>,
+    demands: Demands,
+    /// What the rules ask, and which of that is for each piece of copper, each
+    /// hole and each zone.
+    cases: Vec<Case>,
+    copper_cases: Vec<u32>,
+    bore_cases: Vec<u32>,
+    zone_cases: BTreeMap<Id, u32>,
+    /// The most that any two pieces of copper have to stay apart.
+    most_clearance: i64,
     copper_tree: Tree,
     bore_tree: Tree,
 }
@@ -316,19 +327,47 @@ impl Metal {
                 blob: drill(hole.at, hole.turn, hole.drill, &Place::LIBRARY),
             });
         }
-        for zone in board.zones.values() {
-            nets.number(zone.net.as_ref());
-        }
+        let zones: Vec<_> = (board.zones.iter())
+            .map(|(id, zone)| (*id, zone, nets.number(zone.net.as_ref())))
+            .collect();
 
-        let rules = &board.rules;
-        let clearance =
-            |net: Option<&str>| (rules.sizes_of(net).clearance).max(rules.limits.clearance);
+        let demands = Demands::new(board);
+        let mut cases = Cases::new(&demands, board, &nets.names);
+        let copper_cases = copper.iter().map(|copper: &Copper| {
+            let Copper {
+                owner,
+                layers,
+                net,
+                blob,
+            } = copper;
+            cases.number(*owner, *net, blob, *layers)
+        });
+        let copper_cases = copper_cases.collect();
+        let bore_cases = bores
+            .iter()
+            .map(|bore: &Bore| cases.number(bore.owner, bore.net, &bore.blob, bore.layers));
+        let bore_cases = bore_cases.collect();
+        let zone_cases = zones.into_iter().map(|(id, zone, net)| {
+            let (around, layers) = (zone.contour.points(), Layers::of(board, &zone.layers));
+            let case = cases.number(Owner::Zone(id), net, &Blob::polygon(around), layers);
+            (id, case)
+        });
+        let zone_cases = zone_cases.collect();
+        let cases = cases.all;
+        let most_clearance = (cases.iter())
+            .fold(demands.most(Quantity::Clearance), |most, case| {
+                most.max(demands.clearance_of(case))
+            });
         let areas = |blobs: &mut dyn Iterator<Item = &Blob>| -> Vec<Area> {
             blobs.map(Blob::area).collect()
         };
         Metal {
-            clearances: nets.names.iter().map(|net| clearance(Some(net))).collect(),
-            clearance: clearance(None),
+            cases,
+            copper_cases,
+            bore_cases,
+            zone_cases,
+            most_clearance,
+            demands,
             layers: board.copper().collect(),
             nets: nets.names.into_iter().map(String::from).collect(),
             copper_tree: Tree::new(&areas(&mut copper.iter().map(|copper| &copper.blob))),
@@ -350,15 +389,29 @@ impl Metal {
         number.unwrap_or(usize::MAX)
     }
 
-    /// How far the copper of two nets has to stay apart.
-    pub fn clearance(&self, a: Option<u32>, b: Option<u32>) -> i64 {
-        let of = |net: Option<u32>| net.map_or(self.clearance, |net| self.clearances[net as usize]);
-        of(a).max(of(b))
+    /// The rules of the board.
+    pub(crate) fn demands(&self) -> &Demands {
+        &self.demands
     }
 
-    /// The most that any two nets have to stay apart.
+    /// What the rules ask about a piece of copper, by its number.
+    pub(crate) fn copper_case(&self, number: usize) -> &Case {
+        &self.cases[self.copper_cases[number] as usize]
+    }
+
+    /// What the rules ask about a hole, by its number.
+    pub(crate) fn bore_case(&self, number: usize) -> &Case {
+        &self.cases[self.bore_cases[number] as usize]
+    }
+
+    /// What the rules ask about a zone.
+    pub(crate) fn zone_case(&self, zone: Id) -> &Case {
+        &self.cases[self.zone_cases[&zone] as usize]
+    }
+
+    /// The most that any two pieces of copper have to stay apart.
     pub fn most_clearance(&self) -> i64 {
-        (self.clearances.iter()).fold(self.clearance, |most, own| most.max(*own))
+        self.most_clearance
     }
 
     /// The numbers of the copper whose surroundings, up to `beyond`, touch an

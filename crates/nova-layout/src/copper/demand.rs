@@ -1,0 +1,427 @@
+//! What the rules of a board want of its copper and its holes.
+
+use std::collections::{BTreeMap, HashMap};
+
+use nova_core::{
+    Area, Board, Id, Kind, Layer, NetClass, Quantity, Rules, Sizes, Span, Thing, is_inside,
+};
+
+use super::{Layers, Owner};
+use crate::Blob;
+use crate::shape::touches;
+
+/// What is wanted of a quantity, in nanometers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Demand {
+    /// The least that is enough.
+    pub least: i64,
+    /// What it is unless it is chosen otherwise.
+    pub usual: i64,
+    /// The most that it may be, if there is one.
+    pub most: Option<i64>,
+    /// The place in [`Rules::custom`] of the rule that says so. Without one it
+    /// is the classes and the limits.
+    pub rule: Option<usize>,
+}
+
+/// Who says what is wanted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum By {
+    /// A custom rule with this name, or with this number if it has none.
+    Rule(String),
+    /// The class with this name.
+    Class(String),
+    /// What counts for nets that no class has.
+    Defaults,
+    /// The limits of the board.
+    Limits,
+}
+
+impl Demand {
+    /// What is enough for both.
+    pub(crate) fn and(self, other: Demand) -> Demand {
+        let mosts = self.most.into_iter().chain(other.most);
+        Demand {
+            least: self.least.max(other.least),
+            usual: self.usual.max(other.usual),
+            most: mosts.min(),
+            rule: match other.least > self.least {
+                true => other.rule,
+                false => self.rule,
+            },
+        }
+    }
+}
+
+/// What the rules ask about something, as far as it was found out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Case {
+    /// The sizes for its net.
+    sizes: Sizes,
+    /// A bit for each custom rule that is for it.
+    one: Vec<u64>,
+    /// A bit for each custom rule that measures distances to it.
+    other: Vec<u64>,
+}
+
+fn has_bit(bits: &[u64], number: usize) -> bool {
+    (bits.get(number / 64)).is_some_and(|word| word & 1 << (number % 64) != 0)
+}
+
+/// An area that rules can be about.
+#[derive(Debug, Clone)]
+struct Named {
+    name: String,
+    layers: Layers,
+    blob: Blob,
+    /// The rectangle around it.
+    around: Area,
+}
+
+/// The rules of a board, ready to be asked.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Demands {
+    rules: Rules,
+    layers: Vec<Layer>,
+    areas: Vec<Named>,
+    /// The custom rules that say something about a quantity.
+    about: BTreeMap<Quantity, Vec<usize>>,
+}
+
+impl Demands {
+    pub(crate) fn new(board: &Board) -> Self {
+        let rules = &board.rules;
+        let mut about: BTreeMap<Quantity, Vec<usize>> = BTreeMap::new();
+        for (number, rule) in rules.custom.iter().enumerate() {
+            for quantity in rule.values.keys() {
+                about.entry(*quantity).or_default().push(number);
+            }
+        }
+        // Only custom rules ask for areas.
+        let named = board.keepouts.values();
+        let named = named.filter(|area| !area.name.is_empty() && !about.is_empty());
+        let areas = named.map(|area| {
+            let blob = Blob::polygon(area.contour.points());
+            Named {
+                name: area.name.clone(),
+                layers: Layers::of(board, &area.layers),
+                around: blob.area(),
+                blob,
+            }
+        });
+        Demands {
+            areas: areas.collect(),
+            rules: rules.clone(),
+            layers: board.copper().collect(),
+            about,
+        }
+    }
+
+    /// The numbers of the areas that something is in, if only by a part of it.
+    fn areas_at(&self, blob: &Blob, layers: Layers) -> Vec<usize> {
+        let areas = self.areas.iter().enumerate();
+        let around = blob.area();
+        let at = areas.filter(|(_, area)| {
+            !area.layers.common(layers).is_empty()
+                && touches(&area.around, &around)
+                && area.blob.gap(blob).width <= 0.0
+        });
+        at.map(|(number, _)| number).collect()
+    }
+
+    /// The numbers of the areas that all of a zone is in.
+    fn areas_around(&self, zone: &Blob, layers: Layers) -> Vec<usize> {
+        let areas = self.areas.iter().enumerate();
+        let around = areas.filter(|(_, area)| {
+            !area.layers.common(layers).is_empty()
+                && zone.core.iter().all(|at| is_inside(*at, &area.blob.core))
+        });
+        around.map(|(number, _)| number).collect()
+    }
+
+    fn names(&self, areas: &[usize]) -> Vec<&str> {
+        let names = areas.iter().map(|area| &*self.areas[*area].name);
+        names.collect()
+    }
+
+    /// Finds out what the rules ask about something.
+    fn case(&self, thing: &Thing, class: Option<&NetClass>) -> Case {
+        let mut case = Case {
+            sizes: class.map_or(self.rules.defaults, |class| class.sizes),
+            ..Case::default()
+        };
+        for (number, rule) in self.rules.custom.iter().enumerate() {
+            for (bits, which) in [(&mut case.one, &rule.one), (&mut case.other, &rule.other)] {
+                if number % 64 == 0 {
+                    bits.push(0);
+                }
+                bits[number / 64] |= u64::from(which.has(thing)) << (number % 64);
+            }
+        }
+        case
+    }
+
+    /// The same for copper of a net that belongs to no part and is made of
+    /// these pieces.
+    pub(crate) fn case_of(
+        &self,
+        kind: Kind,
+        net: Option<&str>,
+        blobs: &[Blob],
+        layers: Layers,
+    ) -> Case {
+        let class = net.and_then(|net| self.rules.class_of(net));
+        let areas = blobs.iter().flat_map(|blob| self.areas_at(blob, layers));
+        let areas: Vec<usize> = areas.collect();
+        let thing = Thing {
+            kind,
+            net,
+            class: class.map(|class| &*class.name),
+            part: None,
+            areas: self.names(&areas),
+        };
+        self.case(&thing, class)
+    }
+
+    /// What is wanted of something, or between it and whatever there is.
+    pub(crate) fn of(&self, quantity: Quantity, one: &Case, layers: Layers) -> Demand {
+        let usual = self.usual(quantity, one, None);
+        self.first(quantity, layers, usual, |number| {
+            let rule = &self.rules.custom[number];
+            let is_for = has_bit(&one.one, number);
+            if !quantity.is_between() {
+                return is_for;
+            }
+            let is_to = has_bit(&one.other, number);
+            (is_for && rule.other.is_all()) || (is_to && rule.one.is_all())
+        })
+    }
+
+    /// Who says so.
+    pub(crate) fn by(&self, quantity: Quantity, demand: &Demand, nets: [Option<&str>; 2]) -> By {
+        if let Some(number) = demand.rule {
+            return By::Rule(match &*self.rules.custom[number].name {
+                "" => (number + 1).to_string(),
+                name => name.to_string(),
+            });
+        }
+        if quantity != Quantity::Clearance || demand.least <= self.least(quantity) {
+            return By::Limits;
+        }
+        let classes = nets
+            .into_iter()
+            .flatten()
+            .map(|net| self.rules.class_of(net));
+        let mut classes = classes.flatten();
+        let class = classes.find(|class| class.sizes.clearance == demand.least);
+        class.map_or(By::Defaults, |class| By::Class(class.name.clone()))
+    }
+
+    /// What is wanted between two things.
+    pub(crate) fn between(
+        &self,
+        quantity: Quantity,
+        one: &Case,
+        two: &Case,
+        layers: Layers,
+    ) -> Demand {
+        let usual = self.usual(quantity, one, Some(two));
+        self.first(quantity, layers, usual, |rule| {
+            let is_for = |a: &Case, b: &Case| has_bit(&a.one, rule) && has_bit(&b.other, rule);
+            is_for(one, two) || is_for(two, one)
+        })
+    }
+
+    /// How the copper of a net is drawn.
+    pub(crate) fn sizes(&self, one: &Case, layers: Layers) -> Sizes {
+        let demand = |quantity| self.of(quantity, one, layers);
+        let ring = demand(Quantity::Ring).least;
+        let drill = demand(Quantity::Drill).usual;
+        let via = demand(Quantity::Via);
+        // There is enough copper around the hole, unless the rules say so.
+        let enough = via.usual.max(drill + 2 * ring);
+        Sizes {
+            clearance: one.sizes.clearance.max(self.rules.limits.clearance),
+            width: demand(Quantity::Width).usual,
+            via: via.most.map_or(enough, |most| enough.min(most)),
+            drill,
+        }
+    }
+
+    /// How far copper has to stay from others by its class.
+    pub(super) fn clearance_of(&self, case: &Case) -> i64 {
+        case.sizes.clearance
+    }
+
+    /// The most that two things ever have to stay apart, without the classes.
+    pub(crate) fn most(&self, quantity: Quantity) -> i64 {
+        let numbers = self.about.get(&quantity).into_iter().flatten();
+        let spans = numbers.map(|number| self.rules.custom[*number].values[&quantity]);
+        let leasts = spans.filter_map(|span| span.least);
+        leasts.fold(self.least(quantity), i64::max)
+    }
+
+    /// The limit of a quantity.
+    fn least(&self, quantity: Quantity) -> i64 {
+        let limits = &self.rules.limits;
+        match quantity {
+            Quantity::Clearance => limits.clearance,
+            Quantity::Width => limits.width,
+            Quantity::Via => limits.via,
+            Quantity::Drill => limits.drill,
+            Quantity::Ring => limits.ring,
+            Quantity::HoleGap => limits.hole_gap,
+            Quantity::HoleClearance => limits.hole_clearance,
+            Quantity::EdgeClearance => limits.edge_clearance,
+        }
+    }
+
+    /// What the classes and the limits say.
+    fn usual(&self, quantity: Quantity, one: &Case, two: Option<&Case>) -> Demand {
+        let limit = self.least(quantity);
+        let (least, usual) = match quantity {
+            Quantity::Clearance => {
+                let two = two.map_or(0, |two| two.sizes.clearance);
+                let wanted = one.sizes.clearance.max(two).max(limit);
+                (wanted, wanted)
+            }
+            Quantity::Width => (limit, one.sizes.width.max(limit)),
+            Quantity::Via => (limit, one.sizes.via.max(limit)),
+            Quantity::Drill => (limit, one.sizes.drill.max(limit)),
+            _ => (limit, limit),
+        };
+        Demand {
+            least,
+            usual,
+            most: None,
+            rule: None,
+        }
+    }
+
+    /// What the first custom rule says that is for something, which is enough
+    /// for all layers, or else what is usual.
+    fn first(
+        &self,
+        quantity: Quantity,
+        layers: Layers,
+        usual: Demand,
+        is_for: impl Fn(usize) -> bool,
+    ) -> Demand {
+        let Some(rules) = self.about.get(&quantity) else {
+            return usual;
+        };
+        let rules = rules.iter().copied().filter(|rule| is_for(*rule));
+        let rules: Vec<usize> = rules.collect();
+        let on = |layer: Layer| {
+            let mut rules = rules.iter().copied();
+            let rule = rules.find(|rule| self.rules.custom[*rule].is_on(layer));
+            rule.map_or(usual, |rule| {
+                let span = self.rules.custom[rule].values[&quantity];
+                let demand = with_span(usual, span);
+                Demand {
+                    rule: Some(rule),
+                    ..demand
+                }
+            })
+        };
+        let all = self.layers.iter().enumerate();
+        let asked = all.filter(|(number, _)| layers.has(*number));
+        let demands = asked.map(|(_, layer)| on(*layer));
+        demands.reduce(Demand::and).unwrap_or(usual)
+    }
+}
+
+/// What a rule wants, with what it does not say as it is usual.
+fn with_span(usual: Demand, span: Span) -> Demand {
+    let least = span.least.unwrap_or(match span.most {
+        Some(most) => usual.least.min(most),
+        None => usual.least,
+    });
+    let chosen = span.usual.unwrap_or(usual.usual).max(least);
+    Demand {
+        least,
+        usual: span.most.map_or(chosen, |most| chosen.min(most)),
+        most: span.most,
+        rule: None,
+    }
+}
+
+/// The cases of all copper and holes of a board. Those that are alike for the
+/// rules share one.
+pub(super) struct Cases<'p> {
+    demands: &'p Demands,
+    board: &'p Board,
+    nets: &'p [&'p str],
+    /// The class of each net.
+    classes: Vec<Option<&'p NetClass>>,
+    known: HashMap<Alike, u32>,
+    pub(super) all: Vec<Case>,
+}
+
+/// What the rules can tell apart.
+#[derive(PartialEq, Eq, Hash)]
+struct Alike {
+    net: Option<u32>,
+    about: Option<(Kind, Option<Id>, Vec<usize>)>,
+}
+
+impl<'p> Cases<'p> {
+    pub(super) fn new(demands: &'p Demands, board: &'p Board, nets: &'p [&'p str]) -> Self {
+        Cases {
+            demands,
+            board,
+            nets,
+            classes: nets.iter().map(|net| board.rules.class_of(net)).collect(),
+            known: HashMap::new(),
+            all: Vec::new(),
+        }
+    }
+
+    /// The number of the case of something.
+    pub(super) fn number(
+        &mut self,
+        owner: Owner,
+        net: Option<u32>,
+        blob: &Blob,
+        layers: Layers,
+    ) -> u32 {
+        // Without custom rules only the net counts.
+        let about = (!self.demands.rules.custom.is_empty()).then(|| {
+            let (kind, part) = match owner {
+                Owner::Land(part, _) => (Kind::Pad, Some(part)),
+                Owner::PartHole(part, _) => (Kind::Hole, Some(part)),
+                Owner::Track(_) => (Kind::Track, None),
+                Owner::Via(_) => (Kind::Via, None),
+                Owner::Drawing(_) => (Kind::Drawing, None),
+                Owner::Zone(_) => (Kind::Zone, None),
+                Owner::Hole(_) => (Kind::Hole, None),
+            };
+            let areas = match kind {
+                Kind::Zone => self.demands.areas_around(blob, layers),
+                _ => self.demands.areas_at(blob, layers),
+            };
+            (kind, part, areas)
+        });
+        let alike = Alike { net, about };
+        if let Some(number) = self.known.get(&alike) {
+            return *number;
+        }
+        let class = net.and_then(|net| self.classes[net as usize]);
+        let (kind, part, areas) = match &alike.about {
+            Some((kind, part, areas)) => (*kind, *part, self.demands.names(areas)),
+            None => (Kind::Track, None, Vec::new()),
+        };
+        let part = part.and_then(|part| self.board.parts.get(&part));
+        let thing = Thing {
+            kind,
+            net: net.map(|net| self.nets[net as usize]),
+            class: class.map(|class| &*class.name),
+            part: part.map(|part| &*part.reference),
+            areas,
+        };
+        let number = self.all.len() as u32;
+        self.all.push(self.demands.case(&thing, class));
+        self.known.insert(alike, number);
+        number
+    }
+}

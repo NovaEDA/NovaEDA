@@ -3,8 +3,9 @@
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Barred, Command, Contour, Footprint, History, Id, InkShape, Keepout, Land, LandKind, Layer,
-    NetClass, Object, Part, PenKind, Plane, Point, Project, Side, Size, Sizes, Track, Via, Zone,
+    Barred, Command, Contour, CustomRule, Footprint, History, Id, InkShape, Keepout, Land,
+    LandKind, Layer, NetClass, Object, Part, PenKind, Plane, Point, Project, Quantity, Rules, Side,
+    Size, Sizes, Span, Track, Via, Zone,
 };
 use nova_layout::{Blob, BoardEditor, BoardItem, BoardTool, DrawnAs, Owner, Step};
 
@@ -98,6 +99,16 @@ impl Bench {
         (history.execute_group(&mut self.project, step.name, step.commands)).unwrap();
         self.revision += 1;
         self.editor.follow(&self.project, self.revision);
+    }
+
+    /// Changes the rules of the board.
+    fn rule(&mut self, change: impl FnOnce(&mut Rules)) {
+        let mut rules = self.project.board.rules.clone();
+        change(&mut rules);
+        self.take(Step {
+            name: String::new(),
+            commands: vec![Command::SetRules(rules)],
+        });
     }
 
     /// Clicks, and does what comes of it.
@@ -371,7 +382,7 @@ fn edges_holes_and_keepouts_stop_a_track() {
 #[test]
 fn widths_come_from_the_rules_or_the_user() {
     let mut bench = Bench::new();
-    bench.project.board.rules.classes.push(NetClass {
+    let power = NetClass {
         name: "Power".into(),
         sizes: Sizes {
             clearance: MM / 5,
@@ -380,7 +391,8 @@ fn widths_come_from_the_rules_or_the_user() {
             drill: MM,
         },
         nets: vec!["A".into()],
-    });
+    };
+    bench.rule(|rules| rules.classes.push(power));
     bench.route();
     bench.click(mm(8, 10)).unwrap();
     bench.click(mm(28, 20)).unwrap();
@@ -391,6 +403,103 @@ fn widths_come_from_the_rules_or_the_user() {
     bench.click(mm(8, 10)).unwrap();
     bench.click(mm(28, 20)).unwrap();
     assert!(bench.tracks().iter().all(|track| track.width == MM / 10));
+}
+
+/// A rule for the net `A`.
+fn custom(quantity: Quantity, span: Span) -> CustomRule {
+    let mut rule = CustomRule::default();
+    rule.one.nets.push("A".into());
+    rule.set(quantity, span);
+    rule
+}
+
+fn usual(length: i64) -> Span {
+    Span {
+        usual: Some(length),
+        ..Span::default()
+    }
+}
+
+#[test]
+fn a_rule_says_how_wide_a_track_is_where_it_goes() {
+    let area = Keepout {
+        name: "fine".into(),
+        contour: Contour::rectangle(mm(14, 5), mm(18, 35)),
+        layers: BTreeSet::from([Layer::Top]),
+        ..Keepout::default()
+    };
+    let mut bench = Bench::with(Object::Keepout(area));
+    let mut fine = custom(Quantity::Width, usual(3 * MM / 20));
+    fine.one.areas.push("fine".into());
+    let mut wide = custom(Quantity::Width, usual(MM));
+    wide.layers.insert(Layer::Bottom);
+    bench.rule(|rules| rules.custom = vec![fine, wide]);
+    bench.route();
+    bench.click(mm(8, 10)).unwrap();
+    bench.click(mm(8, 16)).unwrap();
+    bench.click(mm(25, 16)).unwrap();
+    let editor = &mut bench.editor;
+    (editor.go_to_layer(&bench.project, mm(25, 16), 0, Layer::Bottom)).unwrap();
+    bench.click(mm(25, 30)).unwrap();
+    bench.click(mm(25, 30)).unwrap();
+    let mut widths: Vec<(Layer, i64)> = Vec::new();
+    for track in bench.tracks() {
+        widths.push((track.layer, track.width));
+    }
+    widths.sort_unstable();
+    let expected = [
+        (Layer::Top, 3 * MM / 20),
+        (Layer::Top, MM / 4),
+        (Layer::Bottom, MM),
+    ];
+    assert_eq!(widths, expected);
+}
+
+#[test]
+fn a_rule_says_what_a_track_stays_away_from() {
+    // Between the pads of R2, which leaves 1.5 mm on each side.
+    let across = |bench: &mut Bench| {
+        bench.route();
+        bench.click(mm(30, 10)).unwrap();
+        let result = bench.click(mm(30, 21));
+        bench.editor.cancel();
+        result
+    };
+    let mut bench = Bench::new();
+    assert_eq!(across(&mut bench), Ok(None));
+    let clearance = |least| {
+        let mut rule = custom(Quantity::Clearance, Span::from(least));
+        rule.other.nets.push("!A".into());
+        rule
+    };
+    bench.rule(|rules| rules.custom = vec![clearance(2 * MM)]);
+    let clash = across(&mut bench).unwrap_err();
+    assert_eq!(clash, "Only 1.375mm from R2.1 (A), which takes 2mm");
+    // The first rule counts.
+    bench.rule(|rules| rules.custom.insert(0, clearance(MM)));
+    assert_eq!(across(&mut bench), Ok(None));
+}
+
+#[test]
+fn a_rule_says_how_large_a_via_is() {
+    let mut bench = Bench::new();
+    let largest = Span {
+        most: Some(4 * MM / 5),
+        ..Span::default()
+    };
+    let rules = vec![
+        custom(Quantity::Via, largest),
+        custom(Quantity::Drill, usual(3 * MM / 10)),
+    ];
+    bench.rule(|rules_now| rules_now.custom = rules);
+    bench.route();
+    bench.click(mm(8, 10)).unwrap();
+    let editor = &mut bench.editor;
+    (editor.go_to_layer(&bench.project, mm(8, 30), 0, Layer::Bottom)).unwrap();
+    bench.click(mm(20, 30)).unwrap();
+    bench.click(mm(20, 30)).unwrap();
+    let via = bench.project.board.vias.values().next().unwrap();
+    assert_eq!((via.size, via.drill), (4 * MM / 5, 3 * MM / 10));
 }
 
 #[test]

@@ -16,11 +16,11 @@ mod shape;
 mod update;
 
 pub use board::{
-    BoardEditor, BoardItem, BoardMark, BoardTool, DrawnAs, Preview, Route, Scene, Step, Trails,
-    Twin, copy_layout, films_of, object_of, twins,
+    BoardEditor, BoardItem, BoardMark, BoardTool, DrawnAs, Explained, Preview, Route, Scene, Step,
+    Trails, Twin, copy_layout, films_of, object_of, twins,
 };
 pub use check::{Fault, Level, Rule, drc};
-pub use copper::{Air, Bore, Copper, Fill, Filler, Layers, Links, Metal, Owner, fill};
+pub use copper::{Air, Bore, By, Copper, Demand, Fill, Filler, Layers, Links, Metal, Owner, fill};
 pub use draw::{Figure, Film, Mark, Place, area_of, drill, footprint_marks, land, track_mark};
 pub use footprint::{FootprintEditor, FootprintError, FootprintTool, Piece, PieceId};
 pub use letters::{letters, letters_on};

@@ -3,15 +3,15 @@
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Barred, Command, Contour, Dimension, Drawing, Hole, Id, Ink, InkShape, Joint, Keepout, Measure,
-    Object, Pen, PenKind, Plane, Point, Project, Size, Via, Zone, is_inside, snap,
+    Barred, Command, Contour, Dimension, Drawing, Hole, Id, Ink, InkShape, Joint, Keepout, Kind,
+    Measure, Object, Pen, PenKind, Plane, Point, Project, Size, Via, Zone, is_inside, snap,
 };
 
 use super::route::{Route, via_marks};
 use super::scene::drawn_mark;
 use super::{BoardEditor, BoardItem, Step};
 use crate::draw::{THIN, hole_mark, ink_figure};
-use crate::{Blob, Film, Mark, Place};
+use crate::{Blob, Film, Layers, Mark, Place};
 
 /// How wide new ink is, if there is none to go by.
 const INK: i64 = 150_000;
@@ -211,7 +211,7 @@ impl BoardEditor {
                 if let Some(clash) = self.scene.clash(project, &planned) {
                     return Err(clash);
                 }
-                let sizes = self.sizes(project, net.as_deref());
+                let sizes = self.via_sizes(project, net.as_deref(), at);
                 let name = match &net {
                     Some(net) => format!("Place via {net}"),
                     None => "Place via".to_string(),
@@ -378,7 +378,7 @@ impl BoardEditor {
         let like = last.or_else(|| board.zones.values().next());
         let mut zone = like.cloned().unwrap_or_else(|| Zone {
             net: self.widest_net(project),
-            clearance: self.sizes(project, None).clearance,
+            clearance: (self.sizes(Kind::Zone, None, &[], Layers::default())).clearance,
             width: ZONE,
             joint: Joint::Thermal {
                 gap: ZONE,
