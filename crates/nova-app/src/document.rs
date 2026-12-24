@@ -1,5 +1,7 @@
 //! A project on disk that is being edited, and the list of recent ones.
 
+mod copies;
+
 use std::path::{Component, Path, PathBuf};
 
 use nova_core::{Board, Footprint, SymbolInfo, SymbolLibrary};
@@ -13,6 +15,8 @@ use nova_parser::parser::sym_parser::{parse_sym, save_sym, serialize_sym};
 use nova_parser::utils::fs::{Lock, try_lock, write_new, write_replacing};
 use nova_parser::utils::path::is_valid_file_name;
 use nova_schematic::{DEFAULT_SYMBOLS, Editor};
+
+pub use copies::Lost;
 
 /// How many projects the recent list keeps.
 const MOST_RECENT: usize = 10;
@@ -32,6 +36,10 @@ pub struct Document {
     symbol_folder: Option<PathBuf>,
     /// The same for new footprints.
     footprint_folder: Option<PathBuf>,
+    /// The state of the design of which there is a copy beside the files.
+    copied: Option<u64>,
+    /// What was not saved the last time.
+    lost: Option<Lost>,
     _lock: Lock,
 }
 
@@ -71,7 +79,7 @@ impl Document {
             let folder = folders.first()?;
             Some(opened.file.root().join(folder))
         };
-        Ok(Document {
+        let mut document = Document {
             libraries: library_places(path)?,
             symbol_folder: first(&folders.symbols),
             footprint_folder: first(&folders.footprints),
@@ -80,8 +88,12 @@ impl Document {
             board: opened.board_path(),
             saved_board: opened.project.board.clone(),
             editor: Editor::new(opened.project),
+            copied: None,
+            lost: None,
             _lock: lock,
-        })
+        };
+        document.find_lost();
+        Ok(document)
     }
 
     /// Creates a project in a new folder, named after the folder and with the
@@ -130,6 +142,7 @@ impl Document {
             self.saved_board = project.board.clone();
         }
         self.editor.mark_saved();
+        self.let_go();
         Ok(())
     }
 

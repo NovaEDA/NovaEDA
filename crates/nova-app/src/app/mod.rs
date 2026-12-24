@@ -3,9 +3,11 @@
 mod action;
 mod files;
 mod page;
+mod rescue;
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, ViewportCommand};
 use nova_core::{Finding, Id, LabelKind, LinkKind, Point};
@@ -35,6 +37,8 @@ pub(crate) enum Dialog {
     Error(String),
     /// What an import left out or changed.
     Notes(String),
+    /// What to do with changes that were not saved the last time.
+    Lost,
     /// Everything about one symbol.
     Symbol(Box<Details>),
     /// Which symbol to place, or which footprint to draw.
@@ -112,6 +116,10 @@ pub struct NovaApp {
     pub(crate) cursor: Option<Point>,
     quitting: bool,
     title: String,
+    /// How long changes stay without a copy, if copies are made.
+    autosave: Option<Duration>,
+    /// When the next copy is to be made, if something changed.
+    copy_due: Option<Instant>,
 }
 
 impl NovaApp {
@@ -138,6 +146,8 @@ impl NovaApp {
             cursor: None,
             quitting: false,
             title: String::new(),
+            autosave: Some(rescue::EVERY),
+            copy_due: None,
         }
     }
 
@@ -264,6 +274,8 @@ impl NovaApp {
             } else if self.is_page_changed() || self.is_changed() {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.dialog = Some(Dialog::Unsaved(Action::Quit));
+            } else if let Some(document) = &mut self.document {
+                document.let_go();
             }
         }
     }
@@ -303,6 +315,7 @@ impl eframe::App for NovaApp {
             self.request(action, &ctx);
         }
         self.dialogs(&ctx);
+        self.keep_copy(&ctx);
         self.show_title(&ctx);
     }
 }

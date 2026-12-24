@@ -51,9 +51,7 @@ impl NovaApp {
             .ok()
             .and_then(|lock| lock.canonicalize().ok());
         if wanted.is_some() && open == Some(wanted) {
-            self.leave_page();
-            self.board = None;
-            self.document = None;
+            self.close_document();
         }
         match Document::open(path) {
             Ok(document) => self.adopt(document),
@@ -84,13 +82,14 @@ impl NovaApp {
     }
 
     fn adopt(&mut self, document: Document) {
-        self.leave_page();
-        self.plots = None;
-        self.board = None;
+        self.close_document();
         self.recent.add(document.manifest());
         self.catalog = catalog(&document.editor.project().libraries).into();
         self.last_symbol = None;
         self.message = self.texts.files.opened.replace("{name}", document.name());
+        if document.lost().is_some() {
+            self.dialog = Some(Dialog::Lost);
+        }
         self.document = Some(document);
         self.findings = None;
         self.fields = Fields::default();

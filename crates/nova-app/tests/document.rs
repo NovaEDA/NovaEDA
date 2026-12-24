@@ -306,3 +306,92 @@ fn a_footprint_is_written_only_into_the_project() {
     }
     assert!(!shared.join("new.nva_fp").exists());
 }
+
+/// What the files of the project `blink` say.
+fn on_disk(dir: &TempDir) -> (String, String) {
+    let read = |name| std::fs::read_to_string(dir.path(name)).unwrap();
+    (read("blink/blink.nva_sch"), read("blink/blink.nva_pcb"))
+}
+
+fn copies(dir: &TempDir) -> usize {
+    let entries = std::fs::read_dir(dir.path("blink")).unwrap();
+    let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    names.filter(|name| name.ends_with(".autosave")).count()
+}
+
+#[test]
+fn a_copy_of_what_is_not_saved_is_kept_beside_the_files_until_it_is() {
+    let dir = TempDir::new();
+    let mut document = Document::create(&dir.path("blink")).unwrap();
+    let saved = on_disk(&dir);
+    document.keep_copy().unwrap();
+    assert_eq!(copies(&dir), 0, "there is nothing to lose yet");
+
+    let editor = &mut document.editor;
+    editor.place_symbol(R, Point::default(), 0, false).unwrap();
+    assert!(document.lacks_copy());
+    document.keep_copy().unwrap();
+    assert!(!document.lacks_copy());
+    assert_eq!(copies(&dir), 2);
+    assert_eq!(on_disk(&dir), saved);
+
+    document.save().unwrap();
+    assert_eq!(copies(&dir), 0);
+    assert!(!document.lacks_copy());
+
+    // One of steps that were taken back is of no use.
+    let editor = &mut document.editor;
+    editor.place_symbol(R, Point::default(), 0, false).unwrap();
+    document.keep_copy().unwrap();
+    document.editor.undo();
+    assert!(document.lacks_copy());
+    document.keep_copy().unwrap();
+    assert_eq!(copies(&dir), 0);
+}
+
+#[test]
+fn what_was_not_saved_is_found_again_and_is_one_step() {
+    let dir = TempDir::new();
+    let mut document = Document::create(&dir.path("blink")).unwrap();
+    assert!(document.lost().is_none());
+    let editor = &mut document.editor;
+    editor.place_symbol(R, Point::default(), 0, false).unwrap();
+    document.keep_copy().unwrap();
+    // As if the program was ended by something else.
+    drop(document);
+
+    let mut document = Document::open(&dir.path("blink")).unwrap();
+    assert!(!document.editor.is_changed());
+    assert_eq!(document.lost().unwrap().changes, 1);
+    document.recover("Recover").unwrap();
+    assert!(document.lost().is_none());
+    assert_eq!(document.editor.project().schematic.symbols.len(), 1);
+    assert!(document.editor.is_changed());
+    assert_eq!(copies(&dir), 2, "it is not saved yet");
+    assert_eq!(
+        document.editor.history().undo_names().next(),
+        Some("Recover")
+    );
+    drop(document);
+
+    let mut document = Document::open(&dir.path("blink")).unwrap();
+    assert!(document.lost().is_some());
+    document.forget_copy();
+    assert_eq!(copies(&dir), 0);
+    assert!(document.lost().is_none());
+}
+
+#[test]
+fn a_copy_that_is_of_no_use_is_not_offered() {
+    let dir = TempDir::new();
+    let folder = dir.path("blink");
+    drop(Document::create(&folder).unwrap());
+    let copy = folder.join("blink.nva_sch.autosave");
+    // The same as what is saved.
+    std::fs::copy(folder.join("blink.nva_sch"), &copy).unwrap();
+    assert!(Document::open(&folder).unwrap().lost().is_none());
+    // Something that cannot be read is left alone.
+    std::fs::write(&copy, "(schem").unwrap();
+    assert!(Document::open(&folder).unwrap().lost().is_none());
+    assert!(copy.exists());
+}

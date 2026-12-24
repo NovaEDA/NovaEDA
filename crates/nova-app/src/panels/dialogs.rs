@@ -33,6 +33,7 @@ impl NovaApp {
                 }
             }
             Dialog::Unsaved(action) => self.ask_to_save(ctx, action),
+            Dialog::Lost => self.ask_about_lost(ctx, &texts),
             Dialog::Symbol(mut details) => {
                 let answer = details.show(ctx, &texts);
                 let draws = answer == Answer::Draw;

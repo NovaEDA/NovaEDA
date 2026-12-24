@@ -8,6 +8,7 @@ use common::window::{
 };
 use common::{KICAD_SHEET, TempDir};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use eframe::egui::{self, Key, Modifiers, Role};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -444,6 +445,71 @@ fn closing_with_unsaved_changes_asks_first() {
     button(&mut window, "Save");
     let saved = std::fs::read_to_string(dir.path("blink/blink.nva_sch")).unwrap();
     assert!(saved.contains(":ref \"R1\""), "{saved}");
+}
+
+#[test]
+fn unsaved_changes_are_kept_and_offered_when_the_project_is_opened_again() {
+    let dir = TempDir::new();
+    let copy = dir.path("blink/blink.nva_sch.autosave");
+    let mut window = project(&dir);
+    window.state_mut().set_autosave(Some(Duration::ZERO));
+    window.run();
+    assert!(!copy.exists());
+    place(&mut window, g(0, 0));
+    window.run();
+    assert!(copy.exists());
+    drop(window);
+
+    let open = || {
+        let mut app = NovaApp::new(None);
+        app.open(&dir.path("blink"));
+        common::window::window(app)
+    };
+    let mut window = open();
+    assert!(shows(&window, "blink was not closed properly"));
+    assert!(shows(&window, "less than a minute ago"));
+    assert_eq!(symbols(&window), 0);
+    button(&mut window, "Recover");
+    assert_eq!(symbols(&window), 1);
+    assert!(!is_dialog_open(&window));
+    drop(window);
+
+    let mut window = open();
+    button(&mut window, "Discard");
+    assert_eq!(symbols(&window), 0);
+    assert!(!copy.exists());
+    assert!(!is_dialog_open(&open_again(window, &dir)));
+}
+
+/// The project once more, after the window was let go.
+fn open_again(window: Window, dir: &TempDir) -> Window {
+    drop(window);
+    let mut app = NovaApp::new(None);
+    app.open(&dir.path("blink"));
+    common::window::window(app)
+}
+
+#[test]
+fn changes_that_are_given_up_leave_no_copy() {
+    let dir = TempDir::new();
+    let copy = dir.path("blink/blink.nva_sch.autosave");
+    for (menu, name) in [("File", "Close project"), ("File", "Quit")] {
+        if !dir.path("blink").exists() {
+            drop(project(&dir));
+        }
+        let mut app = NovaApp::new(None);
+        app.open(&dir.path("blink"));
+        let mut window = common::window::window(app);
+        window.state_mut().set_autosave(Some(Duration::ZERO));
+        place(&mut window, g(0, 0));
+        window.run();
+        assert!(copy.exists());
+        button(&mut window, menu);
+        window.get_by_label_contains(name).click();
+        window.run();
+        button(&mut window, "Discard");
+        assert!(!copy.exists(), "{name}");
+    }
 }
 
 #[test]

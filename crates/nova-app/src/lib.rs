@@ -17,5 +17,5 @@ mod plots;
 mod symbol;
 
 pub use app::{Export, NovaApp};
-pub use document::{Document, Recent, config_folder};
+pub use document::{Document, Lost, Recent, config_folder};
 pub use language::Texts;

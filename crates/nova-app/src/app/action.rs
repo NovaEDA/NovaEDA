@@ -187,14 +187,14 @@ impl NovaApp {
                 self.save();
             }
             Action::CloseProject => {
-                self.leave_page();
-                self.plots = None;
-                self.board = None;
-                self.document = None;
+                self.close_document();
                 self.message.clear();
             }
             Action::Quit => {
                 self.quitting = true;
+                if let Some(document) = &mut self.document {
+                    document.let_go();
+                }
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
             Action::Export(kind) => {

@@ -67,6 +67,9 @@ texts! {
         new_project, untitled, open_project, project, import, importable, export, opened, saved,
         wrote, save_changes, left_out, no_project, over_design, not_written, copied,
     }
+    lost: LostTexts {
+        title, closed, one_change, changes, kept, moment, minutes, hours, days, recover,
+    }
     shapes: ShapeTexts { line, r#box = "box", arc, circle, polygon, text }
     values: Values {
         text, size, align, left, middle, right, turn, radius, filled, no_length, no_size, no_gap,

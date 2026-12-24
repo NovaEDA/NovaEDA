@@ -147,6 +147,20 @@ files:
   # What another program gets when it pastes objects of Nova.
   copied: "{count} objects copied in Nova"
 
+# Changes that were not saved when the program ended the last time.
+lost:
+  title: Unsaved changes were found
+  closed: "{name} was not closed properly."
+  one_change: There is a copy with 1 change that was not saved,
+  changes: "There is a copy with {count} changes that were not saved,"
+  # Goes on from either of the two above.
+  kept: "made {ago}."
+  moment: less than a minute ago
+  minutes: "{count} minutes ago"
+  hours: "{count} hours ago"
+  days: "{count} days ago"
+  recover: Recover
+
 # What symbols, footprints and boards are drawn with.
 shapes:
   line: Line
