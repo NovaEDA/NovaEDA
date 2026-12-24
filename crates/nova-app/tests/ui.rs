@@ -115,11 +115,11 @@ fn choosing_a_symbol_can_be_given_up_and_a_double_click_takes_one() {
     assert_eq!(tool(&window), Tool::Select);
 
     press(&mut window, Key::P);
-    let at = window.get_by_label("Zener").rect().center();
+    let at = window.get_by_label("C").rect().center();
     click_at(&mut window, at);
     click_at(&mut window, at);
     assert!(!is_dialog_open(&window));
-    assert_eq!(in_hand(&window).as_deref(), Some("std/Diode/Zener"));
+    assert_eq!(in_hand(&window).as_deref(), Some("std/Passive/C"));
 }
 
 #[test]
@@ -127,11 +127,11 @@ fn a_group_of_symbols_can_be_folded() {
     let dir = TempDir::new();
     let mut window = project(&dir);
     press(&mut window, Key::P);
-    assert!(window.query_by_label("Zener").is_some());
-    let group = window.get_by_label_contains("Diode").rect().center();
-    click_at(&mut window, group);
-    assert!(window.query_by_label("Zener").is_none());
     assert!(window.query_by_label("R").is_some());
+    let group = window.get_by_label("Passive").rect().center();
+    click_at(&mut window, group);
+    assert!(window.query_by_label("R").is_none());
+    assert!(window.query_by_label("Zener").is_some());
 }
 
 #[test]

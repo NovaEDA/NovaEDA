@@ -85,6 +85,8 @@ pub(crate) enum Action {
     /// Opens a library symbol to draw it.
     EditSymbol(String),
     NewFootprint,
+    /// Asks for the numbers a new footprint is made from.
+    GenerateFootprint,
     /// Opens a footprint to draw it.
     EditFootprint(String),
     /// Asks which footprint of a library to draw.
@@ -365,6 +367,7 @@ impl NovaApp {
             Action::NewSymbol => self.ask_for_new_symbol(),
             Action::EditSymbol(lib) => self.edit_symbol(&lib),
             Action::NewFootprint => self.ask_for_new_footprint(),
+            Action::GenerateFootprint => self.ask_to_make_footprint(),
             Action::EditFootprint(name) => self.edit_footprint(&name),
             Action::ChooseFootprint => self.choose_footprint(),
             Action::PickFootprint => self.pick_footprint(),

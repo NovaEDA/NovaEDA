@@ -225,7 +225,8 @@ impl NovaApp {
                 .find_map(|part| part.footprint.clone()),
         };
         let libraries = &editor.project().libraries;
-        let chooser = Chooser::of_footprints(libraries, Purpose::TakeFootprint, chosen);
+        let purpose = Purpose::TakeFootprint;
+        let chooser = Chooser::of_footprints(libraries, purpose, chosen, &self.texts);
         self.dialog = Some(Dialog::Choose(chooser));
     }
 

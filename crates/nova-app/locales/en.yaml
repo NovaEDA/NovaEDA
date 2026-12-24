@@ -41,6 +41,7 @@ menu:
   save_symbol_as: Save symbol as…
   close_symbol: Close symbol
   new_footprint: New footprint…
+  generate_footprint: Generate footprint…
   edit_footprint: Edit footprint…
   save_footprint_as: Save footprint as…
   close_footprint: Close footprint
@@ -310,6 +311,41 @@ footprint:
   save_as: Save footprint as
   taken: "there is a footprint {name} already"
   missing: "No library of the project has a footprint {name}"
+  # The heading of those that come with the program.
+  built_in: Built-in
+
+# The popup that makes a footprint from the numbers of a data sheet.
+make:
+  title: Generate a footprint
+  package: Package
+  chip: Chip
+  two_sides: Pins on two sides
+  with_tab: Pins and a tab
+  four_sides: Pins on four sides
+  header: Pin header
+  balls: Balls
+  on_each_side: Pins on each side
+  beside: Pins left and right
+  above: Pins above and below
+  rows: Rows
+  columns: Columns
+  pitch: Pitch
+  # From the middle of a pad to that of the one on the other side.
+  across: Pads apart, across
+  down: Pads apart, down
+  pad_width: Pad length
+  pad_height: Pad width
+  drill: Drill
+  body_width: Body width
+  body_height: Body height
+  middle_width: Middle pad width
+  middle_height: Middle pad height
+  tab_width: Tab width
+  tab_height: Tab height
+  # The places of pins that are not there, counted around the package.
+  without: Left out
+  no_places: "{text}: not a list of places such as 2, 5"
+  polar: Mark pin 1
 
 # The popup for the files that a factory makes the board from.
 fab:

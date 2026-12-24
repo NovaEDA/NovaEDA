@@ -21,6 +21,7 @@ use crate::canvas::{Gesture, View};
 use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
 use crate::find::Finder;
+use crate::footprint::Making;
 use crate::panels::{Changing, Part, Repeat, Target};
 use crate::plots::PlotPage;
 use crate::ruler::Ruler;
@@ -59,6 +60,8 @@ pub(crate) enum Dialog {
     Update(Box<Updating>),
     /// The layers and the rules of the board.
     Setup(Box<Setup>),
+    /// The numbers a new footprint is made from.
+    Make(Box<Making>),
     /// Which files to make for the factory.
     Fabrication(Box<Fabricating>),
     /// How the program looks and behaves.

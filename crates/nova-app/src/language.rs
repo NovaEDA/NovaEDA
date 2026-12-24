@@ -47,6 +47,7 @@ texts! {
         edit, undo, undo_step, redo, redo_step, cut, copy, paste, duplicate, delete, select_all,
         rotate, flip, view, zoom_in, zoom_out, zoom_to_fit, design, number, check, new_symbol,
         edit_symbol, save_symbol_as, close_symbol, new_footprint, edit_footprint,
+        generate_footprint,
         save_footprint_as, close_footprint,
     }
     welcome: Welcome { new, open, import, recent }
@@ -89,7 +90,12 @@ texts! {
     footprint: FootprintTexts {
         canvas, properties, many, model, pad, pads, no_pads, through_pad, hole, courtyard, surface,
         back, through, shape, rectangle, round, oval, width, height, corner, hole_width,
-        hole_height, line_width, grid, pick, choose, new, save_as, taken, missing,
+        hole_height, line_width, grid, pick, choose, new, save_as, taken, missing, built_in,
+    }
+    make: MakeTexts {
+        title, package, chip, two_sides, with_tab, four_sides, header, balls, on_each_side, beside,
+        above, rows, columns, pitch, across, down, pad_width, pad_height, drill, body_width,
+        body_height, middle_width, middle_height, tab_width, tab_height, without, no_places, polar,
     }
     board: BoardTexts {
         canvas, show_board, show_schematic, show_both, show_one, layers, shown, top, inner, bottom, thru, drill,

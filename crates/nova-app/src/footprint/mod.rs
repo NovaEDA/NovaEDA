@@ -2,10 +2,11 @@
 
 mod canvas;
 mod fields;
+mod make;
 mod panels;
 
 use nova_core::{Footprint, LandKind, PenKind};
-use nova_layout::{FootprintEditor, FootprintTool, PieceId};
+use nova_layout::{FootprintEditor, FootprintTool, PieceId, packages};
 
 use crate::app::{Action, Dialog, NovaApp, Page};
 use crate::canvas::View;
@@ -15,6 +16,7 @@ use crate::language::Texts;
 use crate::panels::{Target, ToolButton, Values};
 
 pub(crate) use fields::{read_ink, rows_of_ink, shape_name};
+pub(crate) use make::{Made, Making};
 
 /// What says how large footprints are shown at first, `0.1mm`.
 pub(crate) const UNIT: i64 = 100_000;
@@ -112,21 +114,43 @@ impl NovaApp {
             _ => None,
         };
         let libraries = &editor.project().libraries;
-        let chooser = Chooser::of_footprints(libraries, Purpose::DrawFootprint, chosen);
+        let purpose = Purpose::DrawFootprint;
+        let chooser = Chooser::of_footprints(libraries, purpose, chosen, &self.texts);
         self.dialog = Some(Dialog::Choose(chooser));
     }
 
-    /// Opens a new footprint of the name the user gave, or saves the open one
-    /// under it.
-    pub(crate) fn go_to_footprint(&mut self, target: &Target) -> Result<(), String> {
-        let name = target.name.trim();
+    /// Checks that a footprint of this name can be added to the project.
+    fn check_new_footprint(&self, name: &str) -> Result<(), String> {
         if self.footprint(name).is_some() {
             return Err(self.texts.footprint.taken.replace("{name}", name));
         }
         let Some(document) = &self.document else {
             return Err(self.texts.files.no_project.clone());
         };
-        document.check_footprint(name)?;
+        document.check_footprint(name)
+    }
+
+    /// Adds a footprint that comes with the program to the project, unless
+    /// there is one of its name. Returns whether it is there.
+    pub(crate) fn bring_footprint(&mut self, name: &str) -> bool {
+        if self.footprint(name).is_some() {
+            return true;
+        }
+        let (Some(footprint), Some(document)) = (packages::find(name), &mut self.document) else {
+            return false;
+        };
+        if let Err(error) = document.save_footprint(footprint.clone(), None) {
+            self.report(error);
+            return false;
+        }
+        true
+    }
+
+    /// Opens a new footprint of the name the user gave, or saves the open one
+    /// under it.
+    pub(crate) fn go_to_footprint(&mut self, target: &Target) -> Result<(), String> {
+        let name = target.name.trim();
+        self.check_new_footprint(name)?;
         if !target.is_move {
             self.show_footprint(Footprint {
                 name: name.to_string(),

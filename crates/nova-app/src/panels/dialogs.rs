@@ -9,6 +9,7 @@ use crate::app::{Action, Dialog, NovaApp};
 use crate::board::{Fabricated, SetUp, Updated};
 use crate::chooser::{Chosen, Purpose};
 use crate::details::Answer;
+use crate::footprint::Made;
 use crate::language::Texts;
 
 use super::{Changed, Repeated, Targeted};
@@ -81,11 +82,15 @@ impl NovaApp {
                     Chosen::Open => self.dialog = Some(Dialog::Choose(chooser)),
                     Chosen::Nothing => {}
                     Chosen::This(name) if purpose == Purpose::TakeFootprint => {
-                        self.take_footprint(&name);
+                        if self.bring_footprint(&name) {
+                            self.take_footprint(&name);
+                        }
                     }
                     Chosen::New if of_footprints => self.ask_for_new_footprint(),
                     Chosen::This(name) | Chosen::Draw(name) if of_footprints => {
-                        self.edit_footprint(&name);
+                        if self.bring_footprint(&name) {
+                            self.edit_footprint(&name);
+                        }
                     }
                     Chosen::This(lib) => {
                         self.last_symbol = Some(lib.clone());
@@ -149,6 +154,16 @@ impl NovaApp {
                     if let Err(error) = self.set_pins(&table) {
                         table.error = Some(error);
                         self.dialog = Some(Dialog::Pins(table));
+                    }
+                }
+            },
+            Dialog::Make(mut making) => match making.show(ctx, &texts, &self.settings.colors) {
+                Made::Open => self.dialog = Some(Dialog::Make(making)),
+                Made::Nothing => {}
+                Made::So => {
+                    if let Err(error) = self.make_footprint(&making) {
+                        making.error = Some(error);
+                        self.dialog = Some(Dialog::Make(making));
                     }
                 }
             },

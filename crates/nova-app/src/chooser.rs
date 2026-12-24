@@ -8,7 +8,7 @@ use eframe::egui::collapsing_header::paint_default_icon;
 use eframe::egui::{self, Align, Button, Key, Layout, RichText, ScrollArea, Sense, Vec2};
 use nova_core::reference::natural_cmp;
 use nova_core::{Footprint, Libraries, PlacedSymbol, Point, SymbolInfo, SymbolLibrary};
-use nova_layout::{Place, area_of, footprint_marks};
+use nova_layout::{Place, area_of, footprint_marks, packages};
 use nova_schematic::{Drawing, GRID, symbol_items};
 
 use crate::canvas::{BOARD, Colors, View, is_double_click, paint_drawing, paint_marks};
@@ -61,21 +61,27 @@ fn choices(library: &str, symbols: &SymbolLibrary) -> Vec<Choice> {
         .collect()
 }
 
-/// Every footprint of the libraries by its name.
-fn footprint_choices(libraries: &Libraries) -> Rc<[Choice]> {
-    let choice = |footprint: &Footprint| {
+/// Every footprint by its name: those of the libraries, and then those that
+/// come with the program, under a heading.
+fn footprint_choices(libraries: &Libraries, heading: &str) -> Rc<[Choice]> {
+    let choice = |footprint: &Footprint, group: &str| {
         let name = &footprint.name;
         let about = footprint.about.as_deref().unwrap_or_default();
         Choice {
             lib: name.clone(),
-            group: String::new(),
+            group: group.to_string(),
             name: name.clone(),
             lower_name: name.to_lowercase(),
             search: format!("{name} {about}").to_lowercase(),
         }
     };
-    let mut choices: Vec<Choice> = libraries.all_footprints().map(choice).collect();
+    let known = libraries.all_footprints();
+    let mut choices: Vec<Choice> = known.map(|footprint| choice(footprint, "")).collect();
     choices.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+    let names: HashSet<String> = choices.iter().map(|choice| choice.name.clone()).collect();
+    let others = packages::built_in().iter();
+    let others = others.filter(|footprint| !names.contains(&footprint.name));
+    choices.extend(others.map(|footprint| choice(footprint, heading)));
     choices.into()
 }
 
@@ -140,8 +146,10 @@ impl Chooser {
         libraries: &Libraries,
         purpose: Purpose,
         chosen: Option<String>,
+        texts: &Texts,
     ) -> Self {
-        Self::of(footprint_choices(libraries), purpose, chosen)
+        let catalog = footprint_choices(libraries, &texts.footprint.built_in);
+        Self::of(catalog, purpose, chosen)
     }
 
     pub(crate) fn purpose(&self) -> Purpose {
@@ -416,7 +424,8 @@ impl Chooser {
             return;
         };
         if of_footprints {
-            if let Some(footprint) = libraries.footprint(lib) {
+            let known = libraries.footprint(lib);
+            if let Some(footprint) = known.or_else(|| packages::find(lib)) {
                 let marks = footprint_marks(footprint, &Place::LIBRARY);
                 let bounds = area_of(&marks).map(|area| (area.from, area.to));
                 let view = View::fitting(rect, bounds, UNIT);

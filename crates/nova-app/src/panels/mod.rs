@@ -234,6 +234,8 @@ impl NovaApp {
                 });
                 ui.separator();
                 self.entry(ui, actions, &texts.new_footprint, Action::NewFootprint);
+                let action = Action::GenerateFootprint;
+                self.entry(ui, actions, &texts.generate_footprint, action);
                 let action = Action::ChooseFootprint;
                 self.entry(ui, actions, &texts.edit_footprint, action);
             });

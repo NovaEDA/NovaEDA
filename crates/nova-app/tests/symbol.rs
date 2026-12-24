@@ -504,7 +504,8 @@ fn the_popup_for_choosing_leads_to_the_drawing() {
     let dir = TempDir::new();
     let mut window = project(&dir);
     press(&mut window, Key::P);
-    button(&mut window, "Zener");
+    window.event(egui::Event::Text("zener".into()));
+    window.run();
     button(&mut window, "Edit symbol…");
     assert!(!is_dialog_open(&window));
     assert_eq!(drawing(&window).symbol().name, "Zener");
