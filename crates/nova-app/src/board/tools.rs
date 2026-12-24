@@ -9,11 +9,12 @@ use crate::app::{Action, NovaApp};
 use crate::language::Texts;
 
 /// The tools with their keys, in the order they are listed.
-const TOOLS: [(&str, ToolKind); 10] = [
+const TOOLS: [(&str, ToolKind); 11] = [
     ("Esc", ToolKind::Select),
     ("X", ToolKind::Route),
     ("V", ToolKind::Via),
     ("H", ToolKind::Hole),
+    ("`", ToolKind::Highlight),
     ("L", ToolKind::Pen(PenKind::Line)),
     ("A", ToolKind::Pen(PenKind::Arc)),
     ("C", ToolKind::Pen(PenKind::Circle)),
@@ -44,6 +45,7 @@ pub(crate) enum ToolKind {
     Route,
     Via,
     Hole,
+    Highlight,
     Pen(PenKind),
 }
 
@@ -54,6 +56,7 @@ impl ToolKind {
             BoardTool::Route(_) => ToolKind::Route,
             BoardTool::Via => ToolKind::Via,
             BoardTool::Hole => ToolKind::Hole,
+            BoardTool::Highlight => ToolKind::Highlight,
             BoardTool::Draw { pen, .. } => ToolKind::Pen(pen.kind()),
         }
     }
@@ -65,6 +68,7 @@ impl ToolKind {
             ToolKind::Route => BoardTool::Route(None),
             ToolKind::Via => BoardTool::Via,
             ToolKind::Hole => BoardTool::Hole,
+            ToolKind::Highlight => BoardTool::Highlight,
             ToolKind::Pen(kind) => editor.pen_tool(project, kind, what),
         }
     }
@@ -94,6 +98,7 @@ impl ToolKind {
             ToolKind::Route => &words.route,
             ToolKind::Via => &words.add_via,
             ToolKind::Hole => &words.add_hole,
+            ToolKind::Highlight => &texts.tools.highlight,
             ToolKind::Pen(kind) => texts.shapes.of(kind),
         }
     }
@@ -136,6 +141,8 @@ impl NovaApp {
             (Key::Minus, Action::WorkOn(layers[before])),
             (Key::Slash, Action::Bend),
             (Key::Enter, Action::Finish),
+            // What is under the pointer, without the tool of this key.
+            (Key::Backtick, Action::Highlight),
         ];
         let tools = TOOLS.iter().filter_map(|(key, kind)| {
             // Escape does more than to put the tool away.

@@ -88,7 +88,7 @@ texts! {
         hole_height, line_width, grid, pick, choose, new, save_as, taken, missing,
     }
     board: BoardTexts {
-        canvas, show_board, show_schematic, layers, shown, top, inner, bottom, thru, drill,
+        canvas, show_board, show_schematic, show_both, show_one, layers, shown, top, inner, bottom, thru, drill,
         ink_top, ink_bottom, courtyard_top, courtyard_bottom, note, edge, air, outline, reference,
         part, track, via, zone, keepout, cut, many, side, layer, on_layer, from_layer, to_layer,
         print_reference, clearance, least_width, pads, solid, thermal, apart, gap, spoke, rank,

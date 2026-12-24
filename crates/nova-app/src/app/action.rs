@@ -85,6 +85,8 @@ pub(crate) enum Action {
     SetGrid(i64),
     /// Goes to the board, or back to the sheet.
     ToggleBoard,
+    /// Shows the sheet and the board side by side, or one at a time.
+    ToggleSplit,
     /// Asks whether to bring the board up to date with the schematic.
     UpdateBoard,
     /// Asks for the layers and the rules of the board.
@@ -339,6 +341,7 @@ impl NovaApp {
             | Action::SelectPiece(_)
             | Action::SetGrid(_)
             | Action::ToggleBoard
+            | Action::ToggleSplit
             | Action::UpdateBoard
             | Action::SetUpBoard
             | Action::WorkOn(_)
@@ -400,6 +403,7 @@ impl NovaApp {
         take(ctx, &files);
         if self.document.is_some() && self.page.is_none() {
             let keys = [
+                (SHIFT_COMMAND, Key::B, Action::ToggleSplit),
                 (COMMAND, Key::B, Action::ToggleBoard),
                 (Modifiers::NONE, Key::F8, Action::UpdateBoard),
             ];

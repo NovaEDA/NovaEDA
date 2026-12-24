@@ -13,10 +13,6 @@ use crate::panels::{action_button, choose_grid};
 
 impl NovaApp {
     pub(crate) fn board_panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        if let (Some(document), Some(page)) = (&self.document, &mut self.board) {
-            let editor = &document.editor;
-            page.editor.follow(editor.project(), editor.revision());
-        }
         egui::Panel::top("actions").show(ui, |ui| self.board_actions(ui, actions));
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
         egui::Panel::left("tools")
@@ -37,7 +33,7 @@ impl NovaApp {
                     self.history_list(ui, actions);
                 });
             });
-        egui::CentralPanel::no_frame().show(ui, |ui| self.board_canvas(ui));
+        egui::CentralPanel::no_frame().show(ui, |ui| self.drawings(ui));
     }
 
     /// The values of what is selected.

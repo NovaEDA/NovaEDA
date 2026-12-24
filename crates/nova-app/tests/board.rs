@@ -9,17 +9,18 @@ use common::TempDir;
 use common::window::{
     Window, button, click_at, command, drag, is_dialog_open, press, retype, screen, shows, window,
 };
-use eframe::egui::{Key, Role};
+use eframe::egui::{Key, Modifiers, Role, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nova_app::NovaApp;
 use nova_core::{
-    Command, Contour, Drawing, Footprint, Id, Ink, InkShape, Joint, Land, Layer, Making, NetClass,
-    Object, Part, PlacedSymbol, Plane, Point, Project, Rules, Side, Size, Sizes, Text, Track, Via,
-    Zone,
+    Command, Contour, Drawing, Footprint, Id, Ink, InkShape, Joint, LabelKind, Land, Layer, Making,
+    NetClass, Object, Part, PlacedSymbol, Plane, Point, Project, Rules, Side, Size, Sizes, Text,
+    Track, Via, Zone,
 };
 use nova_layout::{BoardEditor, BoardItem, BoardTool, Film};
 use nova_parser::parser::fp_parser::save_fp;
 use nova_parser::parser::pcb_parser::parse_pcb;
+use nova_schematic::{Editor, GRID};
 
 const MM: i64 = 1_000_000;
 
@@ -538,6 +539,15 @@ fn pictures_of_the_board() {
         window.render().unwrap().save(folder.join(name)).unwrap();
     };
     let dir = TempDir::new();
+    let (mut window, _) = linked(&dir);
+    window.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::B);
+    window.run();
+    command(&mut window, Key::B);
+    click(&mut window, mm(12, 10));
+    point_at(&mut window, mm(12, 10));
+    press(&mut window, Key::Backtick);
+    write(&mut window, "board-beside.png");
+    let dir = TempDir::new();
     let mut window = board(&dir);
     draw_symbols(&mut window);
     click(&mut window, mm(2, 20));
@@ -910,4 +920,168 @@ fn a_layer_in_use_stays() {
     retype(&mut window, "Copper layers", "4");
     button(&mut window, "OK");
     assert_eq!(project(&window).board.layers, 4);
+}
+
+/// The same as the design, with two symbols of which its parts are.
+fn linked(dir: &TempDir) -> (Window, [Id; 2]) {
+    let mut window = design(dir);
+    let editor = window.state_mut().editor_mut().unwrap();
+    let place = |editor: &mut Editor, x| {
+        let at = Point { x: x * GRID, y: 0 };
+        editor.place_symbol("std/Passive/R", at, 0, false).unwrap()
+    };
+    let symbols = [place(editor, 0), place(editor, 10)];
+    let lower = |x| Point {
+        x: x * GRID,
+        y: 3 * GRID,
+    };
+    editor.add_wire(lower(0), lower(10)).unwrap();
+    editor
+        .add_label("OUT", LabelKind::Signal, lower(5))
+        .unwrap();
+    let project = editor.project();
+    let commands = [(ONE, symbols[0]), (TWO, symbols[1])].map(|(number, symbol)| {
+        let part = Part {
+            symbol: Some(symbol),
+            ..project.board.parts[&id(number)].clone()
+        };
+        Command::Replace(id(number), Object::Part(part))
+    });
+    editor.execute("Link", commands.to_vec()).unwrap();
+    window.run();
+    (window, symbols)
+}
+
+fn on_sheet(window: &Window) -> Vec<Id> {
+    let editor = window.state().editor().unwrap();
+    editor.selection().iter().copied().collect()
+}
+
+#[test]
+fn what_is_selected_is_selected_on_the_other_side_too() {
+    let dir = TempDir::new();
+    let (mut window, [first, second]) = linked(&dir);
+    window.state_mut().editor_mut().unwrap().select([first]);
+    window.run();
+    command(&mut window, Key::B);
+    assert_eq!(selected(&window), [item(ONE)]);
+    click(&mut window, mm(30, 10));
+    assert_eq!(selected(&window), [item(TWO)]);
+    command(&mut window, Key::B);
+    assert_eq!(on_sheet(&window), [second]);
+    // Something that only one side has changes nothing on the other.
+    command(&mut window, Key::B);
+    click(&mut window, mm(20, 30));
+    assert_eq!(selected(&window), [item(TRACK)]);
+    command(&mut window, Key::B);
+    assert!(on_sheet(&window).is_empty());
+    command(&mut window, Key::B);
+    assert_eq!(selected(&window), [item(TRACK)]);
+}
+
+#[test]
+fn what_is_out_of_sight_on_the_other_side_is_gone_to() {
+    let dir = TempDir::new();
+    let (mut window, [first, _]) = linked(&dir);
+    button(&mut window, "Show board");
+    for _ in 0..12 {
+        command(&mut window, Key::Plus);
+    }
+    let canvas = window.get_by_label("Board drawing").rect();
+    assert!(!canvas.contains(screen(&window, mm(10, 10))));
+    command(&mut window, Key::B);
+    window.state_mut().editor_mut().unwrap().select([first]);
+    window.run();
+    command(&mut window, Key::B);
+    assert!(canvas.contains(screen(&window, mm(10, 10))));
+}
+
+#[test]
+fn a_net_is_highlighted_on_both_sides() {
+    let dir = TempDir::new();
+    let (mut window, _) = linked(&dir);
+    window
+        .state_mut()
+        .editor_mut()
+        .unwrap()
+        .highlight_net("OUT");
+    window.run();
+    command(&mut window, Key::B);
+    assert_eq!(editor(&window).highlight(), Some("OUT"));
+    press(&mut window, Key::Escape);
+    assert_eq!(editor(&window).highlight(), None);
+    // The key takes what is under the pointer.
+    let pad = screen(&window, mm(12, 10));
+    window.hover_at(pad);
+    window.run();
+    press(&mut window, Key::Backtick);
+    assert_eq!(editor(&window).highlight(), Some("OUT"));
+    assert_eq!(*editor(&window).tool(), BoardTool::Select);
+    command(&mut window, Key::B);
+    let on_sheet = window.state().editor().unwrap().highlight();
+    assert_eq!(on_sheet.unwrap().net().name, "OUT");
+}
+
+#[test]
+fn a_tool_highlights_nets_of_the_board() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Highlight");
+    click(&mut window, mm(8, 10));
+    assert_eq!(editor(&window).highlight(), Some("IN"));
+    // The schematic has no such net, which is no reason to forget it.
+    command(&mut window, Key::B);
+    command(&mut window, Key::B);
+    assert_eq!(editor(&window).highlight(), Some("IN"));
+}
+
+#[test]
+fn the_sheet_and_the_board_are_shown_side_by_side() {
+    let dir = TempDir::new();
+    let (mut window, [first, second]) = linked(&dir);
+    window.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::B);
+    window.run();
+    let sheet = window.get_by_label("Schematic").rect();
+    let board = window.get_by_label("Board drawing").rect();
+    assert!(sheet.max.x <= board.min.x && board.width() > 300.0);
+    assert!(
+        window.state().board_editor().is_none(),
+        "the sheet is worked on"
+    );
+    window.state_mut().editor_mut().unwrap().select([first]);
+    window.run();
+
+    // A click on the other side works there at once.
+    let state = window.state();
+    let at = state.board_position(mm(30, 10)).unwrap();
+    click_at(&mut window, at);
+    assert_eq!(selected(&window), [item(TWO)]);
+    assert_eq!(on_sheet(&window), [second]);
+    window.get_by_label("Schematic");
+    click_at(&mut window, sheet.left_bottom() + Vec2::new(20.0, -20.0));
+    assert!(window.state().board_editor().is_none());
+    assert!(on_sheet(&window).is_empty());
+    button(&mut window, "View");
+    window.get_by_label_contains("Show one at a time").click();
+    window.run();
+    assert!(window.query_by_label("Board drawing").is_none());
+}
+
+#[test]
+fn a_pad_leads_to_its_pin() {
+    let dir = TempDir::new();
+    let (mut window, [first, _]) = linked(&dir);
+    button(&mut window, "Show board");
+    click(&mut window, mm(12, 10));
+    let pin = window.state().picked_pin().unwrap();
+    assert_eq!((pin.symbol, pin.number.as_str()), (first, "2"));
+    // It stays while nothing else is picked.
+    command(&mut window, Key::B);
+    assert!(window.state().picked_pin().is_some());
+    let upper = screen(&window, Point { x: 0, y: -3 * GRID });
+    click_at(&mut window, upper);
+    assert_eq!(window.state().picked_pin().unwrap().number, "1");
+    window.state_mut().editor_mut().unwrap().select([]);
+    window.run();
+    assert!(window.state().picked_pin().is_none());
 }

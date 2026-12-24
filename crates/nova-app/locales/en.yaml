@@ -357,6 +357,8 @@ board:
   canvas: Board drawing
   show_board: Show board
   show_schematic: Show schematic
+  show_both: Show side by side
+  show_one: Show one at a time
   layers: Layers
   # What a screen reader calls the box that shows or hides a layer.
   shown: "Show {name}"

@@ -5,14 +5,16 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Stroke, Vec2};
 use nova_core::{Area, Id, Pen, Point, Project};
-use nova_layout::{BoardEditor, BoardItem, BoardMark, BoardTool, Film, Island, Owner};
+use nova_layout::{
+    BoardEditor, BoardItem, BoardMark, BoardTool, Figure, Film, Island, Mark, Owner,
+};
 use nova_schematic::Editor;
 
 use super::BoardPage;
-use crate::app::NovaApp;
+use crate::app::{NovaApp, parts_of};
 use crate::canvas::{
     Areas, BOARD, Drawn, Gesture, SELECTED, View, follow_pointer, mark_color, paint_area,
-    paint_dark_grid, paint_figure, shift_of, surface,
+    paint_dark_grid, paint_figure, paint_ring, shift_of, surface,
 };
 
 /// What cannot be where the pointer is.
@@ -20,12 +22,27 @@ const CLASH: Color32 = Color32::from_rgb(0xff, 0x6a, 0xf0);
 
 impl NovaApp {
     /// Draws the board and lets the pointer act on it.
-    pub(super) fn board_canvas(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn board_canvas(&mut self, ui: &mut egui::Ui) {
+        let is_beside = self.board_page().is_none();
         let (Some(document), Some(page)) = (&mut self.document, &mut self.board) else {
             return;
         };
         let bounds = || page.editor.scene().area().map(|area| (area.from, area.to));
         let response = surface(ui, &self.texts.board.canvas, &mut page.view, bounds);
+        let painter = ui.painter_at(response.rect);
+        let pad = |board: &BoardEditor, project: &Project| {
+            let pin = self.picked_pin.as_ref()?;
+            let part = parts_of(project, &[pin.symbol].into()).into_iter().next()?;
+            board.pad_area(project, part, &pin.number)
+        };
+        if is_beside {
+            // The sheet is worked on while both are shown.
+            page.paint(&painter, Gesture::None);
+            if let Some(pad) = pad(&page.editor, document.editor.project()) {
+                paint_ring(&painter, &page.view, pad);
+            }
+            return;
+        }
         self.cursor = response
             .hover_pos()
             .map(|position| page.view.to_sheet(position));
@@ -37,8 +54,10 @@ impl NovaApp {
         if let Err(error) = follow_pointer(ui, &response, &view, &mut laid, &mut self.gesture) {
             self.message = error;
         }
-        let painter = ui.painter_at(response.rect);
         page.paint(&painter, self.gesture);
+        if let Some(pad) = pad(&page.editor, document.editor.project()) {
+            paint_ring(&painter, &page.view, pad);
+        }
         if let Some(faults) = &page.faults {
             faults.paint(&painter, &page.view, self.cursor);
         }
@@ -51,6 +70,13 @@ impl NovaApp {
                 &self.texts.board.route_keys,
                 Color32::LIGHT_GRAY,
             );
+        }
+        let is_selecting = *page.editor.tool() == BoardTool::Select;
+        if let Some(at) = response.interact_pointer_pos()
+            && response.clicked()
+            && is_selecting
+        {
+            self.pick_pin(view.to_sheet(at), view.reach());
         }
     }
 }
@@ -120,19 +146,47 @@ impl BoardPage {
         let shift = shift_of(gesture, editor.grid());
         let selection = editor.selection();
         let mut above = Vec::new();
+        let net = editor.highlighted();
+        // How strong the colors are of what is not of the net.
+        let rest = if net.is_some() { 0.3 } else { 1.0 };
         for film in editor.films() {
             if let Film::Fill(layer) = film {
                 // What is below is seen through it.
                 let strength = if layer == editor.layer() { 0.45 } else { 0.25 };
-                let color = mark_color(film, false).gamma_multiply(strength);
+                let color = mark_color(film, false).gamma_multiply(strength * rest);
                 self.pictures.paint(painter, view, film, color);
             }
-            let color = mark_color(film, false);
+            let color = mark_color(film, false).gamma_multiply(rest);
             for mark in scene.on(film) {
                 if goes_with(mark.item, selection) {
                     above.push(mark);
                 } else if meet(mark.area, seen) {
                     paint_figure(painter, view, &mark.mark, Point::default(), color);
+                }
+            }
+        }
+        if let Some((copper, fills)) = net {
+            for film in editor.films() {
+                let color = mark_color(film, false);
+                match film {
+                    Film::Fill(layer) => {
+                        let zones = fills.iter().filter(|fill| fill.layer == layer);
+                        for fill in zones {
+                            let color = color.gamma_multiply(0.7);
+                            self.pictures.paint_one(painter, view, &fill.islands, color);
+                        }
+                    }
+                    Film::Copper(layer) => {
+                        let number = scene.metal.layer_number(layer);
+                        for piece in copper.iter().filter(|piece| piece.layers.has(number)) {
+                            if meet(piece.blob.area(), seen) {
+                                let figure = Figure::Blob(piece.blob.clone());
+                                let mark = Mark { film, figure };
+                                paint_figure(painter, view, &mark, Point::default(), color);
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -251,6 +305,20 @@ impl Pictures {
                     areas: Areas::new(&fill.islands),
                 },
             });
+        }
+    }
+
+    /// Shows only the fill that these pieces are.
+    fn paint_one(
+        &mut self,
+        painter: &egui::Painter,
+        view: &View,
+        islands: &Arc<Vec<Island>>,
+        color: Color32,
+    ) {
+        let mut fills = self.fills.iter_mut();
+        if let Some(picture) = fills.find(|picture| Arc::ptr_eq(&picture.islands, islands)) {
+            picture.areas.paint(painter, view, color);
         }
     }
 

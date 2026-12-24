@@ -2,6 +2,7 @@
 
 mod action;
 mod files;
+mod link;
 mod page;
 mod rescue;
 
@@ -10,7 +11,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, ViewportCommand};
-use nova_core::{Finding, Id, LabelKind, LinkKind, Point};
+use nova_core::{Finding, Id, LabelKind, LinkKind, NetPin, Point};
 use nova_parser::utils::open::{link_location, open_document};
 use nova_parser::utils::path::is_url;
 use nova_schematic::{EditError, Editor};
@@ -27,6 +28,8 @@ use crate::{Document, Recent, Texts};
 pub(crate) use action::Action;
 pub use files::Export;
 pub(crate) use files::is_design_file;
+use link::Picked;
+pub(crate) use link::parts_of;
 pub(crate) use page::Page;
 
 /// A question or message that is in the way until answered.
@@ -120,6 +123,12 @@ pub struct NovaApp {
     autosave: Option<Duration>,
     /// When the next copy is to be made, if something changed.
     copy_due: Option<Instant>,
+    /// Whether the sheet and the board are shown side by side.
+    pub(crate) is_split: bool,
+    /// What was taken over last between them.
+    linked: Picked,
+    /// The pin that was clicked last.
+    pub(crate) picked_pin: Option<NetPin>,
 }
 
 impl NovaApp {
@@ -148,6 +157,9 @@ impl NovaApp {
             title: String::new(),
             autosave: Some(rescue::EVERY),
             copy_due: None,
+            is_split: false,
+            linked: Picked::default(),
+            picked_pin: None,
         }
     }
 
@@ -182,6 +194,15 @@ impl NovaApp {
         let board = self.board_page().map_or(&self.view, |board| &board.view);
         let view = self.page.as_ref().map_or(board, Page::view);
         view.to_screen(point)
+    }
+
+    /// Where a point of the board is on the screen, while that is shown.
+    pub fn board_position(&self, point: Point) -> Option<egui::Pos2> {
+        let is_seen = self.page.is_none() && self.is_split;
+        let page = self
+            .board_page()
+            .or(self.board.as_ref().filter(|_| is_seen))?;
+        Some(page.view.to_screen(point))
     }
 
     fn is_changed(&self) -> bool {
@@ -309,11 +330,13 @@ impl eframe::App for NovaApp {
         let ctx = ui.ctx().clone();
         self.watch_window(&ctx);
         self.shortcuts(&ctx);
+        self.change_sides(&ctx);
         let mut actions = Vec::new();
         self.panels(ui, &mut actions);
         for action in actions {
             self.request(action, &ctx);
         }
+        self.link_sides();
         self.dialogs(&ctx);
         self.keep_copy(&ctx);
         self.show_title(&ctx);

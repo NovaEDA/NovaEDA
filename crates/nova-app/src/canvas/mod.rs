@@ -117,6 +117,23 @@ impl View {
         self.zoom((seen / around as f64).max(1.0));
     }
 
+    /// Goes to where an area is in sight as a whole, if it is not so already.
+    pub(crate) fn bring(&mut self, area: Option<Area>) {
+        let Some(area) = area.filter(|_| !self.fit_pending) else {
+            return;
+        };
+        let around = Rect::from_two_pos(self.to_screen(area.from), self.to_screen(area.to));
+        if self.rect.contains_rect(around) {
+            return;
+        }
+        self.center_on(Point {
+            x: area.from.x / 2 + area.to.x / 2,
+            y: area.from.y / 2 + area.to.y / 2,
+        });
+        let fitting = 0.8 * self.rect.size() / around.size().max(Vec2::splat(1.0));
+        self.zoom(f64::from(fitting.min_elem().min(1.0)));
+    }
+
     /// Shows the sheet larger or smaller around the middle.
     pub(crate) fn zoom(&mut self, factor: f64) {
         let most = 200.0 / self.unit as f64;
@@ -203,12 +220,18 @@ pub(crate) fn surface(
 impl NovaApp {
     /// Draws the sheet and lets the pointer act on it.
     pub(crate) fn canvas(&mut self, ui: &mut egui::Ui) {
+        // The board is worked on while both are shown.
+        let is_beside = self.board_page().is_some();
         let Some(document) = &mut self.document else {
             return;
         };
         let editor = &mut document.editor;
         let bounds = || editor.drawing().bounds();
         let response = surface(ui, &self.texts.sheet.name, &mut self.view, bounds);
+        if is_beside {
+            self.paint(ui, response.rect, None);
+            return;
+        }
         let view = &self.view;
         self.cursor = response.hover_pos().map(|position| view.to_sheet(position));
         if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.gesture) {
@@ -225,10 +248,16 @@ impl NovaApp {
             self.dialog = Some(Dialog::Symbol(Box::new(details)));
         }
 
-        self.paint(ui, response.rect);
+        if response.clicked()
+            && let Some(at) = pointer.filter(|_| editor.is_selecting())
+        {
+            let reach = view.reach();
+            self.pick_pin(at, reach);
+        }
+        self.paint(ui, response.rect, self.cursor);
     }
 
-    fn paint(&self, ui: &egui::Ui, rect: Rect) {
+    fn paint(&self, ui: &egui::Ui, rect: Rect, cursor: Option<Point>) {
         let Some(editor) = self.editor() else {
             return;
         };
@@ -249,7 +278,7 @@ impl NovaApp {
             let by = if selected { shift } else { Point::default() };
             paint_item(&painter, view, item, by, color, selected || highlighted);
         }
-        if let Some(cursor) = self.cursor {
+        if let Some(cursor) = cursor {
             let tolerance = view.reach();
             for item in editor.preview(cursor, tolerance) {
                 let color = color_of(&item, 140);
@@ -259,10 +288,21 @@ impl NovaApp {
         if let Tool::Wire { from: Some(from) } = editor.tool() {
             painter.circle_filled(view.to_screen(*from), 3.0, SELECTED);
         }
-        if let Gesture::Box { from, to } = self.gesture {
+        if let Some(end) = self.picked_pin().and_then(|pin| editor.pin_end(pin)) {
+            paint_ring(&painter, view, Area { from: end, to: end });
+        }
+        if let (Some(_), Gesture::Box { from, to }) = (cursor, self.gesture) {
             paint_area(&painter, view, from, to);
         }
     }
+}
+
+/// A ring around something small, however far away it is looked at.
+pub(crate) fn paint_ring(painter: &egui::Painter, view: &View, area: Area) {
+    let around = Rect::from_two_pos(view.to_screen(area.from), view.to_screen(area.to));
+    let radius = (around.size().length() / 2.0 + 4.0).max(9.0);
+    let stroke = Stroke::new(2.0, SELECTED);
+    painter.circle_stroke(around.center(), radius, stroke);
 }
 
 impl Drawn for Editor {

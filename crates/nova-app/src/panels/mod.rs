@@ -31,6 +31,11 @@ impl NovaApp {
             egui::CentralPanel::default().show(ui, |ui| self.welcome(ui, actions));
             return;
         }
+        if let (Some(document), Some(page)) = (&self.document, &mut self.board)
+            && (page.is_in_front() || self.is_split)
+        {
+            page.follow(&document.editor);
+        }
         match &self.page {
             Some(_) => return self.page_panels(ui, actions),
             None if self.board_page().is_some() => return self.board_panels(ui, actions),
@@ -46,7 +51,36 @@ impl NovaApp {
             .default_size(260.0)
             .resizable(true)
             .show(ui, |ui| self.inspector(ui, actions));
-        egui::CentralPanel::no_frame().show(ui, |ui| self.canvas(ui));
+        egui::CentralPanel::no_frame().show(ui, |ui| self.drawings(ui));
+    }
+
+    /// The sheet or the board, or both of them with a line above the one that
+    /// is worked on.
+    pub(crate) fn drawings(&mut self, ui: &mut egui::Ui) {
+        let is_on_board = self.board_page().is_some();
+        if !self.is_split {
+            return match is_on_board {
+                true => self.board_canvas(ui),
+                false => self.canvas(ui),
+            };
+        }
+        let whole = ui.available_rect_before_wrap();
+        let (mut left, mut right) = whole.split_left_right_at_fraction(0.5);
+        left.max.x -= 1.0;
+        right.min.x += 1.0;
+        let mut show = |area, is_board| {
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
+            match is_board {
+                true => self.board_canvas(&mut ui),
+                false => self.canvas(&mut ui),
+            }
+            if is_board == is_on_board {
+                let line = egui::Stroke::new(2.0, ui.visuals().selection.bg_fill);
+                ui.painter().hline(area.x_range(), area.top() + 1.0, line);
+            }
+        };
+        show(left, false);
+        show(right, true);
     }
 
     fn menu(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -155,6 +189,11 @@ impl NovaApp {
                     ui.separator();
                     let name = self.other_side();
                     entry(ui, actions, name, "Ctrl+B", Action::ToggleBoard);
+                    let split = match self.is_split {
+                        true => &self.texts.board.show_one,
+                        false => &self.texts.board.show_both,
+                    };
+                    entry(ui, actions, split, "Ctrl+Shift+B", Action::ToggleSplit);
                     let update = &self.texts.update.ask;
                     entry(ui, actions, update, "F8", Action::UpdateBoard);
                 }

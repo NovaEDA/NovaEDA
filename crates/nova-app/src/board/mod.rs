@@ -9,6 +9,7 @@ mod setup;
 mod tools;
 mod update;
 
+use eframe::egui::{self, Popup};
 use nova_core::{Layer, Point, Project};
 use nova_layout::{BoardEditor, BoardItem, DrawnAs, Step};
 
@@ -51,18 +52,18 @@ impl NovaApp {
         self.board_page().map(|page| &page.editor)
     }
 
-    /// Goes to the board or back to the sheet.
-    fn show_board(&mut self, is_shown: bool) {
+    /// Looks at the board, whether it is in front or not.
+    fn prepare_board(&mut self) {
         let Some(document) = &self.document else {
             return;
         };
-        if is_shown && self.board.is_none() {
+        if self.board.is_none() {
             let editor = &document.editor;
             let editor = BoardEditor::new(editor.project(), editor.revision());
             let mut view = View::new(editor.grid());
             view.fit_pending = true;
             self.board = Some(BoardPage {
-                is_shown,
+                is_shown: false,
                 editor,
                 view,
                 pictures: Pictures::default(),
@@ -71,12 +72,48 @@ impl NovaApp {
                 faults: None,
             });
         }
+    }
+
+    /// Goes to the board or back to the sheet.
+    fn show_board(&mut self, is_shown: bool) {
+        if self.document.is_none() {
+            return;
+        }
+        self.prepare_board();
         self.commit_fields();
+        self.link_sides();
         if let Some(page) = &mut self.board {
             page.is_shown = is_shown;
         }
+        self.know_picked();
         self.gesture = Gesture::None;
         self.cursor = None;
+    }
+
+    /// Works on the other one of the sheet and the board, while both are
+    /// shown, once it is clicked.
+    pub(crate) fn change_sides(&mut self, ctx: &egui::Context) {
+        let is_covered = self.page.is_some() || self.plots.is_some() || self.dialog.is_some();
+        if !self.is_split || is_covered || Popup::is_any_open(ctx) {
+            return;
+        }
+        let Some(page) = &self.board else {
+            return;
+        };
+        let behind = match page.is_shown {
+            true => &self.view,
+            false => &page.view,
+        };
+        let pressed = ctx.input(|input| {
+            let pointer = &input.pointer;
+            pointer
+                .any_pressed()
+                .then(|| pointer.interact_pos())
+                .flatten()
+        });
+        if pressed.is_some_and(|at| behind.rect().contains(at)) {
+            self.show_board(!page.is_shown);
+        }
     }
 
     /// Makes a step of what the editor of the board says.
@@ -130,6 +167,11 @@ impl NovaApp {
     pub(crate) fn perform_on_board(&mut self, action: &Action) -> bool {
         if *action == Action::ToggleBoard {
             self.show_board(self.board_page().is_none());
+            return true;
+        }
+        if *action == Action::ToggleSplit {
+            self.is_split = !self.is_split;
+            self.prepare_board();
             return true;
         }
         if *action == Action::UpdateBoard {
@@ -186,6 +228,14 @@ impl NovaApp {
             Action::SetGrid(grid) => page.editor.set_grid(*grid),
             Action::WorkOn(layer) => self.work_on(*layer),
             Action::ShowFilm(film, is_shown) => page.editor.show(*film, *is_shown),
+            Action::Highlight => {
+                let (at, reach) = (self.cursor, page.view.reach());
+                if let (Some(at), Some(document)) = (at, &self.document) {
+                    let project = document.editor.project();
+                    let net = page.editor.net_at(project, at, reach);
+                    page.editor.set_highlight(net);
+                }
+            }
             Action::Check => self.check_the_board(),
             Action::SetUpBoard => self.ask_to_set_up(),
             Action::ShowFault(number) => page.go_to_fault(*number),
@@ -197,7 +247,6 @@ impl NovaApp {
             | Action::Tool(_)
             | Action::ChooseSymbol
             | Action::Annotate
-            | Action::Highlight
             | Action::Show(_) => {}
             _ => return false,
         }
@@ -206,6 +255,24 @@ impl NovaApp {
 }
 
 impl BoardPage {
+    /// Whether it is worked on, if nothing covers it.
+    pub(crate) fn is_in_front(&self) -> bool {
+        self.is_shown
+    }
+
+    pub(crate) fn editor(&self) -> &BoardEditor {
+        &self.editor
+    }
+
+    pub(crate) fn editor_mut(&mut self) -> &mut BoardEditor {
+        &mut self.editor
+    }
+
+    /// Looks at the design as it is now.
+    pub(crate) fn follow(&mut self, editor: &nova_schematic::Editor) {
+        self.editor.follow(editor.project(), editor.revision());
+    }
+
     /// Puts what was typed in the panel on the board.
     fn commit(&mut self, editor: &mut nova_schematic::Editor, texts: &Texts) -> Result<(), String> {
         let step = fields::commit(&mut self.values, &self.editor, editor.project(), texts)?;
