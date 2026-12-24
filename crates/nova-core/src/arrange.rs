@@ -1,4 +1,5 @@
-//! Lining things up and spreading them evenly.
+//! What is done to several things at once: lining them up, spreading them
+//! evenly, and selecting all that are alike.
 
 use crate::{Area, Point};
 
@@ -22,6 +23,22 @@ pub enum Arrangement {
     Across,
     /// The gaps between them from top to bottom are the same.
     Down,
+}
+
+/// What things have in common that are selected together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Alike {
+    /// The value of parts.
+    Value,
+    /// The footprint of parts.
+    Footprint,
+    /// The net that they belong to.
+    Net,
+}
+
+impl Alike {
+    /// Every one of them.
+    pub const ALL: [Alike; 3] = [Alike::Value, Alike::Footprint, Alike::Net];
 }
 
 impl Arrangement {
