@@ -426,6 +426,9 @@ impl Reader<'_> {
             },
             side,
             nets,
+            // A word by itself before KiCad 8.
+            locked: is_yes(items, "locked")
+                || items.iter().any(|item| word(item) == Some("locked")),
             ..Part::default()
         };
         if let Some((node, items)) = reference {

@@ -190,6 +190,7 @@ impl<'a> Reader<'a, '_> {
                 true => Side::Bottom,
                 false => Side::Top,
             },
+            locked: node.attribute("locked") == Some("yes"),
             ..Part::default()
         };
         part.caption = if node.attribute("smashed") == Some("yes") {

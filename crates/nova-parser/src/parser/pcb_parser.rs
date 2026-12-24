@@ -386,6 +386,7 @@ fn part(form: &mut Form) -> Result<Part, ParseError> {
         side: form.word(":side")?,
         caption,
         nets,
+        locked: form.optional::<0>(":locked")?.is_some(),
     })
 }
 
@@ -404,6 +405,9 @@ fn part_parts(part: &Part) -> Vec<Node<'_>> {
     if let Some(caption) = part.caption {
         parts.extend(Node::point(":caption", caption.at));
         parts.extend([Node::length(caption.size), Node::angle(caption.turn)]);
+    }
+    if part.locked {
+        parts.push(Node::atom(":locked"));
     }
     if !part.nets.is_empty() {
         parts.push(Node::atom(":nets"));

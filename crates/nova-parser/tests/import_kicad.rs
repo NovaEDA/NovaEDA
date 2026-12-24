@@ -327,7 +327,7 @@ fn buses_reach_other_sheets() {
 }
 
 const BOARD: &str = r#"(kicad_pcb (version 20240108)
-  (footprint "Mine:TWO" (layer "F.Cu") (at 100 50 90)
+  (footprint "Mine:TWO" (locked yes) (layer "F.Cu") (at 100 50 90)
     (path "/00000000-0000-0000-0000-000000000021/00000000-0000-0000-0000-0000000000aa")
     (property "Reference" "R1" (at 0 0) (layer "F.SilkS"))
     (fp_line (start -1 1) (end 1 1) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
@@ -348,7 +348,7 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108)
     (pad "3" smd rect (at 3 0 45) (size 1 1) (layers "B.Cu"))
     (pad "4" smd custom (at 5 0 45) (size 0.5 0.5) (layers "F.Cu") (options (clearance outline) (anchor circle))
       (primitives (gr_poly (pts (xy 0 0) (xy 1 0) (xy 0 1)) (width 0) (fill yes)))))
-  (footprint "Mine:TWO" (layer "B.Cu") (at 120 50 90)
+  (footprint "Mine:TWO" locked (layer "B.Cu") (at 120 50 90)
     (fp_text reference "R2" (at 0 0) (layer "B.SilkS"))
     (fp_line (start -1 -1) (end 1 -1) (width 0.12) (layer "B.SilkS"))
     (fp_rect (start -2 1.5) (end 2 -1.5) (layer "B.CrtYd"))
@@ -445,6 +445,9 @@ fn takes_over_a_board() {
     let (front, back) = (part("R1"), part("R2"));
     assert_eq!((front.at, front.turn), (mm(100.0, 50.0), 90_000));
     assert_eq!((front.side, back.side), (Side::Top, Side::Bottom));
+    // Both ways to write it, and one that is not.
+    let locked = ["R1", "R2", "J1"].map(|reference| part(reference).locked);
+    assert_eq!(locked, [true, true, false]);
     // Both are the same footprint, seen from its own side.
     assert_eq!(front.footprint.as_deref(), Some("TWO"));
     assert_eq!(back.footprint, front.footprint);

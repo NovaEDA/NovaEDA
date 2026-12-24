@@ -357,7 +357,7 @@ const BOARD: &str = r#"<plain>
   <text x="1" y="1" size="1" layer="21">Hello</text>
 </plain>
 <elements>
-  <element name="R1" library="my" package="R0603" value="10k" x="10" y="5" rot="R90"/>
+  <element name="R1" library="my" package="R0603" value="10k" x="10" y="5" locked="yes" rot="R90"/>
   <element name="R2" library="my" package="R0603" value="10k" x="20" y="5" rot="MR90"/>
   <element name="IC1" library="my" package="DIL3" value="" x="30" y="10"/>
 </elements>
@@ -402,6 +402,7 @@ fn takes_over_a_board() {
         (part("R1").side, part("R2").side),
         (Side::Top, Side::Bottom)
     );
+    assert_eq!((part("R1").locked, part("R2").locked), (true, false));
     // Land 1 is 0.85 to the left and 0.1 above. A quarter turn puts it below
     // and to the left, and the mirror to the right.
     let land = |reference: &str| {

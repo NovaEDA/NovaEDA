@@ -38,7 +38,7 @@ fn full() -> String {
         format!("(cut \"{}\" :from 5mm 5mm :to 6mm 6mm)", id(1)),
         format!(
             "(part \"{}\" :ref \"R1\" :at 0mm 0mm :turn 0deg :side bottom \
-             :caption 0mm -1.5mm 1mm 90deg :nets 1 \"GND\" 2 \"Net (1)\")",
+             :caption 0mm -1.5mm 1mm 90deg :locked :nets 1 \"GND\" 2 \"Net (1)\")",
             id(2)
         ),
         format!(
