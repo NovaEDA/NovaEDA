@@ -150,11 +150,7 @@ fn modules(names: &[&str]) -> String {
             },
             footprint: Footprint {
                 name: name.into(),
-                about: None,
-                lands: Vec::new(),
-                ink: Vec::new(),
-                keepout: None,
-                solid: None,
+                ..Footprint::default()
             },
         }
     });

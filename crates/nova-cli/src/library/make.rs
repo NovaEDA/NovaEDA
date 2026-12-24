@@ -38,11 +38,7 @@ pub(crate) fn run(kind: Kind, name: &str) -> Result<Outcome, String> {
     };
     let footprint = Footprint {
         name: name.to_string(),
-        about: None,
-        lands: Vec::new(),
-        ink: Vec::new(),
-        keepout: None,
-        solid: None,
+        ..Footprint::default()
     };
     let (extension, text) = match kind {
         Kind::Symbol => ("nva_sym", serialize_sym(&symbols(None)).map_err(text)?),
