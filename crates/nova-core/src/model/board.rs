@@ -146,6 +146,39 @@ impl Board {
             Layer::Inner(number) => number > 0 && number < self.layers.saturating_sub(1),
         }
     }
+
+    /// How many layers of copper it has to have at least, so that everything
+    /// on it has its layers.
+    pub fn layers_in_use(&self) -> u8 {
+        let inner = self.on_layers().map(|(.., layer)| match layer {
+            Layer::Inner(number) => number,
+            Layer::Top | Layer::Bottom => 0,
+        });
+        inner.max().unwrap_or(0).saturating_add(Board::LEAST_LAYERS)
+    }
+
+    /// Every layer that something is on, with what that is.
+    pub(crate) fn on_layers(&self) -> impl Iterator<Item = (Id, &'static str, Layer)> {
+        let tracks = self.tracks.iter();
+        let tracks = tracks.map(|(id, track)| (*id, "track", track.layer));
+        let vias = (self.vias.iter())
+            .flat_map(|(id, via)| [via.from, via.to].map(|layer| (*id, "via", layer)));
+        let zones = (self.zones.iter())
+            .flat_map(|(id, zone)| zone.layers.iter().map(|layer| (*id, "zone", *layer)));
+        let keepouts = self.keepouts.iter().flat_map(|(id, keepout)| {
+            let layers = keepout.layers.iter();
+            layers.map(|layer| (*id, "keepout", *layer))
+        });
+        let drawings = (self.drawings.iter()).filter_map(|(id, drawing)| match drawing.plane {
+            Plane::Copper(layer) => Some((*id, "drawing", layer)),
+            _ => None,
+        });
+        tracks
+            .chain(vias)
+            .chain(zones)
+            .chain(keepouts)
+            .chain(drawings)
+    }
 }
 
 /// A part placed on the board.
@@ -337,6 +370,37 @@ pub struct Drawing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_on_the_board_needs_its_layers() {
+        let mut board = Board {
+            layers: 6,
+            ..Board::default()
+        };
+        assert_eq!(board.layers_in_use(), 2);
+        let layers = BTreeSet::from([Layer::Top, Layer::Inner(1)]);
+        let zone = Zone {
+            layers: layers.clone(),
+            ..Zone::default()
+        };
+        board.zones.insert(Id::from_u128(1), zone);
+        assert_eq!(board.layers_in_use(), 3);
+        let track = Track {
+            layer: Layer::Inner(2),
+            ..Track::default()
+        };
+        board.tracks.insert(Id::from_u128(2), track);
+        assert_eq!(board.layers_in_use(), 4);
+        // One from the front to the back goes through whatever is between.
+        board.vias.insert(Id::from_u128(3), Via::default());
+        assert_eq!(board.layers_in_use(), 4);
+        let via = Via {
+            to: Layer::Inner(3),
+            ..Via::default()
+        };
+        board.vias.insert(Id::from_u128(3), via);
+        assert_eq!(board.layers_in_use(), 5);
+    }
 
     #[test]
     fn the_layers_go_from_the_front_to_the_back() {
