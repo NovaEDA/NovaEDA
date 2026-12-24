@@ -13,7 +13,7 @@ use nova_parser::utils::open::{link_location, open_document};
 use nova_parser::utils::path::is_url;
 use nova_schematic::{EditError, Editor};
 
-use crate::board::{BoardPage, Updating};
+use crate::board::{BoardPage, Setup, Updating};
 use crate::canvas::{Gesture, View};
 use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
@@ -43,6 +43,8 @@ pub(crate) enum Dialog {
     Repeat(Repeat),
     /// What the board lacks of the schematic.
     Update(Box<Updating>),
+    /// The layers and the rules of the board.
+    Setup(Box<Setup>),
 }
 
 /// The texts of the properties panel while they are being edited.

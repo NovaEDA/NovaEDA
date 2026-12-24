@@ -396,10 +396,10 @@ fn read_zone(
 ) -> Result<Zone, String> {
     let net = form.given();
     let on = read_layers(form, layers, texts)?;
-    let (clearance, width) = (form.length()?, form.size()?);
+    let (clearance, width) = (form.gap()?, form.size()?);
     let kind = form.choice(&JOINTS);
     let sizes = match known.joint {
-        Joint::Thermal { .. } => Some((form.length()?, form.size()?)),
+        Joint::Thermal { .. } => Some((form.size()?, form.size()?)),
         _ => None,
     };
     let joint = match kind {

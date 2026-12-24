@@ -68,8 +68,8 @@ texts! {
     }
     shapes: ShapeTexts { line, r#box = "box", arc, circle, polygon, text }
     values: Values {
-        text, size, align, left, middle, right, turn, radius, filled, no_length, no_size, no_angle,
-        no_text,
+        text, size, align, left, middle, right, turn, radius, filled, no_length, no_size, no_gap,
+        no_angle, no_text,
     }
     symbol: SymbolTexts {
         canvas, pin, properties, many, shared, no_pins, prefix, maker, order_code, direction,
@@ -92,6 +92,11 @@ texts! {
     }
     update: UpdateTexts {
         ask, title, removes, keeps_footprints, nothing, one, many, update,
+    }
+    setup: SetupTexts {
+        ask, title, board, layers, limits, clearance, width, via, drill, ring, hole_gap,
+        hole_clearance, edge_clearance, mask, defaults, add, remove, unnamed, name, nets,
+        nets_hint, no_layers, used, no_name, taken,
     }
     symbols: Symbols { title, search, nothing, footprint }
     details: DetailTexts {

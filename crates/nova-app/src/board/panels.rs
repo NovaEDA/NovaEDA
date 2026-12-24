@@ -82,6 +82,8 @@ impl NovaApp {
             self.undo_buttons(ui, actions);
             let update = &self.texts.update.ask;
             action_button(ui, actions, update, "F8", Action::UpdateBoard);
+            let set_up = &self.texts.setup.ask;
+            action_button(ui, actions, set_up, "", Action::SetUpBoard);
             ui.separator();
             let texts = &self.texts.actions;
             for (name, key, action) in [

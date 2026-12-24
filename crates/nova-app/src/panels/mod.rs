@@ -138,6 +138,7 @@ impl NovaApp {
             if on_board {
                 ui.menu_button(&texts.design, |ui| {
                     entry(ui, actions, &texts.check, "", Action::Check);
+                    entry(ui, actions, &self.texts.setup.ask, "", Action::SetUpBoard);
                 });
             }
             if !on_sheet {

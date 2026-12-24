@@ -169,6 +169,7 @@ values:
   filled: Filled
   no_length: "{text}: not a length, such as 2.54, 2.54mm or 100mil"
   no_size: It must be more than zero
+  no_gap: It must not be less than zero
   no_angle: "{text}: not an angle from 0 to 360 degrees"
   no_text: The text is empty
 
@@ -357,6 +358,36 @@ board:
   by_rules: By the rules
   # The keys while a track is led.
   route_keys: "V: via to the other side   /: bend   Backspace: back   Enter: end   Esc: give up"
+
+# The popup with the layers and the rules of the board.
+setup:
+  ask: Board setup…
+  title: Board setup
+  board: Layers and limits
+  layers: Copper layers
+  # What these are: the sizes that the maker of the board can do.
+  limits: Nothing may go below these, whatever a class says
+  clearance: Clearance
+  width: Track width
+  via: Via size
+  drill: Hole size
+  ring: Copper around holes
+  hole_gap: Between holes
+  hole_clearance: Hole to copper
+  edge_clearance: Copper to edge
+  # How much larger than a pad the opening in the solder mask is.
+  mask: Mask around pads
+  defaults: All other nets
+  add: New class
+  remove: Remove class
+  unnamed: "(no name)"
+  name: Name
+  nets: Nets
+  nets_hint: "One in each line, * is any letters"
+  no_layers: "{text}: a board has {least} to {most} layers of copper"
+  used: "Something is still on {name}"
+  no_name: A class needs a name
+  taken: "There is a class {name} already"
 
 # The popup that shows what the board lacks of the schematic.
 update:

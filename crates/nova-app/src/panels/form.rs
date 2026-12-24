@@ -3,7 +3,7 @@
 use std::fmt::Debug;
 use std::hash::Hash;
 
-use eframe::egui::{self, ComboBox, Grid};
+use eframe::egui::{self, ComboBox, Grid, ScrollArea};
 use nova_core::units::{format_deg, format_mm, parse_deg, parse_length, parse_mm};
 use nova_core::{Align, Contour, Point, Text};
 
@@ -23,8 +23,19 @@ const MOST_CORNERS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
-    Text { text: String, hint: String },
-    Choice { names: Vec<String>, chosen: usize },
+    Text {
+        text: String,
+        hint: String,
+    },
+    /// Several texts, one in each line.
+    Lines {
+        text: String,
+        hint: String,
+    },
+    Choice {
+        names: Vec<String>,
+        chosen: usize,
+    },
     Flag(bool),
 }
 
@@ -45,6 +56,13 @@ impl Rows {
             hint: hint.to_string(),
         };
         self.0.push((title.to_string(), value));
+    }
+
+    /// Any number of texts, one in each line.
+    pub(crate) fn lines(&mut self, title: &str, text: String, hint: &str) {
+        let hint = hint.to_string();
+        self.0
+            .push((title.to_string(), Value::Lines { text, hint }));
     }
 
     pub(crate) fn length(&mut self, title: &str, length: i64) {
@@ -115,6 +133,7 @@ impl Rows {
             for (title, value) in &mut self.0 {
                 edited.add(match value {
                     Value::Text { text, hint } => text_field(ui, of, title, text, hint),
+                    Value::Lines { text, hint } => text_lines(ui, of, title, text, hint),
                     Value::Choice { names, chosen } => choose(ui, title, names, chosen),
                     Value::Flag(flag) => {
                         let title = ui.label(title.as_str()).id;
@@ -135,6 +154,27 @@ impl Rows {
             rows: self.0.iter(),
             texts,
         }
+    }
+}
+
+/// Several named texts, one below the other.
+fn text_lines(
+    ui: &mut egui::Ui,
+    of: impl Hash + Debug,
+    title: &str,
+    text: &mut String,
+    hint: &str,
+) -> Edited {
+    let title = ui.label(title).id;
+    let field = egui::TextEdit::multiline(text).id_salt((of, title));
+    let field = field.hint_text(hint).desired_width(f32::INFINITY);
+    let area = ScrollArea::vertical().id_salt(title).max_height(140.0);
+    let field = area.show(ui, |ui| ui.add(field).labelled_by(title)).inner;
+    ui.end_row();
+    Edited {
+        typed: field.changed(),
+        done: field.lost_focus(),
+        given_up: false,
     }
 }
 
@@ -260,6 +300,17 @@ impl Reader<'_> {
         (!text.is_empty()).then(|| text.to_string())
     }
 
+    /// The texts of the lines that are not empty.
+    pub(crate) fn lines(&mut self) -> Vec<String> {
+        let text = match self.rows.next() {
+            Some((_, Value::Lines { text, .. })) => text,
+            _ => "",
+        };
+        let lines = text.lines().map(str::trim);
+        let lines = lines.filter(|line| !line.is_empty());
+        lines.map(String::from).collect()
+    }
+
     /// A length, which is in millimeters if it has no unit.
     pub(crate) fn length(&mut self) -> Result<i64, String> {
         let text = self.text().to_string();
@@ -269,9 +320,23 @@ impl Reader<'_> {
 
     /// A length of more than nothing.
     pub(crate) fn size(&mut self) -> Result<i64, String> {
+        let length = self.length()?;
+        self.is_more(length)
+    }
+
+    /// The length, if it is more than nothing.
+    pub(crate) fn is_more(&self, length: i64) -> Result<i64, String> {
+        match length > 0 {
+            true => Ok(length),
+            false => Err(self.texts.values.no_size.clone()),
+        }
+    }
+
+    /// A length that can be nothing.
+    pub(crate) fn gap(&mut self) -> Result<i64, String> {
         match self.length()? {
-            length if length > 0 => Ok(length),
-            _ => Err(self.texts.values.no_size.clone()),
+            length if length >= 0 => Ok(length),
+            _ => Err(self.texts.values.no_gap.clone()),
         }
     }
 

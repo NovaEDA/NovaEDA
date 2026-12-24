@@ -4,6 +4,7 @@ mod canvas;
 mod check;
 mod fields;
 mod panels;
+mod setup;
 mod tools;
 mod update;
 
@@ -18,6 +19,7 @@ use crate::panels::Values;
 use canvas::Pictures;
 use check::Faults;
 
+pub(crate) use setup::{SetUp, Setup};
 pub(crate) use tools::ToolKind;
 pub(crate) use update::{Updated, Updating};
 
@@ -183,6 +185,7 @@ impl NovaApp {
             Action::WorkOn(layer) => self.work_on(*layer),
             Action::ShowFilm(film, is_shown) => page.editor.show(*film, *is_shown),
             Action::Check => self.check_the_board(),
+            Action::SetUpBoard => self.ask_to_set_up(),
             Action::ShowFault(number) => page.go_to_fault(*number),
             // These are about the sheet, which is out of sight.
             Action::Cut

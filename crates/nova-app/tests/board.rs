@@ -13,8 +13,8 @@ use eframe::egui::{Key, Role};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nova_app::NovaApp;
 use nova_core::{
-    Command, Contour, Drawing, Footprint, Id, Ink, InkShape, Joint, Land, Layer, Object, Part,
-    PlacedSymbol, Plane, Point, Project, Side, Size, Text, Track, Via, Zone,
+    Command, Contour, Drawing, Footprint, Id, Ink, InkShape, Joint, Land, Layer, NetClass, Object,
+    Part, PlacedSymbol, Plane, Point, Project, Rules, Side, Size, Sizes, Text, Track, Via, Zone,
 };
 use nova_layout::{BoardEditor, BoardItem, BoardTool, Film};
 use nova_parser::parser::fp_parser::save_fp;
@@ -450,6 +450,11 @@ fn the_values_of_a_zone_are_typed() {
     button(&mut window, "Layer Top");
     let zone = |window: &Window| project(window).board.zones[&id(ZONE)].clone();
     assert_eq!(zone(&window).clearance, MM / 2);
+    // It could not be read from the file again.
+    retype(&mut window, "Clearance", "-0.5");
+    press(&mut window, Key::Enter);
+    assert_eq!(zone(&window).clearance, MM / 2);
+    assert!(shows(&window, "It must not be less than zero"));
     let both = BTreeSet::from([Layer::Top, Layer::Bottom]);
     assert_eq!(zone(&window).layers, both);
     window.get_by_role_and_label(Role::ComboBox, "Pads").click();
@@ -496,6 +501,29 @@ fn the_values_of_a_text_are_typed() {
         panic!("it is a text");
     };
     assert_eq!(text.text, "REV 2");
+
+    // Lines need a width, as the file says.
+    let line = Drawing {
+        plane: Plane::Ink(Side::Top),
+        net: None,
+        ink: Ink {
+            shape: InkShape::Line {
+                from: mm(12, 25),
+                to: mm(28, 25),
+            },
+            width: MM / 5,
+        },
+    };
+    let editor = window.state_mut().editor_mut().unwrap();
+    let new = vec![Command::Add(id(10), Object::Drawing(line))];
+    editor.execute("Draw", new).unwrap();
+    window.run();
+    click(&mut window, mm(20, 25));
+    for width in ["0", "-1"] {
+        retype(&mut window, "Line width", width);
+        press(&mut window, Key::Enter);
+        assert_eq!(project(&window).board.drawings[&id(10)].ink.width, MM / 5);
+    }
 }
 
 /// Writes pictures of the window to look at, if `NOVA_PICTURES` names a
@@ -531,6 +559,8 @@ fn pictures_of_the_board() {
     button(&mut window, NARROW);
     point_at(&mut window, mm(5, 20));
     write(&mut window, "board-problem.png");
+    button(&mut window, "Board setup…");
+    write(&mut window, "board-setup.png");
 }
 
 /// Points at a place without a click.
@@ -757,4 +787,102 @@ fn a_problem_ends_a_route_that_is_begun() {
     assert!(!editor(&window).is_routing());
     assert_eq!(last_step(&window), Some("Narrow"));
     assert_eq!(selected(&window), [item(9)]);
+}
+
+#[test]
+fn the_board_is_set_up() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Board setup…");
+    retype(&mut window, "Copper layers", "four");
+    button(&mut window, "OK");
+    assert!(shows(&window, "four: a board has 2 to 32 layers of copper"));
+    retype(&mut window, "Copper layers", "4");
+    retype(&mut window, "Between holes", "0.4");
+    // What was typed stays while others are looked at.
+    button(&mut window, "All other nets");
+    retype(&mut window, "Track width", "0.3");
+    button(&mut window, "Layers and limits");
+    button(&mut window, "OK");
+    assert!(!is_dialog_open(&window));
+    let board = &project(&window).board;
+    assert_eq!(board.layers, 4);
+    assert_eq!(board.rules.limits.hole_gap, 400_000);
+    assert_eq!(board.rules.defaults.width, 300_000);
+    assert_eq!(last_step(&window), Some("Set up the board"));
+    button(&mut window, "Inner 1");
+    assert_eq!(editor(&window).layer(), Layer::Inner(1));
+    // All of it is one step.
+    command(&mut window, Key::Z);
+    assert_eq!(project(&window).board.layers, 2);
+    assert_eq!(project(&window).board.rules, Rules::default());
+}
+
+#[test]
+fn classes_of_nets_are_added_and_removed() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Board setup…");
+    button(&mut window, "New class");
+    retype(&mut window, "Name", "Power");
+    window.get_by_label("Nets").focus();
+    window.run();
+    window.get_by_label("Nets").type_text("OUT\n VCC* \n\n");
+    window.run();
+    retype(&mut window, "Via size", "0.2");
+    button(&mut window, "OK");
+    assert!(shows(&window, "narrower than the copper around it"));
+    retype(&mut window, "Via size", "0.8");
+    retype(&mut window, "Clearance", "0.35");
+    button(&mut window, "New class");
+    retype(&mut window, "Name", "Power");
+    button(&mut window, "OK");
+    assert!(shows(&window, "There is a class Power already"));
+    button(&mut window, "Remove class");
+    button(&mut window, "OK");
+    assert!(!is_dialog_open(&window));
+    let class = NetClass {
+        name: "Power".into(),
+        nets: vec!["OUT".into(), "VCC*".into()],
+        sizes: Sizes {
+            clearance: 350_000,
+            via: 800_000,
+            ..Sizes::default()
+        },
+    };
+    assert_eq!(project(&window).board.rules.classes, [class]);
+
+    button(&mut window, "Board setup…");
+    button(&mut window, "Power");
+    button(&mut window, "Remove class");
+    press(&mut window, Key::Escape);
+    assert!(!is_dialog_open(&window));
+    assert_eq!(project(&window).board.rules.classes.len(), 1);
+}
+
+#[test]
+fn a_layer_in_use_stays() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let track = Track {
+        from: mm(5, 20),
+        to: mm(8, 20),
+        width: MM,
+        layer: Layer::Inner(2),
+        net: None,
+    };
+    let commands = vec![
+        Command::SetLayers(6),
+        Command::Add(id(9), Object::Track(track)),
+    ];
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.execute("Use a layer", commands).unwrap();
+    window.run();
+    button(&mut window, "Board setup…");
+    retype(&mut window, "Copper layers", "2");
+    button(&mut window, "OK");
+    assert!(shows(&window, "Something is still on Inner 2"));
+    retype(&mut window, "Copper layers", "4");
+    button(&mut window, "OK");
+    assert_eq!(project(&window).board.layers, 4);
 }

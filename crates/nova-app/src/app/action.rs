@@ -75,6 +75,8 @@ pub(crate) enum Action {
     ToggleBoard,
     /// Asks whether to bring the board up to date with the schematic.
     UpdateBoard,
+    /// Asks for the layers and the rules of the board.
+    SetUpBoard,
     /// Works on another layer of the board.
     WorkOn(Layer),
     /// Takes a tool for laying out the board in hand.
@@ -303,6 +305,7 @@ impl NovaApp {
             | Action::SetGrid(_)
             | Action::ToggleBoard
             | Action::UpdateBoard
+            | Action::SetUpBoard
             | Action::WorkOn(_)
             | Action::BoardTool(_)
             | Action::DrawAs(_)

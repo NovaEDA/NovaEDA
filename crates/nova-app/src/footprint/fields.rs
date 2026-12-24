@@ -202,7 +202,7 @@ fn read_land(form: &mut Reader, known: Land) -> Result<Land, String> {
 pub(crate) fn read_ink(form: &mut Reader, known: Ink) -> Result<Ink, String> {
     let width = match known.shape {
         InkShape::Text(_) => known.width,
-        _ => form.length()?,
+        _ => form.gap()?,
     };
     let shape = match known.shape {
         InkShape::Line { .. } => InkShape::Line {
@@ -216,7 +216,7 @@ pub(crate) fn read_ink(form: &mut Reader, known: Ink) -> Result<Ink, String> {
         },
         InkShape::Circle { .. } => InkShape::Circle {
             at: form.point()?,
-            radius: form.length()?,
+            radius: form.size()?,
             filled: form.flag(),
         },
         InkShape::Polygon { contour, .. } => InkShape::Polygon {
@@ -224,6 +224,11 @@ pub(crate) fn read_ink(form: &mut Reader, known: Ink) -> Result<Ink, String> {
             contour: form.corners(&contour)?,
         },
         InkShape::Text(_) => InkShape::Text(form.written()?),
+    };
+    // Only what is filled can do without a line around it.
+    let width = match shape.is_filled() {
+        true => width,
+        false => form.is_more(width)?,
     };
     Ok(Ink { shape, width })
 }
