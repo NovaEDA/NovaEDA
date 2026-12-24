@@ -1,7 +1,8 @@
 use std::fs;
 
 use nova_core::{
-    Barred, Board, Caption, InkShape, Joint, Layer, Making, Plane, Point, Side, Size, Sizes, Via,
+    Barred, Board, Caption, InkShape, Joint, Kind, Layer, Making, Plane, Point, Quantity, Side,
+    Size, Sizes, Span, Via,
 };
 use nova_parser::parser::pcb_parser::{parse_pcb, parse_pcb_str, save_pcb, serialize_pcb};
 use nova_parser::parser::sexpr::FileError;
@@ -29,6 +30,12 @@ fn full() -> String {
         "(defaults :clearance 0.15mm :width 0.2mm :via 0.5mm :drill 0.25mm)".into(),
         "(class \"Power\" :nets \"VCC\" \"GND*\" :clearance 0.2mm :width 0.5mm :via 0.8mm \
          :drill 0.4mm)"
+            .into(),
+        "(rule \"High voltage\" :kinds track pad :nets \"HV*\" :classes \"!Power\" :parts \"U1\" \
+         :areas \"BGA\" :to-kinds hole :to-nets \"GND\" :to-classes \"Power\" :to-parts \"R?\" \
+         :to-areas \"!BGA\" :layers top inner1 :clearance min 1.5mm :hole-clearance min 0mm)"
+            .into(),
+        "(rule \"\" :width min 0.1mm usual 0.2mm max 0.3mm :via usual 0.5mm :drill max 0.4mm)"
             .into(),
         "(limits :clearance 0.1mm :width 0.1mm :via 0.4mm :drill 0.2mm :ring 0.1mm \
          :hole-gap 0.25mm :hole-clearance 0.2mm :edge-clearance 0.25mm :mask 0.05mm)"
@@ -76,6 +83,10 @@ fn full() -> String {
             "(keepout \"{}\" :no tracks vias fill :layers top :from 0mm 0mm :to 9mm 9mm)",
             id(10)
         ),
+        format!(
+            "(keepout \"{}\" :name \"BGA\" :no :layers top :from 0mm 0mm :to 9mm 9mm)",
+            id(20)
+        ),
         format!("(hole \"{}\" :at 3mm 3mm :drill 3.2mm)", id(11)),
         format!(
             "(hole \"{}\" :at 3mm 3mm :turn 45deg :drill 3.2mm 4mm)",
@@ -115,6 +126,25 @@ fn everything_on_a_board_is_read_and_written_as_it_was() {
     };
     assert_eq!(power, expected);
     assert_eq!(board.rules.limits.edge_clearance, 250_000);
+    let [rule, sizes] = &board.rules.custom[..] else {
+        panic!("{:?}", board.rules.custom);
+    };
+    assert_eq!(
+        (&*rule.name, &*rule.one.nets),
+        ("High voltage", &["HV*".to_string()][..])
+    );
+    assert_eq!(rule.one.kinds, [Kind::Track, Kind::Pad].into());
+    assert_eq!(rule.other.areas, ["!BGA"]);
+    assert_eq!(rule.layers, [Layer::Top, Layer::Inner(1)].into());
+    assert_eq!(rule.values[&Quantity::Clearance], Span::from(1_500_000));
+    let width = Span {
+        least: Some(100_000),
+        usual: Some(200_000),
+        most: Some(300_000),
+    };
+    assert!(sizes.one.is_all() && sizes.values[&Quantity::Width] == width);
+    let area = board.keepouts.values().find(|area| area.name == "BGA");
+    assert!(area.unwrap().barred.is_empty());
     let making = Making {
         thickness: 1_000_000,
         paste: 30_000,
@@ -230,6 +260,19 @@ fn rejects_mistakes() {
         ("(making :vias shut)".into(), "covered, open"),
         ("(defaults :width 0mm)".into(), "more than zero"),
         ("(class \"a\" :width 1mm)".into(), "needs `:nets`"),
+        (
+            "(rule \"a\" :kinds wing)".into(),
+            "track, via, pad, zone, drawing, hole",
+        ),
+        ("(rule \"a\" :width 1mm)".into(), "min, usual, max"),
+        ("(rule \"a\" :width min)".into(), "a length after"),
+        ("(rule \"a\" :width)".into(), "needs a length"),
+        ("(rule \"a\" :width min 1mm min 2mm)".into(), "twice"),
+        ("(rule \"a\" :width min 1mm max 0.5mm)".into(), "in order"),
+        ("(rule \"a\" :width usual 0mm)".into(), "more than zero"),
+        ("(rule \"a\" :clearance max 1mm)".into(), "only `min`"),
+        ("(rule \"a\" :clearance min -1mm)".into(), "negative"),
+        ("(rule \"a\" :wings min 1mm)".into(), "unexpected `:wings`"),
         (
             format!("(via \"{ID1}\" :at 0mm 0mm :size 1mm :drill 1mm :layers bottom top)"),
             "front to the back",

@@ -15,6 +15,7 @@
 //! | `layers` | How many layers of copper there are, if more than two |
 //! | `defaults` | The sizes of tracks and vias, and the clearance around them |
 //! | `class` | Other sizes for the nets whose names are in `:nets` |
+//! | `rule` | What counts instead for some of the copper: `:width min 0.2mm max 0.5mm` for what is in `:nets`, `:classes`, `:parts`, `:areas` or `:kinds` |
 //! | `limits` | What nothing may go below |
 //! | `making` | How thick it is, and what the solder mask and the paste leave out |
 //! | `outline` | The line the board is cut along: two corners or `:points` |
@@ -23,7 +24,7 @@
 //! | `track` | Straight copper, `:side top` or on a layer such as `:layer inner1` |
 //! | `via` | A hole that connects all layers, or those in `:layers` |
 //! | `zone` | An area filled with copper, with `:thermal` bridges to its lands, `:apart` from them or over them |
-//! | `keepout` | An area without what follows `:no` |
+//! | `keepout` | An area without what follows `:no`, which a `rule` can call by its `:name` |
 //! | `hole` | A hole without copper |
 //! | `drawing` | A figure or text in ink (`:side`), in copper (`:layer`) or only for people |
 //! | `dimension` | A size, in ink or only for people, `:away` from what it measures |
@@ -43,6 +44,7 @@ use nova_core::{
 };
 use uuid::Uuid;
 
+use crate::parser::custom_rules;
 use crate::parser::figures::{
     contour, contour_parts, drill, drill_parts, ink, ink_parts, positive, turn, turn_parts,
 };
@@ -138,6 +140,7 @@ pub fn parse_pcb_str(text: &str) -> Result<Board, FileError> {
             "limits" => set_once(&mut limits, read_limits(form)?, node)?,
             "making" => set_once(&mut making, read_making(form)?, node)?,
             "class" => board.rules.classes.push(class(form)?),
+            "rule" => board.rules.custom.push(custom_rules::read(form)?),
             "outline" => set_once(&mut board.outline, contour(form)?, node)?,
             "cut" => {
                 board.cuts.insert(ids.take(form)?, contour(form)?);
@@ -205,7 +208,7 @@ fn layer_count(form: &mut Form) -> Result<u8, ParseError> {
 /// How a layer inside of the board is called, before its number.
 const INNER: &str = "inner";
 
-fn layer(node: &Node) -> Result<Layer, ParseError> {
+pub(super) fn layer(node: &Node) -> Result<Layer, ParseError> {
     let word = node.as_atom()?;
     let most = Board::MOST_LAYERS - 2;
     let inner = || {
@@ -234,7 +237,7 @@ fn layers(form: &mut Form) -> Result<BTreeSet<Layer>, ParseError> {
 }
 
 /// `:layers top inner1`
-fn layer_parts(layers: &BTreeSet<Layer>) -> Vec<Node<'static>> {
+pub(super) fn layer_parts(layers: &BTreeSet<Layer>) -> Vec<Node<'static>> {
     let names = layers.iter().map(|layer| Node::atom(layer.to_string()));
     [Node::atom(":layers")].into_iter().chain(names).collect()
 }
@@ -242,6 +245,11 @@ fn layer_parts(layers: &BTreeSet<Layer>) -> Vec<Node<'static>> {
 /// Takes a label with a length that may be zero.
 fn length(form: &mut Form, label: &str) -> Result<i64, ParseError> {
     let [node] = form.required(label)?;
+    from_zero(node)
+}
+
+/// A length that may be zero.
+pub(super) fn from_zero(node: &Node) -> Result<i64, ParseError> {
     match node.as_length()? {
         length if length < 0 => Err(node.error("this must not be negative")),
         length => Ok(length),
@@ -568,6 +576,7 @@ fn keepout(form: &mut Form) -> Result<Keepout, ParseError> {
         })
     });
     Ok(Keepout {
+        name: form.optional_string(":name")?.unwrap_or_default(),
         barred: barred.collect::<Result<_, _>>()?,
         layers: layers(form)?,
         contour: contour(form)?,
@@ -575,7 +584,11 @@ fn keepout(form: &mut Form) -> Result<Keepout, ParseError> {
 }
 
 fn keepout_parts(keepout: &Keepout) -> Vec<Node<'_>> {
-    let mut parts = vec![Node::atom(":no")];
+    let mut parts = Vec::new();
+    if !keepout.name.is_empty() {
+        parts.extend([Node::atom(":name"), Node::string(&keepout.name)]);
+    }
+    parts.push(Node::atom(":no"));
     parts.extend((keepout.barred.iter()).map(|barred| Node::atom(barred.as_str())));
     parts.extend(layer_parts(&keepout.layers));
     parts.extend(contour_parts(&keepout.contour));
@@ -692,6 +705,7 @@ pub fn serialize_pcb(board: &Board) -> Result<String, FileError> {
     let Rules {
         defaults,
         classes,
+        custom,
         limits,
         making,
     } = &board.rules;
@@ -704,6 +718,9 @@ pub fn serialize_pcb(board: &Board) -> Result<String, FileError> {
     }
     for class in classes {
         sexpr::write_line(&class_node(class), &mut text);
+    }
+    for rule in custom {
+        sexpr::write_line(&custom_rules::node(rule), &mut text);
     }
     if *limits != Limits::default() {
         sexpr::write_line(&limits_node(*limits), &mut text);

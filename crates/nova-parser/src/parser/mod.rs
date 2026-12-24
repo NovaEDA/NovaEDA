@@ -10,4 +10,5 @@ pub mod project;
 pub mod shelf;
 pub mod sexpr;
 
+mod custom_rules;
 mod figures;
