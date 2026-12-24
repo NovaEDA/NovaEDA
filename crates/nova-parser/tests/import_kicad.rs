@@ -769,3 +769,24 @@ fn says_what_is_wrong() {
     let message = error("own.kicad_sch");
     assert!(message.contains("inside itself"), "{message}");
 }
+
+#[test]
+fn a_long_pad_number_is_not_copied_without_end() {
+    let dir = TempDir::new();
+    let piece = "(gr_line (start 0 0) (end 1 0) (width 0.1))";
+    let board = |number: &str, pieces: usize| {
+        format!(
+            "(kicad_pcb (footprint \"a:A\" (layer \"F.Cu\") (at 0 0)
+             (pad \"{number}\" smd custom (at 0 0) (size 1 1) (layers \"F.Cu\")
+             (options (anchor rect)) (primitives {}))))",
+            piece.repeat(pieces)
+        )
+    };
+    let path = dir.write("a.kicad_pcb", &board(&"a".repeat(100_000), 3000));
+    let Err(error) = import_design(&path) else {
+        panic!("nothing is wrong");
+    };
+    assert!(error.message.contains("too large"), "{error}");
+    let path = dir.write("a.kicad_pcb", &board("1", 3000));
+    assert!(import_design(&path).is_ok());
+}

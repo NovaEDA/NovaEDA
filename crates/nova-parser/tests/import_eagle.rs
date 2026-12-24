@@ -607,3 +607,24 @@ fn says_what_is_wrong() {
     dir.write("rot.sch", schematic(&resistor("R1"), &[(&bad, "")]));
     assert!(error("rot.sch").contains("quarter"), "{}", error("rot.sch"));
 }
+
+#[test]
+fn a_package_is_there_once_whatever_its_users_call_its_library() {
+    let dir = TempDir::new();
+    let elements: String = (0..50)
+        .map(|i| {
+            format!(
+                r#"<element name="U{i}" library="l" library_urn="{i}" package="P" value="" x="0" y="0"/>"#
+            )
+        })
+        .collect();
+    let text = file(&format!(
+        r#"<board><plain/><libraries><library name="l"><packages><package name="P">
+        <smd name="1" x="0" y="0" dx="1" dy="1" layer="1"/></package></packages></library></libraries>
+        <elements>{elements}</elements><signals/></board>"#
+    ));
+    dir.write("a.brd", &text);
+    let design = import_design(dir.0.join("a.brd")).unwrap();
+    assert_eq!(design.project.board.parts.len(), 50);
+    assert_eq!(design.project.libraries.footprints.len(), 1);
+}

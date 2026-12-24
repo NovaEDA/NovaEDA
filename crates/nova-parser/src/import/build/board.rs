@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use nova_core::{Area, Board, Contour, Corner, Footprint, Id, Point, Project, Side, Track};
 
-use super::{Ids, Notes, clean, point, unused};
+use super::{Ids, Notes, Room, clean, point, unused};
 use crate::import::curves::{Curve, lines};
 
 /// The footprints that are used, each once.
@@ -15,6 +15,8 @@ pub(crate) struct Footprints {
     /// `Resistor_SMD:R_0603`.
     known: HashMap<String, Vec<usize>>,
     names: HashSet<String>,
+    /// For what is copied while they are read.
+    pub(crate) room: Room,
 }
 
 impl Footprints {

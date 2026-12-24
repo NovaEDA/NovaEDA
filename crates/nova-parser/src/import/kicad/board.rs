@@ -3,14 +3,15 @@
 use std::collections::HashMap;
 
 use nova_core::{
-    Board, Contour, Footprint, Hole, Id, Ink, InkShape, Land, LandKind, LandShape, Part, Side, Size,
+    Board, Contour, Corner, Footprint, Hole, Id, Ink, InkShape, Land, LandKind, LandShape, Part,
+    Side, Size,
 };
 
 use super::{children, curve, effects, find, is_filled, list, number, pair, word};
 use crate::import::build::board::{Footprints, add_tracks, area_of, outline, turned};
 use crate::import::build::{
-    BOARD_DRAWING, BOARD_TEXT, INNER_TRACK, Ids, Notes, VIA, ZONE, clean, clean_number, length,
-    millidegrees, point,
+    BOARD_DRAWING, BOARD_TEXT, INNER_TRACK, Ids, Notes, Room, VIA, ZONE, clean, clean_number,
+    length, millidegrees, point,
 };
 use crate::import::curves::{self, Curve, Spot, lines};
 use crate::parser::sexpr::{self, FileError, Node, ParseError};
@@ -93,7 +94,11 @@ pub(super) fn read_footprint(
     let Some(("footprint" | "module", items)) = list(&root) else {
         return Err(root.error("this is not a KiCad footprint").into());
     };
-    Ok(footprint(name, items, Side::Top, 0, notes)?)
+    let seen = Seen {
+        side: Side::Top,
+        angle: 0,
+    };
+    Ok(footprint(name, items, seen, &mut Room::default(), notes)?)
 }
 
 /// The ID of a thing, which had another name before KiCad 8.
@@ -151,7 +156,9 @@ fn placed(
         Some([_, _, angle, ..]) => millidegrees(number(angle)?),
         _ => 0,
     };
-    let footprint = footprint(short_name(full_name), items, side, angle, notes)?;
+    let seen = Seen { side, angle };
+    let name = short_name(full_name);
+    let footprint = footprint(name, items, seen, &mut footprints.room, notes)?;
 
     let property = children(items, "property").find_map(|(_, rest)| match rest {
         [name, value, ..] if word(name) == Some("Reference") => word(value),
@@ -181,16 +188,15 @@ fn placed(
     Ok((part, path.map(str::to_string)))
 }
 
-/// Reads the drawing of a footprint as it is seen from its own side. On a
-/// board the angles of pads and texts include that of the footprint, `angle`.
+/// Reads the drawing of a footprint as it is seen from its own side.
 fn footprint(
     name: String,
     items: &[Node],
-    side: Side,
-    angle: u32,
+    seen: Seen,
+    room: &mut Room,
     notes: &mut Notes,
 ) -> Result<Footprint, ParseError> {
-    let (silk, courtyard) = match side {
+    let (silk, courtyard) = match seen.side {
         Side::Top => ("F.SilkS", "F.CrtYd"),
         Side::Bottom => ("B.SilkS", "B.CrtYd"),
     };
@@ -200,14 +206,13 @@ fn footprint(
         about: about.map(clean).filter(|about| !about.is_empty()),
         ..Footprint::default()
     };
-    let seen = Seen { side, angle };
     let mut around: Vec<Curve> = Vec::new();
     for node in items {
         let Some((name, items)) = list(node) else {
             continue;
         };
         if name == "pad" {
-            pad(node, items, seen, &mut footprint, notes)?;
+            pad(node, items, seen, &mut footprint, room, notes)?;
             continue;
         }
         let Some(kind) = name.strip_prefix("fp_") else {
@@ -240,7 +245,8 @@ fn footprint(
 struct Seen {
     /// On the back everything is mirrored top to bottom.
     side: Side,
-    /// How the footprint is turned, which only the angles include.
+    /// How the footprint is turned. On a board the angles of pads and texts
+    /// include that, their positions do not.
     angle: u32,
 }
 
@@ -309,6 +315,7 @@ fn pad(
     items: &[Node],
     seen: Seen,
     footprint: &mut Footprint,
+    room: &mut Room,
     notes: &mut Notes,
 ) -> Result<(), ParseError> {
     let mut words = items.iter().map_while(word);
@@ -391,7 +398,7 @@ fn pad(
             let pieces = find(items, "primitives").unwrap_or_default();
             footprint.lands.push(land.clone());
             for piece in pieces {
-                add_piece(piece, &land, seen, turn, &mut footprint.lands)?;
+                add_piece(piece, &land, seen, turn, &mut footprint.lands, room)?;
             }
             return Ok(());
         }
@@ -410,6 +417,7 @@ fn add_piece(
     seen: Seen,
     turn: u32,
     lands: &mut Vec<Land>,
+    room: &mut Room,
 ) -> Result<(), ParseError> {
     let Some((name, items)) = list(node) else {
         return Ok(());
@@ -434,6 +442,9 @@ fn add_piece(
         LandKind::Back => &[LandKind::Back],
     };
     for outline in inside.into_iter().chain(line) {
+        let corners = outline.corners.len() * size_of::<Corner>();
+        let size = size_of::<Land>() + land.number.len() + corners;
+        (room.take(kinds.len(), size)).map_err(|why| node.error(why))?;
         lands.extend(kinds.iter().map(|&kind| Land {
             number: land.number.clone(),
             kind,

@@ -101,10 +101,16 @@ impl<'a> Libraries<'a> {
 
     /// The library that a part or an element names.
     fn of(&self, node: Xml<'a>) -> Result<&Library<'a>, Wrong> {
+        Ok(self.known(node)?.1)
+    }
+
+    /// The library that a part or an element names, with the name and the
+    /// address that the file gives it.
+    fn known(&self, node: Xml<'a>) -> Result<(&(&'a str, &'a str), &Library<'a>), Wrong> {
         let name = text(node, "library")?;
         let urn = node.attribute("library_urn").unwrap_or_default();
-        (self.all.get(&(name, urn)))
-            .or_else(|| self.all.get(&(name, "")))
+        (self.all.get_key_value(&(name, urn)))
+            .or_else(|| self.all.get_key_value(&(name, "")))
             .ok_or_else(|| Wrong::new(node, format!("there is no library {name:?}")))
     }
 
@@ -116,9 +122,8 @@ impl<'a> Libraries<'a> {
         package: &str,
         footprints: &mut Footprints,
     ) -> Result<String, Wrong> {
-        let library = self.of(node)?;
-        let urn = node.attribute("library_urn").unwrap_or_default();
-        let full_name = format!("{}:{urn}:{package}", text(node, "library")?);
+        let ((name, urn), library) = self.known(node)?;
+        let full_name = format!("{name}:{urn}:{package}");
         if let Some(name) = footprints.name_of(&full_name) {
             return Ok(name.to_string());
         }
