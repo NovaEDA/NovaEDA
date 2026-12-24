@@ -9,20 +9,30 @@
 //!   (wire "3333…" :from 25.4mm 29.21mm :to 25.4mm 36.83mm)
 //!   (label "4444…" :name "VCC" :kind power :at 25.4mm 21.59mm)
 //!   (nc "5555…" :at 25.4mm 44.45mm)
+//!   (bus "7777…" :from 50.8mm 25.4mm :to 50.8mm 50.8mm)
+//!   (block "8888…" :name "Left" :sheet "sheets/Channel.nva_sch" :at 63.5mm 25.4mm :size 25.4mm 25.4mm
+//!     (pin "D[0..7]" :at 63.5mm 30.48mm)
+//!     (ref "R7" "9999…"))
 //!   (drawing "6666…" :text "Status light" :at 12.7mm 12.7mm :size 2mm))
 //! ```
 //!
 //! The name is that of the sheet and can be left out. A symbol may also have
 //! `:footprint "…"` and, if it is mirrored, `:flip yes`. The kind of a label is
-//! `signal`, `global`, `power` or `ground`; `signal` is left out.
+//! `signal`, `global`, `port`, `power` or `ground`; `signal` is left out.
+//!
+//! A `bus` stands for several nets, which a label on it names. A `block` shows
+//! another sheet of the project, given by its file; the name can be left out.
+//! Its pins lead to the ports of that sheet. A `ref` is the reference that a
+//! symbol has when it is reached through the block, with the IDs of the blocks
+//! inside that lead there and of the symbol.
 //!
 //! A drawing is a text or a figure for the reader. It is written as on a board,
 //! but its `:width` can be left out, for a line like the others.
 //!
 //! Every object has a UUID, which stays the same when the object is moved or
-//! renamed. A file is saved with the symbols first, then the wires, the labels,
-//! the no-connect marks and the drawings, each in ID order, so that editing one
-//! object changes one line.
+//! renamed. A file is saved with the symbols first, then the wires, the buses,
+//! the labels, the no-connect marks, the blocks and the drawings, each in ID
+//! order, so that editing one object changes one line.
 //!
 //! [`parse_sch`] reads a file and [`save_sch`] writes one. Which files belong
 //! to a design is in its project file, see [`project`]. See [`sexpr`] for the
@@ -36,17 +46,19 @@ use std::path::Path;
 use uuid::Uuid;
 
 use crate::parser::figures::{plain_ink, plain_ink_parts};
-use crate::parser::sexpr::{self, FileError, Form, Node, check_written};
+use crate::parser::sexpr::{self, FileError, Form, Node, ParseError, check_written};
 use crate::utils::fs::write_replacing;
 
 pub use nova_core::{
-    FIRST_SHEET, Label, LabelKind, NoConnect, PlacedSymbol, Schematic, Sheet, Sketch, Wire,
+    Block, BlockPin, FIRST_SHEET, Label, LabelKind, NoConnect, PlacedSymbol, Schematic, Sheet,
+    Size, Sketch, Wire,
 };
 
 /// The words for the kinds of labels.
-const LABEL_KINDS: [(LabelKind, &str); 4] = [
+const LABEL_KINDS: [(LabelKind, &str); 5] = [
     (LabelKind::Signal, "signal"),
     (LabelKind::Global, "global"),
+    (LabelKind::Port, "port"),
     (LabelKind::Power, "power"),
     (LabelKind::Ground, "ground"),
 ];
@@ -104,7 +116,11 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
             item.end()?;
             continue;
         }
-        if !matches!(name, "symbol" | "wire" | "label" | "nc" | "drawing") {
+        let is_known = matches!(
+            name,
+            "symbol" | "wire" | "bus" | "label" | "nc" | "block" | "drawing"
+        );
+        if !is_known {
             return Err(node.error(format!("unknown entry `{name}`")).into());
         }
         let id_node = item.value("an ID")?;
@@ -137,13 +153,22 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
                 };
                 schematic.symbols.insert(id, symbol);
             }
-            "wire" => {
+            "wire" | "bus" => {
                 let wire = Wire {
                     sheet: FIRST_SHEET,
                     from: item.point(":from")?,
                     to: item.point(":to")?,
                 };
-                schematic.wires.insert(id, wire);
+                let lines = match name {
+                    "bus" => &mut schematic.buses,
+                    _ => &mut schematic.wires,
+                };
+                lines.insert(id, wire);
+            }
+            "block" => {
+                let block = read_block(item)?;
+                schematic.blocks.insert(id, block);
+                continue;
             }
             "label" => {
                 let [name] = item.required(":name")?;
@@ -190,6 +215,52 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
     Ok(schematic)
 }
 
+/// Reads a block after its ID.
+fn read_block(mut item: Form) -> Result<Block, ParseError> {
+    let not_empty = |node: &Node, what: &str| match node.as_string()? {
+        text if text.is_empty() => Err(node.error(format!("{what} must not be empty"))),
+        text => Ok(text),
+    };
+    let [file] = item.required(":sheet")?;
+    let [width, height] = item.required(":size")?;
+    let mut block = Block {
+        sheet: FIRST_SHEET,
+        file: not_empty(file, "the file of a sheet")?,
+        name: item.optional_string(":name")?.unwrap_or_default(),
+        at: item.point(":at")?,
+        size: Size {
+            width: width.as_positive_length()?,
+            height: height.as_positive_length()?,
+        },
+        pins: Vec::new(),
+        references: Default::default(),
+    };
+    for node in item.finish()? {
+        let mut item = Form::new(node)?;
+        match item.name() {
+            "pin" => {
+                let name = not_empty(item.value("a name")?, "the name of a pin")?;
+                let at = item.point(":at")?;
+                block.pins.push(BlockPin { name, at });
+            }
+            "ref" => {
+                let reference = item.value("a reference")?.as_string()?;
+                let path = item.rest().iter().map(Node::as_id);
+                let path = path.collect::<Result<Vec<_>, _>>()?;
+                if path.is_empty() {
+                    return Err(node.error("a reference needs the ID of its symbol"));
+                }
+                if block.references.insert(path, reference).is_some() {
+                    return Err(node.error("this symbol is there twice"));
+                }
+            }
+            name => return Err(node.error(format!("unknown entry `{name}` in a block"))),
+        }
+        item.end()?;
+    }
+    Ok(block)
+}
+
 /// Writes a schematic of one sheet as `.nva_sch` text.
 ///
 /// # Errors
@@ -203,7 +274,9 @@ pub fn serialize_sch(schematic: &Schematic) -> Result<String, FileError> {
     };
     let symbols: Vec<_> = schematic.symbols.iter().collect();
     let wires: Vec<_> = schematic.wires.iter().collect();
+    let buses: Vec<_> = schematic.buses.iter().collect();
     let labels: Vec<_> = schematic.labels.iter().collect();
+    let blocks: Vec<_> = schematic.blocks.iter().collect();
     let marks: Vec<_> = schematic.no_connects.iter().collect();
     let sketches: Vec<_> = schematic.sketches.iter().collect();
     let mut text = sexpr::document_start("schematic");
@@ -212,9 +285,11 @@ pub fn serialize_sch(schematic: &Schematic) -> Result<String, FileError> {
         sexpr::write_line(&name, &mut text);
     }
     sexpr::write_lines(&symbols, |&(id, symbol)| symbol_node(id, symbol), &mut text);
-    sexpr::write_lines(&wires, |&(id, wire)| wire_node(id, wire), &mut text);
+    sexpr::write_lines(&wires, |&(id, wire)| wire_node("wire", id, wire), &mut text);
+    sexpr::write_lines(&buses, |&(id, bus)| wire_node("bus", id, bus), &mut text);
     sexpr::write_lines(&labels, |&(id, label)| label_node(id, label), &mut text);
     sexpr::write_lines(&marks, |&(id, mark)| mark_node(id, mark), &mut text);
+    sexpr::write_lines(&blocks, |&(id, block)| block_node(id, block), &mut text);
     sexpr::write_lines(
         &sketches,
         |&(id, sketch)| sketch_node(id, sketch),
@@ -271,7 +346,7 @@ fn label_kind(word: &Node) -> Result<LabelKind, sexpr::ParseError> {
     (LABEL_KINDS.iter())
         .find(|(_, name)| *name == text)
         .map(|(kind, _)| *kind)
-        .ok_or_else(|| word.error("`:kind` is one of signal, global, power, ground"))
+        .ok_or_else(|| word.error("`:kind` is one of signal, global, port, power, ground"))
 }
 
 fn label_node<'a>(id: &Uuid, label: &'a Label) -> Node<'a> {
@@ -297,11 +372,36 @@ fn sketch_node<'a>(id: &Uuid, sketch: &'a Sketch) -> Node<'a> {
     Node::list("drawing", parts)
 }
 
-fn wire_node(id: &Uuid, wire: &Wire) -> Node<'static> {
+fn block_node<'a>(id: &Uuid, block: &'a Block) -> Node<'a> {
+    let mut parts = vec![Node::string(id.to_string())];
+    if !block.name.is_empty() {
+        parts.extend([Node::atom(":name"), Node::string(&block.name)]);
+    }
+    parts.extend([Node::atom(":sheet"), Node::string(&block.file)]);
+    parts.extend(Node::point(":at", block.at));
+    let Size { width, height } = block.size;
+    parts.extend([
+        Node::atom(":size"),
+        Node::length(width),
+        Node::length(height),
+    ]);
+    parts.extend(block.pins.iter().map(|pin| {
+        let [label, x, y] = Node::point(":at", pin.at);
+        Node::list("pin", [Node::string(&pin.name), label, x, y])
+    }));
+    parts.extend(block.references.iter().map(|(path, reference)| {
+        let path = path.iter().map(|id| Node::string(id.to_string()));
+        Node::list("ref", [Node::string(reference)].into_iter().chain(path))
+    }));
+    Node::list("block", parts)
+}
+
+/// A wire or a bus.
+fn wire_node(name: &'static str, id: &Uuid, wire: &Wire) -> Node<'static> {
     let mut parts = vec![Node::string(id.to_string())];
     parts.extend(Node::point(":from", wire.from));
     parts.extend(Node::point(":to", wire.to));
-    Node::list("wire", parts)
+    Node::list(name, parts)
 }
 
 /// Saves a schematic of one sheet, replacing the file in one step.
