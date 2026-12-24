@@ -81,9 +81,12 @@ pub fn slabs_while<L: AsRef<[Point]>>(
         pieces.push([at(left, from), at(right, from), at(right, to), at(left, to)]);
     };
     // The sides that cross the level, from left to right, and the pieces
-    // between them, each with the level it begins at.
+    // between them, each with the level it begins at. Which piece begins at a
+    // side is also kept with that side, together with the level it was seen at
+    // last, so that it need not be looked for.
     let mut crossing: Vec<(f64, usize)> = Vec::new();
     let mut open: Vec<(usize, usize, i64)> = Vec::new();
+    let mut begun: Vec<Option<(usize, i64, i64)>> = vec![None; sides.len()];
     let mut next = 0;
     for ends in levels.windows(2) {
         let (from, to) = (ends[0], ends[1]);
@@ -97,27 +100,30 @@ pub fn slabs_while<L: AsRef<[Point]>>(
             *x = sides[*index].slanted(middle);
         }
         crossing.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        let mut looked_at = crossing.len();
         // Those that go on between the same sides stay one piece.
-        let mut before = std::mem::take(&mut open).into_iter().peekable();
+        let before = std::mem::take(&mut open);
         for [(_, left), (_, right)] in crossing.as_chunks().0 {
             let (left, right) = (*left, *right);
-            let is_same = |piece: &(usize, usize, i64)| (piece.0, piece.1) == (left, right);
-            let known = before.clone().position(|piece| is_same(&piece));
-            looked_at += known.unwrap_or(before.len());
-            open.push(match known {
-                Some(count) => {
-                    before
-                        .by_ref()
-                        .take(count)
-                        .for_each(|piece| close(piece, from));
-                    before.next().expect("it was found")
-                }
-                None => (left, right, from),
-            });
+            let since = match begun[left] {
+                Some((same, since, _)) if same == right => since,
+                _ => from,
+            };
+            begun[left] = Some((right, since, from));
+            open.push((left, right, since));
         }
-        before.for_each(|piece| close(piece, from));
-        if !goes_on(looked_at) {
+        for piece in &before {
+            let (left, right, since) = *piece;
+            if begun[left] != Some((right, since, from)) {
+                close(*piece, from);
+            }
+        }
+        // A piece that ends must not be taken up again further down.
+        for (left, ..) in &before {
+            if begun[*left].is_some_and(|(_, _, seen)| seen != from) {
+                begun[*left] = None;
+            }
+        }
+        if !goes_on(crossing.len() + before.len()) {
             return None;
         }
     }
