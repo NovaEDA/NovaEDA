@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Alike, Arrangement, Caption, Command, Contour, Drawing, Footprint, History, Id, Ink, InkShape,
-    Keepout, Land, LandKind, LandShape, Layer, Part, PlacedSymbol, Plane, Point, Project, Side,
-    Size, Text, Track, Via, Zone,
+    Alike, Arrangement, Caption, Command, Contour, Drawing, FIRST_SHEET, Footprint, History, Id,
+    Ink, InkShape, Keepout, Land, LandKind, LandShape, Layer, Part, PlacedSymbol, Plane, Point,
+    Project, Side, Size, Text, Track, Via, Zone,
 };
 use nova_layout::{BoardEditor, BoardItem, BoardTool, Figure, Film, Place, Step, films_of};
 
@@ -759,6 +759,7 @@ fn all_that_is_alike_is_selected() {
 
 fn symbol() -> PlacedSymbol {
     PlacedSymbol {
+        sheet: FIRST_SHEET,
         lib: None,
         reference: "R1".into(),
         value: String::new(),

@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nova_core::{
-    Barred, Caption, Contour, Drawing, Footprint, Hole, Id, Ink, InkShape, Joint, Keepout, Land,
-    LandKind, LandShape, Layer, NetClass, Part, PlacedSymbol, Plane, Point, Project, Side, Size,
-    Sizes, Text, Track, Via, Zone, distance,
+    Barred, Caption, Contour, Drawing, FIRST_SHEET, Footprint, Hole, Id, Ink, InkShape, Joint,
+    Keepout, Land, LandKind, LandShape, Layer, NetClass, Part, PlacedSymbol, Plane, Point, Project,
+    Side, Size, Sizes, Text, Track, Via, Zone, distance,
 };
 use nova_layout::{BoardItem, Fault, Level, Rule, drc};
 
@@ -816,6 +816,7 @@ fn the_rules_keep_to_the_limits() {
 fn the_board_is_as_the_schematic_says() {
     let mut project = design();
     let symbol = |reference: &str, footprint: &str| PlacedSymbol {
+        sheet: FIRST_SHEET,
         lib: None,
         reference: reference.into(),
         value: String::new(),

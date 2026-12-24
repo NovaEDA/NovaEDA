@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Area, Contour, Footprint, History, Id, Label, LabelKind, Land, Layer, NetClass, Part,
-    PlacedSymbol, Point, Project, Side, Size, Sizes, Track, Via, Wire, Zone,
+    Area, Contour, FIRST_SHEET, Footprint, History, Id, Label, LabelKind, Land, Layer, NetClass,
+    Part, PlacedSymbol, Point, Project, Side, Size, Sizes, Track, Via, Wire, Zone,
 };
 use nova_layout::{BoardUpdate, Place, UpdateOptions, area_of, footprint_marks, update_board};
 use nova_parser::parser::sym_parser::parse_sym_str;
@@ -37,6 +37,7 @@ const SYMBOLS: &str = r#"(symbols "std"
 
 fn symbol(reference: &str, x: i64) -> PlacedSymbol {
     PlacedSymbol {
+        sheet: FIRST_SHEET,
         lib: Some("std/R".into()),
         reference: reference.into(),
         value: String::new(),
@@ -49,6 +50,7 @@ fn symbol(reference: &str, x: i64) -> PlacedSymbol {
 
 fn label(name: &str, at: Point) -> Label {
     Label {
+        sheet: FIRST_SHEET,
         name: name.into(),
         kind: LabelKind::Signal,
         at,
@@ -87,6 +89,7 @@ fn project() -> Project {
         project.schematic.labels.insert(id(10 + number), sda);
     }
     let wire = Wire {
+        sheet: FIRST_SHEET,
         from: mm(10, 5),
         to: mm(20, 5),
     };
@@ -393,6 +396,7 @@ fn nets_without_a_label_keep_the_name_that_the_board_has() {
 
     // One more pin joins; the net keeps its name.
     let wire = Wire {
+        sheet: FIRST_SHEET,
         from: mm(20, 5),
         to: mm(30, 5),
     };
@@ -418,6 +422,7 @@ fn a_split_net_gets_a_name_for_each_side() {
     // R1.2 and R2.2 are joined; so are now R3.2 and R4.2.
     project.schematic.symbols.insert(id(4), symbol("R4", 40));
     let wire = |from, to| Wire {
+        sheet: FIRST_SHEET,
         from: mm(from, 5),
         to: mm(to, 5),
     };
