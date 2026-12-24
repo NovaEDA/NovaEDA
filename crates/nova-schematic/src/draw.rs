@@ -147,6 +147,9 @@ impl Figure {
 pub struct Item {
     /// The object. Dots where wires join have none.
     pub id: Option<Id>,
+    /// Which pin of the symbol it shows, counted from 0 in drawing order.
+    /// Only the lines and texts of pins have one.
+    pub pin: Option<usize>,
     /// What the figure is part of.
     pub layer: Layer,
     /// The shape.
@@ -269,7 +272,12 @@ pub(crate) fn mark_items(id: Option<Id>, at: Point, items: &mut Vec<Item>) {
 }
 
 fn push(items: &mut Vec<Item>, id: Option<Id>, layer: Layer, figure: Figure) {
-    items.push(Item { id, layer, figure });
+    items.push(Item {
+        id,
+        pin: None,
+        layer,
+        figure,
+    });
 }
 
 /// The points where three or more ends of wires and pins meet, counting a wire
@@ -324,9 +332,11 @@ pub fn symbol_items(
     items: &mut Vec<Item>,
 ) {
     let first = items.len();
+    // The texts of the pins, each with its pin.
     let mut texts = Vec::new();
     match info {
         Some(info) => {
+            let mut pins = 0;
             for shape in &info.shapes {
                 match shape {
                     Shape::Box { from, to } => {
@@ -365,8 +375,15 @@ pub fn symbol_items(
                             from: end,
                             to: body,
                         };
-                        push(items, id, Layer::Pin, figure);
-                        texts.extend(pin_texts(end, body, &pin.number, pin.name.as_deref()));
+                        items.push(Item {
+                            id,
+                            pin: Some(pins),
+                            layer: Layer::Pin,
+                            figure,
+                        });
+                        let own = pin_texts(end, body, &pin.number, pin.name.as_deref());
+                        texts.extend(own.into_iter().map(|figure| (Some(pins), figure)));
+                        pins += 1;
                     }
                 }
             }
@@ -383,14 +400,20 @@ pub fn symbol_items(
                 push(items, id, Layer::Symbol, figure);
             }
             let name = symbol.lib.clone().unwrap_or_else(|| "?".to_string());
-            texts.push(text_figure(symbol.at, name, PIN_TEXT, Anchor::Middle));
+            let name = text_figure(symbol.at, name, PIN_TEXT, Anchor::Middle);
+            texts.push((None, name));
         }
     }
 
     // The reference and value are put clear of the lines.
     let body = around(items[first..].iter());
-    for figure in texts {
-        push(items, id, Layer::PinText, figure);
+    for (pin, figure) in texts {
+        items.push(Item {
+            id,
+            pin,
+            layer: Layer::PinText,
+            figure,
+        });
     }
     let (low, high) = body.unwrap_or((symbol.at, symbol.at));
     let (wide, tall) = (high.x - low.x, high.y - low.y);

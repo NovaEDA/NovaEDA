@@ -9,6 +9,7 @@
 
 mod draw;
 mod editor;
+mod highlight;
 mod pdf;
 mod pick;
 mod svg;
@@ -17,6 +18,7 @@ mod tool;
 
 pub use draw::{Anchor, Drawing, Figure, Item, Layer, draw, symbol_items};
 pub use editor::{EditError, Editor, GRID, snap};
+pub use highlight::Highlight;
 pub use pdf::to_pdf;
 pub use svg::to_svg;
 pub use tool::Tool;

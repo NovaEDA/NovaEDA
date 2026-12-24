@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use nova_core::{Command, CommandError, History, Id, Object, Point, Project};
 
 use crate::pick::Index;
-use crate::{Drawing, Tool, draw};
+use crate::{Drawing, Highlight, Tool, draw};
 
 pub(crate) use add::path;
 
@@ -79,6 +79,8 @@ pub struct Editor {
     /// What the selection turns about. It is kept while the same objects are
     /// turned again, so that four turns bring them back.
     pivot: Option<Point>,
+    /// The net that is shown apart from the others.
+    pub(crate) highlight: Option<Highlight>,
 }
 
 impl Editor {
@@ -98,6 +100,7 @@ impl Editor {
             index,
             revision: 0,
             pivot: None,
+            highlight: None,
         }
     }
 
@@ -182,6 +185,7 @@ impl Editor {
         selection.retain(|id| self.object(*id).is_some());
         self.selection = selection;
         self.pivot = None;
+        self.follow_highlight();
     }
 
     fn commit(&mut self, name: impl Into<String>, commands: Vec<Command>) -> Result<(), EditError> {

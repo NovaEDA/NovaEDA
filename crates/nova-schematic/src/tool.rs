@@ -35,6 +35,8 @@ pub enum Tool {
     },
     /// Marks pins that are not to be connected.
     NoConnect,
+    /// Shows the net that is clicked apart from the others.
+    Highlight,
 }
 
 impl Editor {
@@ -97,6 +99,9 @@ impl Editor {
                 let at = self.connect_point(at, tolerance);
                 self.add_no_connect(at)?;
             }
+            Tool::Highlight => {
+                self.highlight_at(at, tolerance);
+            }
         }
         Ok(())
     }
@@ -105,12 +110,13 @@ impl Editor {
     pub fn preview(&self, cursor: Point, tolerance: i64) -> Vec<Item> {
         let mut items = Vec::new();
         match &self.tool {
-            Tool::Select => {}
+            Tool::Select | Tool::Highlight => {}
             Tool::Wire { from } => {
                 if let Some(from) = from {
                     let to = self.connect_point(cursor, tolerance);
                     items.extend(path(*from, to).into_iter().map(|wire| Item {
                         id: None,
+                        pin: None,
                         layer: Layer::Wire,
                         figure: Figure::Line {
                             from: wire.from,
@@ -149,11 +155,14 @@ impl Editor {
     }
 
     /// Steps back: ends the wire being drawn, or else puts the tool away, or
-    /// else clears the selection.
+    /// else clears the selection and the highlighted net.
     pub fn cancel(&mut self) {
         match &self.tool {
             Tool::Wire { from: Some(_) } => self.tool = Tool::Wire { from: None },
-            Tool::Select => self.select([]),
+            Tool::Select => {
+                self.select([]);
+                self.clear_highlight();
+            }
             _ => self.tool = Tool::Select,
         }
     }

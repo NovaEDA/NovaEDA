@@ -173,7 +173,7 @@ fn length(a: Point, b: Point) -> i64 {
 }
 
 /// How far a point is from what a figure shows.
-fn distance(figure: &Figure, point: Point) -> i64 {
+pub(crate) fn distance(figure: &Figure, point: Point) -> i64 {
     match figure {
         Figure::Line { from, to } => {
             let (ax, ay) = (from.x as f64, from.y as f64);
