@@ -99,7 +99,14 @@ impl Scene {
             if ink.width == 0 && !ink.shape.is_filled() {
                 ink.width = THIN;
             }
-            let figure = ink_figure(&ink, &Place::LIBRARY);
+            let mut figure = ink_figure(&ink, &Place::LIBRARY);
+            if let Figure::Letters { side, .. } = &mut figure {
+                *side = match drawing.plane {
+                    Plane::Copper(layer) => layer.side().unwrap_or_default(),
+                    Plane::Ink(side) => side,
+                    Plane::Note => Side::Top,
+                };
+            }
             sketch.add(BoardItem::Object(*id), Mark { film, figure });
         }
         for (id, contour) in board.edges() {
@@ -306,9 +313,10 @@ impl Sketch {
         }
         // The area as the footprint says it, or else what is around it.
         let own = footprint_marks(footprint, &Place::LIBRARY);
-        let around = area_of(own.iter().filter(|mark| {
-            !matches!(mark.figure, Figure::Text(_)) || matches!(mark.film, Film::Number(_))
-        }));
+        let around = area_of(
+            own.iter()
+                .filter(|mark| !matches!(mark.figure, Figure::Letters { .. })),
+        );
         let points = match &footprint.keepout {
             Some(area) => area.points(),
             None => corners(around.unwrap_or_default()),
@@ -329,6 +337,9 @@ fn corners(area: Area) -> Vec<Point> {
     Contour::rectangle(area.from, area.to).points()
 }
 
+/// How wide the pen is that prints references, in hundredths of their size.
+const CAPTION_PEN: i64 = 15;
+
 /// The reference that is printed beside a part.
 fn caption_mark(part: &Part) -> Option<Mark> {
     let caption = part.caption?;
@@ -341,6 +352,10 @@ fn caption_mark(part: &Part) -> Option<Mark> {
     };
     Some(Mark {
         film: Film::Ink(part.side),
-        figure: Figure::Text(Place::from(part).text(&text)),
+        figure: Figure::Letters {
+            text: Place::from(part).text(&text),
+            width: caption.size.saturating_mul(CAPTION_PEN) / 100,
+            side: part.side,
+        },
     })
 }

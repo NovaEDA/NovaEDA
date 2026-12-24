@@ -9,6 +9,7 @@ mod check;
 mod copper;
 mod draw;
 mod footprint;
+mod letters;
 mod shape;
 mod update;
 
@@ -20,5 +21,6 @@ pub use check::{Fault, Level, Rule, drc};
 pub use copper::{Air, Bore, Copper, Fill, Filler, Layers, Links, Metal, Owner, fill};
 pub use draw::{Figure, Film, Mark, Place, area_of, drill, footprint_marks, land};
 pub use footprint::{FootprintEditor, FootprintError, FootprintTool, Piece, PieceId};
+pub use letters::{letters, letters_on};
 pub use shape::{Blob, Gap, Island};
 pub use update::{BoardUpdate, Change, UpdateOptions, caption_of, update_board};

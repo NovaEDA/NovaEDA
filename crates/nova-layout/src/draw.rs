@@ -74,8 +74,17 @@ pub enum Figure {
         /// How wide the pen is.
         width: i64,
     },
-    /// A line of text.
+    /// A line of text of the screen.
     Text(Text),
+    /// A text that is on the board, written with a round pen.
+    Letters {
+        /// The text as it is read from the front.
+        text: Text,
+        /// How wide the pen is.
+        width: i64,
+        /// The side that it is on, from which it is to be read.
+        side: Side,
+    },
 }
 
 /// A form on a film.
@@ -107,7 +116,9 @@ impl Figure {
                 let area = Area::around(points.iter().copied()).unwrap_or_default();
                 grown(area, width / 2)
             }
-            Figure::Text(text) => Area::around(text.corners()).unwrap_or_default(),
+            Figure::Text(text) | Figure::Letters { text, .. } => {
+                Area::around(text.corners()).unwrap_or_default()
+            }
         }
     }
 
@@ -130,7 +141,9 @@ impl Figure {
                     .fold(f64::INFINITY, f64::min);
                 (nearest - *width as f64 / 2.0).max(0.0)
             }
-            Figure::Text(text) => Blob::polygon(text.corners().to_vec()).distance(point),
+            Figure::Text(text) | Figure::Letters { text, .. } => {
+                Blob::polygon(text.corners().to_vec()).distance(point)
+            }
         }
     }
 }
@@ -382,6 +395,10 @@ pub(crate) fn ink_figure(ink: &Ink, place: &Place) -> Figure {
             filled: *filled,
             width,
         },
-        InkShape::Text(text) => Figure::Text(place.text(text)),
+        InkShape::Text(text) => Figure::Letters {
+            text: place.text(text),
+            width,
+            side: place.side,
+        },
     }
 }

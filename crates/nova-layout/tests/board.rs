@@ -172,7 +172,7 @@ impl Desk {
 fn texts_on(desk: &Desk, film: Film) -> Vec<String> {
     let marks = desk.editor.scene().on(film).iter();
     let texts = marks.filter_map(|mark| match &mark.mark.figure {
-        Figure::Text(text) => Some(text.text.clone()),
+        Figure::Text(text) | Figure::Letters { text, .. } => Some(text.text.clone()),
         _ => None,
     });
     texts.collect()
@@ -439,7 +439,7 @@ fn a_reference_goes_where_it_is_moved_to() {
         let turn = |desk: &Desk| {
             let marks = desk.editor.scene().on(Film::Ink(side)).iter();
             let mut text = marks.filter_map(|mark| match &mark.mark.figure {
-                Figure::Text(text) => Some(text.clone()),
+                Figure::Letters { text, .. } => Some(text.clone()),
                 _ => None,
             });
             let Text { turn, .. } = text.next_back().unwrap();

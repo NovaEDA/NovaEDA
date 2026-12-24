@@ -7,11 +7,10 @@ mod links;
 
 use std::collections::HashMap;
 
-use nova_core::{
-    Area, Board, Contour, Footprint, Id, Ink, Joint, LandKind, Layer, Plane, Project, Side,
-};
+use nova_core::{Area, Board, Contour, Footprint, Id, Ink, Joint, LandKind, Layer, Plane, Project};
 
 use crate::draw::ink_figure;
+use crate::letters::{letters_blob, letters_on};
 use crate::shape::{Tree, grown};
 use crate::{Blob, Figure, Place, drill, land as land_copper};
 
@@ -384,16 +383,17 @@ pub(crate) fn is_same_net(a: Option<u32>, b: Option<u32>) -> bool {
 
 /// What is drawn in copper. A text counts as all of the rectangle around it.
 fn ink_copper(ink: &Ink, layer: Layer) -> impl Iterator<Item = Blob> {
-    let mut figure = ink_figure(ink, &Place::LIBRARY);
-    if let Figure::Text(text) = &mut figure
-        && layer.side() == Some(Side::Bottom)
-    {
-        *text = text.turned(0, true);
-    }
-    figure_blobs(&figure).into_iter()
+    let blobs = match ink_figure(ink, &Place::LIBRARY) {
+        Figure::Letters { text, width, .. } => {
+            let side = layer.side().unwrap_or_default();
+            vec![letters_blob(&text, width, side)]
+        }
+        figure => figure_blobs(&figure),
+    };
+    blobs.into_iter()
 }
 
-/// What a figure is made of. A text counts as all of the rectangle around it.
+/// What a figure is made of.
 pub(crate) fn figure_blobs(figure: &Figure) -> Vec<Blob> {
     match figure {
         Figure::Blob(blob) => vec![blob.clone()],
@@ -417,6 +417,12 @@ pub(crate) fn figure_blobs(figure: &Figure) -> Vec<Blob> {
                 .collect()
         }
         Figure::Text(text) => vec![Blob::polygon(text.corners().to_vec())],
+        Figure::Letters { text, width, side } => {
+            let lines = letters_on(text, *side);
+            (lines.iter().flat_map(|line| line.windows(2)))
+                .map(|ends| Blob::line(ends[0], ends[1], *width))
+                .collect()
+        }
     }
 }
 
