@@ -1,6 +1,7 @@
 //! The language of the window. Its texts are in YAML files, of which the
 //! English one is built in.
 
+use nova_core::PenKind;
 use serde::Deserialize;
 use serde_yaml_ng::Value;
 
@@ -54,7 +55,7 @@ texts! {
     actions: Actions {
         undo, undo_history, redo, redo_history, rotate, flip, number, check, fit, net_name,
     }
-    buttons: Buttons { save, save_as, discard, cancel, close, ok, place, create, edit }
+    buttons: Buttons { save, save_as, discard, cancel, close, ok, place, create, edit, choose }
     properties: Properties {
         title, nothing, many, reference, value, footprint, name, kind, signal, power, ground, wire,
         no_connect, open_data_sheet,
@@ -71,16 +72,17 @@ texts! {
         text, size, align, left, middle, right, turn, radius, filled, no_length, no_size, no_gap,
         no_angle, no_text,
     }
+    repeat: RepeatTexts { title, columns, rows, column_pitch, row_pitch, no_count }
     symbol: SymbolTexts {
         canvas, pin, properties, many, shared, no_pins, prefix, maker, order_code, direction,
-        right, left, up, down, length, new, save_as, library, libraries, group,
+        right, left, up, down, length, edit_pins, all_pins, paste, side, top, bottom, new_pin,
+        remove, new, save_as, library, libraries, group,
         groups, name, taken, missing,
     }
     footprint: FootprintTexts {
         canvas, properties, many, model, pad, pads, no_pads, through_pad, hole, courtyard, surface,
         back, through, shape, rectangle, round, oval, width, height, corner, hole_width,
-        hole_height, line_width, grid, repeat, columns, rows, column_pitch, row_pitch, no_count,
-        choose, new, save_as, taken, missing,
+        hole_height, line_width, grid, pick, choose, new, save_as, taken, missing,
     }
     board: BoardTexts {
         canvas, show_board, show_schematic, layers, shown, top, inner, bottom, thru, drill,
@@ -113,6 +115,20 @@ texts! {
 impl Default for Texts {
     fn default() -> Self {
         serde_yaml_ng::from_str(ENGLISH).expect("the built-in language is complete")
+    }
+}
+
+impl ShapeTexts {
+    /// What a pen draws.
+    pub(crate) fn of(&self, kind: PenKind) -> &str {
+        match kind {
+            PenKind::Line => &self.line,
+            PenKind::Arc => &self.arc,
+            PenKind::Circle => &self.circle,
+            PenKind::Box => &self.r#box,
+            PenKind::Polygon => &self.polygon,
+            PenKind::Text => &self.text,
+        }
     }
 }
 

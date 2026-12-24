@@ -88,20 +88,13 @@ impl ToolKind {
     }
 
     fn name(self, texts: &Texts) -> &str {
-        let (words, shapes) = (&texts.board, &texts.shapes);
+        let words = &texts.board;
         match self {
             ToolKind::Select => &texts.tools.select,
             ToolKind::Route => &words.route,
             ToolKind::Via => &words.add_via,
             ToolKind::Hole => &words.add_hole,
-            ToolKind::Pen(kind) => match kind {
-                PenKind::Line => &shapes.line,
-                PenKind::Arc => &shapes.arc,
-                PenKind::Circle => &shapes.circle,
-                PenKind::Box => &shapes.r#box,
-                PenKind::Polygon => &shapes.polygon,
-                PenKind::Text => &shapes.text,
-            },
+            ToolKind::Pen(kind) => texts.shapes.of(kind),
         }
     }
 }

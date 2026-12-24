@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, Key, Modifiers, Role};
 use egui_kittest::kittest::Queryable;
 use nova_app::NovaApp;
-use nova_core::{Direction, Pin, PinKind, Point, Shape, SymbolInfo};
+use nova_core::{Direction, PenKind, Pin, PinKind, Point, Shape, SymbolInfo};
 use nova_parser::parser::sym_parser::parse_sym;
 use nova_schematic::{FINE_GRID, SymbolEditor, SymbolTool, Tool};
 
@@ -58,6 +58,12 @@ fn resistor(window: &mut Window) {
     editor.select([id]);
     window.run();
     menu(window, "Design", "Edit symbol…");
+}
+
+/// Whether the pen for this is in hand, with nothing begun.
+fn has_pen(window: &Window, kind: PenKind) -> bool {
+    let editor = drawing(window);
+    *editor.tool() == editor.pen_tool(kind)
 }
 
 fn click(window: &mut Window, point: Point) {
@@ -120,18 +126,30 @@ fn the_drawing_tools_are_in_the_column_and_have_keys() {
     let mut window = project(&dir);
     new_symbol(&mut window);
     let sheet = window.get_by_label("Symbol drawing").rect();
-    for name in ["Select", "Line", "Box", "Pin"] {
+    let tools = [
+        "Select", "Pin", "Line", "Arc", "Circle", "Box", "Polygon", "Text",
+    ];
+    for name in tools {
         let tool = window.get_by_label(name).rect();
         assert!(tool.right() <= sheet.left(), "{name}");
     }
     // Those of the sheet are away with it.
     assert!(window.query_by_label("Wire").is_none());
     button(&mut window, "Line");
-    assert_eq!(*drawing(&window).tool(), SymbolTool::Line { from: None });
+    assert!(has_pen(&window, PenKind::Line));
     press(&mut window, Key::Escape);
     assert_eq!(*drawing(&window).tool(), SymbolTool::Select);
-    press(&mut window, Key::L);
-    assert_eq!(*drawing(&window).tool(), SymbolTool::Line { from: None });
+    for (key, kind) in [
+        (Key::L, PenKind::Line),
+        (Key::A, PenKind::Arc),
+        (Key::C, PenKind::Circle),
+        (Key::B, PenKind::Box),
+        (Key::G, PenKind::Polygon),
+        (Key::X, PenKind::Text),
+    ] {
+        press(&mut window, key);
+        assert!(has_pen(&window, kind), "{key:?}");
+    }
     // W is the wire on the sheet and nothing here.
     press(&mut window, Key::W);
     let sheet_tool = window.state().editor().unwrap().tool();
@@ -157,7 +175,7 @@ fn boxes_and_lines_can_be_dragged() {
     drag(&mut window, from, to);
     assert_eq!(drawing(&window).shapes().len(), 2);
     // A dragged line ends where it is let go.
-    assert_eq!(*drawing(&window).tool(), SymbolTool::Line { from: None });
+    assert!(has_pen(&window, PenKind::Line));
     // Given up on the way, nothing is drawn.
     let (from, on) = (screen(&window, g(-4, 6)), screen(&window, g(4, 6)));
     window.hover_at(from);
@@ -169,7 +187,7 @@ fn boxes_and_lines_can_be_dragged() {
     window.drop_at(on);
     window.run();
     assert_eq!(drawing(&window).shapes().len(), 2);
-    assert_eq!(*drawing(&window).tool(), SymbolTool::Line { from: None });
+    assert!(has_pen(&window, PenKind::Line));
 }
 
 #[test]
@@ -554,6 +572,15 @@ fn pictures_of_the_symbol_editor() {
     press(&mut window, Key::Escape);
     press(&mut window, Key::Escape);
     write(&mut window, "symbol.png");
+    button(&mut window, "Edit pins…");
+    paste(
+        &mut window,
+        "4\tGND\tPower input\tBottom\n5\tPG\tOpen drain\tRight",
+    );
+    write(&mut window, "symbol-pins.png");
+    answer(&mut window, "OK");
+    press(&mut window, Key::Home);
+    write(&mut window, "symbol-from-pins.png");
 }
 
 #[test]
@@ -567,10 +594,10 @@ fn lines_lie_on_a_finer_grid_than_pins() {
     };
     press(&mut window, Key::L);
     click(&mut window, near);
-    assert_eq!(
-        *drawing(&window).tool(),
-        SymbolTool::Line { from: Some(near) }
-    );
+    let SymbolTool::Draw(pen) = drawing(&window).tool() else {
+        panic!("{:?}", drawing(&window).tool());
+    };
+    assert_eq!(pen.begun(), [near]);
 }
 
 #[test]
@@ -597,4 +624,201 @@ fn the_drawing_stays_where_it_is_whatever_is_selected() {
     command(&mut window, Key::A);
     let now = window.get_by_label("Symbol drawing").rect();
     assert_eq!(now, before);
+}
+
+/// Clicks a button of the popup that is open.
+fn answer(window: &mut Window, label: &str) {
+    let dialog = window.get_by_role(Role::Dialog);
+    (dialog.get_by_role_and_label(Role::Button, label)).click();
+    window.run();
+}
+
+fn paste(window: &mut Window, text: &str) {
+    window.event(egui::Event::Paste(text.to_string()));
+    window.run();
+}
+
+#[test]
+fn circles_polygons_and_texts_are_drawn_in_the_window() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    new_symbol(&mut window);
+    press(&mut window, Key::C);
+    let (from, to) = (screen(&window, g(0, 0)), screen(&window, g(3, 0)));
+    drag(&mut window, from, to);
+    press(&mut window, Key::G);
+    for at in [g(-2, 5), g(2, 5), g(0, 7), g(-2, 5)] {
+        click(&mut window, at);
+    }
+    press(&mut window, Key::X);
+    click(&mut window, g(0, -5));
+    // What it says is typed right away.
+    retype(&mut window, "Text", "LDO");
+    press(&mut window, Key::Enter);
+    let shapes = drawing(&window).shapes();
+    assert!(matches!(shapes[0], Shape::Circle { radius, .. } if radius == g(3, 0).x));
+    assert!(matches!(&shapes[1], Shape::Polygon { contour, .. } if contour.corners.len() == 3));
+    assert!(matches!(&shapes[2], Shape::Text(text) if text.text == "LDO"));
+
+    // All of it is in the file.
+    command(&mut window, Key::S);
+    let saved = parse_sym(dir.path("blink/lib/mine.nva_sym")).unwrap();
+    let saved = &saved.get("Sensor/LDR").unwrap().shapes;
+    assert_eq!(saved, drawing(&window).shapes());
+}
+
+#[test]
+fn pins_are_duplicated_and_repeated() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    new_symbol(&mut window);
+    press(&mut window, Key::P);
+    click(&mut window, g(-4, 0));
+    retype(&mut window, "Name", "D0");
+    press(&mut window, Key::Enter);
+    button(&mut window, "Repeat…");
+    retype(&mut window, "Rows", "3");
+    answer(&mut window, "Repeat");
+    assert!(!is_dialog_open(&window));
+    let names = |window: &Window| -> Vec<(String, Point)> {
+        let pins = pins(drawing(window).shapes()).into_iter();
+        pins.map(|pin| (pin.name.clone().unwrap_or_default(), pin.at))
+            .collect()
+    };
+    let expected = [("D0", 0), ("D1", 2), ("D2", 4)];
+    let expected = expected.map(|(name, y)| (name.to_string(), g(-4, y)));
+    assert_eq!(names(&window), expected);
+
+    command(&mut window, Key::A);
+    button(&mut window, "Edit");
+    // Its key is a part of what it is called.
+    window.get_by_label_contains("Duplicate").click();
+    window.run();
+    assert_eq!(names(&window).len(), 6);
+    assert_eq!(names(&window)[5].0, "D5");
+    command(&mut window, Key::D);
+    assert_eq!(names(&window).len(), 9);
+}
+
+#[test]
+fn the_pins_of_a_symbol_are_typed_in_a_table() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    new_symbol(&mut window);
+    button(&mut window, "Edit pins…");
+    assert!(is_dialog_open(&window));
+    button(&mut window, "New pin");
+    // It is there to be named.
+    retype(&mut window, "Name", "VIN");
+    button(&mut window, "New pin");
+    let field = |window: &Window, title: &str, line: usize| {
+        let mut fields = window.get_all_by_role_and_label(Role::TextInput, title);
+        fields.nth(line).unwrap().focus();
+    };
+    field(&window, "Number", 1);
+    window.run();
+    command(&mut window, Key::A);
+    let mut fields = window.get_all_by_role_and_label(Role::TextInput, "Number");
+    fields.nth(1).unwrap().type_text("1");
+    drop(fields);
+    window.run();
+    answer(&mut window, "OK");
+    assert!(is_dialog_open(&window) && shows(&window, "there is a pin 1 already"));
+
+    // Lines of a table that are pasted change the pins of their numbers and
+    // are added to the others.
+    button(&mut window, "Cancel");
+    assert!(pins(drawing(&window).shapes()).is_empty());
+    button(&mut window, "Edit pins…");
+    paste(
+        &mut window,
+        "Pin\tName\tType\tSide\n1\tVIN\tPower input\tLeft\n2\tGND\tP\tBottom",
+    );
+    paste(
+        &mut window,
+        "2\tVSS\tP\tBottom\n3\tVOUT\tPower output\tRight\n",
+    );
+    answer(&mut window, "OK");
+    assert!(!is_dialog_open(&window), "{}", window.state().message());
+    let shapes = drawing(&window).shapes();
+    assert!(matches!(shapes[0], Shape::Box { .. }));
+    let found: Vec<_> = (pins(shapes).iter())
+        .map(|pin| {
+            (
+                &*pin.number,
+                pin.name.as_deref().unwrap(),
+                pin.kind,
+                pin.toward,
+            )
+        })
+        .collect();
+    let expected = [
+        ("1", "VIN", PinKind::PowerIn, Direction::Right),
+        ("2", "VSS", PinKind::PowerIn, Direction::Up),
+        ("3", "VOUT", PinKind::PowerOut, Direction::Left),
+    ];
+    assert_eq!(found, expected);
+
+    // One is taken away again.
+    button(&mut window, "Edit pins…");
+    let mut buttons = window.get_all_by_role_and_label(Role::Button, "Remove");
+    buttons.nth(1).unwrap().click();
+    drop(buttons);
+    window.run();
+    answer(&mut window, "OK");
+    assert_eq!(pins(drawing(&window).shapes()).len(), 2);
+    assert_eq!(drawing(&window).steps().position(), 2);
+}
+
+/// Makes a footprint with one pad.
+fn new_footprint(window: &mut Window, name: &str) {
+    menu(window, "Design", "New footprint…");
+    retype(window, "Name", name);
+    button(window, "Create");
+    press(window, Key::P);
+    click(window, g(0, 0));
+    command(window, Key::S);
+    button(window, "Close");
+}
+
+#[test]
+fn a_footprint_is_chosen_from_the_libraries() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    new_footprint(&mut window, "R_0402");
+    new_footprint(&mut window, "R_0603");
+    new_symbol(&mut window);
+    button(&mut window, "Choose footprint…");
+    // What is drawn is not left for another drawing.
+    let dialog = window.get_by_role(Role::Dialog);
+    assert!(dialog.query_by_label("New footprint…").is_none());
+    button(&mut window, "R_0603");
+    answer(&mut window, "Choose");
+    let symbol = drawing(&window).symbol();
+    assert_eq!(symbol.footprint.as_deref(), Some("R_0603"));
+    button(&mut window, "Close");
+    button(&mut window, "Discard");
+
+    // On the sheet every selected part gets it at once.
+    let editor = window.state_mut().editor_mut().unwrap();
+    let ids = [0, 10].map(|x| {
+        let placed = editor.place_symbol("std/Passive/R", g(x, 0), 0, false);
+        placed.unwrap()
+    });
+    window.run();
+    assert!(window.query_by_label("Choose footprint…").is_none());
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.select([ids[0]]);
+    window.run();
+    assert!(window.query_by_label("Choose footprint…").is_some());
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.select(ids);
+    window.run();
+    button(&mut window, "Choose footprint…");
+    button(&mut window, "R_0402");
+    answer(&mut window, "Choose");
+    let symbols = &window.state().editor().unwrap().project().schematic.symbols;
+    for id in ids {
+        assert_eq!(symbols[&id].footprint.as_deref(), Some("R_0402"));
+    }
 }

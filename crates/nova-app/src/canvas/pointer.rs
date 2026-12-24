@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use eframe::egui::{self, PointerButton};
-use nova_core::{Point, snap};
+use nova_core::{Pen, PenKind, Point, snap};
 
 use super::View;
 
@@ -30,14 +30,34 @@ pub(crate) trait Drawn {
 
     fn click(&mut self, at: Point, reach: i64, add: bool) -> Result<(), String>;
 
+    /// The pen in hand, if one is, and the grid that it draws on.
+    fn pen(&self) -> Option<(&Pen, i64)> {
+        None
+    }
+
     /// Begins a figure, if the tool in hand draws one that can be dragged.
-    fn begin_figure(&mut self, _from: Point, _reach: i64) -> bool {
-        false
+    fn begin_figure(&mut self, from: Point, reach: i64) -> bool {
+        let begins = (self.pen())
+            .is_some_and(|(pen, _)| pen.begun().is_empty() && pen.kind() != PenKind::Text);
+        // The first click of a figure is always possible.
+        begins && self.click(from, reach, false).is_ok()
     }
 
     /// Ends the figure that was dragged. One that went nowhere was a click
     /// that slid, and goes on.
-    fn end_figure(&mut self, _at: Point, _reach: i64) -> Result<(), String> {
+    fn end_figure(&mut self, at: Point, reach: i64) -> Result<(), String> {
+        let Some((pen, grid)) = self.pen() else {
+            return Ok(());
+        };
+        if pen.begun().last() == Some(&snap(at, grid)) {
+            return Ok(());
+        }
+        let is_line = pen.kind() == PenKind::Line;
+        self.click(at, reach, false)?;
+        if is_line {
+            // Nothing goes on from the end of a line that was dragged.
+            self.cancel();
+        }
         Ok(())
     }
 

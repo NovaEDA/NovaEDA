@@ -40,6 +40,7 @@ impl NovaApp {
                 0 => texts.nothing.clone(),
                 count => texts.many.replace("{count}", &count.to_string()),
             });
+            self.footprint_button(ui, actions);
             return;
         };
         if self.fields.of.is_some_and(|(of, _)| of != id) {
@@ -103,6 +104,7 @@ impl NovaApp {
         } else if edited.done {
             self.commit_fields();
         }
+        self.footprint_button(ui, actions);
         if let Some(lib) = lib {
             ui.weak(&lib);
             for target in self.datasheets(&lib) {
@@ -114,6 +116,17 @@ impl NovaApp {
                     actions.push(Action::OpenLink(lib.clone(), target));
                 }
             }
+        }
+    }
+
+    /// A button to choose the footprint of the selected parts, if any is.
+    fn footprint_button(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let has_parts = self.editor().is_some_and(|editor| {
+            let symbols = &editor.project().schematic.symbols;
+            (editor.selection().iter()).any(|id| symbols.contains_key(id))
+        });
+        if has_parts && ui.button(&self.texts.footprint.pick).clicked() {
+            actions.push(Action::PickFootprint);
         }
     }
 

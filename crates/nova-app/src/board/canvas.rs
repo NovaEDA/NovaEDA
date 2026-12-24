@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use eframe::egui::{self, Align2, Color32, FontId, Mesh, Pos2, Rect, Shape, Stroke, Vec2};
-use nova_core::{Area, Id, PenKind, Point, Project, slabs, snap};
+use nova_core::{Area, Id, Pen, Point, Project, slabs};
 use nova_layout::{BoardEditor, BoardItem, BoardMark, BoardTool, Film, Island, Owner};
 use nova_schematic::Editor;
 
@@ -73,30 +73,12 @@ impl Drawn for Laid<'_> {
         self.page.act(self.design, click)
     }
 
-    fn begin_figure(&mut self, from: Point, reach: i64) -> bool {
-        let begins = match self.page.editor.tool() {
-            BoardTool::Draw { pen, .. } => pen.begun().is_empty() && pen.kind() != PenKind::Text,
-            _ => false,
-        };
-        // The first click of a figure is always possible.
-        begins && self.click(from, reach, false).is_ok()
-    }
-
-    fn end_figure(&mut self, at: Point, reach: i64) -> Result<(), String> {
+    fn pen(&self) -> Option<(&Pen, i64)> {
         let editor = &self.page.editor;
-        let BoardTool::Draw { pen, .. } = editor.tool() else {
-            return Ok(());
-        };
-        let is_line = pen.kind() == PenKind::Line;
-        if pen.begun().last() == Some(&snap(at, editor.grid())) {
-            return Ok(());
+        match editor.tool() {
+            BoardTool::Draw { pen, .. } => Some((pen, editor.grid())),
+            _ => None,
         }
-        self.click(at, reach, false)?;
-        if is_line {
-            // Nothing goes on from the end of a line that was dragged.
-            self.cancel();
-        }
-        Ok(())
     }
 
     fn hit(&self, at: Point, reach: i64) -> Option<BoardItem> {

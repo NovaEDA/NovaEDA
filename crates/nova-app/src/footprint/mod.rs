@@ -3,19 +3,17 @@
 mod canvas;
 mod fields;
 mod panels;
-mod repeat;
 
 use nova_core::{Footprint, LandKind, PenKind};
 use nova_layout::{FootprintEditor, FootprintTool, PieceId};
 
 use crate::app::{Action, Dialog, NovaApp, Page};
 use crate::canvas::View;
-use crate::chooser::Chooser;
+use crate::chooser::{Chooser, Purpose};
 use crate::language::Texts;
 use crate::panels::{Target, Values};
 
 pub(crate) use fields::{read_ink, rows_of_ink, shape_name};
-pub(crate) use repeat::{Repeat, Repeated};
 
 /// What says how large footprints are shown at first, `0.1mm`.
 pub(crate) const UNIT: i64 = 100_000;
@@ -98,7 +96,8 @@ impl NovaApp {
             (Some(only), None) => symbols.get(only).and_then(|part| part.footprint.clone()),
             _ => None,
         };
-        let chooser = Chooser::of_footprints(&editor.project().libraries, chosen);
+        let libraries = &editor.project().libraries;
+        let chooser = Chooser::of_footprints(libraries, Purpose::DrawFootprint, chosen);
         self.dialog = Some(Dialog::Choose(chooser));
     }
 
@@ -157,24 +156,10 @@ impl NovaApp {
                 editor.set_tool(FootprintTool::Select);
                 editor.select([*id]);
             }
-            Action::Duplicate => editor.duplicate(),
             Action::SetGrid(grid) => editor.set_grid(*grid),
-            Action::Repeat if editor.selection().is_empty() => {
-                self.message = self.texts.properties.nothing.clone();
-            }
-            Action::Repeat => self.dialog = Some(Dialog::Repeat(Repeat::default())),
             _ => return false,
         }
         true
-    }
-
-    /// Repeats what is selected as often as the user said.
-    pub(crate) fn repeat_pieces(&mut self, repeat: &Repeat) -> Result<(), String> {
-        let (columns, rows, pitch) = repeat.read(&self.texts)?;
-        let Some(Page::Footprint(FootprintPage { editor, .. })) = &mut self.page else {
-            return Ok(());
-        };
-        (editor.repeat(columns, rows, pitch)).map_err(|error| error.to_string())
     }
 }
 
@@ -226,20 +211,13 @@ impl ToolKind {
     }
 
     fn name(self, texts: &Texts) -> &str {
-        let (words, shapes) = (&texts.footprint, &texts.shapes);
+        let words = &texts.footprint;
         match self {
             ToolKind::Select => &texts.tools.select,
             ToolKind::Land(LandKind::Thru) => &words.through_pad,
             ToolKind::Land(_) => &words.pad,
             ToolKind::Hole => &words.hole,
-            ToolKind::Pen(kind) => match kind {
-                PenKind::Line => &shapes.line,
-                PenKind::Arc => &shapes.arc,
-                PenKind::Circle => &shapes.circle,
-                PenKind::Box => &shapes.r#box,
-                PenKind::Polygon => &shapes.polygon,
-                PenKind::Text => &shapes.text,
-            },
+            ToolKind::Pen(kind) => texts.shapes.of(kind),
             ToolKind::Courtyard => &words.courtyard,
         }
     }

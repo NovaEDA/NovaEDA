@@ -17,8 +17,8 @@ use crate::board::{BoardPage, Setup, Updating};
 use crate::canvas::{Gesture, View};
 use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
-use crate::footprint::Repeat;
-use crate::panels::Target;
+use crate::panels::{Repeat, Target};
+use crate::symbol::PinTable;
 use crate::{Document, Recent, Texts};
 
 pub(crate) use action::Action;
@@ -39,7 +39,9 @@ pub(crate) enum Dialog {
     Choose(Chooser),
     /// Where a symbol or a footprint that is drawn goes.
     Target(Target),
-    /// How often to repeat a part of a footprint.
+    /// The pins of a symbol.
+    Pins(PinTable),
+    /// How often to repeat a part of a symbol or a footprint.
     Repeat(Repeat),
     /// What the board lacks of the schematic.
     Update(Box<Updating>),

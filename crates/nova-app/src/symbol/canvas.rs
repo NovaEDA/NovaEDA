@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use eframe::egui::{self, Color32, Rect, Stroke};
-use nova_core::{Point, snap};
+use nova_core::{Pen, Point};
 use nova_schematic::{FINE_GRID, GRID, SymbolEditor, SymbolTool};
 
 use crate::app::{NovaApp, Page};
@@ -64,10 +64,10 @@ impl NovaApp {
                 paint_item(&painter, view, &item, Point::default(), color, false);
             }
         }
-        if let SymbolTool::Line { from: Some(from) } | SymbolTool::Box { from: Some(from) } =
-            editor.tool()
-        {
-            painter.circle_filled(view.to_screen(*from), 3.0, SELECTED);
+        if let SymbolTool::Draw(pen) = editor.tool() {
+            for point in pen.begun() {
+                painter.circle_filled(view.to_screen(*point), 3.0, SELECTED);
+            }
         }
         if let Gesture::Box { from, to } = self.gesture {
             paint_area(&painter, view, from, to);
@@ -87,29 +87,11 @@ impl Drawn for SymbolEditor {
         Ok(())
     }
 
-    fn begin_figure(&mut self, from: Point, reach: i64) -> bool {
-        let begins = matches!(
-            self.tool(),
-            SymbolTool::Line { from: None } | SymbolTool::Box { from: None }
-        );
-        if begins {
-            self.click(from, reach, false);
+    fn pen(&self) -> Option<(&Pen, i64)> {
+        match self.tool() {
+            SymbolTool::Draw(pen) => Some((pen, FINE_GRID)),
+            _ => None,
         }
-        begins
-    }
-
-    fn end_figure(&mut self, at: Point, reach: i64) -> Result<(), String> {
-        match *self.tool() {
-            SymbolTool::Line { from: Some(from) } if snap(at, FINE_GRID) != from => {
-                self.click(at, reach, false);
-                self.set_tool(SymbolTool::Line { from: None });
-            }
-            SymbolTool::Box { from: Some(from) } if snap(at, FINE_GRID) != from => {
-                self.click(at, reach, false);
-            }
-            _ => {}
-        }
-        Ok(())
     }
 
     fn hit(&self, at: Point, reach: i64) -> Option<usize> {

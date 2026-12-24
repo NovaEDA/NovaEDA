@@ -8,7 +8,7 @@ use crate::details::{PIN_KINDS, type_name};
 use crate::language::Texts;
 use crate::panels::{Reader, Rows, Values};
 
-const DIRECTIONS: [Direction; 4] = [
+pub(super) const DIRECTIONS: [Direction; 4] = [
     Direction::Right,
     Direction::Left,
     Direction::Up,

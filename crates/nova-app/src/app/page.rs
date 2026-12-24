@@ -2,11 +2,12 @@
 //! library.
 
 use nova_core::Steps;
+use nova_schematic::GRID;
 
 use super::{Action, Dialog, NovaApp};
 use crate::canvas::{Gesture, View};
 use crate::footprint::FootprintPage;
-use crate::panels::Target;
+use crate::panels::{Repeat, Target};
 use crate::symbol::SymbolPage;
 
 /// What is open in the place of the sheet.
@@ -160,6 +161,18 @@ impl NovaApp {
             Action::GoTo(position) => {
                 with_editor!(page, editor => editor.go_to(*position));
             }
+            Action::Duplicate => with_editor!(page, editor => editor.duplicate()),
+            Action::Repeat if with_editor!(page, editor => editor.selection().is_empty()) => {
+                self.message = self.texts.properties.nothing.clone();
+            }
+            Action::Repeat => {
+                let repeat = match page {
+                    // Pins are one below the other.
+                    Page::Symbol(_) => Repeat::new(1, 2, 2 * GRID),
+                    Page::Footprint(_) => Repeat::new(2, 1, GRID),
+                };
+                self.dialog = Some(Dialog::Repeat(repeat));
+            }
             Action::Delete => with_editor!(page, editor => editor.delete_selection()),
             Action::SelectAll => with_editor!(page, editor => editor.select_all()),
             Action::Rotate => with_editor!(page, editor => editor.rotate()),
@@ -180,6 +193,17 @@ impl NovaApp {
             _ => return false,
         }
         true
+    }
+
+    /// Repeats what is selected as often as the user said.
+    pub(crate) fn repeat_selected(&mut self, repeat: &Repeat) -> Result<(), String> {
+        let (columns, rows, pitch) = repeat.read(&self.texts)?;
+        let Some(page) = &mut self.page else {
+            return Ok(());
+        };
+        with_editor!(page, editor => {
+            (editor.repeat(columns, rows, pitch)).map_err(|error| error.to_string())
+        })
     }
 
     /// Goes where the user said: opens something new there, or saves there

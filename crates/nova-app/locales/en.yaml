@@ -90,6 +90,7 @@ buttons:
   place: Place
   create: Create
   edit: Edit
+  choose: Choose
 
 # The panel on the right.
 properties:
@@ -173,6 +174,15 @@ values:
   no_angle: "{text}: not an angle from 0 to 360 degrees"
   no_text: The text is empty
 
+# The popup that asks how often to repeat what is selected.
+repeat:
+  title: Repeat
+  columns: Columns
+  rows: Rows
+  column_pitch: Column pitch
+  row_pitch: Row pitch
+  no_count: "{text}: not a whole number of more than zero"
+
 # Drawing a symbol of a library.
 symbol:
   # What a screen reader calls the surface it is drawn on.
@@ -192,6 +202,15 @@ symbol:
   up: Up
   down: Down
   length: Length
+  # The popup with all pins in a table.
+  edit_pins: Edit pins…
+  all_pins: Pins of the symbol
+  paste: "Lines of number, name, type and side can be pasted from another table."
+  side: Side
+  top: Top
+  bottom: Bottom
+  new_pin: New pin
+  remove: Remove
   # The popup that asks where a symbol goes.
   new: New symbol
   save_as: Save symbol as
@@ -232,14 +251,8 @@ footprint:
   hole_height: Hole height
   line_width: Line width
   grid: Grid
-  # The popup that asks how often to repeat what is selected.
-  repeat: Repeat
-  columns: Columns
-  rows: Rows
-  column_pitch: Column pitch
-  row_pitch: Row pitch
-  no_count: "{text}: not a whole number of more than zero"
   # The popups that ask for a footprint or its name.
+  pick: Choose footprint…
   choose: Choose a footprint
   new: New footprint
   save_as: Save footprint as

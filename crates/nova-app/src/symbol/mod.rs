@@ -3,15 +3,18 @@
 mod canvas;
 mod fields;
 mod panels;
+mod pins;
 
-use nova_core::{SymbolInfo, SymbolLibrary};
+use nova_core::{Direction, PenKind, SymbolInfo, SymbolLibrary};
 use nova_schematic::{SymbolEditor, SymbolTool};
 
 use crate::app::{Action, Dialog, NovaApp, Page};
 use crate::canvas::View;
-use crate::chooser::catalog;
+use crate::chooser::{Chooser, Purpose, catalog};
 use crate::language::Texts;
 use crate::panels::{Target, Values};
+
+pub(crate) use pins::{PinTable, Typed};
 
 /// The symbol that is open, and where it is saved.
 #[derive(Debug)]
@@ -169,6 +172,8 @@ impl NovaApp {
                 editor.set_tool(SymbolTool::Select);
                 editor.select([*index]);
             }
+            Action::EditPins => self.ask_for_pins(),
+            Action::PickFootprint => self.pick_footprint(),
             _ => return false,
         }
         true
@@ -193,10 +198,87 @@ impl NovaApp {
         self.dialog = Some(Dialog::Target(target));
     }
 
+    /// Asks which footprint the symbol that is drawn, or else every selected
+    /// part, has.
+    pub(crate) fn pick_footprint(&mut self) {
+        self.commit_fields();
+        let Some(editor) = self.editor() else {
+            return;
+        };
+        let chosen = match self.symbol_editor() {
+            Some(drawn) => drawn.symbol().footprint.clone(),
+            None => (editor.selection().iter())
+                .filter_map(|id| editor.project().schematic.symbols.get(id))
+                .find_map(|part| part.footprint.clone()),
+        };
+        let libraries = &editor.project().libraries;
+        let chooser = Chooser::of_footprints(libraries, Purpose::TakeFootprint, chosen);
+        self.dialog = Some(Dialog::Choose(chooser));
+    }
+
+    /// Gives the footprint to what it was chosen for.
+    pub(crate) fn take_footprint(&mut self, name: &str) {
+        if let Some(Page::Symbol(page)) = &mut self.page {
+            let mut symbol = page.editor.symbol().clone();
+            symbol.footprint = Some(name.to_string());
+            page.editor.set_properties(symbol);
+        } else {
+            self.edit(|editor| editor.set_footprints(name));
+        }
+    }
+
     /// Opens a symbol to draw it, or says why it cannot be.
     pub(crate) fn edit_symbol(&mut self, lib: &str) {
         if let Err(error) = self.open_symbol(lib) {
             self.report(error);
+        }
+    }
+}
+
+/// The drawing tools with their keys, in the order they are listed.
+const TOOLS: [(&str, ToolKind); 8] = [
+    ("Esc", ToolKind::Select),
+    ("P", ToolKind::Pin),
+    ("L", ToolKind::Pen(PenKind::Line)),
+    ("A", ToolKind::Pen(PenKind::Arc)),
+    ("C", ToolKind::Pen(PenKind::Circle)),
+    ("B", ToolKind::Pen(PenKind::Box)),
+    ("G", ToolKind::Pen(PenKind::Polygon)),
+    ("X", ToolKind::Pen(PenKind::Text)),
+];
+
+/// What a tool is for, whatever is in it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ToolKind {
+    Select,
+    Pin,
+    Pen(PenKind),
+}
+
+impl ToolKind {
+    fn of(tool: &SymbolTool) -> Self {
+        match tool {
+            SymbolTool::Select => ToolKind::Select,
+            SymbolTool::Pin { .. } => ToolKind::Pin,
+            SymbolTool::Draw(pen) => ToolKind::Pen(pen.kind()),
+        }
+    }
+
+    /// Such a tool, which goes on from what there is.
+    fn tool(self, editor: &SymbolEditor) -> SymbolTool {
+        let toward = Direction::Right;
+        match self {
+            ToolKind::Select => SymbolTool::Select,
+            ToolKind::Pin => SymbolTool::Pin { toward },
+            ToolKind::Pen(kind) => editor.pen_tool(kind),
+        }
+    }
+
+    fn name(self, texts: &Texts) -> &str {
+        match self {
+            ToolKind::Select => &texts.tools.select,
+            ToolKind::Pin => &texts.symbol.pin,
+            ToolKind::Pen(kind) => texts.shapes.of(kind),
         }
     }
 }

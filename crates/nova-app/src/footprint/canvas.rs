@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use eframe::egui::{self, Color32, Rect, Stroke};
-use nova_core::{PenKind, Point, snap};
+use nova_core::{Pen, Point};
 use nova_layout::{Film, FootprintEditor, FootprintTool, PieceId};
 
 use crate::app::{NovaApp, Page};
@@ -81,33 +81,11 @@ impl Drawn for FootprintEditor {
         Ok(())
     }
 
-    fn begin_figure(&mut self, from: Point, reach: i64) -> bool {
-        let begins = match self.tool() {
-            FootprintTool::Draw { pen, .. } => {
-                pen.begun().is_empty() && pen.kind() != PenKind::Text
-            }
-            _ => false,
-        };
-        if begins {
-            self.click(from, reach, false);
+    fn pen(&self) -> Option<(&Pen, i64)> {
+        match self.tool() {
+            FootprintTool::Draw { pen, .. } => Some((pen, self.grid())),
+            _ => None,
         }
-        begins
-    }
-
-    fn end_figure(&mut self, at: Point, reach: i64) -> Result<(), String> {
-        let FootprintTool::Draw { pen, .. } = self.tool() else {
-            return Ok(());
-        };
-        let is_line = pen.kind() == PenKind::Line;
-        if pen.begun().last() == Some(&snap(at, self.grid())) {
-            return Ok(());
-        }
-        self.click(at, reach, false);
-        if is_line {
-            // Nothing goes on from the end of a line that was dragged.
-            self.cancel();
-        }
-        Ok(())
     }
 
     fn hit(&self, at: Point, reach: i64) -> Option<PieceId> {

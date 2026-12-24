@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use eframe::egui::{self, Event, Key, KeyboardShortcut, Modifiers, Popup, ViewportCommand};
-use nova_core::{Direction, Id, LabelKind, Layer, Point};
+use nova_core::{Id, LabelKind, Layer, Point};
 use nova_layout::{DrawnAs, Film, FootprintTool, PieceId};
 use nova_schematic::{Editor, SymbolTool, Tool};
 
@@ -94,8 +94,13 @@ pub(crate) enum Action {
     ShowFault(usize),
     /// Shows or hides what is on a film of the board.
     ShowFilm(Film, bool),
-    /// Asks how often to repeat what is selected of the footprint.
+    /// Asks how often to repeat what is selected of the symbol or the
+    /// footprint.
     Repeat,
+    /// Shows all pins of the symbol in a table.
+    EditPins,
+    /// Asks which footprint the symbol, or every selected part, has.
+    PickFootprint,
 }
 
 impl NovaApp {
@@ -295,6 +300,7 @@ impl NovaApp {
             Action::EditSymbol(lib) => self.edit_symbol(&lib),
             Action::NewFootprint => self.ask_for_new_footprint(),
             Action::ChooseFootprint => self.choose_footprint(),
+            Action::PickFootprint => self.pick_footprint(),
             // About a symbol, a footprint or the board, which is not open.
             Action::SaveAs
             | Action::ClosePage
@@ -314,6 +320,7 @@ impl NovaApp {
             | Action::Finish
             | Action::ShowFilm(..)
             | Action::ShowFault(_)
+            | Action::EditPins
             | Action::Repeat => {}
         }
     }
@@ -390,16 +397,7 @@ impl NovaApp {
         if !typing && self.footprint_editor().is_some() {
             take(ctx, &self.footprint_keys());
         } else if !typing && self.symbol_editor().is_some() {
-            let toward = Direction::Right;
-            let tool = Action::SymbolTool;
-            take(
-                ctx,
-                &[
-                    (none, Key::L, tool(SymbolTool::Line { from: None })),
-                    (none, Key::B, tool(SymbolTool::Box { from: None })),
-                    (none, Key::P, tool(SymbolTool::Pin { toward })),
-                ],
-            );
+            take(ctx, &self.symbol_keys());
         } else if !typing && self.board_page().is_some() {
             take(ctx, &self.board_keys());
         } else if !typing && self.document.is_some() {

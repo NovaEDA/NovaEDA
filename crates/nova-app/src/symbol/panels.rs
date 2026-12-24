@@ -2,17 +2,16 @@
 
 use std::rc::Rc;
 
-use eframe::egui::{self, Button, ScrollArea};
+use eframe::egui::{self, Button, Key, Modifiers, ScrollArea};
 use nova_core::reference::natural_cmp;
-use nova_core::{Direction, Pin, Shape};
-use nova_schematic::SymbolTool;
+use nova_core::{Pin, Shape};
 
 use crate::app::{Action, NovaApp, Page};
 use crate::details::type_name;
 use crate::panels::action_button;
 
-use super::SymbolPage;
 use super::fields::rows_of;
+use super::{SymbolPage, TOOLS, ToolKind};
 
 impl NovaApp {
     pub(crate) fn symbol_panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -27,7 +26,7 @@ impl NovaApp {
             .resizable(true)
             .show(ui, |ui| {
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                    self.symbol_values(ui);
+                    self.symbol_values(ui, actions);
                     ui.separator();
                     self.pin_list(ui, actions);
                     self.history_list(ui, actions);
@@ -36,32 +35,32 @@ impl NovaApp {
         egui::CentralPanel::no_frame().show(ui, |ui| self.symbol_canvas(ui));
     }
 
+    /// The keys that only a symbol has.
+    pub(crate) fn symbol_keys(&self) -> Vec<(Modifiers, Key, Action)> {
+        let Some(editor) = self.symbol_editor() else {
+            return Vec::new();
+        };
+        let tools = TOOLS.iter().filter_map(|(key, kind)| {
+            // Escape does more than to put the tool away.
+            let key = Key::from_name(key).filter(|key| *key != Key::Escape)?;
+            let tool = Action::SymbolTool(kind.tool(editor));
+            Some((Modifiers::NONE, key, tool))
+        });
+        let duplicate = (Modifiers::COMMAND, Key::D, Action::Duplicate);
+        [duplicate].into_iter().chain(tools).collect()
+    }
+
     fn symbol_tools(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let Some(editor) = self.symbol_editor() else {
             return;
         };
-        let texts = &self.texts.symbol;
-        let toward = Direction::Right;
+        let present = ToolKind::of(editor.tool());
         ui.add_space(4.0);
         ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
-            for (name, key, tool) in [
-                (&self.texts.tools.select, "Esc", SymbolTool::Select),
-                (
-                    &self.texts.shapes.line,
-                    "L",
-                    SymbolTool::Line { from: None },
-                ),
-                (
-                    &self.texts.shapes.r#box,
-                    "B",
-                    SymbolTool::Box { from: None },
-                ),
-                (&texts.pin, "P", SymbolTool::Pin { toward }),
-            ] {
-                let same = std::mem::discriminant(&tool) == std::mem::discriminant(editor.tool());
-                let button = ui.selectable_label(same, name).on_hover_text(key);
-                if button.clicked() {
-                    actions.push(Action::SymbolTool(tool));
+            for (key, kind) in TOOLS {
+                let button = ui.selectable_label(kind == present, kind.name(&self.texts));
+                if button.on_hover_text(key).clicked() {
+                    actions.push(Action::SymbolTool(kind.tool(editor)));
                 }
             }
         });
@@ -73,13 +72,16 @@ impl NovaApp {
         };
         ui.horizontal_wrapped(|ui| {
             self.undo_buttons(ui, actions);
-            let texts = &self.texts.actions;
+            let (texts, edit_pins) = (&self.texts.actions, &self.texts.symbol.edit_pins);
+            let repeat = format!("{}…", self.texts.repeat.title);
             let mut button = |ui: &mut egui::Ui, name: &str, key: &str, action| {
                 action_button(ui, actions, name, key, action);
             };
             button(ui, &texts.rotate, "R", Action::Rotate);
             button(ui, &texts.flip, "F", Action::Flip);
             button(ui, &texts.fit, "Home", Action::ZoomToFit);
+            button(ui, &repeat, "", Action::Repeat);
+            button(ui, edit_pins, "", Action::EditPins);
             ui.separator();
             button(ui, &self.texts.buttons.save, "Ctrl+S", Action::Save);
             button(ui, &self.texts.buttons.save_as, "", Action::SaveAs);
@@ -90,7 +92,7 @@ impl NovaApp {
     }
 
     /// The values of the selected shape, or of the symbol if none is.
-    fn symbol_values(&mut self, ui: &mut egui::Ui) {
+    fn symbol_values(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let selection = self.symbol_editor().map(|editor| editor.selection());
         let selected: Vec<usize> = selection.into_iter().flatten().copied().take(2).collect();
         let shape = match selected[..] {
@@ -125,6 +127,9 @@ impl NovaApp {
         let read = || rows_of(editor, shape, &texts);
         if values.show(ui, editor.revision(), shape, read) {
             self.commit_page();
+        }
+        if shape.is_none() && ui.button(&texts.footprint.pick).clicked() {
+            actions.push(Action::PickFootprint);
         }
         let is_shared = self.symbol_editor().is_some_and(|editor| {
             editor.symbol().shapes.is_empty() && !editor.inherited().shapes.is_empty()

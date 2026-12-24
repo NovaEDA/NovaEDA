@@ -73,7 +73,7 @@ impl NovaApp {
         ui.horizontal_wrapped(|ui| {
             self.undo_buttons(ui, actions);
             let (texts, buttons) = (&self.texts.actions, &self.texts.buttons);
-            let repeat = format!("{}…", self.texts.footprint.repeat);
+            let repeat = format!("{}…", self.texts.repeat.title);
             let mut button = |ui: &mut egui::Ui, name: &str, key: &str, action| {
                 action_button(ui, actions, name, key, action);
             };

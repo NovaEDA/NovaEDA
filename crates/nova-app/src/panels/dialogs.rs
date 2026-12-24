@@ -7,12 +7,12 @@ use nova_schematic::Tool;
 
 use crate::app::{Action, Dialog, NovaApp};
 use crate::board::{SetUp, Updated};
-use crate::chooser::Chosen;
+use crate::chooser::{Chosen, Purpose};
 use crate::details::Answer;
-use crate::footprint::Repeated;
 use crate::language::Texts;
 
-use super::Targeted;
+use super::{Repeated, Targeted};
+use crate::symbol::Typed;
 
 impl NovaApp {
     pub(crate) fn dialogs(&mut self, ctx: &egui::Context) {
@@ -73,10 +73,14 @@ impl NovaApp {
                     return;
                 };
                 let libraries = &document.editor.project().libraries;
-                let of_footprints = chooser.is_of_footprints();
+                let purpose = chooser.purpose();
+                let of_footprints = purpose != Purpose::Place;
                 match chooser.show(ctx, &texts, libraries) {
                     Chosen::Open => self.dialog = Some(Dialog::Choose(chooser)),
                     Chosen::Nothing => {}
+                    Chosen::This(name) if purpose == Purpose::TakeFootprint => {
+                        self.take_footprint(&name);
+                    }
                     Chosen::New if of_footprints => self.ask_for_new_footprint(),
                     Chosen::This(name) | Chosen::Draw(name) if of_footprints => {
                         self.edit_footprint(&name);
@@ -132,11 +136,21 @@ impl NovaApp {
                     SetUp::So => self.set_up(*setup),
                 }
             }
+            Dialog::Pins(mut table) => match table.show(ctx, &texts) {
+                Typed::Open => self.dialog = Some(Dialog::Pins(table)),
+                Typed::Nothing => {}
+                Typed::So => {
+                    if let Err(error) = self.set_pins(&table) {
+                        table.error = Some(error);
+                        self.dialog = Some(Dialog::Pins(table));
+                    }
+                }
+            },
             Dialog::Repeat(mut repeat) => match repeat.show(ctx, &texts) {
                 Repeated::Open => self.dialog = Some(Dialog::Repeat(repeat)),
                 Repeated::Nothing => {}
                 Repeated::So => {
-                    if let Err(error) = self.repeat_pieces(&repeat) {
+                    if let Err(error) = self.repeat_selected(&repeat) {
                         repeat.error = Some(error);
                         self.dialog = Some(Dialog::Repeat(repeat));
                     }

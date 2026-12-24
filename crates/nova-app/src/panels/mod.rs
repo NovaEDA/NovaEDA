@@ -3,10 +3,12 @@
 mod dialogs;
 mod form;
 mod inspector;
+mod repeat;
 mod target;
 
 pub(crate) use form::{Reader, Rows, Values, choose_grid};
 pub(crate) use inspector::{Edited, arrow_button, text_field};
+pub(crate) use repeat::{Repeat, Repeated};
 pub(crate) use target::{Target, Targeted};
 
 use std::rc::Rc;
@@ -114,7 +116,7 @@ impl NovaApp {
                     entry(ui, actions, &texts.copy, "Ctrl+C", Action::Copy);
                     entry(ui, actions, &texts.paste, "Ctrl+V", Action::Paste);
                 }
-                if on_sheet || matches!(self.page, Some(Page::Footprint(_))) {
+                if !on_board {
                     entry(ui, actions, &texts.duplicate, "Ctrl+D", Action::Duplicate);
                 }
                 entry(ui, actions, &texts.delete, "Del", Action::Delete);

@@ -88,11 +88,22 @@ enum Row {
     Choice(usize),
 }
 
+/// What is done with what is chosen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Purpose {
+    /// The symbol is placed.
+    Place,
+    /// The footprint is opened to draw it.
+    DrawFootprint,
+    /// The symbol that is drawn, or every selected part, gets the footprint.
+    TakeFootprint,
+}
+
 /// What the popup shows.
 #[derive(Debug)]
 pub(crate) struct Chooser {
     catalog: Rc<[Choice]>,
-    of_footprints: bool,
+    purpose: Purpose,
     search: String,
     rows: Vec<Row>,
     folded: HashSet<String>,
@@ -121,23 +132,26 @@ pub(crate) enum Chosen {
 impl Chooser {
     /// Opens with every symbol listed, and `chosen` marked.
     pub(crate) fn of_symbols(catalog: Rc<[Choice]>, chosen: Option<String>) -> Self {
-        Self::new(catalog, false, chosen)
+        Self::of(catalog, Purpose::Place, chosen)
     }
 
     /// Opens with every footprint listed, and `chosen` marked.
-    pub(crate) fn of_footprints(libraries: &Libraries, chosen: Option<String>) -> Self {
-        Self::new(footprint_choices(libraries), true, chosen)
+    pub(crate) fn of_footprints(
+        libraries: &Libraries,
+        purpose: Purpose,
+        chosen: Option<String>,
+    ) -> Self {
+        Self::of(footprint_choices(libraries), purpose, chosen)
     }
 
-    /// Whether a footprint is chosen, and not a symbol.
-    pub(crate) fn is_of_footprints(&self) -> bool {
-        self.of_footprints
+    pub(crate) fn purpose(&self) -> Purpose {
+        self.purpose
     }
 
-    fn new(catalog: Rc<[Choice]>, of_footprints: bool, chosen: Option<String>) -> Self {
+    fn of(catalog: Rc<[Choice]>, purpose: Purpose, chosen: Option<String>) -> Self {
         let mut chooser = Chooser {
             catalog,
-            of_footprints,
+            purpose,
             search: String::new(),
             rows: Vec::new(),
             folded: HashSet::new(),
@@ -222,19 +236,21 @@ impl Chooser {
         texts: &Texts,
         libraries: &Libraries,
     ) -> Chosen {
-        let (title, take, edit, make) = match self.of_footprints {
-            false => (
+        let (title, take, edit, make) = match self.purpose {
+            Purpose::Place => (
                 &texts.symbols.title,
                 &texts.buttons.place,
                 Some(&texts.menu.edit_symbol),
-                &texts.menu.new_symbol,
+                Some(&texts.menu.new_symbol),
             ),
-            true => (
+            Purpose::DrawFootprint => (
                 &texts.footprint.choose,
                 &texts.buttons.edit,
                 None,
-                &texts.menu.new_footprint,
+                Some(&texts.menu.new_footprint),
             ),
+            // Drawing another one would leave what is being drawn.
+            Purpose::TakeFootprint => (&texts.footprint.choose, &texts.buttons.choose, None, None),
         };
         let mut taken = false;
         let (mut draw, mut new) = (false, false);
@@ -271,12 +287,15 @@ impl Chooser {
                 let take = Button::new(take);
                 taken |= ui.add_enabled(self.chosen.is_some(), take).clicked();
                 let cancel = ui.button(&texts.buttons.cancel).clicked();
-                ui.separator();
                 if let Some(edit) = edit {
+                    ui.separator();
                     let edit = Button::new(edit);
                     draw = ui.add_enabled(self.chosen.is_some(), edit).clicked();
                 }
-                new = ui.button(make).clicked();
+                if let Some(make) = make {
+                    ui.separator();
+                    new = ui.button(make).clicked();
+                }
                 cancel
             })
             .inner
@@ -389,16 +408,13 @@ impl Chooser {
         let size = Vec2::new(ui.available_width(), ui.available_height() - 96.0);
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         let painter = ui.painter_at(rect);
-        let paper = if self.of_footprints {
-            BOARD
-        } else {
-            Color32::WHITE
-        };
+        let of_footprints = self.purpose != Purpose::Place;
+        let paper = if of_footprints { BOARD } else { Color32::WHITE };
         painter.rect_filled(rect, 4.0, paper);
         let Some(lib) = &self.chosen else {
             return;
         };
-        if self.of_footprints {
+        if of_footprints {
             if let Some(footprint) = libraries.footprint(lib) {
                 let marks = footprint_marks(footprint, &Place::LIBRARY);
                 let bounds = area_of(&marks).map(|area| (area.from, area.to));
