@@ -2177,6 +2177,7 @@ name = "nova-schematic"
 version = "0.1.0"
 dependencies = [
  "nova-core",
+ "nova-layout",
  "nova-parser",
  "thiserror 2.0.22",
  "uuid",
