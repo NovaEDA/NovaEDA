@@ -2,7 +2,10 @@
 
 use nova_core::{FIRST_SHEET, Id, LabelKind, Point, Project, Schematic, nets};
 use nova_parser::parser::sym_parser::parse_sym_str;
-use nova_schematic::{DEFAULT_SYMBOLS, EditError, Editor, Figure, GRID, Layer, Tool, draw, to_pdf};
+use nova_schematic::{
+    DEFAULT_SYMBOLS, Drawing, EditError, Editor, Figure, GRID, Item, Layer, TooLarge, Tool, draw,
+    to_pdf,
+};
 
 const R: &str = "std/Passive/R";
 const NEAR: i64 = GRID / 4;
@@ -311,10 +314,9 @@ fn a_global_label_is_drawn_as_a_flag() {
 fn a_document_has_a_page_for_each_sheet() {
     let (mut editor, power, _) = editor();
     editor.rename_sheet(power, "Power (5V)").unwrap();
-    let drawings: Vec<_> = (editor.places().iter())
-        .map(|(place, title)| (title.as_str(), draw(editor.project(), place)))
-        .collect();
-    let pdf = to_pdf(&drawings);
+    let drawings = editor.places().iter();
+    let drawings = drawings.map(|(place, title)| (title, draw(editor.project(), place)));
+    let pdf = to_pdf(drawings).unwrap();
     assert!(pdf.contains("/Count 2 >>"), "{pdf}");
     assert_eq!(pdf.matches("/Type /Page ").count(), 2);
     assert!(pdf.contains("(R1) Tj") && pdf.contains("(R2) Tj"));
@@ -336,4 +338,29 @@ fn a_document_has_a_page_for_each_sheet() {
         count += 1;
     }
     assert_eq!(pdf.matches(" 0 obj\n").count(), count);
+}
+
+#[test]
+fn a_document_is_not_made_of_endless_pages() {
+    let points = (0..300_000).map(|number| g(number % 1000, number));
+    let figure = Figure::Path {
+        points: points.collect(),
+        closed: false,
+        filled: false,
+    };
+    let item = Item {
+        id: None,
+        pin: None,
+        layer: Layer::Sketch,
+        width: 0,
+        figure,
+    };
+    let drawing = Drawing { items: vec![item] };
+    let mut asked = 0;
+    let pages = std::iter::repeat_with(|| {
+        asked += 1;
+        ("Again", drawing.clone())
+    });
+    assert_eq!(to_pdf(pages), Err(TooLarge));
+    assert!(asked < 100, "{asked}");
 }

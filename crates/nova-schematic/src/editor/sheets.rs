@@ -217,8 +217,10 @@ impl Editor {
         let mut sheets = self.project.schematic.sheets.clone();
         let place = sheets.iter().position(|sheet| sheet.id == id);
         let sheet = sheets.remove(place.ok_or(EditError::Missing)?);
-        let mut blocks = self.project.schematic.blocks.values();
-        if let Some(block) = blocks.find(|block| block.file == sheet.file) {
+        let blocks = self.project.schematic.blocks.values();
+        let blocks = blocks.filter(|block| block.file == sheet.file);
+        // The first one as it is read.
+        if let Some(block) = blocks.min_by_key(|block| (block.at.y, block.at.x)) {
             return Err(EditError::InBlock(self.block_title(block)));
         }
         let before = place.and_then(|place| sheets.get(place.checked_sub(1)?));

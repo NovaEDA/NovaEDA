@@ -214,7 +214,7 @@ fn curves_and_turned_texts_are_exported() {
     let triangle = "<polygon points=\"10,10 10,7 12,10\" stroke=\"#8a1c1c\" fill=\"#8a1c1c\"/>";
     assert!(svg.contains(triangle), "{svg}");
     assert!(svg.contains("transform=\"rotate(-90 10.5 6)\""), "{svg}");
-    let pdf = to_pdf(&[("", drawing)]);
+    let pdf = to_pdf([("", drawing)]).unwrap();
     assert!(
         pdf.contains("BT /F1 4.05 Tf 0.0000 1.0000 -1.0000 0.0000 "),
         "{pdf}"
@@ -312,7 +312,7 @@ fn svg_holds_the_drawing_and_escapes_names() {
 fn pdf_offsets_point_at_the_objects() {
     let mut project = project();
     place(&mut project, 1, "basic/P", 0, false);
-    let pdf = to_pdf(&[("", draw(&project, &Place::default()))]);
+    let pdf = to_pdf([("", draw(&project, &Place::default()))]).unwrap();
     assert!(pdf.starts_with("%PDF-1.4\n"));
     assert!(pdf.ends_with("%%EOF\n"));
     let start: usize = (pdf.lines().rev().nth(1).unwrap()).parse().unwrap();
@@ -348,7 +348,7 @@ fn pdf_says_a_color_only_where_it_changes() {
     let drawing = draw(&project, &Place::default());
     assert_ne!(Layer::Wire.color(), Layer::Label.color());
 
-    let pdf = to_pdf(&[("", drawing)]);
+    let pdf = to_pdf([("", drawing)]).unwrap();
     assert_eq!(pdf.matches(" l S\n").count(), 3);
     assert_eq!(pdf.matches(" RG ").count(), 2, "{pdf}");
 }
@@ -363,7 +363,7 @@ fn pdf_marks_what_its_font_lacks() {
         at: at(0, 0),
     };
     project.schematic.labels.insert(Id::from_u128(1), label);
-    let pdf = to_pdf(&[("", draw(&project, &Place::default()))]);
+    let pdf = to_pdf([("", draw(&project, &Place::default()))]).unwrap();
     assert!(pdf.contains("(4.7kOhm \\(1\\265F\\) ?) Tj"), "{pdf}");
     assert!(pdf.is_ascii());
 }

@@ -21,7 +21,7 @@ pub use draw::{Anchor, Drawing, Figure, Item, Layer, draw, symbol_items};
 pub use editor::{EditError, Editor, GRID, PinStep};
 pub use highlight::Highlight;
 pub use nova_core::snap;
-pub use pdf::to_pdf;
+pub use pdf::{TooLarge, to_pdf};
 pub use svg::to_svg;
 pub use symbol::{FINE_GRID, PinLine, SymbolEditor, SymbolError, SymbolTool, read_pin_lines};
 pub use tool::Tool;

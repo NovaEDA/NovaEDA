@@ -78,7 +78,7 @@ fn a_figure_is_as_wide_as_it_says_in_files_too() {
     assert_eq!(on_sketches(&project)[0].width, 400_000);
     let drawing = draw(&project, &Place::default());
     assert!(to_svg(&drawing).contains("stroke-width=\"0.4\"/>"));
-    let wide = to_pdf(&[("", drawing)]);
+    let wide = to_pdf([("", drawing)]).unwrap();
     // One that says nothing is like the other lines.
     let ink = Ink {
         shape: line(at(0, 5)),
@@ -94,7 +94,7 @@ fn a_figure_is_as_wide_as_it_says_in_files_too() {
     );
     let drawing = draw(&project, &Place::default());
     assert_eq!(to_svg(&drawing).matches("stroke-width").count(), 1);
-    assert_ne!(to_pdf(&[("", drawing)]), wide);
+    assert_ne!(to_pdf([("", drawing)]).unwrap(), wide);
 }
 
 #[test]
