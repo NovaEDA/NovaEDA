@@ -41,11 +41,7 @@ impl Editor {
         if moves.is_empty() {
             return Ok(());
         }
-        let verb = match how {
-            Arrangement::Across | Arrangement::Down => "Spread",
-            _ => "Align",
-        };
-        let name = self.step_name(verb);
+        let name = self.step_name(how.verb());
         self.move_each(name, &moves)
     }
 
