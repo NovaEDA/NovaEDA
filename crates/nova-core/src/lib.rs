@@ -60,7 +60,7 @@ pub use model::{
     Track, Via, Wire, Zone,
 };
 pub use nets::{Net, NetPin, nets};
-pub use slabs::slabs;
+pub use slabs::{slabs, slabs_while};
 pub use text::text_width;
 pub use units::Point;
 

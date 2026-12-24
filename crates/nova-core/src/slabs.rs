@@ -48,6 +48,16 @@ impl Side {
 /// assert_eq!(slabs(&[triangle]), [[at(0, 0), at(0, 0), at(10, 10), at(0, 10)]]);
 /// ```
 pub fn slabs<L: AsRef<[Point]>>(lines: &[L]) -> Vec<[Point; 4]> {
+    slabs_while(lines, |_| true).unwrap_or_default()
+}
+
+/// Cuts like [`slabs`], and gives up as soon as `goes_on` returns `false`. It
+/// is told again and again how many sides were looked at since the last time,
+/// which can be very many for lines with a lot of corners side by side.
+pub fn slabs_while<L: AsRef<[Point]>>(
+    lines: &[L],
+    mut goes_on: impl FnMut(usize) -> bool,
+) -> Option<Vec<[Point; 4]>> {
     let mut sides = Vec::new();
     for line in lines {
         let points = line.as_ref();
@@ -87,12 +97,14 @@ pub fn slabs<L: AsRef<[Point]>>(lines: &[L]) -> Vec<[Point; 4]> {
             *x = sides[*index].slanted(middle);
         }
         crossing.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let mut looked_at = crossing.len();
         // Those that go on between the same sides stay one piece.
         let mut before = std::mem::take(&mut open).into_iter().peekable();
         for [(_, left), (_, right)] in crossing.as_chunks().0 {
             let (left, right) = (*left, *right);
             let is_same = |piece: &(usize, usize, i64)| (piece.0, piece.1) == (left, right);
             let known = before.clone().position(|piece| is_same(&piece));
+            looked_at += known.unwrap_or(before.len());
             open.push(match known {
                 Some(count) => {
                     before
@@ -105,11 +117,14 @@ pub fn slabs<L: AsRef<[Point]>>(lines: &[L]) -> Vec<[Point; 4]> {
             });
         }
         before.for_each(|piece| close(piece, from));
+        if !goes_on(looked_at) {
+            return None;
+        }
     }
     if let Some(end) = levels.last() {
         open.into_iter().for_each(|piece| close(piece, *end));
     }
-    pieces
+    Some(pieces)
 }
 
 #[cfg(test)]
@@ -124,6 +139,27 @@ mod tests {
     fn doubled(pieces: &[[Point; 4]]) -> i64 {
         let of = |[a, b, c, d]: &[Point; 4]| ((b.x - a.x) + (c.x - d.x)) * (d.y - a.y);
         pieces.iter().map(of).sum()
+    }
+
+    #[test]
+    fn cutting_is_given_up_when_told_so() {
+        // Teeth of which all reach from the top to the bottom.
+        let teeth: Vec<Vec<Point>> = (0..100)
+            .map(|x| {
+                vec![
+                    at(10 * x, x),
+                    at(10 * x + 5, 1000 + x),
+                    at(10 * x, 1000 + x),
+                ]
+            })
+            .collect();
+        let mut left = 500;
+        let cut = slabs_while(&teeth, |much| {
+            left -= i64::try_from(much).unwrap();
+            left > 0
+        });
+        assert!(cut.is_none());
+        assert_eq!(slabs_while(&teeth, |_| true).unwrap(), slabs(&teeth));
     }
 
     #[test]
