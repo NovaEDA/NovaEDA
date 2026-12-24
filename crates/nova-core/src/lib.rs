@@ -50,8 +50,9 @@ pub use library::{
 };
 pub use measure::{distance, distance_to_line, is_inside, snap};
 pub use model::{
-    Board, Label, LabelKind, Layer, Libraries, NoConnect, Part, PlacedSymbol, Project, Schematic,
-    Side, Track, Wire,
+    Barred, Board, Caption, Drawing, Joint, Keepout, Label, LabelKind, Layer, Libraries, Limits,
+    NetClass, NoConnect, Part, PlacedSymbol, Plane, Project, Rules, Schematic, Side, Sizes, Track,
+    Via, Wire, Zone,
 };
 pub use nets::{Net, NetPin, nets};
 pub use slabs::slabs;

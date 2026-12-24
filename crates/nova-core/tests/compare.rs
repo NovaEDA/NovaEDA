@@ -1,7 +1,7 @@
 use nova_core::{
-    Area, Board, Change, ChangeKind, Id, Label, LabelKind, Merged, NoConnect, Part, PlacedSymbol,
-    Point, Schematic, Side, Track, Wire, diff_boards, diff_schematics, merge_boards,
-    merge_schematics,
+    Board, Caption, Change, ChangeKind, Contour, Id, Label, LabelKind, Layer, Merged, NoConnect,
+    Part, PlacedSymbol, Point, Rules, Schematic, Side, Track, Via, Wire, Zone, diff_boards,
+    diff_schematics, merge_boards, merge_schematics,
 };
 
 fn id(number: u128) -> Id {
@@ -29,12 +29,10 @@ fn symbol(reference: &str, value: &str, at: Point) -> PlacedSymbol {
 
 fn part(reference: &str, at: Point) -> Part {
     Part {
-        symbol: None,
         footprint: Some("R_0603".into()),
         reference: reference.into(),
         at,
-        turn: 0,
-        side: Side::Top,
+        ..Part::default()
     }
 }
 
@@ -112,26 +110,48 @@ fn board_changes_include_the_outline() {
     let mut old = Board::default();
     old.parts.insert(id(1), part("R1", mm(1, 1)));
     let mut new = old.clone();
-    new.outline = Some(Area {
-        from: mm(0, 0),
-        to: mm(50, 30),
-    });
+    new.outline = Some(Contour::rectangle(mm(0, 0), mm(50, 30)));
+    new.layers = 4;
     let moved = new.parts.get_mut(&id(1)).unwrap();
     moved.side = Side::Bottom;
     moved.turn = 90_000;
-    let track = Track {
-        from: mm(0, 0),
+    moved.nets.insert("1".into(), "GND".into());
+    moved.caption = Some(Caption {
+        at: mm(0, 1),
+        size: 1_000_000,
+        turn: 0,
+    });
+    let mut track = Track {
         to: mm(1, 0),
         width: 250_000,
-        side: Side::Top,
+        ..Track::default()
     };
-    new.tracks.insert(id(2), track);
+    new.tracks.insert(id(2), track.clone());
+    track.net = Some("GND".into());
+    new.tracks.insert(id(3), track);
+    let zone = Zone {
+        net: Some("GND".into()),
+        layers: [Layer::Top, Layer::Inner(1)].into(),
+        contour: Contour::rectangle(mm(0, 0), mm(5, 5)),
+        clearance: 200_000,
+        width: 250_000,
+        ..Zone::default()
+    };
+    new.zones.insert(id(4), zone);
+    new.cuts
+        .insert(id(5), Contour::polygon([mm(0, 0), mm(1, 0), mm(1, 1)]));
     assert_eq!(
         lines(&diff_boards(&old, &new)),
         [
+            "~ board: layers 2 -> 4",
             "+ outline: from 0mm 0mm, to 50mm 30mm",
-            "~ part R1: turn 0deg -> 90deg, side top -> bottom",
-            "+ track: from 0mm 0mm, to 1mm 0mm, width 0.25mm, side top",
+            "+ cut: points 0mm 0mm 1mm 0mm 1mm 1mm",
+            "~ part R1: turn 0deg -> 90deg, side top -> bottom, caption none -> 0mm 1mm 1mm 0deg, \
+             nets none -> 1 GND",
+            "+ track: from 0mm 0mm, to 1mm 0mm, width 0.25mm, layer top",
+            "+ track of GND: from 0mm 0mm, to 1mm 0mm, width 0.25mm, layer top",
+            "+ zone of GND: layers top inner1, from 0mm 0mm, to 5mm 5mm, clearance 0.2mm, \
+             width 0.25mm, joint solid, rank 0",
         ]
     );
 }
@@ -242,10 +262,7 @@ fn one_reference_given_on_both_sides_is_a_conflict() {
 
 #[test]
 fn boards_are_merged_like_schematics() {
-    let area = |x| {
-        let (from, to) = (mm(0, 0), mm(x, 10));
-        Some(Area { from, to })
-    };
+    let area = |x| Some(Contour::rectangle(mm(0, 0), mm(x, 10)));
     let mut base = Board {
         outline: area(10),
         ..Board::default()
@@ -255,20 +272,35 @@ fn boards_are_merged_like_schematics() {
     ours.outline = area(20);
     ours.parts.get_mut(&id(1)).unwrap().footprint = Some("R_0402".into());
     let mut theirs = base.clone();
-    theirs.parts.get_mut(&id(1)).unwrap().at = mm(3, 3);
+    let theirs_part = theirs.parts.get_mut(&id(1)).unwrap();
+    theirs_part.at = mm(3, 3);
+    theirs_part.nets.insert("1".into(), "GND".into());
+    theirs.layers = 4;
+    theirs.rules.limits.width = 1;
+    ours.vias.insert(id(2), Via::default());
+    theirs.vias.insert(id(3), Via::default());
 
     let merged = merge_boards(&base, &ours, &theirs);
     assert!(merged.conflicts.is_empty());
     assert_eq!(merged.design.outline, area(20));
     let merged_part = &merged.design.parts[&id(1)];
     assert_eq!(merged_part.footprint.as_deref(), Some("R_0402"));
-    assert_eq!(merged_part.at, mm(3, 3));
+    assert_eq!((merged_part.at, merged_part.nets.len()), (mm(3, 3), 1));
+    assert_eq!((merged.design.layers, merged.design.vias.len()), (4, 2));
+    assert_eq!(merged.design.rules, theirs.rules);
 
     theirs.outline = area(30);
+    ours.layers = 6;
+    ours.rules = Rules::default();
+    ours.rules.limits.width = 2;
     let merged = merge_boards(&base, &ours, &theirs);
     assert_eq!(
         messages(&merged),
-        ["outline: it is different in ours and theirs"]
+        [
+            "layers: they are different in ours and theirs",
+            "rules: they are different in ours and theirs",
+            "outline: it is different in ours and theirs",
+        ]
     );
     assert_eq!(merged.design.outline, area(20));
 }

@@ -1,6 +1,6 @@
 use nova_core::{
-    Area, Command, CommandError, History, Id, Object, Part, PlacedSymbol, Point, Project, Side,
-    Track, Wire,
+    Command, CommandError, Contour, Drawing, History, Hole, Id, Ink, InkShape, Keepout, Object,
+    Part, PlacedSymbol, Plane, Point, Project, Rules, Side, Size, Track, Via, Wire, Zone,
 };
 
 fn id(number: u128) -> Id {
@@ -44,6 +44,28 @@ fn wire() -> Object {
     })
 }
 
+fn hole(size: i64) -> Hole {
+    Hole {
+        drill: Size {
+            width: size,
+            height: size,
+        },
+        ..Hole::default()
+    }
+}
+
+fn line() -> Drawing {
+    let (from, to) = (at(0, 0), at(1, 0));
+    Drawing {
+        plane: Plane::Ink(Side::Top),
+        net: None,
+        ink: Ink {
+            shape: InkShape::Line { from, to },
+            width: 1,
+        },
+    }
+}
+
 fn names<'a>(names: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     names.collect()
 }
@@ -62,23 +84,15 @@ fn three_steps() -> (Project, History) {
 #[test]
 fn a_command_returns_the_command_that_takes_it_back() {
     let part = Part {
-        symbol: None,
-        footprint: None,
         reference: "R1".into(),
-        at: at(0, 0),
-        turn: 0,
-        side: Side::Top,
+        ..Part::default()
     };
     let track = Track {
-        from: at(0, 0),
         to: at(1, 0),
         width: 1,
-        side: Side::Top,
+        ..Track::default()
     };
-    let outline = Area {
-        from: at(0, 0),
-        to: at(9, 9),
-    };
+    let outline = Contour::rectangle(at(0, 0), at(9, 9));
     let commands = [
         add_symbol(1, "R1"),
         Command::Add(id(2), wire()),
@@ -92,7 +106,17 @@ fn a_command_returns_the_command_that_takes_it_back() {
             }),
         ),
         Command::Remove(id(2)),
-        Command::SetOutline(Some(outline)),
+        Command::SetOutline(Some(outline.clone())),
+        Command::SetLayers(4),
+        Command::SetRules(Rules::default()),
+        Command::Add(id(5), Object::Via(Via::default())),
+        Command::Add(id(6), Object::Zone(Zone::default())),
+        Command::Add(id(7), Object::Keepout(Keepout::default())),
+        Command::Add(id(8), Object::Hole(hole(3))),
+        Command::Add(id(9), Object::Cut(outline.clone())),
+        Command::Add(id(10), Object::Drawing(line())),
+        Command::Replace(id(8), Object::Hole(hole(4))),
+        Command::Remove(id(9)),
     ];
 
     let mut project = Project::default();
@@ -102,7 +126,11 @@ fn a_command_returns_the_command_that_takes_it_back() {
         before.push(project.clone());
         inverses.push(command.apply(&mut project).unwrap());
     }
-    assert_eq!(project.board.outline, Some(outline));
+    let board = &project.board;
+    assert_eq!((&board.outline, board.layers), (&Some(outline), 4));
+    assert_eq!((board.vias.len(), board.zones.len()), (1, 1));
+    assert_eq!((board.keepouts.len(), board.drawings.len()), (1, 1));
+    assert_eq!((board.holes[&id(8)], board.cuts.len()), (hole(4), 0));
     assert_eq!(project.board.parts[&id(3)].turn, 90_000);
     assert!(project.schematic.wires.is_empty());
 
@@ -167,18 +195,42 @@ fn every_step_gets_a_short_name() {
     );
 
     assert_eq!(run(&mut project, Command::Add(id(2), wire())), "Add wire");
-    let outline = Some(Area {
-        from: at(0, 0),
-        to: at(9, 9),
-    });
-    assert_eq!(
-        run(&mut project, Command::SetOutline(outline)),
-        "Add outline"
-    );
-    assert_eq!(
-        run(&mut project, Command::SetOutline(None)),
-        "Delete outline"
-    );
+    let outline = |size| Some(Contour::rectangle(at(0, 0), at(size, size)));
+    let track = |to, width| {
+        Object::Track(Track {
+            to: at(to, 0),
+            width,
+            ..Track::default()
+        })
+    };
+    let via = |x, size| {
+        Object::Via(Via {
+            at: at(x, 0),
+            size,
+            ..Via::default()
+        })
+    };
+    let mut rules = Rules::default();
+    rules.limits.width = 1;
+    for (command, name) in [
+        (Command::SetOutline(outline(9)), "Add outline"),
+        (Command::SetOutline(outline(8)), "Change outline"),
+        (Command::SetOutline(None), "Delete outline"),
+        (Command::SetLayers(4), "Change the board to 4 layers"),
+        (Command::SetRules(rules), "Change the rules of the board"),
+        (Command::Add(id(3), track(1, 1)), "Add track"),
+        (Command::Replace(id(3), track(2, 1)), "Move track"),
+        (Command::Replace(id(3), track(2, 2)), "Change track width"),
+        (Command::Add(id(4), via(0, 5)), "Add via"),
+        (Command::Replace(id(4), via(1, 5)), "Move via"),
+        (Command::Replace(id(4), via(1, 6)), "Edit via"),
+        (Command::Add(id(5), Object::Hole(hole(3))), "Add hole"),
+        (Command::Replace(id(5), Object::Hole(hole(4))), "Edit hole"),
+        (Command::Add(id(6), Object::Drawing(line())), "Add drawing"),
+        (Command::Remove(id(6)), "Delete drawing"),
+    ] {
+        assert_eq!(run(&mut project, command), name);
+    }
 }
 
 #[test]

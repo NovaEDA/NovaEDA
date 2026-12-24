@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use crate::reference::natural_cmp;
 use crate::units::format_deg;
-use crate::{Footprint, Id, Libraries, Project, Shape, SymbolInfo};
+use crate::{Footprint, Id, Layer, Libraries, Plane, Project, Shape, SymbolInfo};
 
 /// The kinds of mistakes [`check_design`] and [`check_libraries`] find.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +20,8 @@ pub enum FindingKind {
     ZeroLength,
     /// A track is zero wide or less.
     NonPositiveWidth,
+    /// Something is on a layer that the board does not have.
+    MissingLayer,
     /// A symbol names a library symbol that no library has.
     MissingLibrarySymbol,
     /// A part, or a symbol of a library, names a footprint that no library
@@ -245,6 +247,33 @@ fn check_board(project: &Project, findings: &mut Vec<Finding>) {
         if track.width <= 0 {
             let message = "a track has a width that is not more than zero";
             findings.push(finding(FindingKind::NonPositiveWidth, *id, "", message));
+        }
+    }
+
+    let missing = |id: &Id, what: &str, layers: &mut dyn Iterator<Item = Layer>| {
+        for layer in layers {
+            if !board.has_layer(layer) {
+                let message = format!("the board has no layer {layer}, which a {what} is on");
+                return Some(finding(FindingKind::MissingLayer, *id, "", message));
+            }
+        }
+        None
+    };
+    for (id, track) in &board.tracks {
+        findings.extend(missing(id, "track", &mut [track.layer].into_iter()));
+    }
+    for (id, via) in &board.vias {
+        findings.extend(missing(id, "via", &mut [via.from, via.to].into_iter()));
+    }
+    for (id, zone) in &board.zones {
+        findings.extend(missing(id, "zone", &mut zone.layers.iter().copied()));
+    }
+    for (id, keepout) in &board.keepouts {
+        findings.extend(missing(id, "keepout", &mut keepout.layers.iter().copied()));
+    }
+    for (id, drawing) in &board.drawings {
+        if let Plane::Copper(layer) = drawing.plane {
+            findings.extend(missing(id, "drawing", &mut [layer].into_iter()));
         }
     }
 }

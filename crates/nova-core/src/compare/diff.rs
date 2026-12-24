@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use super::objects::{Compared, Property};
+use super::objects::{Compared, Outline, Property, Setup};
 use crate::reference::natural_cmp;
 use crate::{Board, Id, Schematic};
 
@@ -25,7 +25,7 @@ pub enum ChangeKind {
 pub struct Change {
     /// What happened to it.
     pub kind: ChangeKind,
-    /// The object, or `None` for the outline of the board.
+    /// The object, or `None` for the outline and the set-up of the board.
     pub id: Option<Id>,
     /// What to call it, such as `symbol R1`. A renamed object has its old
     /// name.
@@ -80,13 +80,22 @@ pub fn diff_schematics(old: &Schematic, new: &Schematic) -> Vec<Change> {
     changes
 }
 
-/// Finds what differs between two boards: the outline first, then parts and
-/// tracks, each by name.
+/// Finds what differs between two boards: how they are set up and their outline
+/// first, then what is on them, each kind by name.
 pub fn diff_boards(old: &Board, new: &Board) -> Vec<Change> {
     let mut changes = Vec::new();
-    changes.extend(change(None, old.outline.as_ref(), new.outline.as_ref()));
+    changes.extend(change(None, Some(&Setup::of(old)), Some(&Setup::of(new))));
+    let outline = |board: &Board| board.outline.clone().map(Outline);
+    let outlines = (outline(old), outline(new));
+    changes.extend(change(None, outlines.0.as_ref(), outlines.1.as_ref()));
+    diff_maps(&old.cuts, &new.cuts, &mut changes);
     diff_maps(&old.parts, &new.parts, &mut changes);
     diff_maps(&old.tracks, &new.tracks, &mut changes);
+    diff_maps(&old.vias, &new.vias, &mut changes);
+    diff_maps(&old.zones, &new.zones, &mut changes);
+    diff_maps(&old.keepouts, &new.keepouts, &mut changes);
+    diff_maps(&old.holes, &new.holes, &mut changes);
+    diff_maps(&old.drawings, &new.drawings, &mut changes);
     changes
 }
 

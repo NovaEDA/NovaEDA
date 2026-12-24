@@ -94,7 +94,7 @@ impl Default for Land {
 }
 
 /// A hole without copper.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Hole {
     /// Center.
     pub at: Point,

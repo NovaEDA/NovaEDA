@@ -1,6 +1,6 @@
 use nova_core::{
-    Entry, Finding, FindingKind, Footprint, Group, Id, Module, Part, PlacedSymbol, Point, Project,
-    Side, SymbolInfo, SymbolLibrary, Track, Wire, check_design,
+    Entry, Finding, FindingKind, Footprint, Group, Id, Layer, Module, Part, PlacedSymbol, Point,
+    Project, SymbolInfo, SymbolLibrary, Track, Via, Wire, Zone, check_design,
 };
 
 fn id(number: u128) -> Id {
@@ -70,9 +70,7 @@ fn add_part(
         symbol: symbol.map(id),
         footprint: footprint.map(Into::into),
         reference: reference.into(),
-        at: at(0, 0),
-        turn: 0,
-        side: Side::Top,
+        ..Part::default()
     };
     project.board.parts.insert(id(number), part);
 }
@@ -84,10 +82,9 @@ fn add_wire(project: &mut Project, number: u128, to: Point) {
 
 fn add_track(project: &mut Project, number: u128, to: Point, width: i64) {
     let track = Track {
-        from: at(0, 0),
         to,
         width,
-        side: Side::Top,
+        ..Track::default()
     };
     project.board.tracks.insert(id(number), track);
 }
@@ -205,6 +202,42 @@ fn finds_lines_without_length_or_width() {
             (NonPositiveWidth, vec![id(4)]),
         ]
     );
+}
+
+#[test]
+fn finds_copper_on_layers_that_the_board_does_not_have() {
+    let mut project = Project::default();
+    let on = |layer| Track {
+        to: at(1, 0),
+        width: 1,
+        layer,
+        ..Track::default()
+    };
+    let board = &mut project.board;
+    board.tracks.insert(id(1), on(Layer::Bottom));
+    board.tracks.insert(id(2), on(Layer::Inner(2)));
+    let via = Via {
+        to: Layer::Inner(3),
+        ..Via::default()
+    };
+    board.vias.insert(id(3), via);
+    let zone = Zone {
+        layers: [Layer::Top, Layer::Inner(1), Layer::Inner(4)].into(),
+        ..Zone::default()
+    };
+    board.zones.insert(id(4), zone);
+
+    use FindingKind::MissingLayer;
+    let findings = check_design(&project);
+    let missing = [2, 3, 4].map(|number| (MissingLayer, vec![id(number)]));
+    assert_eq!(found(&findings), missing);
+    let expected = "the board has no layer inner2, which a track is on";
+    assert_eq!(findings[0].message, expected);
+    let expected = "the board has no layer inner1, which a zone is on";
+    assert_eq!(findings[2].message, expected);
+    // With all of them it is as it should be.
+    project.board.layers = 6;
+    assert_eq!(check_design(&project), []);
 }
 
 #[test]
