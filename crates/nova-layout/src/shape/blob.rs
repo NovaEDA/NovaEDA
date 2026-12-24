@@ -5,7 +5,7 @@ use nova_core::{Area, Point, distance_to_line, is_inside};
 /// Everything that is no further than a radius from a point, a line or a
 /// filled polygon: a round pad is a point with a radius, a track is a line
 /// with one, and a pad with round corners is a rectangle with one.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Blob {
     /// One point, the two ends of a line, or the corners of a polygon.
     pub core: Vec<Point>,
@@ -58,6 +58,15 @@ impl Blob {
             Area::around(self.core.iter().copied()).unwrap_or_default(),
             self.radius,
         )
+    }
+
+    /// The middle of the rectangle around it.
+    pub fn middle(&self) -> Point {
+        let Area { from, to } = self.area();
+        Point {
+            x: from.x + (to.x - from.x) / 2,
+            y: from.y + (to.y - from.y) / 2,
+        }
     }
 
     /// The blob that goes further by so much everywhere.

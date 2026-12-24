@@ -6,7 +6,7 @@ use nova_core::{
 };
 
 use crate::Blob;
-use crate::blob::grown;
+use crate::shape::grown;
 
 /// How wide lines without a width are shown.
 const THIN: i64 = 50_000;

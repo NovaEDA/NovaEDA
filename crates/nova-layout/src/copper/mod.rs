@@ -1,0 +1,392 @@
+//! The copper of a board: every piece of it with its net and layers, how the
+//! zones are filled, and what is not yet connected.
+
+mod coast;
+mod fill;
+mod links;
+
+use std::collections::HashMap;
+
+use nova_core::{Area, Board, Contour, Footprint, Id, Ink, Joint, LandKind, Layer, Plane, Project};
+
+use crate::draw::ink_figure;
+use crate::shape::{Tree, grown};
+use crate::{Blob, Figure, Place, drill, land as land_copper};
+
+pub(crate) use coast::Coast;
+pub use fill::{Fill, Filler, fill};
+pub use links::{Air, Links};
+
+/// Which layers of a board something is on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Layers(u32);
+
+impl Layers {
+    /// All layers of a board.
+    pub fn all(board: &Board) -> Self {
+        Layers(u32::MAX >> (32 - u32::from(board.layers.clamp(1, Board::MOST_LAYERS))))
+    }
+
+    /// Those from one layer to another one. What the board does not have is
+    /// left out.
+    pub fn between(board: &Board, from: Layer, to: Layer) -> Self {
+        let layers = board.copper().enumerate();
+        let within = layers.filter(|(_, layer)| (from..=to).contains(layer));
+        Layers(within.fold(0, |bits, (number, _)| bits | 1 << number))
+    }
+
+    /// Only this layer, or none if the board does not have it.
+    pub fn only(board: &Board, layer: Layer) -> Self {
+        Layers::between(board, layer, layer)
+    }
+
+    /// Those that both have.
+    pub fn common(self, other: Layers) -> Self {
+        Layers(self.0 & other.0)
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether the layer with this number, counted from the front, is one.
+    pub fn has(self, number: usize) -> bool {
+        number < 32 && self.0 & 1 << number != 0
+    }
+}
+
+/// What a piece of copper or a hole belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Owner {
+    /// A land of a part, by its place in the footprint.
+    Land(Id, usize),
+    /// A track.
+    Track(Id),
+    /// A via.
+    Via(Id),
+    /// Something drawn in copper.
+    Drawing(Id),
+    /// A zone.
+    Zone(Id),
+    /// A hole of a part that has no copper, by its place in the footprint.
+    PartHole(Id, usize),
+    /// A hole of the board.
+    Hole(Id),
+}
+
+impl Owner {
+    /// The object of the board that it is, or that it is a part of.
+    pub fn id(self) -> Id {
+        match self {
+            Owner::Land(id, _)
+            | Owner::Track(id)
+            | Owner::Via(id)
+            | Owner::Drawing(id)
+            | Owner::Zone(id)
+            | Owner::PartHole(id, _)
+            | Owner::Hole(id) => id,
+        }
+    }
+}
+
+/// A piece of copper, without that of zones.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Copper {
+    /// What it belongs to.
+    pub owner: Owner,
+    /// The layers it is on.
+    pub layers: Layers,
+    /// Its net, by the number in [`Metal::nets`].
+    pub net: Option<u32>,
+    /// Its form.
+    pub blob: Blob,
+}
+
+/// A hole.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bore {
+    /// What it belongs to.
+    pub owner: Owner,
+    /// The layers it goes through.
+    pub layers: Layers,
+    /// Whether there is copper in it, which connects its layers.
+    pub is_plated: bool,
+    /// The net of that copper.
+    pub net: Option<u32>,
+    /// Its form.
+    pub blob: Blob,
+}
+
+/// All copper of a board but that of zones, and all holes.
+#[derive(Debug, Clone, Default)]
+pub struct Metal {
+    /// The names of the nets.
+    pub nets: Vec<String>,
+    /// The layers of the board from the front to the back.
+    layers: Vec<Layer>,
+    /// How far the copper of each net stays from that of others.
+    clearances: Vec<i64>,
+    /// How far copper without a net stays from other copper.
+    clearance: i64,
+    /// The copper.
+    pub copper: Vec<Copper>,
+    /// The holes.
+    pub bores: Vec<Bore>,
+    copper_tree: Tree,
+    bore_tree: Tree,
+}
+
+/// Nets by their names, as they are met.
+struct Nets<'p> {
+    names: Vec<&'p str>,
+    numbers: HashMap<&'p str, u32>,
+}
+
+impl<'p> Nets<'p> {
+    fn number(&mut self, net: Option<&'p String>) -> Option<u32> {
+        let name = net?.as_str();
+        let next = self.names.len() as u32;
+        let number = *self.numbers.entry(name).or_insert(next);
+        if number == next {
+            self.names.push(name);
+        }
+        Some(number)
+    }
+}
+
+impl Metal {
+    /// The copper and the holes of the board of a design. Parts whose
+    /// footprint no library has bring none.
+    pub fn new(project: &Project) -> Self {
+        let board = &project.board;
+        let mut nets = Nets {
+            names: Vec::new(),
+            numbers: HashMap::new(),
+        };
+        let (mut copper, mut bores) = (Vec::new(), Vec::new());
+        // Many parts share a footprint, which is then looked up once.
+        let mut known: HashMap<&str, Option<&Footprint>> = HashMap::new();
+        for (id, part) in &board.parts {
+            let Some(name) = part.footprint.as_deref() else {
+                continue;
+            };
+            let footprint = known
+                .entry(name)
+                .or_insert_with(|| project.libraries.footprint(name));
+            let Some(footprint) = footprint else {
+                continue;
+            };
+            let place = Place::from(part);
+            for (number, land) in footprint.lands.iter().enumerate() {
+                let owner = Owner::Land(*id, number);
+                let net = nets.number(part.nets.get(&land.number));
+                let layers = match land.kind {
+                    LandKind::Smd => Layers::only(board, part.side.into()),
+                    LandKind::Back => Layers::only(board, part.side.other().into()),
+                    LandKind::Thru => Layers::all(board),
+                };
+                copper.push(Copper {
+                    owner,
+                    layers,
+                    net,
+                    blob: land_copper(land, &place),
+                });
+                bores.extend(land.drill.map(|size| Bore {
+                    owner,
+                    layers: Layers::all(board),
+                    is_plated: true,
+                    net,
+                    blob: drill(land.at, land.turn, size, &place),
+                }));
+            }
+            for (number, hole) in footprint.holes.iter().enumerate() {
+                bores.push(Bore {
+                    owner: Owner::PartHole(*id, number),
+                    layers: Layers::all(board),
+                    is_plated: false,
+                    net: None,
+                    blob: drill(hole.at, hole.turn, hole.drill, &place),
+                });
+            }
+        }
+        for (id, track) in &board.tracks {
+            copper.push(Copper {
+                owner: Owner::Track(*id),
+                layers: Layers::only(board, track.layer),
+                net: nets.number(track.net.as_ref()),
+                blob: Blob::line(track.from, track.to, track.width),
+            });
+        }
+        for (id, via) in &board.vias {
+            let (owner, net) = (Owner::Via(*id), nets.number(via.net.as_ref()));
+            let layers = Layers::between(board, via.from, via.to);
+            copper.push(Copper {
+                owner,
+                layers,
+                net,
+                blob: Blob::dot(via.at, via.size / 2),
+            });
+            bores.push(Bore {
+                owner,
+                layers,
+                is_plated: true,
+                net,
+                blob: Blob::dot(via.at, via.drill / 2),
+            });
+        }
+        for (id, drawing) in &board.drawings {
+            let Plane::Copper(layer) = drawing.plane else {
+                continue;
+            };
+            let net = nets.number(drawing.net.as_ref());
+            copper.extend(ink_copper(&drawing.ink, layer).map(|blob| Copper {
+                owner: Owner::Drawing(*id),
+                layers: Layers::only(board, layer),
+                net,
+                blob,
+            }));
+        }
+        for (id, hole) in &board.holes {
+            bores.push(Bore {
+                owner: Owner::Hole(*id),
+                layers: Layers::all(board),
+                is_plated: false,
+                net: None,
+                blob: drill(hole.at, hole.turn, hole.drill, &Place::LIBRARY),
+            });
+        }
+        for zone in board.zones.values() {
+            nets.number(zone.net.as_ref());
+        }
+
+        let rules = &board.rules;
+        let clearance =
+            |net: Option<&str>| (rules.sizes_of(net).clearance).max(rules.limits.clearance);
+        let areas = |blobs: &mut dyn Iterator<Item = &Blob>| -> Vec<Area> {
+            blobs.map(Blob::area).collect()
+        };
+        Metal {
+            clearances: nets.names.iter().map(|net| clearance(Some(net))).collect(),
+            clearance: clearance(None),
+            layers: board.copper().collect(),
+            nets: nets.names.into_iter().map(String::from).collect(),
+            copper_tree: Tree::new(&areas(&mut copper.iter().map(|copper| &copper.blob))),
+            bore_tree: Tree::new(&areas(&mut bores.iter().map(|bore| &bore.blob))),
+            copper,
+            bores,
+        }
+    }
+
+    /// The number of a net.
+    pub fn net(&self, name: &str) -> Option<u32> {
+        let number = self.nets.iter().position(|net| net == name);
+        number.map(|number| number as u32)
+    }
+
+    /// The number of a layer, counted from the front.
+    pub fn layer_number(&self, layer: Layer) -> usize {
+        let number = self.layers.iter().position(|known| *known == layer);
+        number.unwrap_or(usize::MAX)
+    }
+
+    /// How far the copper of two nets has to stay apart.
+    pub fn clearance(&self, a: Option<u32>, b: Option<u32>) -> i64 {
+        let of = |net: Option<u32>| net.map_or(self.clearance, |net| self.clearances[net as usize]);
+        of(a).max(of(b))
+    }
+
+    /// The most that any two nets have to stay apart.
+    pub fn most_clearance(&self) -> i64 {
+        (self.clearances.iter()).fold(self.clearance, |most, own| most.max(*own))
+    }
+
+    /// The numbers of the copper whose surroundings, up to `beyond`, touch an
+    /// area.
+    pub fn copper_near(&self, area: &Area, beyond: i64) -> Vec<usize> {
+        near(&self.copper_tree, area, beyond)
+    }
+
+    /// The numbers of the holes whose surroundings, up to `beyond`, touch an
+    /// area.
+    pub fn bores_near(&self, area: &Area, beyond: i64) -> Vec<usize> {
+        near(&self.bore_tree, area, beyond)
+    }
+}
+
+fn near(tree: &Tree, area: &Area, beyond: i64) -> Vec<usize> {
+    let mut found = Vec::new();
+    tree.near(&grown(*area, beyond), |number| found.push(number));
+    // So that nothing depends on how the tree was made.
+    found.sort_unstable();
+    found
+}
+
+/// Whether two pieces of copper are to be connected.
+pub(crate) fn is_same_net(a: Option<u32>, b: Option<u32>) -> bool {
+    a.is_some() && a == b
+}
+
+/// What is drawn in copper. A text counts as all of the rectangle around it.
+fn ink_copper(ink: &Ink, layer: Layer) -> impl Iterator<Item = Blob> {
+    let place = Place {
+        side: layer.side().unwrap_or_default(),
+        ..Place::LIBRARY
+    };
+    let mut blobs = Vec::new();
+    match ink_figure(ink, &Place::LIBRARY) {
+        Figure::Blob(blob) => blobs.push(blob),
+        Figure::Path {
+            points,
+            closed,
+            filled,
+            width,
+        } => {
+            if filled {
+                blobs.push(Blob {
+                    core: points,
+                    radius: width / 2,
+                });
+            } else {
+                let back = points.last().copied().zip(points.first().copied());
+                let lines = points.windows(2).map(|ends| (ends[0], ends[1]));
+                let lines = lines.chain(back.filter(|_| closed));
+                blobs.extend(lines.map(|(from, to)| Blob::line(from, to, width)));
+            }
+        }
+        Figure::Text(text) => {
+            let text = match place.side {
+                nova_core::Side::Top => text,
+                nova_core::Side::Bottom => text.turned(0, true),
+            };
+            blobs.push(Blob::polygon(text.corners().to_vec()));
+        }
+    }
+    blobs.into_iter()
+}
+
+/// The straight lines that a board is cut along.
+pub(crate) fn edge_lines(board: &Board) -> Vec<(Option<Id>, Blob)> {
+    let lines = board.edges().flat_map(|(id, contour)| {
+        sides_of(contour).map(move |(from, to)| (id, Blob::line(from, to, 0)))
+    });
+    lines.collect()
+}
+
+/// The straight lines around a contour.
+pub(crate) fn sides_of(
+    contour: &Contour,
+) -> impl Iterator<Item = (nova_core::Point, nova_core::Point)> + use<> {
+    let points = contour.points();
+    let count = if points.len() < 2 { 0 } else { points.len() };
+    (0..count).map(move |at| (points[at], points[(at + 1) % points.len()]))
+}
+
+/// How a zone goes to a land, which a rule can say otherwise.
+pub(crate) fn joint_of(joint: Joint, owner: Owner) -> Joint {
+    match owner {
+        Owner::Land(..) => joint,
+        // Nothing is soldered to the others.
+        _ => Joint::Solid,
+    }
+}
