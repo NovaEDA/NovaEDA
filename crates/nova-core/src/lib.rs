@@ -9,7 +9,8 @@
 //! | `library` | Symbols, footprints and modules |
 //! | `edit` | Commands that change a design, with undo and redo, and a pen |
 //!
-//! [`units`] and [`reference`](mod@reference) are helpers that all of them use.
+//! [`units`], [`reference`](mod@reference) and [`parallel`] are helpers that all
+//! of them use.
 //! [`check_design`] finds mistakes in a design, [`nets()`] says what the
 //! schematic connects, [`erc()`] checks its electrical rules and [`annotate()`]
 //! numbers its parts. [`diff_schematics`] and [`merge_schematics`] compare
@@ -26,6 +27,7 @@ mod library;
 mod measure;
 mod model;
 mod nets;
+pub mod parallel;
 pub mod reference;
 mod slabs;
 mod text;
