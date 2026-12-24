@@ -13,8 +13,9 @@ use serde_json::json;
 
 use crate::Outcome;
 
-/// Files for git to leave out: lock files and files left by a failed save.
-const IGNORED: &[&str] = &["*.nva_lck", "*.tmp"];
+/// Files for git to leave out: lock files, copies with changes that are not
+/// saved, and files left by a failed save.
+const IGNORED: &[&str] = &["*.nva_lck", "*.autosave", "*.tmp"];
 
 /// Nova files are text with LF line ends on every system, so that saving a
 /// file on another system does not change every line of it.
