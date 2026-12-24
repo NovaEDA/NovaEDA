@@ -62,7 +62,10 @@ tools:
   global_label: Global label
   power: Power
   ground: Ground
+  port: Port
   no_connect: No connect
+  bus: Bus
+  block: Block
   highlight: Highlight
 
 # What a screen reader calls the sheet.
@@ -77,6 +80,29 @@ sheet:
   before: Sheet before
   move_to: Move to sheet
   deleted: "{name} is deleted. Undo brings it back; its file is not touched."
+
+# A block shows a sheet inside of another one.
+block:
+  new: New block…
+  rename: Rename block…
+  sheet: Sheet
+  # What to choose if the block is to show a sheet that is not there yet.
+  new_sheet: New sheet
+  draw: Draw
+  go_in: Go in
+  go_out: Go out
+  # Gives the block a pin for each port of its sheet.
+  update: Update pins
+  pins: Pins
+  up: "Move {pin} up"
+  down: "Move {pin} down"
+  across: "Move {pin} to the other side"
+  no_sheet: The sheet of this block is missing
+
+bus:
+  title: "Bus, {length} mm"
+  no_nets: No label says which nets it has
+  take_out: Take out
 
 # The row above the sheet.
 actions:
@@ -118,6 +144,8 @@ properties:
   signal: Signal
   # A name that means the same net on every sheet.
   global: Global
+  # A name that is a pin of the blocks that show the sheet.
+  port: Port
   power: Power
   ground: Ground
   wire: "Wire, {length} mm"
@@ -502,6 +530,10 @@ board:
   wide_hole: The hole has to be narrower than the copper around it
   no_rank: "{text}: not a whole number"
   lock: Lock or unlock
+  # The parts and the tracks of a block, for others that show the same sheet.
+  copy_layout: "Copy the layout of {block} to {other}"
+  copy_layout_to: "Copy the layout of {block} to"
+  all_others: All others
   locked: Locked
   held: This part is locked
   all_held: These parts are locked

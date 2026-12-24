@@ -5,7 +5,7 @@ mod copies;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use nova_core::{Board, Footprint, Id, Schematic, SymbolInfo, SymbolLibrary};
+use nova_core::{Board, Footprint, Id, Schematic, Sheet, SymbolInfo, SymbolLibrary};
 use nova_parser::import::{import_design, save_design};
 use nova_parser::parser::fp_parser::{save_fp, serialize_fp};
 use nova_parser::parser::pcb_parser::save_pcb;
@@ -132,6 +132,18 @@ impl Document {
         save_design(folder, name, &design.project).map_err(|error| error.to_string())?;
         add_default_symbols(folder)?;
         Ok((Self::open(folder)?, design.notes))
+    }
+
+    /// A sheet that is not in the schematic yet, and for which there is no
+    /// file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the name is empty or another sheet has it.
+    pub fn new_sheet(&self, name: &str) -> Result<Sheet, EditError> {
+        let root = self.file.root();
+        let is_taken = |file: &str| root.join(file).symlink_metadata().is_ok();
+        self.editor.new_sheet(name, is_taken)
     }
 
     /// Adds a sheet to the schematic, for which there is no file yet.

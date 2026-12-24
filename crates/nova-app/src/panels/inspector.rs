@@ -8,13 +8,23 @@ use std::rc::Rc;
 use eframe::egui::{
     self, Align, Button, Key, Popup, RichText, Role, ScrollArea, Sense, Shape, Vec2, WidgetInfo,
 };
-use nova_core::{FIRST_SHEET, Id, Ink, LabelKind, Schematic, Sketch};
+use nova_core::{FIRST_SHEET, Id, Ink, LabelKind, Schematic, Sketch, whole};
 use nova_parser::parser::sch_parser::serialize_sch;
 use nova_schematic::Editor;
 
+use super::blocks::{read_block, rows_of_block};
 use super::form::Rows;
 use crate::app::{Action, NovaApp};
 use crate::footprint::{read_sketch, rows_of_ink, shape_name};
+
+/// The pins of the net that is shown apart from the others.
+#[derive(Debug)]
+pub(crate) struct NetPins {
+    /// The state of the design, and the name of the net.
+    of: (u64, String),
+    /// What each is called, and the symbol in the whole design.
+    pins: Vec<(String, Id)>,
+}
 
 impl NovaApp {
     pub(super) fn inspector(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -64,6 +74,7 @@ impl NovaApp {
             self.commit_drawn();
         }
         if self.drawn_values(ui, id) {
+            self.block_pins(ui, id, actions);
             return;
         }
         if self.fields.of != Some((id, revision)) {
@@ -72,12 +83,13 @@ impl NovaApp {
         let Some(editor) = self.editor() else {
             return;
         };
-        let schematic = &editor.project().schematic;
+        let schematic = editor.page();
         let symbol = schematic.symbols.get(&id);
         let lib = symbol.and_then(|symbol| symbol.lib.clone());
         let is_symbol = symbol.is_some();
         let is_label = schematic.labels.contains_key(&id);
         let wire = schematic.wires.get(&id).copied();
+        let bus = schematic.buses.get(&id).copied();
 
         let mut edited = Edited::default();
         egui::Grid::new("properties").num_columns(2).show(ui, |ui| {
@@ -93,10 +105,11 @@ impl NovaApp {
             } else if is_label {
                 edited.add(text_field(ui, id, &texts.name, &mut fields.name, ""));
                 ui.label(&texts.kind);
-                let mut row = |ui: &mut egui::Ui, kinds: [(LabelKind, &String); 2]| {
+                let mut row = |ui: &mut egui::Ui, kinds: &[(LabelKind, &String)]| {
                     ui.horizontal(|ui| {
                         for (kind, name) in kinds {
-                            if ui.radio_value(&mut fields.kind, kind, name).changed() {
+                            let radio = ui.radio_value(&mut fields.kind, *kind, *name);
+                            if radio.changed() {
                                 edited.typed = true;
                                 edited.done = true;
                             }
@@ -107,27 +120,35 @@ impl NovaApp {
                     let (signal, power) = (&texts.signal, &texts.power);
                     row(
                         ui,
-                        [
+                        &[
                             (LabelKind::Signal, signal),
                             (LabelKind::Global, &texts.global),
                         ],
                     );
                     row(
                         ui,
-                        [
+                        &[
                             (LabelKind::Power, power),
                             (LabelKind::Ground, &texts.ground),
                         ],
                     );
+                    row(ui, &[(LabelKind::Port, &texts.port)]);
                 });
                 ui.end_row();
             }
         });
-        if let Some(wire) = wire {
-            let length = (wire.to.x.abs_diff(wire.from.x) as f64)
-                .hypot(wire.to.y.abs_diff(wire.from.y) as f64);
+        if let Some(line) = wire.or(bus) {
+            let length = (line.to.x.abs_diff(line.from.x) as f64)
+                .hypot(line.to.y.abs_diff(line.from.y) as f64);
             let length = format!("{:.2}", length / 1e6);
-            ui.label(texts.wire.replace("{length}", &length));
+            let title = match bus {
+                Some(_) => &self.texts.bus.title,
+                None => &texts.wire,
+            };
+            ui.label(title.replace("{length}", &length));
+            if bus.is_some() {
+                self.bus_nets(ui, id);
+            }
         } else if !is_symbol && !is_label {
             ui.label(&texts.no_connect);
         }
@@ -154,28 +175,37 @@ impl NovaApp {
         }
     }
 
-    /// The values of a text or a figure. Returns `false` if this is none.
+    /// The values of a text, a figure or a block. Returns `false` if this is
+    /// none.
     fn drawn_values(&mut self, ui: &mut egui::Ui, id: Id) -> bool {
         let Some(document) = &self.document else {
             return false;
         };
         let editor = &document.editor;
-        let Some(sketch) = editor.project().schematic.sketches.get(&id) else {
-            return false;
-        };
-        ui.label(shape_name(&sketch.ink.shape, &self.texts));
+        let (sketch, block) = (
+            editor.page().sketches.get(&id),
+            editor.page().blocks.get(&id),
+        );
+        if let Some(sketch) = sketch {
+            ui.label(shape_name(&sketch.ink.shape, &self.texts));
+        }
         let read = || {
             let mut rows = Rows::default();
-            rows_of_ink(&mut rows, &sketch.ink, &self.texts);
-            rows
+            if let Some(sketch) = sketch {
+                rows_of_ink(&mut rows, &sketch.ink, &self.texts);
+            }
+            block.map_or(rows, |block| rows_of_block(block, &self.texts))
         };
+        if sketch.is_none() && block.is_none() {
+            return false;
+        }
         if (self.fields.drawn).show(ui, editor.revision(), Some(id), read) {
             self.commit_drawn();
         }
         true
     }
 
-    /// Puts what was typed about a text or a figure into the design.
+    /// Puts what was typed about a text, a figure or a block into the design.
     pub(crate) fn commit_drawn(&mut self) {
         let Some(document) = &mut self.document else {
             return;
@@ -184,7 +214,18 @@ impl NovaApp {
         let Some((Some(id), rows)) = self.fields.drawn.take(editor.revision()) else {
             return;
         };
-        let Some(sketch) = editor.project().schematic.sketches.get(&id) else {
+        let schematic = &editor.project().schematic;
+        if schematic.blocks.contains_key(&id) {
+            let typed = read_block(&mut rows.read(&self.texts));
+            let done = typed.and_then(|(name, size)| {
+                (editor.set_block(id, &name, size)).map_err(|error| error.to_string())
+            });
+            if let Err(error) = done {
+                self.message = error;
+            }
+            return;
+        }
+        let Some(sketch) = schematic.sketches.get(&id) else {
             return;
         };
         let ink = read_sketch(&mut rows.read(&self.texts), sketch.ink.clone());
@@ -251,7 +292,7 @@ impl NovaApp {
             return;
         };
         let revision = editor.revision();
-        let schematic = &editor.project().schematic;
+        let schematic = editor.page();
         let symbol = schematic.symbols.get(&id).cloned();
         let label = schematic.labels.get(&id).cloned();
         let fields = &mut self.fields;
@@ -269,31 +310,45 @@ impl NovaApp {
     }
 
     /// The pins that the highlighted net joins. A click on one shows it.
-    fn net_list(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    fn net_list(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let Some(editor) = self.editor() else {
             return;
         };
         let Some(net) = editor.highlight().map(|shown| shown.net()) else {
             return;
         };
-        let symbols = &editor.project().schematic.symbols;
-        let title = self.texts.net.title.replace("{name}", &net.name);
+        let of = (editor.revision(), net.name.clone());
+        if self.net_pins.as_ref().is_none_or(|known| known.of != of) {
+            // Named only once, as this goes through the whole design.
+            let whole = whole(&editor.project().schematic);
+            let symbols = &whole.schematic.symbols;
+            let pins = net.pins.iter().map(|pin| {
+                let symbol = symbols.get(&pin.symbol);
+                let reference = symbol.map_or("", |symbol| &symbol.reference);
+                (format!("{reference}.{}", pin.number), pin.symbol)
+            });
+            let pins = pins.collect();
+            drop(whole);
+            self.net_pins = Some(NetPins { of, pins });
+        }
+        let Some(NetPins { of, pins }) = &self.net_pins else {
+            return;
+        };
+        let title = self.texts.net.title.replace("{name}", &of.1);
         egui::CollapsingHeader::new(title)
             .id_salt("net")
             .default_open(true)
             .show(ui, |ui| {
-                if net.pins.is_empty() {
+                if pins.is_empty() {
                     ui.weak(&self.texts.net.no_pins);
                 }
                 ScrollArea::vertical()
                     .id_salt("net-pins")
                     .max_height(200.0)
-                    .show_rows(ui, 18.0, net.pins.len(), |ui, rows| {
-                        for pin in &net.pins[rows] {
-                            let reference = &symbols[&pin.symbol].reference;
-                            let name = format!("{reference}.{}", pin.number);
+                    .show_rows(ui, 18.0, pins.len(), |ui, rows| {
+                        for (name, symbol) in &pins[rows] {
                             if ui.add(Button::new(name).frame(false)).clicked() {
-                                actions.push(Action::Show(vec![pin.symbol]));
+                                actions.push(Action::Show(vec![*symbol]));
                             }
                         }
                     });
@@ -391,8 +446,13 @@ fn check(id: Id, ink: &Ink) -> Result<(), String> {
     }
 }
 
-/// A small button with an arrow, called `name`.
+/// A small button with an arrow down, called `name`.
 pub(crate) fn arrow_button(ui: &mut egui::Ui, name: &str) -> egui::Response {
+    turned_arrow(ui, name, Vec2::DOWN)
+}
+
+/// A small button with an arrow that points one `way`, called `name`.
+pub(super) fn turned_arrow(ui: &mut egui::Ui, name: &str, way: Vec2) -> egui::Response {
     let size = Vec2::new(16.0, ui.spacing().interact_size.y);
     let arrow = ui.add(Button::new("").min_size(size).sense(Sense::click()));
     arrow.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
@@ -402,7 +462,7 @@ pub(crate) fn arrow_button(ui: &mut egui::Ui, name: &str) -> egui::Response {
         ui.style().interact(&arrow).fg_stroke.color,
     );
     let corners = [(-3.5, -2.0), (3.5, -2.0), (0.0, 2.5)];
-    let corners = corners.map(|(x, y)| middle + Vec2::new(x, y));
+    let corners = corners.map(|(side, ahead)| middle + side * way.rot90() + ahead * way);
     let triangle = Shape::convex_polygon(corners.to_vec(), color, egui::Stroke::NONE);
     ui.painter().add(triangle);
     arrow.on_hover_text(name)

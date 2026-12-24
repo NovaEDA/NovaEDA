@@ -1,6 +1,7 @@
 //! The state of the window and what can be done in it.
 
 mod action;
+mod blocks;
 mod files;
 mod link;
 mod page;
@@ -25,7 +26,7 @@ use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
 use crate::find::Finder;
 use crate::footprint::Making;
-use crate::panels::{Changing, Naming, Part, Repeat, Target, Values};
+use crate::panels::{Changing, Naming, NetPins, NewBlock, Part, Repeat, Target, Values};
 use crate::plots::PlotPage;
 use crate::ruler::Ruler;
 use crate::settings::Settings;
@@ -58,6 +59,8 @@ pub(crate) enum Dialog {
     Target(Target),
     /// What a sheet is called.
     Sheet(Naming),
+    /// What a new block shows.
+    Block(NewBlock),
     /// The pins of a symbol.
     Pins(PinTable),
     /// How often to repeat a part of a symbol or a footprint.
@@ -88,7 +91,7 @@ pub(crate) struct Fields {
     pub typed: bool,
     /// The value typed for several symbols, and which they are.
     pub many: Option<(Vec<Id>, String)>,
-    /// The values of a text or a figure of the sheet.
+    /// The values of a text, a figure or a block of the sheet.
     pub drawn: Values<Id>,
 }
 
@@ -134,6 +137,8 @@ pub struct NovaApp {
     /// What happened last, shown at the bottom.
     pub(crate) message: String,
     pub(crate) dialog: Option<Dialog>,
+    /// The pins of the highlighted net, as they are listed.
+    pub(crate) net_pins: Option<NetPins>,
     /// What the rules check found, and the state of the design then.
     pub(crate) findings: Option<(u64, Vec<Finding>)>,
     /// The library that every project can take parts from.
@@ -188,6 +193,7 @@ impl NovaApp {
             gesture: Gesture::None,
             message: error.unwrap_or_default(),
             dialog: None,
+            net_pins: None,
             findings: None,
             standard: Standard::default(),
             catalog: None,

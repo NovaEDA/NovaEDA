@@ -1,5 +1,6 @@
 //! The menus, buttons and panels around the sheet.
 
+mod blocks;
 mod context;
 mod dialogs;
 mod form;
@@ -10,9 +11,10 @@ mod settings;
 mod sheets;
 mod target;
 
+pub(crate) use blocks::{BlockAsked, NewBlock};
 pub(crate) use context::menu_point;
 pub(crate) use form::{Reader, Rows, Values, choose_grid};
-pub(crate) use inspector::{Edited, arrow_button, text_field};
+pub(crate) use inspector::{Edited, NetPins, arrow_button, text_field};
 pub(crate) use page::{ToolButton, numbered_list};
 pub(crate) use repeat::{Repeat, Repeated};
 pub(crate) use settings::{Changed, Changing, Part};
@@ -22,7 +24,7 @@ pub(crate) use target::{Target, Targeted};
 use std::rc::Rc;
 
 use eframe::egui::{self, Button, Response};
-use nova_core::{Arrangement, LabelKind};
+use nova_core::{Arrangement, LabelKind, Sheet};
 use nova_schematic::Tool;
 
 use crate::app::{Action, Export, NovaApp, Page};
@@ -235,6 +237,11 @@ impl NovaApp {
                 self.entry(ui, actions, &self.texts.sheet.next, beside(false));
                 self.entry(ui, actions, &self.texts.sheet.before, beside(true));
                 ui.separator();
+                let block = &self.texts.block;
+                self.entry(ui, actions, &block.new, Action::NewBlock);
+                self.entry(ui, actions, &block.go_in, Action::GoIn);
+                self.entry(ui, actions, &block.go_out, Action::GoOut);
+                ui.separator();
                 self.entry(ui, actions, &texts.new_symbol, Action::NewSymbol);
                 ui.add_enabled_ui(selected.is_some(), |ui| {
                     let action = Action::EditSymbol(selected.unwrap_or_default());
@@ -383,6 +390,11 @@ impl NovaApp {
             turn: 0,
             flip: false,
         };
+        let block = Tool::Block {
+            name: String::new(),
+            sheet: Sheet::new("", ""),
+            from: None,
+        };
         let texts = &self.texts.tools;
         ui.add_space(4.0);
         ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
@@ -398,7 +410,10 @@ impl NovaApp {
                 ),
                 (&texts.power, Deed::Power, label(LabelKind::Power)),
                 (&texts.ground, Deed::Ground, label(LabelKind::Ground)),
+                (&texts.port, Deed::Port, label(LabelKind::Port)),
                 (&texts.no_connect, Deed::NoConnect, Tool::NoConnect),
+                (&texts.bus, Deed::Bus, Tool::Bus { from: None }),
+                (&texts.block, Deed::Block, block),
                 (&texts.highlight, Deed::Highlight, Tool::Highlight),
             ] {
                 let is_present = !self.is_measuring() && is_same_tool(&choice, tool);
@@ -406,8 +421,9 @@ impl NovaApp {
                 let keys = self.settings.keys.text(ui.ctx(), deed);
                 if on_hover(button, &keys).clicked() {
                     actions.push(match choice {
-                        // Which symbol is asked first.
+                        // Which symbol or sheet is asked first.
                         Tool::Place { .. } => Action::ChooseSymbol,
+                        Tool::Block { .. } => Action::NewBlock,
                         choice => Action::Tool(choice),
                     });
                 }
@@ -458,7 +474,10 @@ impl NovaApp {
                     field.request_focus();
                 }
                 if field.changed() {
-                    if matches!(kind, LabelKind::Signal | LabelKind::Global) {
+                    if matches!(
+                        kind,
+                        LabelKind::Signal | LabelKind::Global | LabelKind::Port
+                    ) {
                         self.label_name.clone_from(&text);
                     }
                     let tool = Tool::Label {

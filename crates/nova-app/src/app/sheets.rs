@@ -1,7 +1,6 @@
 //! Going from sheet to sheet, and changing the list of them.
 
-use nova_core::{Area, FIRST_SHEET, Id, Sheet};
-use nova_schematic::Editor;
+use nova_core::{Area, FIRST_SHEET, Id, Place, Sheet};
 
 use super::{Action, Dialog, NovaApp};
 use crate::canvas::{Gesture, View};
@@ -15,16 +14,24 @@ impl NovaApp {
         })
     }
 
+    /// Where all sheets are, with what each is called there, and the shown
+    /// place.
+    pub(crate) fn places(&self) -> (&[(Place, String)], Option<&Place>) {
+        self.editor().map_or((&[], None), |editor| {
+            (editor.places(), Some(editor.place()))
+        })
+    }
+
     /// Does what is about the sheets as a whole. Returns whether it was that.
     pub(super) fn perform_on_sheets(&mut self, action: &Action) -> bool {
         match action {
             Action::ShowSheet(id) => self.show_sheet(*id),
             Action::SheetBeside(is_back) => {
-                let (sheets, shown) = self.sheets();
-                let count = sheets.len();
-                let at = sheets.iter().position(|sheet| sheet.id == shown);
+                let (places, shown) = self.places();
+                let count = places.len();
+                let at = places.iter().position(|(place, _)| Some(place) == shown);
                 let step = if *is_back { count.saturating_sub(1) } else { 1 };
-                let next = at.map(|at| sheets[(at + step) % count].id);
+                let next = at.map(|at| places[(at + step) % count].0.id());
                 if let Some(next) = next {
                     self.show_sheet(next);
                 }
@@ -35,10 +42,20 @@ impl NovaApp {
             }
             Action::RenameSheet(id) => {
                 self.commit_fields();
-                let (sheets, _) = self.sheets();
-                let sheet = sheets.iter().find(|sheet| sheet.id == *id);
-                let name = sheet.map(|sheet| sheet.title().to_string());
-                self.dialog = name.map(|name| Dialog::Sheet(Naming::new(Some(*id), name)));
+                let naming = self.place_at(*id).and_then(|place| {
+                    let schematic = &self.editor()?.project().schematic;
+                    Some(match place.path.last() {
+                        Some(block) => {
+                            let name = schematic.blocks.get(block)?.name.clone();
+                            Naming::block(place.id(), name)
+                        }
+                        None => {
+                            let name = schematic.sheet(place.sheet)?.title().to_string();
+                            Naming::new(Some(place.id()), name)
+                        }
+                    })
+                });
+                self.dialog = naming.map(Dialog::Sheet);
             }
             Action::MoveSheet(id, place) => self.edit(|editor| editor.move_sheet(*id, *place)),
             Action::DeleteSheet(id) => self.delete_sheet(*id),
@@ -51,6 +68,11 @@ impl NovaApp {
             _ => return false,
         }
         true
+    }
+
+    fn place_at(&self, id: Id) -> Option<&Place> {
+        let mut places = self.places().0.iter().map(|(place, _)| place);
+        places.find(|place| place.id() == id)
     }
 
     fn show_sheet(&mut self, id: Id) {
@@ -73,14 +95,20 @@ impl NovaApp {
         self.follow_sheet();
     }
 
-    /// Adds or renames a sheet as it was typed.
+    /// Adds or renames a sheet or a block as it was typed.
     pub(crate) fn name_sheet(&mut self, naming: &Naming) -> Result<(), String> {
+        let place = naming.sheet.and_then(|id| self.place_at(id)).cloned();
         let Some(document) = &mut self.document else {
             return Ok(());
         };
-        let result = match naming.sheet {
-            Some(id) => document.editor.rename_sheet(id, &naming.name),
-            None => document.add_sheet(&naming.name).map(|_| ()),
+        let editor = &mut document.editor;
+        let blocks = &editor.project().schematic.blocks;
+        let block = place.as_ref().and_then(|place| place.path.last());
+        let block = block.and_then(|id| Some((*id, blocks.get(id)?.size)));
+        let result = match (block, place) {
+            (Some((id, size)), _) => editor.set_block(id, &naming.name, size),
+            (None, Some(place)) => editor.rename_sheet(place.sheet, &naming.name),
+            (None, None) => document.add_sheet(&naming.name).map(|_| ()),
         };
         result.map_err(|error| error.to_string())?;
         self.follow_sheet();
@@ -90,7 +118,7 @@ impl NovaApp {
     /// Shows the sheet that the editor is on as it was seen last, or as a
     /// whole if it was not seen yet.
     pub(crate) fn follow_sheet(&mut self) {
-        let Some(sheet) = self.editor().map(Editor::sheet) else {
+        let Some(sheet) = self.editor().map(|editor| editor.place().id()) else {
             return;
         };
         if sheet == self.viewed {

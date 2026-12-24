@@ -148,7 +148,12 @@ deeds! {
     GlobalLabel: Sheet, &[Place::Sheet], ["Shift+L"];
     Power: Sheet, &[Place::Sheet], [];
     Ground: Sheet, &[Place::Sheet], [];
+    Port: Sheet, &[Place::Sheet], ["Shift+P"];
     NoConnect: Sheet, &[Place::Sheet], ["Q"];
+    Bus: Sheet, &[Place::Sheet], ["Shift+W"];
+    Block: Sheet, &[Place::Sheet], ["S"];
+    GoIn: Sheet, &[Place::Sheet], ["Alt+Down"];
+    GoOut: Sheet, &[Place::Sheet], ["Alt+Up"];
     Number: Sheet, &[Place::Sheet], [];
     NewSheet: Sheet, &[Place::Sheet], [];
     NextSheet: Sheet, &[Place::Sheet], ["PageDown"];
@@ -225,6 +230,9 @@ impl Deed {
             Action::ZoomToFit => Deed::Fit,
             Action::Annotate => Deed::Number,
             Action::NewSheet => Deed::NewSheet,
+            Action::NewBlock => Deed::Block,
+            Action::GoIn => Deed::GoIn,
+            Action::GoOut => Deed::GoOut,
             Action::SheetBeside(false) => Deed::NextSheet,
             Action::SheetBeside(true) => Deed::SheetBefore,
             Action::Lock => Deed::Lock,
@@ -269,7 +277,12 @@ impl Deed {
             Deed::GlobalLabel => &tools.global_label,
             Deed::Power => &tools.power,
             Deed::Ground => &tools.ground,
+            Deed::Port => &tools.port,
             Deed::NoConnect => &tools.no_connect,
+            Deed::Bus => &tools.bus,
+            Deed::Block => &tools.block,
+            Deed::GoIn => &texts.block.go_in,
+            Deed::GoOut => &texts.block.go_out,
             Deed::Number => &menu.number,
             Deed::NewSheet => &texts.sheet.new,
             Deed::NextSheet => &texts.sheet.next,
@@ -573,7 +586,12 @@ impl NovaApp {
             Deed::GlobalLabel => label(LabelKind::Global),
             Deed::Power => label(LabelKind::Power),
             Deed::Ground => label(LabelKind::Ground),
+            Deed::Port => label(LabelKind::Port),
             Deed::NoConnect => Action::Tool(Tool::NoConnect),
+            Deed::Bus => Action::Tool(Tool::Bus { from: None }),
+            Deed::Block => Action::NewBlock,
+            Deed::GoIn => Action::GoIn,
+            Deed::GoOut => Action::GoOut,
             Deed::Number => Action::Annotate,
             Deed::NewSheet => Action::NewSheet,
             Deed::NextSheet => Action::SheetBeside(false),

@@ -6,6 +6,7 @@ use eframe::egui::{self, Button, Grid, Key, RichText, ScrollArea, TextEdit, Vec2
 use nova_core::reference::natural_cmp;
 use nova_core::units::format_mm;
 use nova_core::{Id, LinkKind, PinKind, Project, Shape, nets};
+use nova_schematic::Editor;
 
 use crate::language::{PinTypes, Texts};
 
@@ -68,10 +69,11 @@ pub(crate) enum Answer {
 
 impl Details {
     /// Gathers what there is to know about a symbol, if it is one.
-    pub(crate) fn of(project: &Project, id: Id, texts: &Texts) -> Option<Self> {
+    pub(crate) fn of(editor: &Editor, id: Id, texts: &Texts) -> Option<Self> {
+        let project = editor.project();
         let pin_types = &texts.pin_types;
         let texts = &texts.details;
-        let symbol = project.schematic.symbols.get(&id)?;
+        let symbol = editor.page().symbols.get(&id)?;
         let info = symbol
             .lib
             .as_deref()
@@ -112,8 +114,8 @@ impl Details {
                 links.push((kind.clone(), text, link.target));
             }
 
-            let nets = nets_of(project, id);
-            let marks: HashSet<(i64, i64)> = (project.schematic.no_connects.values())
+            let nets = nets_of(project, editor.whole_id(id));
+            let marks: HashSet<(i64, i64)> = (editor.page().no_connects.values())
                 .map(|mark| (mark.at.x, mark.at.y))
                 .collect();
             for shape in info.shapes {

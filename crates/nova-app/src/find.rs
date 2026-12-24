@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use eframe::egui::{self, Align2, Button, Key, RichText, ScrollArea, Vec2};
 use nova_core::reference::natural_cmp;
-use nova_core::{Area, Id, Point, Project, nets};
+use nova_core::{Area, Id, Point, Project, nets, whole};
 use nova_layout::{BoardEditor, BoardItem};
 use nova_schematic::GRID;
 
@@ -87,7 +87,8 @@ impl Finder {
             };
             found.push(((rank, is_part), hit));
         };
-        let symbols = &project.schematic.symbols;
+        let whole = whole(&project.schematic);
+        let symbols = &whole.schematic.symbols;
         let written = |value: &str, more: Option<&str>| {
             let parts = [value, more.unwrap_or_default()];
             let parts = parts.into_iter().filter(|text| !text.is_empty());
@@ -106,7 +107,7 @@ impl Finder {
                 }
             }
             None => {
-                let schematic = &project.schematic;
+                let schematic = &whole.schematic;
                 for (id, symbol) in symbols {
                     let more = symbol.footprint.as_deref().or(symbol.lib.as_deref());
                     let mut about = written(&symbol.value, more);
@@ -338,7 +339,10 @@ impl NovaApp {
         match self.board_page() {
             Some(page) => page.editor().scene().area_of(BoardItem::Object(id)),
             None => {
-                let (from, to) = self.editor()?.drawing().bounds_of(id)?;
+                // On the shown sheet it has another ID than in the design.
+                let editor = self.editor()?;
+                let shown = editor.selection().first().copied().unwrap_or(id);
+                let (from, to) = editor.drawing().bounds_of(shown)?;
                 Some(Area { from, to })
             }
         }

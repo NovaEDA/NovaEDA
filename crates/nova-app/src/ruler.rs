@@ -145,6 +145,8 @@ impl NovaApp {
             }
             Action::Tool(_)
             | Action::ChooseSymbol
+            | Action::NewBlock
+            | Action::TakeOut(..)
             | Action::BoardTool(_)
             | Action::Draw(_)
             | Action::DrawAs(_)

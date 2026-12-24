@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use nova_core::{Area, Id, NetPin, Point, Project};
+use nova_core::{Area, Id, NetPin, Point, Project, whole};
 use nova_layout::BoardItem;
 
 use super::NovaApp;
@@ -122,8 +122,9 @@ impl NovaApp {
                 net: page.editor().highlight().map(str::to_string),
             },
             None => Picked {
-                symbols: (editor.selection().iter().copied())
-                    .filter(|id| project.schematic.symbols.contains_key(id))
+                symbols: (editor.selection().iter())
+                    .filter(|id| editor.page().symbols.contains_key(id))
+                    .map(|id| editor.whole_id(*id))
                     .collect(),
                 net: editor.highlight().map(|shown| shown.net().name.clone()),
             },
@@ -131,26 +132,31 @@ impl NovaApp {
     }
 }
 
-/// The symbol that a part of the board is of.
+/// The symbol of the whole design that a part of the board is of.
 fn symbol_of(project: &Project, part: Id) -> Option<Id> {
     let part = project.board.parts.get(&part)?;
     if part.symbol.is_some() {
         return part.symbol;
     }
     // One that was put on the board without a schematic has only its name.
-    let mut symbols = project.schematic.symbols.iter();
+    let whole = whole(&project.schematic);
+    let mut symbols = whole.schematic.symbols.iter();
     let same = symbols.find(|(_, symbol)| symbol.reference == part.reference)?;
     Some(*same.0)
 }
 
-/// The parts of the board that are of some symbols.
+/// The parts of the board that are of some symbols of the whole design.
 pub(crate) fn parts_of(project: &Project, symbols: &BTreeSet<Id>) -> Vec<Id> {
+    let parts = &project.board.parts;
+    // Only a part without a symbol is found by its name.
+    let is_linked = parts.values().all(|part| part.symbol.is_some());
+    let whole = (!is_linked).then(|| whole(&project.schematic));
+    let known = whole.as_ref().map(|whole| &whole.schematic.symbols);
     let references: BTreeSet<&str> = (symbols.iter())
-        .filter_map(|id| project.schematic.symbols.get(id))
+        .filter_map(|id| known?.get(id))
         .map(|symbol| symbol.reference.as_str())
         .collect();
-    let parts = project.board.parts.iter();
-    let same = parts.filter(|(_, part)| match &part.symbol {
+    let same = parts.iter().filter(|(_, part)| match &part.symbol {
         Some(symbol) => symbols.contains(symbol),
         None => references.contains(part.reference.as_str()),
     });

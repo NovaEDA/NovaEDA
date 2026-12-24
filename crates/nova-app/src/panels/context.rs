@@ -51,7 +51,7 @@ impl NovaApp {
             return;
         };
         let (menu, texts) = (&self.texts.menu, &self.texts);
-        let symbols = &editor.project().schematic.symbols;
+        let symbols = &editor.page().symbols;
         let selection = editor.selection();
         let has_symbols = selection.iter().any(|id| symbols.contains_key(id));
         let mut only = selection.iter();
@@ -64,6 +64,9 @@ impl NovaApp {
                 let action = Action::EditSymbol(lib.clone());
                 self.entry(ui, actions, &menu.edit_symbol, action);
             }
+        }
+        if let (Some(id), 1) = (selection.first(), selection.len()) {
+            self.block_menu(ui, *id, actions);
         }
         if has_symbols {
             let pick = &texts.footprint.pick;
@@ -114,6 +117,7 @@ impl NovaApp {
             self.entry(ui, actions, edit, Action::EditFootprint(name));
             ui.separator();
         }
+        self.twins_menu(ui, actions);
         if !selection.is_empty() {
             self.entry(ui, actions, &menu.rotate, Action::Rotate);
             self.entry(ui, actions, &menu.flip, Action::Flip);
@@ -198,7 +202,7 @@ impl NovaApp {
             return;
         };
         let editor = &mut document.editor;
-        if let Some(details) = Details::of(editor.project(), id, &self.texts) {
+        if let Some(details) = Details::of(editor, id, &self.texts) {
             editor.show([id]);
             self.dialog = Some(Dialog::Symbol(Box::new(details)));
         }

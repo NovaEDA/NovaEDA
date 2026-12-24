@@ -252,9 +252,12 @@ impl NovaApp {
         if editor.is_selecting()
             && is_double_click(&response)
             && let Some(id) = pointer.and_then(|at| editor.hit(at, view.reach()))
-            && editor.project().schematic.symbols.contains_key(&id)
         {
-            actions.push(Action::Details(id));
+            if editor.page().symbols.contains_key(&id) {
+                actions.push(Action::Details(id));
+            } else if editor.page().blocks.contains_key(&id) {
+                actions.push(Action::GoIn);
+            }
         }
 
         if response.clicked()
@@ -297,7 +300,10 @@ impl NovaApp {
             }
         }
         let begun = match editor.tool() {
-            Tool::Wire { from } => from.as_slice(),
+            Tool::Wire { from }
+            | Tool::Bus { from }
+            | Tool::Member { from, .. }
+            | Tool::Block { from, .. } => from.as_slice(),
             Tool::Draw(pen) => pen.begun(),
             _ => &[],
         };

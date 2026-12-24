@@ -12,7 +12,7 @@ use crate::details::Answer;
 use crate::footprint::Made;
 use crate::language::Texts;
 
-use super::{Changed, Named, Repeated, Targeted};
+use super::{BlockAsked, Changed, Named, Repeated, Targeted};
 use crate::symbol::Typed;
 
 impl NovaApp {
@@ -162,6 +162,16 @@ impl NovaApp {
                     if let Err(error) = self.name_sheet(&naming) {
                         naming.error = Some(error);
                         self.dialog = Some(Dialog::Sheet(naming));
+                    }
+                }
+            },
+            Dialog::Block(mut asking) => match asking.show(ctx, &texts) {
+                BlockAsked::Open => self.dialog = Some(Dialog::Block(asking)),
+                BlockAsked::Nothing => {}
+                BlockAsked::So => {
+                    if let Err(error) = self.draw_block(&asking) {
+                        asking.error = Some(error);
+                        self.dialog = Some(Dialog::Block(asking));
                     }
                 }
             },

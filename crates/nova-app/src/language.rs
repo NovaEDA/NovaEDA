@@ -51,16 +51,20 @@ texts! {
         save_footprint_as, close_footprint,
     }
     welcome: Welcome { new, open, import, recent }
-    tools: Tools { select, symbol, wire, label, global_label, power, ground, no_connect, highlight }
+    tools: Tools { select, symbol, wire, label, global_label, power, ground, port, no_connect, bus, block, highlight }
     sheet: Sheet {
         name, new, rename, delete, move_left, move_right, next, before, move_to, deleted,
     }
+    block: BlockTexts {
+        new, rename, sheet, new_sheet, draw, go_in, go_out, update, pins, up, down, across, no_sheet,
+    }
+    bus: BusTexts { title, no_nets, take_out }
     actions: Actions {
         undo, undo_history, redo, redo_history, rotate, flip, number, check, fit, net_name,
     }
     buttons: Buttons { save, save_as, discard, cancel, close, ok, place, create, edit, choose }
     properties: Properties {
-        title, nothing, many, reference, value, different, footprint, name, kind, signal, global, power, ground, wire,
+        title, nothing, many, reference, value, different, footprint, name, kind, signal, global, port, power, ground, wire,
         no_connect, open_data_sheet,
     }
     problems: Problems { title, none, one, many, all }
@@ -105,7 +109,7 @@ texts! {
         part, track, via, zone, keepout, cut, many, side, layer, on_layer, from_layer, to_layer,
         print_reference, clearance, least_width, pads, solid, thermal, apart, gap, spoke, rank,
         no_tracks, no_vias, no_pads, no_fill, no_parts, no_layer, same_layer, wide_hole, no_rank,
-        lock, locked, held, all_held, route, add_via, add_hole, dimension, measure_as, measures, level, upright,
+        lock, copy_layout, copy_layout_to, all_others, locked, held, all_held, route, add_via, add_hole, dimension, measure_as, measures, level, upright,
         direct, radius, diameter, printed, away, letters, draw_as, print, a_note, track_width, by_rules, route_keys,
         bend, finish, front_layer, back_layer, next_layer, layer_before,
     }

@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use eframe::egui::{self, Event, Popup, ViewportCommand};
 use nova_core::{Alike, Arrangement, Id, LabelKind, Layer, Measure, PenKind, Point};
-use nova_layout::{DrawnAs, Film, FootprintTool, PieceId};
-use nova_schematic::{Editor, SymbolTool, Tool};
+use nova_layout::{DrawnAs, Film, FootprintTool, PieceId, Twin};
+use nova_schematic::{Editor, PinStep, SymbolTool, Tool};
 
 use super::{Dialog, Export, NovaApp};
 use crate::board::ToolKind;
@@ -79,6 +79,20 @@ pub(crate) enum Action {
     DeleteSheet(Id),
     /// Moves what is selected to another sheet.
     MoveToSheet(Id),
+    /// Asks which sheet a new block is to show.
+    NewBlock,
+    /// Shows the sheet of the selected block.
+    GoIn,
+    /// Shows the sheet that the block of the shown one is on.
+    GoOut,
+    /// Gives the selected blocks a pin for each port of their sheets.
+    UpdatePins,
+    /// Moves a pin of a block, counted from 0.
+    MovePin(Id, usize, PinStep),
+    /// Draws wires out of a bus, beginning with the net of this name.
+    TakeOut(Id, String),
+    /// Lays out other blocks as the one of the selected part.
+    CopyLayout(Vec<Twin>),
     Check,
     ZoomIn,
     ZoomOut,
@@ -189,6 +203,7 @@ impl NovaApp {
             || self.perform_on_plots(&action)
             || self.perform_on_page(&action)
             || self.perform_on_sheets(&action)
+            || self.perform_on_blocks(&action)
             || self.perform_on_board(&action)
         {
             return;
@@ -324,7 +339,9 @@ impl NovaApp {
                         let name = match kind {
                             LabelKind::Power => "VCC".to_string(),
                             LabelKind::Ground => "GND".to_string(),
-                            LabelKind::Signal | LabelKind::Global => self.label_name.clone(),
+                            LabelKind::Signal | LabelKind::Global | LabelKind::Port => {
+                                self.label_name.clone()
+                            }
                         };
                         self.focus_label = name.is_empty();
                         Tool::Label { name, kind }
@@ -422,6 +439,13 @@ impl NovaApp {
             | Action::MoveSheet(..)
             | Action::DeleteSheet(_)
             | Action::MoveToSheet(_)
+            | Action::NewBlock
+            | Action::GoIn
+            | Action::GoOut
+            | Action::UpdatePins
+            | Action::MovePin(..)
+            | Action::TakeOut(..)
+            | Action::CopyLayout(_)
             | Action::SetWidth(_)
             | Action::Bend
             | Action::Finish

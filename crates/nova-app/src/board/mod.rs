@@ -11,7 +11,7 @@ mod update;
 
 use eframe::egui::{self, Popup};
 use nova_core::{Layer, Point, Project};
-use nova_layout::{BoardEditor, BoardItem, DrawnAs, Step};
+use nova_layout::{BoardEditor, BoardItem, DrawnAs, Step, copy_layout};
 
 use crate::app::{Action, NovaApp};
 use crate::canvas::{Gesture, View};
@@ -231,6 +231,10 @@ impl NovaApp {
                 self.change_board(|board, project| board.arrange(project, *how));
             }
             Action::Lock => self.change_board(|board, project| board.toggle_lock(project)),
+            Action::CopyLayout(twins) => self.change_board(|board, project| {
+                let part = board.selection().iter().next()?.id()?;
+                copy_layout(project, part, twins)
+            }),
             Action::SelectAll => page.editor.select_all(),
             Action::SelectAlike(how) => {
                 if let Some(document) = &self.document {
