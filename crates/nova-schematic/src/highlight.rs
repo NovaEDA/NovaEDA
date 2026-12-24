@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use nova_core::{Id, Net, NetPin, Point, PointIndex, Project, Shape, nets};
 
 use crate::pick::distance_from;
-use crate::{Drawing, Editor, Figure, Layer};
+use crate::{Editor, Figure, Layer};
 
 /// A net that is shown apart from the others: its wires, labels and dots, and
 /// the pins it joins.
@@ -38,8 +38,8 @@ impl Highlight {
         self.items.get(item).copied().unwrap_or(false)
     }
 
-    fn new(project: &Project, drawing: &Drawing, net: Net, from: Part) -> Self {
-        let items = items_of(project, drawing, &net);
+    fn new(editor: &Editor, net: Net, from: Part) -> Self {
+        let items = items_of(editor, &net);
         Highlight { net, from, items }
     }
 }
@@ -51,7 +51,7 @@ impl Editor {
     pub fn highlight_at(&mut self, point: Point, tolerance: i64) -> bool {
         self.highlight = self.part_at(point, tolerance).and_then(|from| {
             let net = (nets(self.project()).into_iter()).find(|net| has(net, &from))?;
-            Some(Highlight::new(self.project(), self.drawing(), net, from))
+            Some(Highlight::new(self, net, from))
         });
         self.highlight.is_some()
     }
@@ -62,9 +62,27 @@ impl Editor {
         let net = (nets(self.project()).into_iter()).find(|net| net.name == name);
         self.highlight = net.and_then(|net| {
             let from = parts(&net).next()?;
-            Some(Highlight::new(self.project(), self.drawing(), net, from))
+            Some(Highlight::new(self, net, from))
         });
         self.highlight.is_some()
+    }
+
+    /// Highlights the net of a name as [`Editor::highlight_net`] does. If
+    /// nothing of it is on the shown sheet, a sheet with something is shown.
+    pub fn show_net(&mut self, name: &str) -> bool {
+        self.highlight_net(name);
+        let Some(net) = self.highlight().map(|shown| shown.net()) else {
+            return false;
+        };
+        let ids = net.pins.iter().map(|pin| &pin.symbol);
+        let ids = ids.chain(&net.wires).chain(&net.labels);
+        let sheets: Vec<Id> = ids.filter_map(|id| self.object(*id)?.sheet()).collect();
+        if let Some(first) = sheets.first()
+            && !sheets.contains(&self.sheet())
+        {
+            self.show_sheet(*first);
+        }
+        true
     }
 
     /// The nearest pin within `tolerance` of a point.
@@ -116,7 +134,7 @@ impl Editor {
         let found = ([from].into_iter().chain(parts(&old)))
             .find_map(|part| Some((nets.iter().find(|net| has(net, &part))?, part)));
         if let Some((net, from)) = found {
-            let shown = Highlight::new(self.project(), self.drawing(), net.clone(), from);
+            let shown = Highlight::new(self, net.clone(), from);
             self.highlight = Some(shown);
         }
     }
@@ -170,7 +188,8 @@ fn pin_numbers(project: &Project, lib: &str) -> Vec<String> {
 }
 
 /// For each item of the drawing whether it shows a part of the net.
-fn items_of(project: &Project, drawing: &Drawing, net: &Net) -> Vec<bool> {
+fn items_of(editor: &Editor, net: &Net) -> Vec<bool> {
+    let (project, drawing) = (editor.project(), editor.drawing());
     let objects: HashSet<Id> = net.wires.iter().chain(&net.labels).copied().collect();
     // Many parts share a symbol, which is then resolved once.
     let mut known: HashMap<&str, Vec<String>> = HashMap::new();
@@ -202,7 +221,8 @@ fn items_of(project: &Project, drawing: &Drawing, net: &Net) -> Vec<bool> {
     });
     let dots: HashMap<Point, usize> = dots.collect();
     let index = PointIndex::new(dots.iter().map(|(&at, &number)| (at, number)));
-    let wires = &project.schematic.wires;
+    // Wires of other sheets pass elsewhere.
+    let wires = &editor.page.wires;
     for wire in net.wires.iter().filter_map(|id| wires.get(id)) {
         for (_, number) in index.on(wire) {
             items[number] = true;

@@ -1,4 +1,4 @@
-//! Putting objects on the sheet and taking them away.
+//! Putting objects on the shown sheet and taking them away.
 
 use nova_core::reference::next_reference;
 use nova_core::{
@@ -27,6 +27,7 @@ impl Editor {
         let reference = next_reference(prefix, self.references());
         let name = format!("Place {reference}");
         let symbol = PlacedSymbol {
+            sheet: self.sheet,
             lib: Some(lib.to_string()),
             reference,
             value: info.name,
@@ -47,8 +48,9 @@ impl Editor {
     ///
     /// Returns [`EditError::Command`] if a wire cannot be added.
     pub fn add_wire(&mut self, from: Point, to: Point) -> Result<Vec<Id>, EditError> {
+        let sheet = self.sheet;
         let wires: Vec<(Id, Wire)> = (path(from, to).into_iter())
-            .map(|wire| (Id::new_v4(), wire))
+            .map(|(from, to)| (Id::new_v4(), Wire { sheet, from, to }))
             .collect();
         let commands = (wires.iter())
             .map(|&(id, wire)| Command::Add(id, Object::Wire(wire)))
@@ -68,6 +70,7 @@ impl Editor {
             return Err(EditError::EmptyName);
         }
         let label = Label {
+            sheet: self.sheet,
             name: name.to_string(),
             kind,
             at,
@@ -84,12 +87,15 @@ impl Editor {
     ///
     /// Returns [`EditError::Command`] if the mark cannot be added.
     pub fn add_no_connect(&mut self, at: Point) -> Result<Id, EditError> {
-        let marks = &self.project.schematic.no_connects;
+        let marks = &self.page.no_connects;
         if let Some((&id, _)) = marks.iter().find(|(_, mark)| mark.at == at) {
             return Ok(id);
         }
         let id = Id::new_v4();
-        let mark = Object::NoConnect(NoConnect { at });
+        let mark = Object::NoConnect(NoConnect {
+            sheet: self.sheet,
+            at,
+        });
         self.execute("Add no-connect mark", vec![Command::Add(id, mark)])?;
         Ok(id)
     }
@@ -105,7 +111,10 @@ impl Editor {
         let name = format!("Draw {}", shape.name());
         let is_text = matches!(shape, InkShape::Text(_));
         let ink = Ink { shape, width: 0 };
-        let sketch = Object::Sketch(Sketch { ink });
+        let sketch = Object::Sketch(Sketch {
+            sheet: self.sheet,
+            ink,
+        });
         self.execute(name, vec![Command::Add(id, sketch)])?;
         if is_text {
             self.select([id]);
@@ -127,12 +136,11 @@ impl Editor {
     }
 }
 
-/// The wires from one point to another, level and upright.
-pub(crate) fn path(from: Point, to: Point) -> Vec<Wire> {
+/// The ends of the wires from one point to another, level and upright.
+pub(crate) fn path(from: Point, to: Point) -> Vec<(Point, Point)> {
     let corner = Point { x: to.x, y: from.y };
     [(from, corner), (corner, to)]
         .into_iter()
         .filter(|(from, to)| from != to)
-        .map(|(from, to)| Wire { from, to })
         .collect()
 }

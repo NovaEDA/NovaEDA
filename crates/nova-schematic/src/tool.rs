@@ -133,15 +133,12 @@ impl Editor {
             Tool::Wire { from } => {
                 if let Some(from) = from {
                     let to = self.connect_point(cursor, tolerance);
-                    items.extend(path(*from, to).into_iter().map(|wire| Item {
+                    items.extend(path(*from, to).into_iter().map(|(from, to)| Item {
                         id: None,
                         pin: None,
                         layer: Layer::Wire,
                         width: 0,
-                        figure: Figure::Line {
-                            from: wire.from,
-                            to: wire.to,
-                        },
+                        figure: Figure::Line { from, to },
                     }));
                 }
             }
@@ -149,6 +146,7 @@ impl Editor {
                 let info = self.project().libraries.symbol(lib);
                 let prefix = info.as_ref().and_then(|info| info.prefix.clone());
                 let symbol = PlacedSymbol {
+                    sheet: self.sheet(),
                     lib: Some(lib.clone()),
                     reference: format!("{}?", prefix.as_deref().unwrap_or("U")),
                     value: String::new(),
@@ -161,6 +159,7 @@ impl Editor {
             }
             Tool::Label { name, kind } => {
                 let label = Label {
+                    sheet: self.sheet(),
                     name: name.clone(),
                     kind: *kind,
                     at: self.connect_point(cursor, tolerance),

@@ -167,11 +167,10 @@ impl Editor {
     ///
     /// Returns [`EditError::Missing`] if there is none with this ID.
     pub fn set_sketch(&mut self, id: Id, ink: Ink) -> Result<(), EditError> {
-        if !self.project.schematic.sketches.contains_key(&id) {
-            return Err(EditError::Missing);
-        }
+        let old = self.project.schematic.sketches.get(&id);
+        let sheet = old.ok_or(EditError::Missing)?.sheet;
         let step = format!("Change {}", ink.shape.name());
-        let sketch = Object::Sketch(Sketch { ink });
+        let sketch = Object::Sketch(Sketch { sheet, ink });
         self.execute(step, vec![Command::Replace(id, sketch)])
     }
 

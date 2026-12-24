@@ -34,8 +34,8 @@ impl Editor {
         self.execute(name, commands)
     }
 
-    /// Puts the copied objects down with their top left at `at`, and selects
-    /// them. A reference that is in use gets the next free number.
+    /// Puts the copied objects down on the shown sheet with their top left at
+    /// `at`, and selects them. A reference that is in use gets the next free number.
     ///
     /// # Errors
     ///
@@ -77,6 +77,7 @@ impl Editor {
         let commands: Vec<Command> = (objects.into_iter())
             .map(|object| {
                 let mut object = map_points(object, &moved);
+                object.set_sheet(self.sheet);
                 if let Object::Symbol(symbol) = &mut object
                     && !used.add(&symbol.reference)
                 {

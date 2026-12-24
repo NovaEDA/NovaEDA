@@ -101,7 +101,7 @@ impl Editor {
         }
         ends.extend(pins.iter().map(|(place, by)| (*place, *by)));
 
-        let schematic = &self.project.schematic;
+        let schematic = &self.page;
         let stays = |id: &&Id| !moves.contains_key(id);
         for id in schematic.wires.keys().filter(stays) {
             let wire = schematic.wires[id];
@@ -111,6 +111,7 @@ impl Editor {
                 continue;
             }
             let new = Wire {
+                sheet: wire.sheet,
                 from: moved(wire.from, from.unwrap_or_default()),
                 to: moved(wire.to, to.unwrap_or_default()),
             };
@@ -137,10 +138,12 @@ impl Editor {
                     }
                 };
                 let first = Wire {
+                    sheet: wire.sheet,
                     from: fixed,
                     to: corner,
                 };
                 let second = Wire {
+                    sheet: wire.sheet,
                     from: corner,
                     to: end,
                 };

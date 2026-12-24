@@ -3,17 +3,19 @@
 mod add;
 mod clipboard;
 mod properties;
+mod sheets;
 mod transform;
 
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Alike, Command, CommandError, Footprint, History, Id, Module, Object, PlacedSymbol, Point,
-    Project, SymbolLibrary, nets,
+    Alike, Command, CommandError, FIRST_SHEET, Footprint, History, Id, Module, Object,
+    PlacedSymbol, Point, Project, Schematic, SymbolLibrary, nets,
 };
 
+use crate::draw::draw_page;
 use crate::pick::Index;
-use crate::{Drawing, Highlight, Tool, draw};
+use crate::{Drawing, Highlight, Tool};
 
 pub(crate) use add::path;
 
@@ -32,6 +34,12 @@ pub enum EditError {
     /// A label or reference was given no name.
     #[error("the name must not be empty")]
     EmptyName,
+    /// Another sheet has the name.
+    #[error("another sheet is called {0:?}")]
+    SheetName(String),
+    /// The first sheet was to be deleted.
+    #[error("the first sheet cannot be deleted")]
+    FirstSheet,
     /// The object to change is not there.
     #[error("there is no such object")]
     Missing,
@@ -40,12 +48,17 @@ pub enum EditError {
     Command(#[from] CommandError),
 }
 
-/// A design with what editing it needs: the selection, the clipboard, the tool
-/// in hand and the history of named steps.
+/// A design with what editing it needs: the sheet that is shown, the
+/// selection on it, the clipboard, the tool in hand and the history of named
+/// steps.
 #[derive(Debug)]
 pub struct Editor {
     project: Project,
     history: History,
+    /// The sheet that is shown.
+    sheet: Id,
+    /// What is on that sheet.
+    pub(crate) page: Schematic,
     selection: BTreeSet<Id>,
     clipboard: Vec<Object>,
     pub(crate) tool: Tool,
@@ -65,11 +78,14 @@ impl Editor {
     pub fn new(project: Project) -> Self {
         let mut history = History::default();
         history.mark_saved();
-        let drawing = draw(&project);
-        let index = Index::new(&project, &drawing);
+        let page = project.schematic.page(FIRST_SHEET);
+        let drawing = draw_page(&project.libraries, &page);
+        let index = Index::new(&project.libraries, &page, &drawing);
         Editor {
             project,
             history,
+            sheet: FIRST_SHEET,
+            page,
             selection: BTreeSet::new(),
             clipboard: Vec::new(),
             tool: Tool::Select,
@@ -86,7 +102,7 @@ impl Editor {
         &self.project
     }
 
-    /// The design as it is drawn now.
+    /// The shown sheet as it is drawn now.
     pub fn drawing(&self) -> &Drawing {
         &self.drawing
     }
@@ -157,23 +173,28 @@ impl Editor {
         &self.selection
     }
 
-    /// Selects these objects and no others. IDs of nothing are left out.
+    /// Selects these objects and no others. IDs of nothing, and of what is on
+    /// another sheet than the shown one, are left out. [`Editor::show`] goes
+    /// to their sheet.
     pub fn select(&mut self, ids: impl IntoIterator<Item = Id>) {
-        self.selection = ids
-            .into_iter()
-            .filter(|id| self.object(*id).is_some())
-            .collect();
+        self.selection = ids.into_iter().filter(|id| self.is_shown(*id)).collect();
         self.pivot = None;
     }
 
-    /// Selects everything on the sheet.
+    /// Whether an object is on the sheet that is shown.
+    fn is_shown(&self, id: Id) -> bool {
+        let sheet = self.object(id).and_then(|object| object.sheet());
+        sheet == Some(self.sheet)
+    }
+
+    /// Selects everything on the shown sheet.
     pub fn select_all(&mut self) {
-        let ids: Vec<Id> = self.project.schematic.ids().collect();
+        let ids: Vec<Id> = self.page.ids().collect();
         self.select(ids);
     }
 
-    /// Selects everything that has the same value, footprint or net as
-    /// something that is selected.
+    /// Selects everything on the shown sheet that has the same value, footprint
+    /// or net as something that is selected.
     pub fn select_alike(&mut self, how: Alike) {
         let schematic = &self.project.schematic;
         let mut alike = self.selection.clone();
@@ -218,13 +239,23 @@ impl Editor {
     /// Draws the design again and forgets what is no longer there.
     fn changed(&mut self) {
         self.revision += 1;
-        self.drawing = draw(&self.project);
-        self.index = Index::new(&self.project, &self.drawing);
+        self.draw();
         let mut selection = std::mem::take(&mut self.selection);
-        selection.retain(|id| self.object(*id).is_some());
+        selection.retain(|id| self.is_shown(*id));
         self.selection = selection;
         self.pivot = None;
         self.follow_highlight();
+    }
+
+    /// Draws the shown sheet, or the first one if that is gone.
+    fn draw(&mut self) {
+        let schematic = &self.project.schematic;
+        if schematic.sheet(self.sheet).is_none() {
+            self.sheet = FIRST_SHEET;
+        }
+        self.page = schematic.page(self.sheet);
+        self.drawing = draw_page(&self.project.libraries, &self.page);
+        self.index = Index::new(&self.project.libraries, &self.page, &self.drawing);
     }
 
     /// Makes one step of commands, which can be for the board of the design
@@ -265,16 +296,14 @@ impl Editor {
     /// Takes back the last step. Returns whether there was one.
     pub fn undo(&mut self) -> bool {
         // What takes back a step just taken always applies.
-        let done = self.history.undo(&mut self.project).unwrap_or(false);
-        self.changed();
-        done
+        self.travel(|history, project| history.undo(project))
+            .unwrap_or(false)
     }
 
     /// Takes a step that was taken back. Returns whether there was one.
     pub fn redo(&mut self) -> bool {
-        let done = self.history.redo(&mut self.project).unwrap_or(false);
-        self.changed();
-        done
+        self.travel(|history, project| history.redo(project))
+            .unwrap_or(false)
     }
 
     /// Goes to where `position` steps were taken, back or forth.
@@ -283,9 +312,29 @@ impl Editor {
     ///
     /// Returns [`EditError::Command`] if a step cannot be applied.
     pub fn go_to(&mut self, position: usize) -> Result<(), EditError> {
-        let result = self.history.go_to(&mut self.project, position);
+        self.travel(|history, project| history.go_to(project, position))?;
+        Ok(())
+    }
+
+    /// Goes through the history, and to a sheet on which that changes
+    /// something, if it changes nothing on the shown one.
+    fn travel<T>(
+        &mut self,
+        go: impl FnOnce(&mut History, &mut Project) -> Result<T, CommandError>,
+    ) -> Result<T, CommandError> {
+        let before = self.project.schematic.clone();
+        let result = go(&mut self.history, &mut self.project);
+        let schematic = &self.project.schematic;
+        let changed = schematic.sheets_changed(&before);
+        let mut there = schematic.sheets.iter().map(|sheet| sheet.id);
+        if !changed.contains(&self.sheet)
+            && let Some(sheet) = there.find(|id| changed.contains(id))
+        {
+            self.leave_sheet();
+            self.sheet = sheet;
+        }
         self.changed();
-        Ok(result?)
+        result
     }
 }
 

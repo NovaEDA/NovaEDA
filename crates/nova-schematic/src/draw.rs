@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use nova_core::reference::natural_cmp;
 use nova_core::{
-    Align, Area, Direction, Id, Ink, InkShape, Label, LabelKind, PlacedSymbol, Point, PointIndex,
-    Project, Shape, SymbolInfo, Text, arc_points, beside, text_width,
+    Align, Area, Direction, Id, Ink, InkShape, Label, LabelKind, Libraries, PlacedSymbol, Point,
+    PointIndex, Project, Schematic, Shape, SymbolInfo, Text, arc_points, beside, text_width,
 };
 
 /// One millimeter in nanometers.
@@ -222,19 +222,23 @@ fn offset(point: Point, x: i64, y: i64) -> Point {
     }
 }
 
-/// Draws the whole schematic: texts and figures, wires, symbols, dots, labels
-/// and marks.
+/// Draws a sheet of the schematic: texts and figures, wires, symbols, dots,
+/// labels and marks.
 ///
 /// # Examples
 ///
 /// ```
-/// use nova_core::Project;
+/// use nova_core::{FIRST_SHEET, Project};
 /// use nova_schematic::draw;
 ///
-/// assert!(draw(&Project::default()).items.is_empty());
+/// assert!(draw(&Project::default(), FIRST_SHEET).items.is_empty());
 /// ```
-pub fn draw(project: &Project) -> Drawing {
-    let schematic = &project.schematic;
+pub fn draw(project: &Project, sheet: Id) -> Drawing {
+    draw_page(&project.libraries, &project.schematic.page(sheet))
+}
+
+/// Draws a schematic of one sheet.
+pub(crate) fn draw_page(libraries: &Libraries, schematic: &Schematic) -> Drawing {
     let mut items = Vec::new();
 
     // What is connected is drawn over what is filled.
@@ -258,7 +262,7 @@ pub fn draw(project: &Project) -> Drawing {
         let info = symbol.lib.as_deref().and_then(|lib| {
             known
                 .entry(lib)
-                .or_insert_with(|| project.libraries.symbol(lib))
+                .or_insert_with(|| libraries.symbol(lib))
                 .as_ref()
         });
         if let Some(info) = info {
@@ -270,7 +274,7 @@ pub fn draw(project: &Project) -> Drawing {
         symbol_items(info, symbol, Some(*id), &mut items);
     }
 
-    for point in junctions(project, &pin_ends) {
+    for point in junctions(schematic, &pin_ends) {
         let figure = Figure::Circle {
             center: point,
             radius: DOT,
@@ -373,8 +377,8 @@ fn push(items: &mut Vec<Item>, id: Option<Id>, layer: Layer, figure: Figure) {
 
 /// The points where three or more ends of wires and pins meet, counting a wire
 /// that runs through a point as two.
-fn junctions(project: &Project, pin_ends: &[Point]) -> Vec<Point> {
-    let wires = &project.schematic.wires;
+fn junctions(schematic: &Schematic, pin_ends: &[Point]) -> Vec<Point> {
+    let wires = &schematic.wires;
     let wire_ends = wires.values().flat_map(|wire| [wire.from, wire.to]);
     let mut all: Vec<Point> = wire_ends.chain(pin_ends.iter().copied()).collect();
     all.sort_unstable_by_key(|point| (point.x, point.y));
@@ -638,7 +642,8 @@ fn pin_texts(end: Point, body: Point, number: &str, name: Option<&str>) -> Vec<F
     figures
 }
 
-/// A signal's name beside its point, or the symbol of a supply or of ground.
+/// A signal's name beside its point, in a flag if it is for every sheet, or
+/// the symbol of a supply or of ground.
 pub(crate) fn label_items(id: Option<Id>, label: &Label, items: &mut Vec<Item>) {
     let at = label.at;
     let line = |from: (i64, i64), to: (i64, i64), items: &mut Vec<Item>| {
@@ -657,6 +662,28 @@ pub(crate) fn label_items(id: Option<Id>, label: &Label, items: &mut Vec<Item>) 
             };
             push(items, id, Layer::Label, figure);
             (Layer::Label, offset(at, MM / 3, -MM / 3), Anchor::Start)
+        }
+        LabelKind::Global => {
+            // Letters stand on their line, and a few go below it.
+            let (half, wide) = (TEXT, text_width(&label.name, TEXT) + MM / 2);
+            let corners = [
+                (0, 0),
+                (half, -half),
+                (half + wide, -half),
+                (half + wide, half),
+                (half, half),
+            ];
+            let figure = Figure::Path {
+                points: corners.map(|(x, y)| offset(at, x, y)).to_vec(),
+                closed: true,
+                filled: false,
+            };
+            push(items, id, Layer::Label, figure);
+            (
+                Layer::Label,
+                offset(at, half + MM / 4, TEXT / 3),
+                Anchor::Start,
+            )
         }
         LabelKind::Power => {
             line((0, 0), (0, -TEXT), items);

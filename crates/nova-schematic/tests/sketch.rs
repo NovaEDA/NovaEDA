@@ -1,7 +1,8 @@
 //! Tests for the texts and figures that are drawn on a schematic.
 
 use nova_core::{
-    Align, Command, Contour, Id, Ink, InkShape, Object, Pen, PenKind, Point, Project, Sketch, Text,
+    Align, Command, Contour, FIRST_SHEET, Id, Ink, InkShape, Object, Pen, PenKind, Point, Project,
+    Sketch, Text,
 };
 use nova_schematic::{Editor, Figure, GRID, Item, Layer, Tool, draw, to_pdf, to_svg};
 
@@ -33,7 +34,13 @@ fn with(shape: InkShape, width: i64) -> (Project, Id) {
     let mut project = Project::default();
     let id = Id::from_u128(1);
     let ink = Ink { shape, width };
-    project.schematic.sketches.insert(id, Sketch { ink });
+    project.schematic.sketches.insert(
+        id,
+        Sketch {
+            sheet: FIRST_SHEET,
+            ink,
+        },
+    );
     (project, id)
 }
 
@@ -43,7 +50,7 @@ fn sketches(editor: &Editor) -> Vec<InkShape> {
 }
 
 fn on_sketches(project: &Project) -> Vec<Item> {
-    let mut items = draw(project).items;
+    let mut items = draw(project, FIRST_SHEET).items;
     items.retain(|item| item.layer == Layer::Sketch);
     items
 }
@@ -69,19 +76,25 @@ fn a_figure_is_as_wide_as_it_says_in_files_too() {
     let line = |to| InkShape::Line { from: at(0, 0), to };
     let (mut project, _) = with(line(at(5, 0)), 400_000);
     assert_eq!(on_sketches(&project)[0].width, 400_000);
-    let drawing = draw(&project);
+    let drawing = draw(&project, FIRST_SHEET);
     assert!(to_svg(&drawing).contains("stroke-width=\"0.4\"/>"));
-    let wide = to_pdf(&drawing);
+    let wide = to_pdf(&[("", drawing)]);
     // One that says nothing is like the other lines.
     let ink = Ink {
         shape: line(at(0, 5)),
         width: 0,
     };
     project.schematic.sketches.clear();
-    (project.schematic.sketches).insert(Id::from_u128(1), Sketch { ink });
-    let drawing = draw(&project);
+    (project.schematic.sketches).insert(
+        Id::from_u128(1),
+        Sketch {
+            sheet: FIRST_SHEET,
+            ink,
+        },
+    );
+    let drawing = draw(&project, FIRST_SHEET);
     assert_eq!(to_svg(&drawing).matches("stroke-width").count(), 1);
-    assert_ne!(to_pdf(&drawing), wide);
+    assert_ne!(to_pdf(&[("", drawing)]), wide);
 }
 
 #[test]
@@ -89,7 +102,14 @@ fn a_filled_figure_leaves_what_is_on_it_to_be_picked() {
     let (mut project, frame_id) = with(frame(true), 0);
     let wire = Id::from_u128(2);
     let (from, to) = (at(-5, 0), at(5, 0));
-    (project.schematic.wires).insert(wire, nova_core::Wire { from, to });
+    (project.schematic.wires).insert(
+        wire,
+        nova_core::Wire {
+            sheet: FIRST_SHEET,
+            from,
+            to,
+        },
+    );
     let editor = Editor::new(project);
     assert_eq!(editor.hit(at(0, 0), 100), Some(wire));
     assert_eq!(editor.hit(at(0, 5), 100), Some(frame_id));
@@ -138,7 +158,13 @@ fn a_new_text_is_selected_to_be_written() {
         text.size = 3_000_000;
     }
     let ink = Ink { shape, width: 0 };
-    let change = Command::Replace(id, Object::Sketch(Sketch { ink }));
+    let change = Command::Replace(
+        id,
+        Object::Sketch(Sketch {
+            sheet: FIRST_SHEET,
+            ink,
+        }),
+    );
     editor.execute("Edit text", vec![change]).unwrap();
     let Tool::Draw(pen) = editor.pen_tool(PenKind::Text) else {
         panic!("it is no pen");

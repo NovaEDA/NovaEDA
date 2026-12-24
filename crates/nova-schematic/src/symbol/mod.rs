@@ -7,8 +7,8 @@ mod tool;
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Area, Arrangement, PlacedSymbol, Point, Shape, Steps, SymbolInfo, arrange, distance, is_inside,
-    is_pin_number, snap,
+    Area, Arrangement, FIRST_SHEET, PlacedSymbol, Point, Shape, Steps, SymbolInfo, arrange,
+    distance, is_inside, is_pin_number, snap,
 };
 
 use crate::draw::{around, shape_items, title_items};
@@ -533,6 +533,7 @@ impl SymbolEditor {
         let own = self.symbol();
         let prefix = own.prefix.as_ref().or(self.inherited.prefix.as_ref());
         PlacedSymbol {
+            sheet: FIRST_SHEET,
             lib: None,
             reference: format!("{}?", prefix.map_or("U", String::as_str)),
             value: own.name.clone(),
