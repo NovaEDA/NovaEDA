@@ -5,15 +5,24 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Button, Color32, Role, ScrollArea, Sense, Vec2, WidgetInfo};
 use nova_core::{Area, Layer, Point, Side, parallel};
 use nova_layout::Film;
-use nova_layout::fab::{Plot, PlotKind, Sheet, read_plot, unpack};
+use nova_layout::fab::{Allowance, Plot, PlotKind, Sheet, read_plot_within, unpack};
 
 use crate::app::{Action, NovaApp};
 use crate::board::sheet_name;
 use crate::canvas::{Areas, BOARD, View, mark_color, paint_dark_grid, surface};
 use crate::language::Texts;
 
-/// The most bytes that a file may have.
-const LARGEST: u64 = 1 << 28;
+/// The most bytes that files which are opened together may have.
+const LARGEST: usize = 1 << 28;
+
+/// The most files that are opened together.
+const MOST_FILES: usize = 1_000;
+
+/// How many sides of areas may be looked at to cut them.
+const MOST_CUTTING: usize = 500_000_000;
+
+/// What is said if there is more.
+const TOO_LARGE: &str = "this is too large to be shown";
 
 /// The grid behind the files, in nanometers.
 const GRID: i64 = 1_000_000;
@@ -38,19 +47,31 @@ struct Shown {
     is_shown: bool,
 }
 
+/// What may be done for files that are opened together.
+struct Allowances {
+    /// For what they draw.
+    drawing: Allowance,
+    /// For cutting that into pieces that can be shown.
+    cutting: Allowance,
+}
+
 impl Shown {
-    fn new(name: String, plot: &Plot, texts: &Texts) -> Self {
+    fn new(name: String, plot: &Plot, texts: &Texts, allowances: &Allowances) -> Self {
         let mut notes = plot.notes.clone();
-        let islands = plot.islands().unwrap_or_else(|| {
+        let islands = plot.islands_within(&allowances.drawing);
+        let islands = islands.unwrap_or_default();
+        let goes_on = |much| allowances.cutting.spend(much);
+        let areas = Areas::new_while(&islands, goes_on);
+        let is_left_out = islands.is_empty() && !plot.pieces.is_empty();
+        if is_left_out || areas.is_none() {
             notes.push(texts.plots.too_much.clone());
-            Vec::new()
-        });
+        }
         let points = islands.iter().flat_map(|island| &island.outline).copied();
         Shown {
             name,
             kind: plot.kind,
             bounds: Area::around(points),
-            areas: Areas::new(&islands),
+            areas: areas.unwrap_or(Areas::EMPTY),
             notes,
             is_shown: true,
         }
@@ -131,10 +152,14 @@ impl NovaApp {
     /// Shows files, given by their names and what is in them.
     pub(crate) fn show_plots(&mut self, files: Vec<(String, String)>) {
         let texts = &*self.texts;
+        let allowances = Allowances {
+            drawing: Allowance::default(),
+            cutting: Allowance::new(MOST_CUTTING),
+        };
         // Read and cut at once, as large ones take a while.
         let read = |(name, text): &(String, String)| {
-            let plot = read_plot(name, text);
-            plot.map(|plot| Shown::new(name.clone(), &plot, texts))
+            let plot = read_plot_within(name, text, &allowances.drawing);
+            plot.map(|plot| Shown::new(name.clone(), &plot, texts, &allowances))
         };
         let read = parallel::map(&files, usize::MAX, read);
         let mut plots = Vec::new();
@@ -312,8 +337,8 @@ fn is_likely(name: &str, text: &str) -> bool {
 fn read_files(path: &Path, files: &mut Vec<(String, String)>) -> Result<(), String> {
     let read = |path: &Path| -> Result<Vec<u8>, String> {
         let about = std::fs::metadata(path).map_err(|error| error.to_string())?;
-        if about.len() > LARGEST {
-            return Err("the file is too large".to_string());
+        if about.len() > LARGEST as u64 {
+            return Err(TOO_LARGE.to_string());
         }
         std::fs::read(path).map_err(|error| error.to_string())
     };
@@ -321,9 +346,18 @@ fn read_files(path: &Path, files: &mut Vec<(String, String)>) -> Result<(), Stri
         let name = path.file_name().unwrap_or_default();
         name.to_string_lossy().into_owned()
     };
-    let as_text = |bytes: Vec<u8>| match String::from_utf8(bytes) {
-        Ok(text) => text,
-        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+    let mut total: usize = files.iter().map(|(_, text)| text.len()).sum();
+    let mut add = |name: String, bytes: Vec<u8>| {
+        total += bytes.len();
+        if total > LARGEST || files.len() >= MOST_FILES {
+            return Err(TOO_LARGE.to_string());
+        }
+        let text = match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+        };
+        files.push((name, text));
+        Ok(())
     };
     if path.is_dir() {
         let entries = std::fs::read_dir(path).map_err(|error| error.to_string())?;
@@ -333,21 +367,17 @@ fn read_files(path: &Path, files: &mut Vec<(String, String)>) -> Result<(), Stri
         for path in paths {
             // What cannot be read there may be anything.
             if let Ok(bytes) = read(&path) {
-                files.push((name(&path), as_text(bytes)));
+                add(name(&path), bytes)?;
             }
         }
         return Ok(());
     }
     let bytes = read(path)?;
     if !bytes.starts_with(b"PK") {
-        files.push((name(path), as_text(bytes)));
-        return Ok(());
+        return add(name(path), bytes);
     }
     let packed = unpack(&bytes).map_err(|error| error.to_string())?;
-    files.extend(
-        packed
-            .into_iter()
-            .map(|(name, bytes)| (name, as_text(bytes))),
-    );
-    Ok(())
+    packed
+        .into_iter()
+        .try_for_each(|(name, bytes)| add(name, bytes))
 }

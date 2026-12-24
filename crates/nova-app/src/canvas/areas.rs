@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Shape};
-use nova_core::{Point, slabs};
+use nova_core::{Point, slabs_while};
 use nova_layout::Island;
 
 use super::View;
@@ -19,12 +19,27 @@ pub(crate) struct Areas {
 
 impl Areas {
     pub(crate) fn new(islands: &[Island]) -> Self {
-        let pieces = islands.iter();
-        let pieces = pieces.flat_map(|island| slabs(&island.lines().collect::<Vec<_>>()));
-        Areas {
-            pieces: pieces.collect(),
-            mesh: None,
+        Areas::new_while(islands, |_| true).unwrap_or(Areas::EMPTY)
+    }
+
+    /// Nothing.
+    pub(crate) const EMPTY: Areas = Areas {
+        pieces: Vec::new(),
+        mesh: None,
+    };
+
+    /// Gives up as soon as `goes_on`, which is told how much was done since the
+    /// last time, returns `false`.
+    pub(crate) fn new_while(
+        islands: &[Island],
+        mut goes_on: impl FnMut(usize) -> bool,
+    ) -> Option<Self> {
+        let mut pieces = Vec::new();
+        for island in islands {
+            let lines: Vec<_> = island.lines().collect();
+            pieces.extend(slabs_while(&lines, &mut goes_on)?);
         }
+        Some(Areas { pieces, mesh: None })
     }
 
     pub(crate) fn paint(&mut self, painter: &egui::Painter, view: &View, color: Color32) {
