@@ -5,6 +5,7 @@
 
 mod board;
 mod library;
+mod rules;
 mod schematic;
 
 use std::fmt;
@@ -269,13 +270,17 @@ fn is_filled(node: Xml) -> Result<bool, Wrong> {
     })
 }
 
-/// Reads `<text x="0" y="0" size="1" ratio="8" align="center">+</text>`, whose
-/// `y` grows upward. Texts such as `>NAME` stand for something else.
+/// Reads `<text x="0" y="0" size="1" ratio="8" align="center">+</text>`. Texts
+/// such as `>NAME` stand for something else.
 fn drawn_text(node: Xml) -> Result<Option<Text>, Wrong> {
-    let says = node.text().unwrap_or_default();
-    if says.starts_with('>') {
-        return Ok(None);
+    match node.text().unwrap_or_default() {
+        says if says.starts_with('>') => Ok(None),
+        says => placed_text(node, says),
     }
+}
+
+/// The text `says` where `node` puts it, whose `y` grows upward.
+fn placed_text(node: Xml, says: &str) -> Result<Option<Text>, Wrong> {
     let size = number(node, "size")?;
     let rotation = rotation(node)?;
     // Which part of the text is at its position, and how far its middle is
@@ -295,7 +300,7 @@ fn drawn_text(node: Xml) -> Result<Option<Text>, Wrong> {
     let (x, y) = spot(node, "x", "y")?;
     let side_way = if rotation.mirror { -1.0 } else { 1.0 };
     let at = (x - above * sin * side_way, -(y + above * cos));
-    Ok(curves::text(says, at, side, size, rotation.turn))
+    Ok(curves::text(says, at, side, size, rotation.after_mirror()))
 }
 
 /// A name as Nova writes it. EAGLE begins and ends a bar over a name with

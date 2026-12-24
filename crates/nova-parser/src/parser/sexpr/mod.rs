@@ -40,7 +40,7 @@ use uuid::Uuid;
 use crate::utils::units::{Point, format_deg, format_mm, parse_deg, parse_mm};
 
 pub use form::{Form, Keyword};
-pub(crate) use form::{keywords, open_file, set_once, vacant_id};
+pub(crate) use form::{keywords, open_file, set_once};
 pub use read::parse;
 pub use write::write;
 pub(crate) use write::{check_written, document_start, write_line, write_lines};

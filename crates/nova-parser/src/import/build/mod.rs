@@ -50,15 +50,12 @@ impl Ids {
 /// What cannot be taken over, and why.
 pub(super) type Loss = (&'static str, &'static str);
 
-pub(super) const VIA: Loss = ("via", "a Nova board has no vias yet");
-pub(super) const ZONE: Loss = ("zone", "a Nova board has no copper areas yet");
-pub(super) const INNER_TRACK: Loss = (
-    "track",
-    "on inner layers, which a Nova board does not have yet",
+pub(super) const EMPTY_ZONE: Loss = ("zone", "it has no area, or is on no layer of copper");
+pub(super) const MASK_DRAWING: Loss = (
+    "drawing",
+    "on the solder mask, paste or glue, which Nova makes of the lands",
 );
-pub(super) const HOLE: Loss = ("hole", "a Nova footprint has only the holes of its pins");
-pub(super) const BOARD_TEXT: Loss = ("text", "a Nova board has none");
-pub(super) const BOARD_DRAWING: Loss = ("drawing", "a Nova board has only its outline");
+pub(super) const ODD_DRAWING: Loss = ("picture, table or dimension", "a Nova board has none");
 pub(super) const SHEET_TEXT: Loss = ("text", "a Nova schematic has only parts and nets");
 pub(super) const SHEET_DRAWING: Loss = ("drawing", "a Nova schematic has only parts and nets");
 

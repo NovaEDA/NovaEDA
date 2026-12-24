@@ -3,24 +3,49 @@
 //! ```text
 //! (board
 //!   (format 1)
+//!   (layers 4)
 //!   (outline :from 5mm 5mm :to 20mm 15mm)
-//!   (part "4444…" :symbol "1111…" :footprint "R_0603" :ref "R1" :at 10mm 10mm :turn 0deg :side top)
-//!   (track "6666…" :from 10.825mm 10mm :to 14.175mm 10mm :width 0.25mm :side top))
+//!   (part "4444…" :symbol "1111…" :footprint "R_0603" :ref "R1" :at 10mm 10mm :turn 0deg :side top :nets 1 "GND" 2 "OUT")
+//!   (track "6666…" :from 10.825mm 10mm :to 14.175mm 10mm :width 0.25mm :side top :net "OUT")
+//!   (via "7777…" :at 9mm 10mm :size 0.6mm :drill 0.3mm :net "GND"))
 //! ```
 //!
-//! Every part and track has a UUID. A file is saved with the outline, then the
-//! parts and then the tracks, each kind in ID order.
+//! | Entry | What it is |
+//! |---|---|
+//! | `layers` | How many layers of copper there are, if more than two |
+//! | `defaults` | The sizes of tracks and vias, and the clearance around them |
+//! | `class` | Other sizes for the nets whose names are in `:nets` |
+//! | `limits` | What nothing may go below |
+//! | `outline` | The line the board is cut along: two corners or `:points` |
+//! | `cut` | What is cut out inside of it, or another board beside it |
+//! | `part` | A part, with the nets of its lands and the place of its reference |
+//! | `track` | Straight copper, `:side top` or on a layer such as `:layer inner1` |
+//! | `via` | A hole that connects all layers, or those in `:layers` |
+//! | `zone` | An area filled with copper, with `:thermal` bridges to its lands, `:apart` from them or over them |
+//! | `keepout` | An area without what follows `:no` |
+//! | `hole` | A hole without copper |
+//! | `drawing` | A figure or text in ink (`:side`), in copper (`:layer`) or only for people |
+//!
+//! Everything from `cut` on has a UUID. A file is saved in the order of the
+//! table, and each kind in ID order.
 //!
 //! [`parse_pcb`] reads a file and [`save_pcb`] writes one. See [`sexpr`] for
 //! the text rules.
 
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
+use nova_core::{
+    Barred, Caption, Contour, Drawing, Hole, Joint, Keepout, Layer, Limits, NetClass, Plane, Rules,
+    Sizes, Via, Zone,
+};
 use uuid::Uuid;
 
-use crate::parser::fp_parser::Area;
+use crate::parser::figures::{
+    contour, contour_parts, drill, drill_parts, ink, ink_parts, positive, turn, turn_parts,
+};
 use crate::parser::sexpr::{
-    self, FileError, Form, Keyword, Node, check_written, keywords, set_once, vacant_id,
+    self, FileError, Form, Keyword, Node, ParseError, check_written, keywords, set_once,
 };
 use crate::utils::fs::write_replacing;
 
@@ -30,6 +55,16 @@ keywords! {
     Side {
         Top => "top",
         Bottom => "bottom",
+    }
+}
+
+keywords! {
+    Barred {
+        Tracks => "tracks",
+        Vias => "vias",
+        Lands => "lands",
+        Fill => "fill",
+        Parts => "parts",
     }
 }
 
@@ -66,58 +101,467 @@ pub fn parse_pcb_str(text: &str) -> Result<Board, FileError> {
     form.end()?;
 
     let mut board = Board::default();
+    let (mut layers, mut defaults, mut limits) = (None, None, None);
+    let mut ids = Ids::default();
     for node in lists {
         let mut item = Form::new(node)?;
-        match item.name() {
-            "outline" => {
-                let area = Area {
-                    from: item.point(":from")?,
-                    to: item.point(":to")?,
-                };
-                set_once(&mut board.outline, area, node)?;
+        let form = &mut item;
+        match form.name() {
+            "layers" => set_once(&mut layers, layer_count(form)?, node)?,
+            "defaults" => set_once(&mut defaults, default_sizes(form)?, node)?,
+            "limits" => set_once(&mut limits, read_limits(form)?, node)?,
+            "class" => board.rules.classes.push(class(form)?),
+            "outline" => set_once(&mut board.outline, contour(form)?, node)?,
+            "cut" => {
+                board.cuts.insert(ids.take(form)?, contour(form)?);
             }
             "part" => {
-                let id = item.value("an ID")?;
-                let tracks = &board.tracks;
-                let slot = vacant_id(&mut board.parts, id, |id| tracks.contains_key(id))?;
-                let symbol = item
-                    .optional::<1>(":symbol")?
-                    .map(|[node]| node.as_id())
-                    .transpose()?;
-                let footprint = item.optional_string(":footprint")?;
-                let reference = item.required_string(":ref")?;
-                let at = item.point(":at")?;
-                let [turn] = item.required(":turn")?;
-                let part = Part {
-                    symbol,
-                    footprint,
-                    reference,
-                    at,
-                    turn: turn.as_angle()?,
-                    side: item.word(":side")?,
-                };
-                slot.insert(part);
+                board.parts.insert(ids.take(form)?, part(form)?);
             }
             "track" => {
-                let id = item.value("an ID")?;
-                let parts = &board.parts;
-                let slot = vacant_id(&mut board.tracks, id, |id| parts.contains_key(id))?;
-                let from = item.point(":from")?;
-                let to = item.point(":to")?;
-                let [width] = item.required(":width")?;
-                let track = Track {
-                    from,
-                    to,
-                    width: width.as_positive_length()?,
-                    side: item.word(":side")?,
-                };
-                slot.insert(track);
+                board.tracks.insert(ids.take(form)?, track(form)?);
+            }
+            "via" => {
+                board.vias.insert(ids.take(form)?, via(form)?);
+            }
+            "zone" => {
+                board.zones.insert(ids.take(form)?, zone(form)?);
+            }
+            "keepout" => {
+                board.keepouts.insert(ids.take(form)?, keepout(form)?);
+            }
+            "hole" => {
+                board.holes.insert(ids.take(form)?, hole(form)?);
+            }
+            "drawing" => {
+                board.drawings.insert(ids.take(form)?, drawing(form)?);
             }
             other => return Err(node.error(format!("unknown entry `{other}`")).into()),
         }
         item.end()?;
     }
+    board.layers = layers.unwrap_or(board.layers);
+    board.rules.defaults = defaults.unwrap_or_default();
+    board.rules.limits = limits.unwrap_or_default();
     Ok(board)
+}
+
+/// The IDs that were read, each of which is used once.
+#[derive(Default)]
+struct Ids(HashSet<Uuid>);
+
+impl Ids {
+    fn take(&mut self, form: &mut Form) -> Result<Uuid, ParseError> {
+        let node = form.value("an ID")?;
+        let id = node.as_id()?;
+        match self.0.insert(id) {
+            true => Ok(id),
+            false => Err(node.error(format!("the ID {id} is used twice"))),
+        }
+    }
+}
+
+fn layer_count(form: &mut Form) -> Result<u8, ParseError> {
+    let node = form.value("a number")?;
+    let count = node.as_atom()?.parse().ok();
+    let known = Board::LEAST_LAYERS..=Board::MOST_LAYERS;
+    count.filter(|count| known.contains(count)).ok_or_else(|| {
+        let (least, most) = known.into_inner();
+        node.error(format!("a board has {least} to {most} layers"))
+    })
+}
+
+/// How a layer inside of the board is called, before its number.
+const INNER: &str = "inner";
+
+fn layer(node: &Node) -> Result<Layer, ParseError> {
+    let word = node.as_atom()?;
+    let most = Board::MOST_LAYERS - 2;
+    let inner = || {
+        let number: u8 = word.strip_prefix(INNER)?.parse().ok()?;
+        let layer = Layer::Inner(number);
+        // Written in one way only.
+        ((1..=most).contains(&number) && layer.to_string() == word).then_some(layer)
+    };
+    match word {
+        "top" => Ok(Layer::Top),
+        "bottom" => Ok(Layer::Bottom),
+        _ => inner().ok_or_else(|| {
+            node.error(format!(
+                "a layer is one of top, inner1 to inner{most}, bottom"
+            ))
+        }),
+    }
+}
+
+/// Takes `:layers` with one or more of them.
+fn layers(form: &mut Form) -> Result<BTreeSet<Layer>, ParseError> {
+    match form.values(":layers") {
+        Some((_, nodes)) if !nodes.is_empty() => nodes.iter().map(layer).collect(),
+        _ => Err(form.error(format!("`{}` needs `:layers`", form.name()))),
+    }
+}
+
+/// `:layers top inner1`
+fn layer_parts(layers: &BTreeSet<Layer>) -> Vec<Node<'static>> {
+    let names = layers.iter().map(|layer| Node::atom(layer.to_string()));
+    [Node::atom(":layers")].into_iter().chain(names).collect()
+}
+
+/// Takes a label with a length that may be zero.
+fn length(form: &mut Form, label: &str) -> Result<i64, ParseError> {
+    let [node] = form.required(label)?;
+    match node.as_length()? {
+        length if length < 0 => Err(node.error("this must not be negative")),
+        length => Ok(length),
+    }
+}
+
+fn default_sizes(form: &mut Form) -> Result<Sizes, ParseError> {
+    let mut sizes = Sizes::default();
+    if form.has(":clearance") {
+        sizes.clearance = length(form, ":clearance")?;
+    }
+    for (label, size) in [
+        (":width", &mut sizes.width),
+        (":via", &mut sizes.via),
+        (":drill", &mut sizes.drill),
+    ] {
+        if form.has(label) {
+            *size = positive(form, label)?;
+        }
+    }
+    Ok(sizes)
+}
+
+fn size_parts(sizes: &Sizes) -> [Node<'static>; 8] {
+    [
+        Node::atom(":clearance"),
+        Node::length(sizes.clearance),
+        Node::atom(":width"),
+        Node::length(sizes.width),
+        Node::atom(":via"),
+        Node::length(sizes.via),
+        Node::atom(":drill"),
+        Node::length(sizes.drill),
+    ]
+}
+
+fn class(form: &mut Form) -> Result<NetClass, ParseError> {
+    let name = form.value("a name")?.as_string()?;
+    let Some((_, nets)) = form.values(":nets") else {
+        return Err(form.error("`class` needs `:nets`"));
+    };
+    Ok(NetClass {
+        name,
+        nets: nets.iter().map(Node::as_string).collect::<Result<_, _>>()?,
+        sizes: Sizes {
+            clearance: length(form, ":clearance")?,
+            width: positive(form, ":width")?,
+            via: positive(form, ":via")?,
+            drill: positive(form, ":drill")?,
+        },
+    })
+}
+
+fn class_node(class: &NetClass) -> Node<'_> {
+    let mut parts = vec![Node::string(&class.name), Node::atom(":nets")];
+    parts.extend(class.nets.iter().map(Node::string));
+    parts.extend(size_parts(&class.sizes));
+    Node::list("class", parts)
+}
+
+/// The limits with their labels, in the order they are written.
+fn labelled(limits: &mut Limits) -> [(&'static str, &mut i64); 9] {
+    [
+        (":clearance", &mut limits.clearance),
+        (":width", &mut limits.width),
+        (":via", &mut limits.via),
+        (":drill", &mut limits.drill),
+        (":ring", &mut limits.ring),
+        (":hole-gap", &mut limits.hole_gap),
+        (":hole-clearance", &mut limits.hole_clearance),
+        (":edge-clearance", &mut limits.edge_clearance),
+        (":mask", &mut limits.mask),
+    ]
+}
+
+fn read_limits(form: &mut Form) -> Result<Limits, ParseError> {
+    let mut limits = Limits::default();
+    for (label, limit) in labelled(&mut limits) {
+        if form.has(label) {
+            *limit = length(form, label)?;
+        }
+    }
+    Ok(limits)
+}
+
+fn limits_node(mut limits: Limits) -> Node<'static> {
+    let limits = labelled(&mut limits);
+    let parts = limits.map(|(label, limit)| [Node::atom(label), Node::length(*limit)]);
+    Node::list("limits", parts.into_iter().flatten())
+}
+
+fn part(form: &mut Form) -> Result<Part, ParseError> {
+    let symbol = form.optional::<1>(":symbol")?;
+    let caption = match form.optional::<4>(":caption")? {
+        None => None,
+        Some([x, y, size, turn]) => Some(Caption {
+            at: nova_core::Point {
+                x: x.as_length()?,
+                y: y.as_length()?,
+            },
+            size: size.as_positive_length()?,
+            turn: turn.as_angle()?,
+        }),
+    };
+    let mut nets = BTreeMap::new();
+    if let Some((_, values)) = form.values(":nets") {
+        for pair in values.chunks(2) {
+            let [land, net] = pair else {
+                return Err(pair[0].error("a land needs a net after it"));
+            };
+            let number = land.as_atom()?.to_string();
+            if nets.insert(number, net.as_string()?).is_some() {
+                return Err(land.error("a land is given twice"));
+            }
+        }
+    }
+    Ok(Part {
+        symbol: symbol.map(|[node]| node.as_id()).transpose()?,
+        footprint: form.optional_string(":footprint")?,
+        reference: form.required_string(":ref")?,
+        at: form.point(":at")?,
+        turn: {
+            let [turn] = form.required(":turn")?;
+            turn.as_angle()?
+        },
+        side: form.word(":side")?,
+        caption,
+        nets,
+    })
+}
+
+fn part_parts(part: &Part) -> Vec<Node<'_>> {
+    let mut parts = Vec::new();
+    if let Some(symbol) = part.symbol {
+        parts.extend([Node::atom(":symbol"), Node::string(symbol.to_string())]);
+    }
+    if let Some(footprint) = &part.footprint {
+        parts.extend([Node::atom(":footprint"), Node::string(footprint)]);
+    }
+    parts.extend([Node::atom(":ref"), Node::string(&part.reference)]);
+    parts.extend(Node::point(":at", part.at));
+    parts.extend([Node::atom(":turn"), Node::angle(part.turn)]);
+    parts.extend(side_parts(part.side));
+    if let Some(caption) = part.caption {
+        parts.extend(Node::point(":caption", caption.at));
+        parts.extend([Node::length(caption.size), Node::angle(caption.turn)]);
+    }
+    if !part.nets.is_empty() {
+        parts.push(Node::atom(":nets"));
+        let nets = part.nets.iter();
+        parts.extend(nets.flat_map(|(land, net)| [Node::atom(land), Node::string(net)]));
+    }
+    parts
+}
+
+/// `:side top`
+fn side_parts(side: Side) -> [Node<'static>; 2] {
+    [Node::atom(":side"), Node::atom(side.as_str())]
+}
+
+/// `:net "GND"`, if there is one.
+fn net_parts(net: &Option<String>) -> Vec<Node<'_>> {
+    match net {
+        Some(net) => vec![Node::atom(":net"), Node::string(net)],
+        None => Vec::new(),
+    }
+}
+
+fn track(form: &mut Form) -> Result<Track, ParseError> {
+    Ok(Track {
+        from: form.point(":from")?,
+        to: form.point(":to")?,
+        width: positive(form, ":width")?,
+        layer: match form.has(":side") {
+            true => form.word::<Side>(":side")?.into(),
+            false => {
+                let [node] = form.required(":layer")?;
+                layer(node)?
+            }
+        },
+        net: form.optional_string(":net")?,
+    })
+}
+
+fn track_parts(track: &Track) -> Vec<Node<'_>> {
+    let mut parts = Node::point(":from", track.from).to_vec();
+    parts.extend(Node::point(":to", track.to));
+    parts.extend([Node::atom(":width"), Node::length(track.width)]);
+    match track.layer.side() {
+        Some(side) => parts.extend(side_parts(side)),
+        None => parts.extend([Node::atom(":layer"), Node::atom(track.layer.to_string())]),
+    }
+    parts.extend(net_parts(&track.net));
+    parts
+}
+
+fn via(form: &mut Form) -> Result<Via, ParseError> {
+    let (from, to) = match form.optional::<2>(":layers")? {
+        None => (Layer::Top, Layer::Bottom),
+        Some([first, last]) => {
+            let (from, to) = (layer(first)?, layer(last)?);
+            if from >= to {
+                return Err(first.error("a via goes from the front to the back"));
+            }
+            (from, to)
+        }
+    };
+    Ok(Via {
+        at: form.point(":at")?,
+        size: positive(form, ":size")?,
+        drill: positive(form, ":drill")?,
+        from,
+        to,
+        net: form.optional_string(":net")?,
+    })
+}
+
+fn via_parts(via: &Via) -> Vec<Node<'_>> {
+    let mut parts = Node::point(":at", via.at).to_vec();
+    parts.extend([Node::atom(":size"), Node::length(via.size)]);
+    parts.extend([Node::atom(":drill"), Node::length(via.drill)]);
+    if !via.is_through() {
+        parts.push(Node::atom(":layers"));
+        parts.extend([via.from, via.to].map(|layer| Node::atom(layer.to_string())));
+    }
+    parts.extend(net_parts(&via.net));
+    parts
+}
+
+fn zone(form: &mut Form) -> Result<Zone, ParseError> {
+    let joint = match form.optional::<2>(":thermal")? {
+        Some([gap, spoke]) => Joint::Thermal {
+            gap: gap.as_positive_length()?,
+            spoke: spoke.as_positive_length()?,
+        },
+        None if form.optional::<0>(":apart")?.is_some() => Joint::Apart,
+        None => Joint::Solid,
+    };
+    let rank = match form.optional::<1>(":rank")? {
+        None => 0,
+        Some([node]) => {
+            let rank = node.as_atom()?.parse().ok();
+            rank.ok_or_else(|| node.error("a rank is a whole number"))?
+        }
+    };
+    Ok(Zone {
+        net: form.optional_string(":net")?,
+        layers: layers(form)?,
+        contour: contour(form)?,
+        clearance: length(form, ":clearance")?,
+        width: positive(form, ":width")?,
+        joint,
+        rank,
+    })
+}
+
+fn zone_parts(zone: &Zone) -> Vec<Node<'_>> {
+    let mut parts = net_parts(&zone.net);
+    parts.extend(layer_parts(&zone.layers));
+    parts.extend(contour_parts(&zone.contour));
+    parts.extend([Node::atom(":clearance"), Node::length(zone.clearance)]);
+    parts.extend([Node::atom(":width"), Node::length(zone.width)]);
+    match zone.joint {
+        Joint::Solid => {}
+        Joint::Thermal { gap, spoke } => {
+            parts.extend([
+                Node::atom(":thermal"),
+                Node::length(gap),
+                Node::length(spoke),
+            ]);
+        }
+        Joint::Apart => parts.push(Node::atom(":apart")),
+    }
+    if zone.rank != 0 {
+        parts.extend([Node::atom(":rank"), Node::atom(zone.rank.to_string())]);
+    }
+    parts
+}
+
+fn keepout(form: &mut Form) -> Result<Keepout, ParseError> {
+    let Some((_, words)) = form.values(":no") else {
+        return Err(form.error("`keepout` needs `:no`"));
+    };
+    let barred = words.iter().map(|node| {
+        let word = node.as_atom()?;
+        let known = (Barred::ALL.into_iter()).find(|barred| barred.as_str() == word);
+        known.ok_or_else(|| {
+            let words = Barred::ALL.map(Keyword::as_str).join(", ");
+            node.error(format!("`:no` is followed by some of {words}"))
+        })
+    });
+    Ok(Keepout {
+        barred: barred.collect::<Result<_, _>>()?,
+        layers: layers(form)?,
+        contour: contour(form)?,
+    })
+}
+
+fn keepout_parts(keepout: &Keepout) -> Vec<Node<'_>> {
+    let mut parts = vec![Node::atom(":no")];
+    parts.extend((keepout.barred.iter()).map(|barred| Node::atom(barred.as_str())));
+    parts.extend(layer_parts(&keepout.layers));
+    parts.extend(contour_parts(&keepout.contour));
+    parts
+}
+
+fn hole(form: &mut Form) -> Result<Hole, ParseError> {
+    Ok(Hole {
+        at: form.point(":at")?,
+        turn: turn(form)?,
+        drill: drill(form)?.ok_or_else(|| form.error("`hole` needs `:drill`"))?,
+    })
+}
+
+fn hole_parts(hole: &Hole) -> Vec<Node<'_>> {
+    let at = Node::point(":at", hole.at).to_vec();
+    [at, turn_parts(hole.turn), drill_parts(hole.drill)].concat()
+}
+
+fn drawing(form: &mut Form) -> Result<Drawing, ParseError> {
+    let plane = match (form.has(":side"), form.optional::<1>(":layer")?) {
+        (false, None) => Plane::Note,
+        (true, None) => Plane::Ink(form.word(":side")?),
+        (false, Some([node])) => Plane::Copper(layer(node)?),
+        (true, Some([node])) => {
+            return Err(node.error("`:side` and `:layer` do not go together"));
+        }
+    };
+    let net = match plane {
+        Plane::Copper(_) => form.optional_string(":net")?,
+        _ => None,
+    };
+    Ok(Drawing {
+        plane,
+        net,
+        ink: ink(form)?,
+    })
+}
+
+fn drawing_parts(drawing: &Drawing) -> Vec<Node<'_>> {
+    let mut parts = match drawing.plane {
+        Plane::Copper(layer) => {
+            let mut parts = vec![Node::atom(":layer"), Node::atom(layer.to_string())];
+            parts.extend(net_parts(&drawing.net));
+            parts
+        }
+        Plane::Ink(side) => side_parts(side).to_vec(),
+        Plane::Note => Vec::new(),
+    };
+    parts.extend(ink_parts(&drawing.ink));
+    parts
 }
 
 /// Writes a board as `.nva_pcb` text.
@@ -127,50 +571,53 @@ pub fn parse_pcb_str(text: &str) -> Result<Board, FileError> {
 /// Returns [`FileError::Invalid`] if the text could not be read back as the
 /// same board, for example if a track has no width.
 pub fn serialize_pcb(board: &Board) -> Result<String, FileError> {
-    let parts: Vec<_> = board.parts.iter().collect();
-    let tracks: Vec<_> = board.tracks.iter().collect();
-    let mut text = sexpr::document_start("board");
-    if let Some(area) = board.outline {
-        let corners = [Node::point(":from", area.from), Node::point(":to", area.to)];
-        let outline = Node::list("outline", corners.into_iter().flatten());
-        sexpr::write_line(&outline, &mut text);
+    /// Writes the objects of a kind, a line each.
+    fn write_all<'b, T: Sync>(
+        name: &'static str,
+        objects: &'b BTreeMap<Uuid, T>,
+        parts: fn(&'b T) -> Vec<Node<'b>>,
+        text: &mut String,
+    ) {
+        let objects: Vec<(&Uuid, &'b T)> = objects.iter().collect();
+        let node = |&(id, object): &(&Uuid, &'b T)| {
+            let id = Node::string(id.to_string());
+            Node::list(name, [id].into_iter().chain(parts(object)))
+        };
+        sexpr::write_lines(&objects, node, text);
     }
-    sexpr::write_lines(&parts, |&(id, part)| part_node(id, part), &mut text);
-    sexpr::write_lines(&tracks, |&(id, track)| track_node(id, track), &mut text);
+    let mut text = sexpr::document_start("board");
+    let Rules {
+        defaults,
+        classes,
+        limits,
+    } = &board.rules;
+    if board.layers != Board::LEAST_LAYERS {
+        let count = Node::atom(board.layers.to_string());
+        sexpr::write_line(&Node::list("layers", [count]), &mut text);
+    }
+    if *defaults != Sizes::default() {
+        sexpr::write_line(&Node::list("defaults", size_parts(defaults)), &mut text);
+    }
+    for class in classes {
+        sexpr::write_line(&class_node(class), &mut text);
+    }
+    if *limits != Limits::default() {
+        sexpr::write_line(&limits_node(*limits), &mut text);
+    }
+    if let Some(outline) = &board.outline {
+        sexpr::write_line(&Node::list("outline", contour_parts(outline)), &mut text);
+    }
+    let cut: fn(&Contour) -> Vec<Node> = |contour| contour_parts(contour);
+    write_all("cut", &board.cuts, cut, &mut text);
+    write_all("part", &board.parts, part_parts, &mut text);
+    write_all("track", &board.tracks, track_parts, &mut text);
+    write_all("via", &board.vias, via_parts, &mut text);
+    write_all("zone", &board.zones, zone_parts, &mut text);
+    write_all("keepout", &board.keepouts, keepout_parts, &mut text);
+    write_all("hole", &board.holes, hole_parts, &mut text);
+    write_all("drawing", &board.drawings, drawing_parts, &mut text);
     text.push_str(")\n");
     check_written(text, board, parse_pcb_str)
-}
-
-fn part_node<'a>(id: &Uuid, part: &'a Part) -> Node<'a> {
-    let mut parts = vec![Node::string(id.to_string())];
-    if let Some(symbol) = part.symbol {
-        parts.extend([Node::atom(":symbol"), Node::string(symbol.to_string())]);
-    }
-    if let Some(footprint) = &part.footprint {
-        parts.extend([Node::atom(":footprint"), Node::string(footprint)]);
-    }
-    parts.extend([Node::atom(":ref"), Node::string(&part.reference)]);
-    parts.extend(Node::point(":at", part.at));
-    parts.extend([
-        Node::atom(":turn"),
-        Node::angle(part.turn),
-        Node::atom(":side"),
-        Node::atom(part.side.as_str()),
-    ]);
-    Node::list("part", parts)
-}
-
-fn track_node(id: &Uuid, track: &Track) -> Node<'static> {
-    let mut parts = vec![Node::string(id.to_string())];
-    parts.extend(Node::point(":from", track.from));
-    parts.extend(Node::point(":to", track.to));
-    parts.extend([
-        Node::atom(":width"),
-        Node::length(track.width),
-        Node::atom(":side"),
-        Node::atom(track.side.as_str()),
-    ]);
-    Node::list("track", parts)
 }
 
 /// Saves a board, replacing the file in one step.

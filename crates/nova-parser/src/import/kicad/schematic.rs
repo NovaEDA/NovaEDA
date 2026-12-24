@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use nova_core::{Id, NoConnect, PinKind, Point, PointIndex, Project, Shape, Wire};
 
-use super::board::{id_of, read_footprint, short_name};
+use super::board::id_of;
 use super::buses::Buses;
+use super::footprints::{read_footprint, short_name};
 use super::names::{net_name, plain_name, scoped};
 use super::symbols::{Drawing, UnitDrawing, add_properties, drawing, info_of};
 use super::{children, find, is_yes, list, number, pair, points, word};

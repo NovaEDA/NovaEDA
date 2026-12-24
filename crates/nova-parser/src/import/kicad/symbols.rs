@@ -319,7 +319,7 @@ fn add_shapes(node: &Node, drawing: &mut UnitDrawing, room: &mut Room) -> Result
     };
     let shapes = &mut drawing.shapes;
     let known = shapes.len();
-    let mut add = |curve: Curve| curve.downward().add_to_symbol(is_filled(items), shapes);
+    let mut add = |curve: Curve| curve.downward().add_to_symbol(is_filled("", items), shapes);
     match name {
         "rectangle" => shapes.push(Shape::Box {
             from: point(pair(node, items, "start")?),
@@ -329,7 +329,7 @@ fn add_shapes(node: &Node, drawing: &mut UnitDrawing, room: &mut Room) -> Result
             let spots = points(node, items)?;
             let is_closed = spots.len() > 3 && spots.first() == spots.last();
             // One that is filled is closed for that.
-            add(match is_closed || is_filled(items) && spots.len() > 2 {
+            add(match is_closed || is_filled("", items) && spots.len() > 2 {
                 true => Curve::Closed(spots),
                 false => Curve::Open(spots),
             });

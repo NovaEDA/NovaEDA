@@ -3,7 +3,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use nova_core::{
-    Direction, LabelKind, LandKind, LandShape, Net, PinKind, Point, Shape, Side, check_design, nets,
+    Align, Barred, Caption, Contour, Direction, InkShape, Joint, LabelKind, LandKind, LandShape,
+    Layer, Limits, Net, NetClass, PinKind, Plane, Point, Shape, Side, Sizes, Text, Via, Zone,
+    check_design, nets, text_width,
 };
 use nova_parser::import::{ImportedDesign, import_design, save_design};
 use nova_parser::parser::project::open_project;
@@ -388,7 +390,7 @@ fn takes_over_a_board() {
     dir.write("a.brd", board());
     let design = dir.import("a.brd");
     let board = &design.project.board;
-    let outline = board.outline.unwrap();
+    let outline = board.outline.as_ref().unwrap().as_rectangle().unwrap();
     assert_eq!((outline.from, outline.to), (mm(0.0, -20.0), mm(40.0, 0.0)));
 
     let part = |reference: &str| {
@@ -462,13 +464,13 @@ fn takes_over_a_board() {
     );
 
     let top: Vec<_> = (board.tracks.values())
-        .filter(|track| track.side == Side::Top)
+        .filter(|track| track.layer == Layer::Top)
         .collect();
     assert_eq!(top.len(), 1);
     assert_eq!((top[0].from, top[0].to), (mm(10.0, -5.0), mm(12.0, -5.0)));
     // The curve bends around the point above its start.
     let bottom: Vec<_> = (board.tracks.values())
-        .filter(|track| track.side == Side::Bottom)
+        .filter(|track| track.layer == Layer::Bottom)
         .collect();
     assert!(bottom.len() > 1);
     for track in bottom {
@@ -477,9 +479,250 @@ fn takes_over_a_board() {
             assert!((x.hypot(y) - 2e6).abs() < 10.0);
         }
     }
+    assert_eq!(
+        (board.layers, board.vias.len(), board.zones.len()),
+        (3, 1, 1)
+    );
+}
+
+const COPPER: &str = r#"<plain>
+  <rectangle x1="0" y1="0" x2="40" y2="20" layer="20"/>
+  <circle x="5" y="5" radius="1" width="0" layer="20"/>
+  <text x="1" y="2" size="1" ratio="10" layer="22" rot="MR90" align="center-left">Back</text>
+  <wire x1="1" y1="1" x2="2" y2="1" width="0.1" layer="48"/>
+  <wire x1="1" y1="1" x2="2" y2="1" width="0.1" layer="29"/>
+  <hole x="3" y="4" drill="2.5"/>
+  <rectangle x1="1" y1="1" x2="2" y2="2" layer="43"/>
+  <rectangle x1="1" y1="1" x2="2" y2="2" layer="42"/>
+</plain>
+<classes>
+  <class number="0" name="default" width="0" drill="0"/>
+  <class number="1" name="Power" width="0.5" drill="0.4"><clearance class="1" value="0.3"/></class>
+</classes>
+<designrules name="rules">
+  <param name="layerSetup" value="(1+2*15+16)"/>
+  <param name="mdWireWire" value="6mil"/><param name="msWidth" value="0.16mm"/>
+  <param name="msDrill" value="0.25mm"/><param name="rvViaOuter" value="0.25"/>
+  <param name="rlMinViaOuter" value="0.2mm"/><param name="rlMaxViaOuter" value="20mil"/>
+  <param name="mdCopperDimension" value="0.5mm"/><param name="mdDrill" value="0.3mm"/>
+  <param name="mlMinStopFrame" value="0.06mm"/><param name="slThermalIsolate" value="0.25mm"/>
+</designrules>
+<elements>
+  <element name="R1" library="my" package="R0603" value="10k" x="10" y="5" rot="R90"/>
+  <element name="R2" library="my" package="R0603" value="10k" x="20" y="5" smashed="yes" rot="MR90">
+    <attribute name="VALUE" x="20" y="9" size="0.8" layer="28" rot="MR0"/>
+    <attribute name="NAME" x="20" y="7" size="0.8" layer="26" rot="MR0" align="center"/>
+  </element>
+  <element name="R3" library="my" package="R0603" value="10k" x="30" y="5" smashed="yes"/>
+</elements>
+<signals>
+  <signal name="!A" class="1">
+    <contactref element="R1" pad="1"/><contactref element="R2" pad="2"/>
+    <wire x1="10" y1="5" x2="12" y2="5" width="0.25" layer="2"/>
+    <wire x1="10" y1="5" x2="12" y2="5" width="0.25" layer="15"/>
+    <via x="12" y="5" extent="1-15" drill="0.3"/>
+    <via x="13" y="5" extent="1-16" drill="0.3" diameter="0.6"/>
+    <polygon width="0.2" layer="1" isolate="0.3" rank="2"><vertex x="0" y="0"/><vertex x="1" y="0"/><vertex x="1" y="1"/></polygon>
+    <polygon width="0.3" layer="16" pour="hatch" thermals="no"><vertex x="0" y="0"/><vertex x="1" y="0"/><vertex x="1" y="1"/></polygon>
+    <polygon width="0.2" layer="2" pour="cut"><vertex x="0" y="0"/><vertex x="1" y="0"/><vertex x="1" y="1"/></polygon>
+  </signal>
+</signals>"#;
+
+fn copper(drawing: &str) -> String {
+    let libraries = format!("<libraries><library name=\"my\">{PACKAGES}</library></libraries>");
+    let drawing = drawing.replacen("<elements>", &format!("{libraries}<elements>"), 1);
+    file(&format!("<board>{drawing}</board>"))
+}
+
+#[test]
+fn takes_over_the_copper_of_a_board() {
+    let dir = TempDir::new();
+    dir.write("a.brd", copper(COPPER));
+    let design = dir.import("a.brd");
+    let board = &design.project.board;
+    let net = Some("/A".to_string());
+    assert_eq!(board.layers, 4);
+
+    let part = |reference: &str| {
+        let mut parts = board.parts.values();
+        parts.find(|part| part.reference == reference).unwrap()
+    };
+    let nets = |land: &str| BTreeMap::from([(land.to_string(), "/A".to_string())]);
+    assert_eq!(
+        (&part("R1").nets, &part("R2").nets),
+        (&nets("1"), &nets("2"))
+    );
+    // Unless it was moved it is where the package has it.
+    let from_package = Caption {
+        at: Point {
+            x: text_width("R1", 1_000_000) / 2,
+            y: -500_000,
+        },
+        size: 1_000_000,
+        turn: 0,
+    };
+    assert_eq!(part("R1").caption, Some(from_package));
+    let moved = Caption {
+        at: mm(2.0, 0.0),
+        size: 800_000,
+        turn: 270_000,
+    };
+    assert_eq!(part("R2").caption, Some(moved));
+    assert_eq!(part("R3").caption, None);
+
+    let mut tracks: Vec<_> = board
+        .tracks
+        .values()
+        .map(|track| (track.layer, &track.net))
+        .collect();
+    tracks.sort();
+    assert_eq!(tracks, [(Layer::Inner(1), &net), (Layer::Inner(2), &net)]);
+    let via = |x| {
+        board
+            .vias
+            .values()
+            .find(|via| via.at == mm(x, -5.0))
+            .unwrap()
+    };
+    let expected = Via {
+        at: mm(12.0, -5.0),
+        size: 700_000,
+        drill: 300_000,
+        from: Layer::Top,
+        to: Layer::Inner(2),
+        net: net.clone(),
+    };
+    assert_eq!(via(12.0), &expected);
+    assert!(via(13.0).is_through() && via(13.0).size == 600_000);
+
+    let zone = |layer| {
+        let mut zones = board.zones.values();
+        zones.find(|zone| zone.layers.contains(&layer)).unwrap()
+    };
+    let corners = [mm(0.0, 0.0), mm(1.0, 0.0), mm(1.0, -1.0)];
+    let expected = Zone {
+        net,
+        layers: [Layer::Top].into(),
+        contour: Contour::polygon(corners),
+        clearance: 300_000,
+        width: 200_000,
+        joint: Joint::Thermal {
+            gap: 250_000,
+            spoke: 200_000,
+        },
+        rank: 5,
+    };
+    assert_eq!(zone(Layer::Top), &expected);
+    assert_eq!(zone(Layer::Bottom).joint, Joint::Solid);
+
+    let mut keepouts: Vec<_> = (board.keepouts.values())
+        .map(|keepout| {
+            let layers: Vec<Layer> = keepout.layers.iter().copied().collect();
+            (layers, keepout.barred.iter().copied().collect::<Vec<_>>())
+        })
+        .collect();
+    keepouts.sort();
+    let expected = [
+        (board.copper().collect(), vec![Barred::Vias]),
+        (vec![Layer::Inner(1)], vec![Barred::Fill]),
+        (vec![Layer::Bottom], vec![Barred::Tracks, Barred::Fill]),
+    ];
+    assert_eq!(keepouts, expected);
+
+    let outline = Contour::rectangle(mm(0.0, -20.0), mm(40.0, 0.0));
+    assert_eq!((&board.outline, board.cuts.len()), (&Some(outline), 1));
+    let hole = board.holes.values().next().unwrap();
+    assert_eq!((hole.at, hole.drill.width), (mm(3.0, -4.0), 2_500_000));
+    let mut drawings: Vec<_> = board.drawings.values().collect();
+    drawings.sort_by_key(|drawing| drawing.plane);
+    let text = Text {
+        text: "Back".into(),
+        at: mm(1.0, -2.0),
+        align: Align::Left,
+        size: 1_000_000,
+        turn: 270_000,
+    };
+    assert_eq!(drawings[0].plane, Plane::Ink(Side::Bottom));
+    assert_eq!(drawings[0].ink.shape, InkShape::Text(text));
+    assert_eq!((drawings[1].plane, drawings.len()), (Plane::Note, 2));
+
     let notes = design.notes.join("\n");
-    for note in ["1 via", "1 track", "1 zone", "1 text"] {
+    for note in ["1 drawing: on the solder mask", "hatched"] {
         assert!(notes.contains(note), "{note}: {notes}");
+    }
+}
+
+#[test]
+fn takes_over_the_rules_of_a_board() {
+    let dir = TempDir::new();
+    dir.write("a.brd", copper(COPPER));
+    let rules = dir.import("a.brd").project.board.rules;
+    let limits = Limits {
+        clearance: 152_400,
+        width: 160_000,
+        via: 650_000,
+        drill: 250_000,
+        ring: 200_000,
+        hole_gap: 300_000,
+        edge_clearance: 500_000,
+        mask: 60_000,
+        ..Limits::default()
+    };
+    assert_eq!(rules.limits, limits);
+    let defaults = Sizes {
+        clearance: 152_400,
+        via: 700_000,
+        ..Sizes::default()
+    };
+    assert_eq!(rules.defaults, defaults);
+    let power = NetClass {
+        name: "Power".into(),
+        nets: vec!["/A".into()],
+        sizes: Sizes {
+            clearance: 300_000,
+            width: 500_000,
+            via: 800_000,
+            drill: 400_000,
+        },
+    };
+    assert_eq!(rules.classes, [power]);
+
+    // What is not a length is as if it were not there.
+    let odd = COPPER.replace("6mil", "6 apples").replace("0.16mm", "-1mm");
+    dir.write("b.brd", copper(&odd));
+    let limits = dir.import("b.brd").project.board.rules.limits;
+    assert_eq!(limits.clearance, Limits::default().clearance);
+    assert_eq!(limits.width, Limits::default().width);
+}
+
+#[test]
+fn a_long_name_of_a_signal_is_not_copied_without_end() {
+    let dir = TempDir::new();
+    let long = "a".repeat(100_000);
+    let corners = r#"<vertex x="0" y="0"/><vertex x="1" y="0"/><vertex x="1" y="1"/>"#;
+    let resistor = r#"<element name="R1" library="my" package="R0603" x="1" y="1"/>"#;
+    for (what, item) in [
+        (
+            "wire",
+            r#"<wire x1="1" y1="5" x2="2" y2="5" width="0.2" layer="1"/>"#.to_string(),
+        ),
+        (
+            "via",
+            r#"<via x="1" y="5" extent="1-16" drill="0.3"/>"#.into(),
+        ),
+        (
+            "polygon",
+            format!(r#"<polygon width="0.2" layer="1">{corners}</polygon>"#),
+        ),
+        ("pad", r#"<contactref element="R1" pad="1"/>"#.into()),
+    ] {
+        let items = item.repeat(2000);
+        let signal = format!(r#"<signal name="{long}">{items}</signal>"#);
+        let board = format!("<elements>{resistor}</elements><signals>{signal}</signals>");
+        dir.write("a.brd", copper(&board));
+        let error = import_design(dir.0.join("a.brd")).err();
+        let error = error.unwrap_or_else(|| panic!("{what}: nothing is wrong"));
+        assert!(error.message.contains("too large"), "{what}: {error}");
     }
 }
 

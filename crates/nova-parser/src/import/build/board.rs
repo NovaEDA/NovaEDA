@@ -2,7 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nova_core::{Area, Board, Contour, Corner, Footprint, Id, Point, Project, Side, Track};
+use nova_core::{
+    Align, Area, Board, Caption, Contour, Corner, Footprint, Id, Point, Project, Text, Track,
+    text_width,
+};
 
 use super::{Ids, Notes, Room, clean, point, unused};
 use crate::import::curves::{Curve, lines};
@@ -51,33 +54,73 @@ impl Footprints {
     }
 }
 
-/// The rectangle around the lines at the edge of the board.
-pub(crate) fn outline(edges: &[Curve], notes: &mut Notes) -> Option<Area> {
-    let edges: Vec<Vec<Point>> = edges.iter().map(Curve::points).collect();
-    let area = Area::around(edges.iter().flatten().copied())?;
-    if !is_rectangle(&edges, area) {
-        notes.say("the outline of the board is not a rectangle; the rectangle around it is taken");
+/// Takes the lines at the edge of the board for its outline, which is the
+/// largest of them, and for what else it is cut along.
+pub(crate) fn cut(board: &mut Board, ids: &mut Ids, edges: &[Curve], notes: &mut Notes) {
+    let (closed, open) = loops(edges);
+    let mut contours: Vec<Contour> = closed.into_iter().map(tidy).collect();
+    if let Some(area) = around(&open) {
+        notes.say("the outline of the board is not closed; the rectangle around it is taken");
+        contours.push(Contour::rectangle(area.from, area.to));
     }
-    Some(area)
+    let size = |contour: &Contour| {
+        let area = Area::around(contour.points()).unwrap_or_default();
+        let side = |from: i64, to: i64| from.abs_diff(to) as f64;
+        side(area.from.x, area.to.x) * side(area.from.y, area.to.y)
+    };
+    let sizes: Vec<f64> = contours.iter().map(size).collect();
+    let largest = (0..sizes.len()).max_by(|a, b| sizes[*a].total_cmp(&sizes[*b]));
+    let Some(largest) = largest else {
+        return;
+    };
+    board.outline = Some(contours.swap_remove(largest));
+    for contour in contours {
+        // Some files have a line twice.
+        if board.edges().all(|(_, known)| *known != contour) {
+            board.cuts.insert(ids.take(None), contour);
+        }
+    }
+}
+
+/// The rectangle around the points, unless it is flat.
+fn around(points: &[Point]) -> Option<Area> {
+    let area = Area::around(points.iter().copied())?;
+    (area.from.x != area.to.x && area.from.y != area.to.y).then_some(area)
+}
+
+/// The contour, or the same with its corners in the usual order if it is an
+/// upright rectangle.
+fn tidy(contour: Contour) -> Contour {
+    let corners = &contour.corners;
+    let Some(area) = Area::around(corners.iter().map(|corner| corner.at)) else {
+        return contour;
+    };
+    let rectangle = Contour::rectangle(area.from, area.to);
+    let is_same = corners.len() == 4
+        && (rectangle.corners.iter()).all(|corner| corners.contains(corner))
+        && (0..4).all(|index| {
+            let (a, b) = (corners[index].at, corners[(index + 1) % 4].at);
+            a.x == b.x || a.y == b.y
+        });
+    if is_same { rectangle } else { contour }
 }
 
 /// The area that a part takes, of the lines around it: the line itself if they
 /// are one, or else the rectangle around them.
 pub(crate) fn area_of(edges: &[Curve]) -> Option<Contour> {
-    let area = Area::around(edges.iter().flat_map(Curve::points))?;
-    if let (closed, true) = loops(edges)
-        && let [only] = &closed[..]
+    let (closed, open) = loops(edges);
+    if let ([only], []) = (&closed[..], &open[..])
         && only.as_rectangle().is_none()
     {
         return Some(only.clone());
     }
-    let is_flat = area.from.x == area.to.x || area.from.y == area.to.y;
-    (!is_flat).then(|| Contour::rectangle(area.from, area.to))
+    let points: Vec<Point> = edges.iter().flat_map(Curve::points).collect();
+    around(&points).map(|area| Contour::rectangle(area.from, area.to))
 }
 
-/// Puts lines that end where others start together, to closed ones. Also says
-/// whether that took all of them.
-pub(crate) fn loops(edges: &[Curve]) -> (Vec<Contour>, bool) {
+/// Puts lines that end where others start together, to closed ones. Also gives
+/// the points of those that do not close.
+fn loops(edges: &[Curve]) -> (Vec<Contour>, Vec<Point>) {
     /// Ends that are this near to each other, in nanometers, may be one.
     const NEAR: i64 = 10_000;
     let cell = |point: Point| (point.x.div_euclid(NEAR), point.y.div_euclid(NEAR));
@@ -130,7 +173,7 @@ pub(crate) fn loops(edges: &[Curve]) -> (Vec<Contour>, bool) {
         }
         None
     };
-    let mut is_all = true;
+    let mut open = Vec::new();
     for first in 0..pieces.len() {
         if is_used[first] {
             continue;
@@ -149,43 +192,50 @@ pub(crate) fn loops(edges: &[Curve]) -> (Vec<Contour>, bool) {
         if is_near(at, start) && corners.len() >= if is_round { 2 } else { 3 } {
             closed.push(Contour { corners });
         } else {
-            is_all = false;
+            let points = corners
+                .iter()
+                .flat_map(|corner| [Some(corner.at), corner.over]);
+            open.extend(points.flatten().chain([at]));
         }
     }
-    (closed, is_all)
+    (closed, open)
 }
 
-/// Whether every line runs along the edge of the area.
-fn is_rectangle(
-    edges: &[Vec<Point>],
-    Area {
-        from: low,
-        to: high,
-    }: Area,
-) -> bool {
-    (edges.iter().flat_map(|points| lines(points))).all(|(a, b)| {
-        (a.x == b.x && (a.x == low.x || a.x == high.x))
-            || (a.y == b.y && (a.y == low.y || a.y == high.y))
-    })
-}
-
-/// Adds a line of copper. The first piece gets the ID `wanted`.
+/// Adds a line of copper, which is like `track`. The first piece gets the ID
+/// `wanted`.
 pub(crate) fn add_tracks(
     board: &mut Board,
     ids: &mut Ids,
     curve: &Curve,
-    width: i64,
-    side: Side,
+    track: &Track,
     mut wanted: Option<&str>,
 ) {
     for (from, to) in lines(&curve.points()) {
         let track = Track {
             from,
             to,
-            width,
-            side,
+            ..track.clone()
         };
         board.tracks.insert(ids.take(wanted.take()), track);
+    }
+}
+
+/// Where the reference of a part is printed that is drawn as `text`.
+pub(crate) fn caption(text: &Text) -> Caption {
+    let half = text_width(&text.text, text.size) as f64 / 2.0;
+    let aside = match text.align {
+        Align::Left => half,
+        Align::Middle => 0.0,
+        Align::Right => -half,
+    };
+    let (sin, cos) = (f64::from(text.turn) / 1000.0).to_radians().sin_cos();
+    Caption {
+        at: Point {
+            x: text.at.x + (aside * cos).round() as i64,
+            y: text.at.y - (aside * sin).round() as i64,
+        },
+        size: text.size,
+        turn: text.turn,
     }
 }
 
@@ -228,8 +278,8 @@ mod tests {
             Curve::Arc([(4.0, 0.0), (5.0, 1.0), (4.0, 2.000_002)]),
             Curve::Arc([(0.0, 2.0), (-1.0, 1.0), (0.0, 0.0)]),
         ];
-        let (closed, is_all) = loops(&slot);
-        assert!(is_all);
+        let (closed, open) = loops(&slot);
+        assert!(open.is_empty());
         let round = |at, over| Corner {
             at: point(at),
             over: Some(point(over)),
@@ -252,8 +302,8 @@ mod tests {
             radius: 1.0,
         };
         let edges = [slot[0].clone(), slot[1].clone(), slot[2].clone(), circle];
-        let (closed, is_all) = loops(&edges);
-        assert_eq!((closed.len(), is_all), (1, false));
+        let (closed, open) = loops(&edges);
+        assert_eq!((closed.len(), open.is_empty()), (1, false));
         assert!(!area_of(&edges).unwrap().corners.is_empty());
         assert_eq!(area_of(&slot[..1]), None);
     }

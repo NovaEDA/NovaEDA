@@ -5,7 +5,9 @@
 
 mod board;
 mod buses;
+mod footprints;
 mod names;
+mod rules;
 mod schematic;
 mod symbols;
 
@@ -49,6 +51,13 @@ pub(super) fn import(file: &Path) -> Result<ImportedDesign, ImportError> {
     let mut footprints = Footprints::default();
     let mut parts = HashMap::new();
     if board.is_file() {
+        let settings = file.with_extension("kicad_pro");
+        if settings.is_file() {
+            match rules::read(&read(&settings)?) {
+                Some(rules) => project.board.rules = rules,
+                None => notes.say("the project file says nothing about the rules of the board"),
+            }
+        }
         let text = read(&board)?;
         parts = board::read(&text, &mut project.board, &mut footprints, &mut notes)
             .map_err(|error| ImportError::new(&board, error))?;
@@ -102,9 +111,11 @@ fn curve(node: &Node, kind: &str, items: &[Node]) -> Result<Option<Curve>, Parse
 }
 
 /// Whether the inside of a drawing is filled with the color of its line.
-fn is_filled(items: &[Node]) -> bool {
+/// `kind` is as in [`curve`].
+fn is_filled(kind: &str, items: &[Node]) -> bool {
     let Some(fill) = find(items, "fill") else {
-        return false;
+        // Before KiCad 6 every polygon was.
+        return kind == "poly";
     };
     // `(fill solid)` and since KiCad 9 `(fill yes)` on boards, `(fill (type
     // outline))` in symbols.

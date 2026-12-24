@@ -1,10 +1,5 @@
 //! Reading the lists of a file, one object each.
 
-use std::collections::BTreeMap;
-use std::collections::btree_map::{Entry, VacantEntry};
-
-use uuid::Uuid;
-
 use super::{FORMAT, FileError, Node, ParseError, Value};
 use crate::utils::units::Point;
 
@@ -312,19 +307,5 @@ pub(crate) fn set_once<T>(slot: &mut Option<T>, value: T, node: &Node) -> Result
     match slot.replace(value) {
         Some(_) => Err(node.error("this may be given only once")),
         None => Ok(()),
-    }
-}
-
-/// The place in `map` for an object whose ID is given by `node`. `taken` says
-/// whether the ID is already used by another kind of object.
-pub(crate) fn vacant_id<'m, V>(
-    map: &'m mut BTreeMap<Uuid, V>,
-    node: &Node,
-    taken: impl FnOnce(&Uuid) -> bool,
-) -> Result<VacantEntry<'m, Uuid, V>, ParseError> {
-    let id = node.as_id()?;
-    match map.entry(id) {
-        Entry::Vacant(slot) if !taken(&id) => Ok(slot),
-        _ => Err(node.error(format!("the ID {id} is used twice"))),
     }
 }

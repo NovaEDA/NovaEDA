@@ -1,13 +1,22 @@
 //! Reading `.brd` boards.
 
-use nova_core::{Board, Part, Side};
+use std::collections::{BTreeSet, HashMap};
 
-use super::library::Libraries;
-use super::{Wrong, Xml, children, curve, members, number, rotation, spot, text};
-use crate::import::build::board::{self, Footprints, add_tracks};
+use nova_core::{
+    Barred, Board, Caption, Drawing, Id, Ink, InkShape, Joint, Keepout, Layer, Part, Plane, Point,
+    Side, Track, Via, Zone,
+};
+
+use super::library::{Libraries, hole};
+use super::rules::{self, DesignRules};
+use super::{
+    Wrong, Xml, children, curve, is_filled, members, number, optional, placed_text, rotation, spot,
+    text, without_bars,
+};
+use crate::import::build::board::{Footprints, add_tracks, caption, cut};
 use crate::import::build::schematic::upward_point;
 use crate::import::build::{
-    BOARD_DRAWING, BOARD_TEXT, HOLE, INNER_TRACK, Ids, NOT_FITTED, Notes, VIA, ZONE, clean, length,
+    EMPTY_ZONE, Ids, MASK_DRAWING, NOT_FITTED, Notes, ODD_DRAWING, clean, clean_number, length,
 };
 use crate::import::curves::Curve;
 
@@ -17,68 +26,317 @@ pub(super) fn read(
     footprints: &mut Footprints,
     notes: &mut Notes,
 ) -> Result<(), Wrong> {
-    let libraries = Libraries::new(node);
-    let mut ids = Ids::default();
+    let design = DesignRules::new(node);
+    rules::read(node, &design, &mut board.rules)?;
 
+    // The layers inside have gaps between their numbers.
+    let of_signals = members(node, "signals", "signal").flat_map(|signal| signal.children());
+    let used = of_signals.filter_map(|node| node.attribute("layer")?.parse().ok());
+    let used = used.filter(|number| (1..=16).contains(number));
+    let mut layers: BTreeSet<u8> = design.layers().into_iter().chain(used).collect();
+    layers.extend([1, 16]);
+    board.layers = layers.len() as u8;
+
+    let mut reader = Reader {
+        libraries: Libraries::new(node),
+        design,
+        layers: Layers(layers.into_iter().collect()),
+        board,
+        footprints,
+        notes,
+        ids: Ids::default(),
+        parts: HashMap::new(),
+    };
     let mut edges: Vec<Curve> = Vec::new();
     for node in children(node, "plain").flat_map(|plain| plain.children()) {
-        match node.tag_name().name() {
-            "" => {}
-            "text" => notes.left_out(BOARD_TEXT),
-            "hole" => notes.left_out(HOLE),
-            _ if node.attribute("layer") == Some("20") => {
-                edges.extend(curve(node)?.map(Curve::downward));
+        reader.plain(node, &mut edges)?;
+    }
+    cut(reader.board, &mut reader.ids, &edges, reader.notes);
+    for node in members(node, "elements", "element") {
+        reader.part(node)?;
+    }
+    for signal in members(node, "signals", "signal") {
+        reader.signal(signal)?;
+    }
+    Ok(())
+}
+
+struct Reader<'a, 'b> {
+    libraries: Libraries<'a>,
+    design: DesignRules<'a>,
+    layers: Layers,
+    board: &'b mut Board,
+    footprints: &'b mut Footprints,
+    notes: &'b mut Notes,
+    ids: Ids,
+    /// The parts by the names of their elements.
+    parts: HashMap<&'a str, Id>,
+}
+
+/// The numbers of the layers of copper from the front to the back.
+struct Layers(Vec<u8>);
+
+impl Layers {
+    /// The layer of copper with this number, if it is one.
+    fn find(&self, number: &str) -> Option<Layer> {
+        match number.trim().parse().ok()? {
+            1 => Some(Layer::Top),
+            16 => Some(Layer::Bottom),
+            number => {
+                let index = self.0.iter().position(|known| *known == number)?;
+                Some(Layer::Inner(index as u8))
             }
-            _ => notes.left_out(BOARD_DRAWING),
         }
     }
-    board.outline = board::outline(&edges, notes);
+}
 
-    for node in members(node, "elements", "element") {
+impl<'a> Reader<'a, '_> {
+    /// Reads something that belongs to no part and no signal.
+    fn plain(&mut self, node: Xml<'a>, edges: &mut Vec<Curve>) -> Result<(), Wrong> {
+        let kind = node.tag_name().name();
+        if kind == "hole" {
+            self.board.holes.insert(self.ids.take(None), hole(node)?);
+            return Ok(());
+        }
+        let Some(number) = node.attribute("layer") else {
+            if !kind.is_empty() {
+                self.notes.left_out(ODD_DRAWING);
+            }
+            return Ok(());
+        };
+        let line = curve(node)?.map(Curve::downward);
+        let barred: &[Barred] = match number {
+            "20" => {
+                edges.extend(line);
+                return Ok(());
+            }
+            "39" | "40" => &[Barred::Parts],
+            "41" | "42" => &[Barred::Tracks, Barred::Fill],
+            "43" => &[Barred::Vias],
+            _ => &[],
+        };
+        if !barred.is_empty() {
+            let layers = match number {
+                "39" | "41" => [Layer::Top].into(),
+                "40" | "42" => [Layer::Bottom].into(),
+                _ => self.board.copper().collect(),
+            };
+            match line.and_then(|line| line.contour()) {
+                Some(contour) => {
+                    let keepout = Keepout {
+                        contour,
+                        layers,
+                        barred: barred.iter().copied().collect(),
+                    };
+                    self.board.keepouts.insert(self.ids.take(None), keepout);
+                }
+                None => self
+                    .notes
+                    .left_out(("line of a keepout", "in a Nova board these are areas")),
+            }
+            return Ok(());
+        }
+
+        let plane = match number {
+            "21" | "25" | "27" => Plane::Ink(Side::Top),
+            "22" | "26" | "28" => Plane::Ink(Side::Bottom),
+            "29" | "30" | "31" | "32" | "35" | "36" => {
+                self.notes.left_out(MASK_DRAWING);
+                return Ok(());
+            }
+            _ => self.layers.find(number).map_or(Plane::Note, Plane::Copper),
+        };
+        let mut inks: Vec<Ink> = Vec::new();
+        if kind == "text" {
+            let says = node.text().unwrap_or_default();
+            let ratio = optional(node, "ratio")?.unwrap_or(8.0) / 100.0;
+            // Texts such as `>DRAWING_NAME` stand for something else.
+            let text = placed_text(node, says)?.filter(|_| !says.starts_with('>'));
+            inks.extend(text.map(|text| Ink {
+                width: ((text.size as f64 * ratio) as i64).max(1),
+                shape: InkShape::Text(text),
+            }));
+        } else if let Some(line) = line {
+            let width = length(optional(node, "width")?.unwrap_or_default());
+            line.add_ink(width, is_filled(node)?, &mut inks);
+        } else {
+            self.notes.left_out(ODD_DRAWING);
+        }
+        for ink in inks {
+            let net = None;
+            let drawing = Drawing { plane, net, ink };
+            self.board.drawings.insert(self.ids.take(None), drawing);
+        }
+        Ok(())
+    }
+
+    fn part(&mut self, node: Xml<'a>) -> Result<(), Wrong> {
         let rotation = rotation(node)?;
-        let package = text(node, "package")?;
-        let part = Part {
-            symbol: None,
-            footprint: Some(libraries.footprint(node, package, footprints)?),
-            reference: clean(text(node, "name")?),
+        let (package, name) = (text(node, "package")?, text(node, "name")?);
+        let mut part = Part {
+            footprint: Some(self.libraries.footprint(node, package, self.footprints)?),
+            reference: clean(name),
             at: upward_point(spot(node, "x", "y")?),
             turn: rotation.after_mirror(),
             side: match rotation.mirror {
                 true => Side::Bottom,
                 false => Side::Top,
             },
+            ..Part::default()
+        };
+        part.caption = if node.attribute("smashed") == Some("yes") {
+            let own = children(node, "attribute").find(|node| {
+                let is_shown = node.attribute("display") != Some("off");
+                is_shown && node.attribute("name") == Some("NAME") && node.has_attribute("x")
+            });
+            let text = own
+                .map(|node| placed_text(node, &part.reference))
+                .transpose()?;
+            (text.flatten()).map(|text| on_part(&part, caption(&text)))
+        } else {
+            let text = self.libraries.name_text(node, package)?;
+            let text = text
+                .map(|node| placed_text(node, &part.reference))
+                .transpose()?;
+            text.flatten().as_ref().map(caption)
         };
         if node.attribute("populate") == Some("no") {
-            notes.say(NOT_FITTED);
+            self.notes.say(NOT_FITTED);
         }
-        board.parts.insert(ids.take(None), part);
+        let id = self.ids.take(None);
+        self.parts.insert(name, id);
+        self.board.parts.insert(id, part);
+        Ok(())
     }
 
-    for node in members(node, "signals", "signal").flat_map(|signal| signal.children()) {
-        match node.tag_name().name() {
-            "wire" => {
-                let side = match text(node, "layer")? {
-                    "1" => Side::Top,
-                    "16" => Side::Bottom,
-                    // A line to something that is not connected yet.
-                    "19" => continue,
-                    _ => {
-                        notes.left_out(INNER_TRACK);
-                        continue;
+    fn signal(&mut self, signal: Xml<'a>) -> Result<(), Wrong> {
+        let net = without_bars(text(signal, "name")?);
+        for node in signal.children() {
+            let mut net = |copies: usize| {
+                let size = size_of::<Track>() + net.len();
+                (self.footprints.room.take(copies, size)).map_err(|why| Wrong::new(node, why))?;
+                Ok::<_, Wrong>(Some(net.clone()))
+            };
+            match node.tag_name().name() {
+                "contactref" => {
+                    let id = self.parts.get(text(node, "element")?);
+                    let part = id.and_then(|id| self.board.parts.get_mut(id));
+                    if let (Some(part), Some(net)) = (part, net(1)?) {
+                        part.nets.insert(clean_number(text(node, "pad")?), net);
                     }
-                };
-                let width = length(number(node, "width")?);
-                if width <= 0 {
-                    return Err(Wrong::new(node, "a track must have a width"));
                 }
-                if let Some(curve) = curve(node)?.map(Curve::downward) {
-                    add_tracks(board, &mut ids, &curve, width, side, None);
+                "wire" => {
+                    // One on another layer leads to what is not connected yet.
+                    let Some(layer) = self.layers.find(text(node, "layer")?) else {
+                        continue;
+                    };
+                    let width = length(number(node, "width")?);
+                    if width <= 0 {
+                        return Err(Wrong::new(node, "a track must have a width"));
+                    }
+                    if let Some(curve) = curve(node)?.map(Curve::downward) {
+                        let track = Track {
+                            width,
+                            layer,
+                            net: net(curve.points().len())?,
+                            ..Track::default()
+                        };
+                        add_tracks(self.board, &mut self.ids, &curve, &track, None);
+                    }
                 }
+                "via" => {
+                    let drill = number(node, "drill")?;
+                    let size = optional(node, "diameter")?.filter(|size| *size > 0.0);
+                    let size = size.unwrap_or_else(|| drill + 2.0 * self.design.ring(drill));
+                    if drill <= 0.0 {
+                        return Err(Wrong::new(node, "a via must have a hole"));
+                    }
+                    let extent = node.attribute("extent").unwrap_or_default();
+                    let ends = extent.split_once('-').unwrap_or_default();
+                    let (from, to) = match (self.layers.find(ends.0), self.layers.find(ends.1)) {
+                        (Some(a), Some(b)) if a != b => (a.min(b), a.max(b)),
+                        _ => (Layer::Top, Layer::Bottom),
+                    };
+                    let via = Via {
+                        at: upward_point(spot(node, "x", "y")?),
+                        size: length(size).max(1),
+                        drill: length(drill).max(1),
+                        from,
+                        to,
+                        net: net(1)?,
+                    };
+                    self.board.vias.insert(self.ids.take(None), via);
+                }
+                "polygon" => {
+                    let net = net(1)?;
+                    self.zone(node, net)?;
+                }
+                _ => {}
             }
-            "via" => notes.left_out(VIA),
-            "polygon" => notes.left_out(ZONE),
+        }
+        Ok(())
+    }
+
+    fn zone(&mut self, node: Xml, net: Option<String>) -> Result<(), Wrong> {
+        let contour = curve(node)?
+            .map(Curve::downward)
+            .and_then(|line| line.contour());
+        let layer = self.layers.find(text(node, "layer")?);
+        let (Some(contour), Some(layer)) = (contour, layer) else {
+            self.notes.left_out(EMPTY_ZONE);
+            return Ok(());
+        };
+        let layers = [layer].into();
+        match node.attribute("pour") {
+            Some("cut") => {
+                let keepout = Keepout {
+                    contour,
+                    layers,
+                    barred: [Barred::Fill].into(),
+                };
+                self.board.keepouts.insert(self.ids.take(None), keepout);
+                return Ok(());
+            }
+            Some("hatch") => self.notes.say("hatched areas of copper are filled"),
             _ => {}
         }
+        let width = length(number(node, "width")?).max(1);
+        // The lowest number counts most, and there are six.
+        let rank = optional(node, "rank")?.unwrap_or(1.0);
+        let zone = Zone {
+            net,
+            layers,
+            contour,
+            clearance: length(optional(node, "isolate")?.unwrap_or_default()).max(0),
+            width,
+            joint: match (node.attribute("thermals"), self.design.thermal_gap()) {
+                (Some("no"), _) | (_, 0) => Joint::Solid,
+                (_, gap) => Joint::Thermal { gap, spoke: width },
+            },
+            rank: (7.0 - rank).clamp(0.0, 6.0) as u32,
+        };
+        self.board.zones.insert(self.ids.take(None), zone);
+        Ok(())
     }
-    Ok(())
+}
+
+/// The caption as the footprint of the part has it, if it is given as it is on
+/// the board.
+fn on_part(part: &Part, caption: Caption) -> Caption {
+    let (sin, cos) = (f64::from(part.turn) / 1000.0).to_radians().sin_cos();
+    let x = (caption.at.x - part.at.x) as f64;
+    let y = (caption.at.y - part.at.y) as f64;
+    let (x, y) = (x * cos - y * sin, x * sin + y * cos);
+    let (x, turn) = match part.side {
+        Side::Top => (x, caption.turn + 360_000 - part.turn),
+        Side::Bottom => (-x, part.turn + 360_000 - caption.turn),
+    };
+    Caption {
+        at: Point {
+            x: x.round() as i64,
+            y: y.round() as i64,
+        },
+        turn: turn % 360_000,
+        ..caption
+    }
 }

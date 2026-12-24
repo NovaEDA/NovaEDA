@@ -133,6 +133,19 @@ impl<'a> Libraries<'a> {
         Ok(footprints.add(&full_name, footprint(*found)?))
     }
 
+    /// Where a package has the name of its part, if it is printed.
+    pub(super) fn name_text(&self, node: Xml<'a>, package: &str) -> Result<Option<Xml<'a>>, Wrong> {
+        let (_, library) = self.known(node)?;
+        let texts = library
+            .packages
+            .get(package)
+            .map(|package| children(*package, "text"));
+        let mut texts = texts.into_iter().flatten();
+        Ok(texts.find(|node| {
+            node.attribute("layer") == Some("25") && node.text().map(str::trim) == Some(">NAME")
+        }))
+    }
+
     pub(super) fn device(&self, part: Xml<'a>, room: &mut Room) -> Result<Device<'a>, Wrong> {
         let library = self.of(part)?;
         let (set_name, name) = (text(part, "deviceset")?, text(part, "device")?);

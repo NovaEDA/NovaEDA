@@ -3,8 +3,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use nova_core::{
-    Align, Contour, InkShape, LabelKind, LandKind, LandShape, Net, Point, Shape, Side, Size, Text,
-    check_design, erc, nets,
+    Align, Barred, Caption, Contour, InkShape, Joint, LabelKind, LandKind, LandShape, Layer,
+    Limits, Net, NetClass, Part, Plane, Point, Shape, Side, Size, Sizes, Text, Via, check_design,
+    erc, nets,
 };
 use nova_parser::import::{ImportedDesign, import_design, save_design};
 use nova_parser::parser::project::open_project;
@@ -464,21 +465,299 @@ fn takes_over_a_board() {
     // before turning, so it is above the middle.
     assert_eq!(back.turn, 270_000);
 
-    let outline = board.outline.unwrap();
+    let outline = board.outline.as_ref().unwrap().as_rectangle().unwrap();
     assert_eq!(
         (outline.from, outline.to),
         (mm(90.0, 40.0), mm(130.0, 60.0))
     );
-    let straight = board.tracks.values().filter(|t| t.side == Side::Top);
+    let straight = board.tracks.values().filter(|t| t.layer == Layer::Top);
     assert_eq!(straight.count(), 1);
     assert!(board.tracks.len() > 3, "the arc is drawn in pieces");
-    for left_out in ["1 via", "1 track", "1 zone"] {
+    // Nothing says how many layers there are, but one inside is used.
+    let inner = board.tracks.values().filter(|t| t.layer == Layer::Inner(1));
+    assert_eq!((board.layers, inner.count(), board.vias.len()), (3, 1, 1));
+    assert!(design.notes.iter().any(|note| note.contains("1 zone")));
+}
+
+const COPPER: &str = r#"(kicad_pcb (version 20240108)
+  (layers (0 "F.Cu" signal) (1 "In1.Cu" signal) (2 "In2.Cu" power) (31 "B.Cu" signal) (36 "B.SilkS" user))
+  (setup (pad_to_mask_clearance 0.07))
+  (net 0 "") (net 1 "GND") (net 2 "/A")
+  (footprint "Mine:U" (layer "F.Cu") (at 10 10 90)
+    (property "Reference" "U1" (at 0 -2 90) (layer "F.SilkS") (effects (font (size 0.9 0.8) (thickness 0.1))))
+    (fp_text user "+" (at 2 1 180) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.1))))
+    (fp_circle (center 1 0) (end 1.5 0) (layer "Edge.Cuts"))
+    (pad "1" thru_hole circle (at 0 0 90) (size 2 2) (drill 1) (layers "*.Cu") (net 1 "GND"))
+    (pad "2" smd rect (at 3 0 90) (size 1 1) (layers "F.Cu") (net 3 "unconnected-(U1-Pad2)"))
+    (pad "3" smd rect (at 5 0 90) (size 1 1) (layers "F.Cu") (net 2 "/A"))
+    (zone (net 0) (net_name "") (layers "F.Cu" "In2.Cu") (keepout (tracks allowed) (vias not_allowed) (pads allowed) (copperpour not_allowed) (footprints allowed))
+      (polygon (pts (xy 8 8) (xy 9 8) (xy 9 9)))))
+  (footprint "Mine:U" (layer "B.Cu") (at 30 10 180)
+    (property "Reference" "U2" (at 0 2 0) (layer "B.SilkS") (hide yes) (effects (font (size 0.9 0.8) (thickness 0.1)) (justify mirror)))
+    (fp_text user "+" (at 2 -1 270) (layer "B.SilkS") (effects (font (size 1 1) (thickness 0.1)) (justify mirror)))
+    (pad "1" thru_hole circle (at 0 0 180) (size 2 2) (drill 1) (layers "*.Cu") (net 1 "GND"))
+    (pad "2" smd rect (at 3 0 180) (size 1 1) (layers "B.Cu"))
+    (pad "3" smd rect (at 5 0 180) (size 1 1) (layers "B.Cu") (net 2 "/A")))
+  (gr_line (start 40 20) (end 0 20) (layer "Edge.Cuts"))
+  (gr_line (start 40 20) (end 40 0) (layer "Edge.Cuts"))
+  (gr_line (start 0 0) (end 40 0) (layer "Edge.Cuts"))
+  (gr_line (start 0 0) (end 0 20) (layer "Edge.Cuts"))
+  (gr_poly (pts (xy 20 5) (xy 22 5) (xy 22 8)) (layer "Edge.Cuts"))
+  (gr_text "Rev" (at 5 15 45) (layer "B.SilkS") (effects (font (size 1 1) (thickness 0.2)) (justify left mirror)))
+  (gr_line (start 1 1) (end 2 1) (stroke (width 0.1) (type solid)) (layer "Dwgs.User"))
+  (gr_rect (start 1 1) (end 2 2) (stroke (width 0) (type solid)) (fill solid) (layer "In1.Cu") (net 2))
+  (gr_line (start 1 1) (end 2 1) (stroke (width 0.1) (type solid)) (layer "F.Mask"))
+  (segment (start 1 1) (end 5 1) (width 0.25) (layer "In2.Cu") (net 2))
+  (segment (start 1 2) (end 5 2) (width 0.25) (layer "F.Cu") (net 0))
+  (via (at 1 1) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 2))
+  (via blind (at 5 1) (size 0.5) (layers "In2.Cu" "F.Cu") (net 1))
+  (zone (net 1) (net_name "GND") (layers "F&B.Cu" "In1.Cu") (hatch edge 0.5) (priority 3)
+    (connect_pads (clearance 0.4)) (min_thickness 0.3) (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.6))
+    (polygon (pts (xy 0 0) (arc (start 10 0) (mid 15 5) (end 10 10)) (xy 0 10)))
+    (filled_polygon (layer "F.Cu") (pts (xy 0 0) (xy 10 0) (xy 10 10))))
+  (zone (net 1) (net_name "GND") (layer "F.Cu") (connect_pads yes (clearance 0)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))
+  (zone (net 0) (net_name "") (layers "*.Cu") (connect_pads no (clearance 0.1)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1)))
+    (polygon (pts (xy 0.5 0.1) (xy 0.6 0.1) (xy 0.6 0.2))))
+)"#;
+
+const RULES: &str = r#"{
+  "board": {"design_settings": {"rules": {
+    "min_clearance": 0.12, "min_track_width": 0.13, "min_via_diameter": 0.4, "min_through_hole_diameter": 0.21,
+    "min_via_annular_width": 0.11, "min_hole_to_hole": 0.24, "min_hole_clearance": 0.23,
+    "min_copper_edge_clearance": 0.45}}},
+  "net_settings": {
+    "classes": [
+      {"name": "Default", "clearance": 0.2, "track_width": 0.22, "via_diameter": 0.65, "via_drill": 0.35},
+      {"name": "Slow", "track_width": 0.3, "priority": 5},
+      {"name": "Power", "clearance": 0.25, "track_width": 0.8, "via_diameter": 0.9, "via_drill": 0.5, "priority": 1}],
+    "netclass_patterns": [{"netclass": "Power", "pattern": "V*"}, {"netclass": "Gone", "pattern": "X"}],
+    "netclass_assignments": {"/A": ["Slow"], "GND": "Power"}}}"#;
+
+fn corners(contour: &Contour) -> Vec<Point> {
+    contour.corners.iter().map(|corner| corner.at).collect()
+}
+
+#[test]
+fn takes_over_the_copper_of_a_board() {
+    let dir = TempDir::new();
+    dir.write("a.kicad_pro", RULES);
+    let design = import_design(dir.write("a.kicad_pcb", COPPER)).unwrap();
+    let board = &design.project.board;
+    let net = |name: &str| Some(name.to_string());
+
+    assert_eq!((board.layers, board.rules.limits.mask), (4, 70_000));
+    let part = |reference: &str| {
+        let mut parts = board.parts.values();
+        parts.find(|part| part.reference == reference).unwrap()
+    };
+    // A pin that is not connected has a net of its own in KiCad.
+    let nets = [("1", "GND"), ("3", "/A")];
+    for reference in ["U1", "U2"] {
+        let nets = nets.map(|(land, net)| (land.to_string(), net.to_string()));
+        assert_eq!(part(reference).nets, nets.into(), "{reference}");
+    }
+
+    let through = Via {
+        at: mm(1.0, 1.0),
+        size: 600_000,
+        drill: 300_000,
+        net: net("/A"),
+        ..Via::default()
+    };
+    // Without a hole in the file it is that of the class.
+    let blind = Via {
+        at: mm(5.0, 1.0),
+        size: 500_000,
+        drill: 500_000,
+        from: Layer::Top,
+        to: Layer::Inner(2),
+        net: net("GND"),
+    };
+    let vias: Vec<&Via> = board.vias.values().collect();
+    assert!(vias.len() == 2 && vias.contains(&&through) && vias.contains(&&blind));
+    let tracks = board.tracks.values();
+    let mut tracks: Vec<_> = tracks
+        .map(|track| (track.layer, track.net.clone()))
+        .collect();
+    tracks.sort();
+    assert_eq!(tracks, [(Layer::Top, None), (Layer::Inner(2), net("/A"))]);
+
+    let zone = |rank, clearance| {
+        let mut zones = board.zones.values();
+        zones
+            .find(|zone| (zone.rank, zone.clearance) == (rank, clearance))
+            .unwrap()
+    };
+    let round = zone(3, 400_000);
+    assert_eq!((round.net.clone(), round.width), (net("GND"), 300_000));
+    let layers = [Layer::Top, Layer::Inner(1), Layer::Bottom];
+    assert_eq!(round.layers, layers.into());
+    let thermal = Joint::Thermal {
+        gap: 500_000,
+        spoke: 600_000,
+    };
+    assert_eq!(round.joint, thermal);
+    assert!(round.contour.corners.len() > 5);
+    let solid = zone(0, 0);
+    assert_eq!((solid.joint, solid.width), (Joint::Solid, 250_000));
+    let apart = zone(0, 100_000);
+    assert_eq!((apart.joint, &apart.net), (Joint::Apart, &None));
+    assert_eq!(apart.layers.len(), 4);
+
+    let keepout = board.keepouts.values().next().unwrap();
+    assert_eq!(keepout.barred, [Barred::Vias, Barred::Fill].into());
+    assert_eq!(keepout.layers, [Layer::Top, Layer::Inner(2)].into());
+    let expected = [mm(8.0, 8.0), mm(9.0, 8.0), mm(9.0, 9.0)];
+    assert_eq!(corners(&keepout.contour), expected);
+
+    for note in ["1 drawing: on the solder mask", "zones had a hole"] {
         assert!(
-            design.notes.iter().any(|note| note.contains(left_out)),
-            "{left_out}: {:?}",
+            design.notes.iter().any(|said| said.contains(note)),
+            "{note}: {:?}",
             design.notes
         );
     }
+}
+
+#[test]
+fn takes_over_what_is_drawn_on_a_board() {
+    let dir = TempDir::new();
+    let design = import_design(dir.write("a.kicad_pcb", COPPER)).unwrap();
+    let board = &design.project.board;
+    let outline = Contour::rectangle(mm(0.0, 0.0), mm(40.0, 20.0));
+    assert_eq!(board.outline, Some(outline));
+    // The one of the first footprint is above its middle, as that is turned.
+    let mut cuts: Vec<_> = board.cuts.values().map(corners).collect();
+    cuts.sort_by_key(Vec::len);
+    let round = [mm(10.5, 9.0), mm(9.5, 9.0)];
+    let triangle = [mm(20.0, 5.0), mm(22.0, 5.0), mm(22.0, 8.0)];
+    assert_eq!(cuts, [round.to_vec(), triangle.to_vec()]);
+
+    let mut parts: Vec<&Part> = board.parts.values().collect();
+    parts.sort_by_key(|part| &part.reference);
+    let caption = Caption {
+        at: mm(0.0, -2.0),
+        size: 900_000,
+        turn: 0,
+    };
+    assert_eq!((parts[0].caption, parts[1].caption), (Some(caption), None));
+    // The text of the footprint is the same on both sides.
+    assert_eq!(parts[0].footprint, parts[1].footprint);
+    let footprints = &design.project.libraries.footprints;
+    let InkShape::Text(plus) = &footprints[0].ink[0].shape else {
+        panic!("{:?}", footprints[0].ink);
+    };
+    assert_eq!(
+        (footprints.len(), plus.at, plus.turn),
+        (1, mm(2.0, 1.0), 90_000)
+    );
+
+    let drawn = |plane: Plane| {
+        let mut drawings = board.drawings.values();
+        drawings.find(|drawing| drawing.plane == plane).unwrap()
+    };
+    let text = Text {
+        text: "Rev".into(),
+        at: mm(5.0, 15.0),
+        align: Align::Left,
+        size: 1_000_000,
+        turn: 45_000,
+    };
+    let ink = &drawn(Plane::Ink(Side::Bottom)).ink;
+    assert_eq!((&ink.shape, ink.width), (&InkShape::Text(text), 200_000));
+    assert_eq!(drawn(Plane::Note).ink.width, 100_000);
+    let copper = drawn(Plane::Copper(Layer::Inner(1)));
+    assert_eq!((copper.net.as_deref(), copper.ink.width), (Some("/A"), 0));
+    assert_eq!(board.drawings.len(), 3);
+}
+
+#[test]
+fn takes_over_the_rules_of_a_project() {
+    let dir = TempDir::new();
+    dir.write("a.kicad_pro", RULES);
+    let path = dir.write("a.kicad_pcb", "(kicad_pcb (version 20240108))");
+    let rules = import_design(&path).unwrap().project.board.rules;
+    let limits = Limits {
+        clearance: 120_000,
+        width: 130_000,
+        via: 400_000,
+        drill: 210_000,
+        ring: 110_000,
+        hole_gap: 240_000,
+        hole_clearance: 230_000,
+        edge_clearance: 450_000,
+        ..Limits::default()
+    };
+    assert_eq!(rules.limits, limits);
+    let sizes = |clearance, width, via, drill| Sizes {
+        clearance,
+        width,
+        via,
+        drill,
+    };
+    assert_eq!(rules.defaults, sizes(200_000, 220_000, 650_000, 350_000));
+    let classes = [
+        NetClass {
+            name: "Power".into(),
+            nets: vec!["V*".into(), "GND".into()],
+            sizes: sizes(250_000, 800_000, 900_000, 500_000),
+        },
+        NetClass {
+            name: "Slow".into(),
+            nets: vec!["/A".into()],
+            sizes: sizes(200_000, 300_000, 650_000, 350_000),
+        },
+    ];
+    assert_eq!(rules.classes, classes);
+
+    // Before KiCad 6 the classes were in the board.
+    let old = r#"(kicad_pcb (version 20171130)
+      (net_class Default "" (clearance 0.15) (trace_width 0.2) (via_dia 0.7) (via_drill 0.3) (add_net "/A"))
+      (net_class Wide "" (clearance 0.3) (trace_width 1) (via_dia 0.8) (via_drill 0.4) (add_net "GND") (add_net "VCC")))"#;
+    let dir = TempDir::new();
+    let design = import_design(dir.write("a.kicad_pcb", old)).unwrap();
+    let rules = design.project.board.rules;
+    assert_eq!(rules.defaults, sizes(150_000, 200_000, 700_000, 300_000));
+    assert_eq!(rules.classes[0].nets, ["GND", "VCC"]);
+    assert_eq!(rules.sizes_of(Some("GND")).width, 1_000_000);
+
+    // A project file that says nothing useful is no reason to stop.
+    dir.write("a.kicad_pro", "{");
+    let design = import_design(dir.0.join("a.kicad_pcb")).unwrap();
+    assert!(
+        design
+            .notes
+            .iter()
+            .any(|note| note.contains("project file"))
+    );
+}
+
+#[test]
+fn an_outline_that_is_open_becomes_a_rectangle() {
+    let dir = TempDir::new();
+    let text = r#"(kicad_pcb (version 20240108)
+      (gr_line (start 0 0) (end 40 0) (layer "Edge.Cuts"))
+      (gr_line (start 40 0) (end 40 20) (layer "Edge.Cuts"))
+      (gr_circle (center 5 5) (end 6 5) (layer "Edge.Cuts"))
+      (gr_circle (center 90 5) (end 91 5) (layer "Edge.Cuts")))"#;
+    let design = import_design(dir.write("a.kicad_pcb", text)).unwrap();
+    let outline = Contour::rectangle(mm(0.0, 0.0), mm(40.0, 20.0));
+    assert_eq!(design.project.board.outline, Some(outline));
+    assert_eq!(design.project.board.cuts.len(), 2);
+    assert!(design.notes.iter().any(|note| note.contains("not closed")));
+
+    // Several boards can be made together. A line that is there twice counts
+    // once.
+    let text = r#"(kicad_pcb (version 20240108)
+      (gr_rect (start 0 0) (end 40 20) (layer "Edge.Cuts"))
+      (gr_rect (start 40 20) (end 0 0) (layer "Edge.Cuts"))
+      (gr_rect (start 50 0) (end 60 20) (layer "Edge.Cuts")))"#;
+    let design = import_design(dir.write("b.kicad_pcb", text)).unwrap();
+    let outline = Contour::rectangle(mm(0.0, 0.0), mm(40.0, 20.0));
+    assert_eq!(design.project.board.outline, Some(outline));
+    let second = Contour::rectangle(mm(50.0, 0.0), mm(60.0, 20.0));
+    assert!(design.project.board.cuts.values().eq([&second]));
+    assert_eq!(design.notes, [""; 0]);
 }
 
 #[test]
@@ -755,6 +1034,28 @@ fn a_long_name_is_not_copied_without_end() {
 }
 
 #[test]
+fn a_long_name_of_a_net_is_not_copied_without_end() {
+    let dir = TempDir::new();
+    let long = "a".repeat(100_000);
+    let ends = "(start 1 1) (end 5 1) (width 0.25) (layer \"F.Cu\")";
+    let around = "(polygon (pts (xy 0 0) (xy 1 0) (xy 1 1)))";
+    let pads = "(pad \"1\" smd rect (at 3 0) (size 1 1) (layers \"F.Cu\") (net 1))";
+    for (what, item) in [
+        ("segment", format!("(segment {ends} (net 1))")),
+        ("drawing", format!("(gr_line {ends} (net 1))")),
+        ("via", "(via (at 1 1) (size 1) (drill 0.5) (net 1))".into()),
+        ("zone", format!("(zone (net 1) (layer \"F.Cu\") {around})")),
+        ("part", format!("(footprint \"a:A\" (at 0 0) {pads})")),
+    ] {
+        let items = item.repeat(2000);
+        let text = format!("(kicad_pcb (version 20240108) (net 1 \"{long}\") {items})");
+        let error = import_design(dir.write("a.kicad_pcb", &text)).err();
+        let error = error.unwrap_or_else(|| panic!("{what}: nothing is wrong"));
+        assert!(error.message.contains("too large"), "{what}: {error}");
+    }
+}
+
+#[test]
 fn what_is_taken_over_can_be_saved_and_opened() {
     let dir = TempDir::new();
     let items = [
@@ -772,6 +1073,11 @@ fn what_is_taken_over_can_be_saved_and_opened() {
     assert_eq!(opened.schematic, design.project.schematic);
     assert_eq!(opened.board, design.project.board);
     assert_eq!(opened.libraries, design.project.libraries);
+    let copper = import_design(dir.write("b.kicad_pcb", COPPER)).unwrap();
+    let folder_of_copper = dir.0.join("copper");
+    save_design(&folder_of_copper, "copper", &copper.project).unwrap();
+    let opened = open_project(&folder_of_copper).unwrap().project;
+    assert_eq!(opened.board, copper.project.board);
     // Nothing that is there is written over.
     assert!(save_design(&folder, "taken", &design.project).is_err());
 }

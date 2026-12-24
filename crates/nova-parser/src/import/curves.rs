@@ -35,13 +35,17 @@ impl Curve {
     /// The curve in the directions of Nova, where `y` grows downward, if it
     /// grows upward in the file.
     pub(super) fn downward(self) -> Curve {
-        let turn = |(x, y): Spot| (x, -y);
+        self.map(|(x, y)| (x, -y))
+    }
+
+    /// The curve with every spot moved, turned or mirrored.
+    pub(super) fn map(self, place: impl Fn(Spot) -> Spot) -> Curve {
         match self {
-            Curve::Open(spots) => Curve::Open(spots.into_iter().map(turn).collect()),
-            Curve::Closed(spots) => Curve::Closed(spots.into_iter().map(turn).collect()),
-            Curve::Arc(spots) => Curve::Arc(spots.map(turn)),
+            Curve::Open(spots) => Curve::Open(spots.into_iter().map(place).collect()),
+            Curve::Closed(spots) => Curve::Closed(spots.into_iter().map(place).collect()),
+            Curve::Arc(spots) => Curve::Arc(spots.map(place)),
             Curve::Circle { center, radius } => Curve::Circle {
-                center: turn(center),
+                center: place(center),
                 radius,
             },
         }
