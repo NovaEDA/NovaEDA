@@ -12,3 +12,13 @@ members = [
 [workspace.package]
 edition = "2024"
 license-file = "LICENSE"
+
+# Reading files and working out copper is slow without this, also in tests.
+[profile.dev.package.nova-core]
+opt-level = 1
+
+[profile.dev.package.nova-parser]
+opt-level = 1
+
+[profile.dev.package.nova-layout]
+opt-level = 1
