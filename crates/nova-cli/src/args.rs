@@ -76,6 +76,19 @@ pub(crate) enum Command {
         path: PathBuf,
     },
 
+    /// Check the design rules of the board.
+    ///
+    /// Its zones are filled first, as nothing else is made of them in the
+    /// files.
+    Drc {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Leave out what is only a warning.
+        #[arg(long)]
+        errors: bool,
+    },
+
     /// Show what a project holds.
     Info {
         /// A project folder or project file.

@@ -69,6 +69,7 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Sch(SchCommand::Nets { path }) => sch::nets(path),
         Command::Sch(SchCommand::Annotate { path, reset }) => sch::annotate(path, *reset),
         Command::Erc { path } => sch::erc(path),
+        Command::Drc { path, errors } => pcb::drc(path, *errors),
         Command::Pcb(PcbCommand::List { path }) => pcb::list(path),
         Command::Export(ExportCommand::Svg { path, output }) => {
             export::svg(path, output.as_deref())

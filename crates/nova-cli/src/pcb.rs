@@ -5,7 +5,8 @@ use std::path::Path;
 use nova_core::reference::natural_cmp;
 use nova_core::units::{format_deg, format_mm};
 use nova_core::{Area, Layer, Side, Zone};
-use serde_json::json;
+use nova_layout::{BoardItem, Fault, Level};
+use serde_json::{Value, json};
 
 use crate::{Outcome, cell, count, open, point_json, point_text, table};
 
@@ -105,6 +106,63 @@ pub(crate) fn list(path: &Path) -> Result<Outcome, String> {
         }),
         found: false,
     })
+}
+
+/// Checks the design rules.
+pub(crate) fn drc(path: &Path, only_errors: bool) -> Result<Outcome, String> {
+    let mut faults = nova_layout::drc(&open(path)?);
+    if only_errors {
+        faults.retain(|fault| fault.level() == Level::Error);
+    }
+    let rows: Vec<_> = (faults.iter())
+        .map(|fault| {
+            vec![
+                level_name(fault.level()).to_string(),
+                cell(fault.at.map(point_text).as_deref()),
+                cell(fault.layer.map(|layer| layer.to_string()).as_deref()),
+                fault.message.clone(),
+            ]
+        })
+        .collect();
+    let errors = (faults.iter())
+        .filter(|fault| fault.level() == Level::Error)
+        .count();
+    let counts = [(errors, "error"), (faults.len() - errors, "warning")];
+    let counts = counts.into_iter().filter(|(number, _)| *number > 0);
+    let counts: Vec<_> = counts.map(|(number, noun)| count(number, noun)).collect();
+    Ok(Outcome {
+        lines: table(&rows),
+        summary: match counts.is_empty() {
+            true => "no problems".to_string(),
+            false => counts.join(", "),
+        },
+        json: json!({
+            "faults": faults.iter().map(fault_json).collect::<Vec<_>>(),
+        }),
+        found: !faults.is_empty(),
+    })
+}
+
+fn fault_json(fault: &Fault) -> Value {
+    let ids = fault.items.iter().filter_map(|item| match item {
+        BoardItem::Outline => None,
+        BoardItem::Caption(id) | BoardItem::Object(id) => Some(id.to_string()),
+    });
+    json!({
+        "rule": fault.rule.name(),
+        "level": level_name(fault.level()),
+        "ids": ids.collect::<Vec<_>>(),
+        "at": fault.at.map(point_json),
+        "layer": fault.layer.map(|layer| layer.to_string()),
+        "message": fault.message,
+    })
+}
+
+fn level_name(level: Level) -> &'static str {
+    match level {
+        Level::Error => "error",
+        Level::Warning => "warning",
+    }
 }
 
 /// Layers as written in the files.

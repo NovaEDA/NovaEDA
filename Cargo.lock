@@ -2133,6 +2133,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "nova-core",
+ "nova-layout",
  "nova-parser",
  "nova-schematic",
  "serde_json",
