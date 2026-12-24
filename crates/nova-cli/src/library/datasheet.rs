@@ -6,15 +6,20 @@ use nova_core::LinkKind;
 use nova_parser::utils::open::{check_document, link_location, open_document};
 use serde_json::json;
 
-use super::Catalog;
+use super::{Catalog, Part};
 use crate::Outcome;
 
 /// Opens the first data sheet of the part `name` that can be opened, or with
-/// `print` set says where all of them are.
-pub(crate) fn run(name: &str, path: &Path, print: bool) -> Result<Outcome, String> {
-    let catalog = Catalog::load(path)?;
+/// `print` set says where all of them are. Without a path, a part that is not
+/// in the current folder is looked for in the standard library.
+pub(crate) fn run(name: &str, path: Option<&Path>, print: bool) -> Result<Outcome, String> {
+    let has_name = |part: &Part| part.name == name;
+    let mut catalog = Catalog::load(path.unwrap_or(Path::new(".")))?;
+    if path.is_none() && !catalog.parts.iter().any(has_name) {
+        catalog = catalog.beyond();
+    }
     let part = (catalog.parts.iter())
-        .find(|part| part.name == name)
+        .find(|part| has_name(part))
         .ok_or_else(|| format!("no part named {name:?}"))?;
     let folder = part.file.parent().unwrap_or(Path::new(""));
     let mut targets = Vec::new();

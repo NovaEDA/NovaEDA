@@ -149,7 +149,12 @@ pub(crate) enum Command {
     /// Work with libraries of parts.
     ///
     /// Libraries are read from the library folders of a project, from every
-    /// library file below another folder, or from one file.
+    /// library file below another folder, or from one file. Folders inside
+    /// folders are read too, to any depth.
+    ///
+    /// The standard library, from which every project can take parts, is the
+    /// folder `library/std` that comes with the program, or the one that
+    /// the variable NOVA_LIBRARY names.
     #[command(subcommand)]
     Lib(LibCommand),
 }
@@ -339,18 +344,18 @@ pub(crate) enum LibCommand {
     /// Find parts by name, group, description or tag.
     Search {
         query: String,
-        /// A project, a folder of libraries or one library file.
-        #[arg(default_value = ".")]
-        path: PathBuf,
+        /// A project, a folder of libraries or one library file. Without it,
+        /// the current folder and the standard library.
+        path: Option<PathBuf>,
     },
 
     /// Show one part or footprint.
     Show {
         /// Such as `basic/Resistor/0603`.
         name: String,
-        /// A project, a folder of libraries or one library file.
-        #[arg(default_value = ".")]
-        path: PathBuf,
+        /// A project, a folder of libraries or one library file. Without it,
+        /// the current folder and the standard library.
+        path: Option<PathBuf>,
     },
 
     /// Open the data sheet of a part.
@@ -359,12 +364,21 @@ pub(crate) enum LibCommand {
     Datasheet {
         /// Such as `basic/Resistor/0603`.
         name: String,
-        /// A project, a folder of libraries or one library file.
-        #[arg(default_value = ".")]
-        path: PathBuf,
+        /// A project, a folder of libraries or one library file. Without it,
+        /// the current folder and the standard library.
+        path: Option<PathBuf>,
         /// Only say where the data sheets are.
         #[arg(long)]
         print: bool,
+    },
+
+    /// Copy parts of the standard library into the project.
+    ///
+    /// A symbol comes with its footprint. Without names, whatever the design
+    /// names and the project does not have is copied.
+    Add {
+        /// Such as `Device/R`, `R_0603/Resistor/0603` or `R_0603`.
+        names: Vec<String>,
     },
 
     /// Look for names used twice and pins that do not go with lands.

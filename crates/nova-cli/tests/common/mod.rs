@@ -75,6 +75,8 @@ fn run(program: &str, args: &[&str], folder: &Path) -> Run {
     let output = command
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        // The standard library of the tests, for those that have one.
+        .env("NOVA_LIBRARY", standard_library(folder))
         .args(args)
         .current_dir(folder)
         .output()
@@ -84,6 +86,14 @@ fn run(program: &str, args: &[&str], folder: &Path) -> Run {
         stdout: String::from_utf8(output.stdout).unwrap(),
         stderr: String::from_utf8(output.stderr).unwrap(),
     }
+}
+
+/// The folder `std` beside or above the folder of a test, or nothing.
+fn standard_library(folder: &Path) -> PathBuf {
+    (folder.ancestors().take(2))
+        .map(|folder| folder.join("std"))
+        .find(|folder| folder.is_dir())
+        .unwrap_or_default()
 }
 
 /// Writes a schematic with `R1`, a resistor of 330 ohms.

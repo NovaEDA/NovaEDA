@@ -110,9 +110,12 @@ fn lib_command(command: &LibCommand) -> Result<Outcome, String> {
     use library::{datasheet, view};
     match command {
         LibCommand::List { path } => view::list(path),
-        LibCommand::Search { query, path } => view::search(query, path),
-        LibCommand::Show { name, path } => view::show(name, path),
-        LibCommand::Datasheet { name, path, print } => datasheet::run(name, path, *print),
+        LibCommand::Search { query, path } => view::search(query, path.as_deref()),
+        LibCommand::Show { name, path } => view::show(name, path.as_deref()),
+        LibCommand::Datasheet { name, path, print } => {
+            datasheet::run(name, path.as_deref(), *print)
+        }
+        LibCommand::Add { names } => library::add::run(names),
         LibCommand::Check { path } => library::check::run(path),
         LibCommand::New { kind, name } => library::make::run(*kind, name),
         LibCommand::Import { file, output } => library::import::run(file, output),
