@@ -21,10 +21,12 @@ mod compare;
 mod connect;
 mod edit;
 mod erc;
+mod geometry;
 mod library;
 mod model;
 mod nets;
 pub mod reference;
+mod slabs;
 pub mod units;
 
 pub use annotate::{annotate, annotation_commands};
@@ -36,16 +38,17 @@ pub use compare::{
 pub use connect::{Groups, PointIndex};
 pub use edit::{Command, CommandError, History, Object};
 pub use erc::{erc, netlist_errors};
+pub use geometry::{Align, Arc, Area, Contour, Corner, Ink, InkShape, Size, Text, arc_points};
 pub use library::{
-    Area, Direction, Entry, Field, Footprint, Group, Ink, Land, LandKind, LandShape, Link,
-    LinkKind, Module, ModuleLibrary, Order, Pin, PinKind, PlaceError, Shape, Size, SymbolInfo,
-    SymbolLibrary,
+    Direction, Entry, Field, Footprint, Group, Hole, Land, LandKind, LandShape, Link, LinkKind,
+    Module, ModuleLibrary, Order, Pin, PinKind, PlaceError, Shape, SymbolInfo, SymbolLibrary,
 };
 pub use model::{
     Board, Label, LabelKind, Libraries, NoConnect, Part, PlacedSymbol, Project, Schematic, Side,
     Track, Wire,
 };
 pub use nets::{Net, NetPin, nets};
+pub use slabs::slabs;
 pub use units::Point;
 
 /// The identifier of an object in a design. It stays the same when the object

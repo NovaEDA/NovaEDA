@@ -29,11 +29,7 @@ fn resistors(name: &str) -> SymbolLibrary {
 fn footprint(name: &str) -> Footprint {
     Footprint {
         name: name.into(),
-        about: None,
-        lands: Vec::new(),
-        ink: Vec::new(),
-        keepout: None,
-        solid: None,
+        ..Footprint::default()
     }
 }
 

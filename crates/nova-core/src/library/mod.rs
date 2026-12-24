@@ -4,7 +4,7 @@ mod footprint;
 mod module;
 mod symbol;
 
-pub use footprint::{Area, Footprint, Ink, Land, LandKind, LandShape, Size};
+pub use footprint::{Footprint, Hole, Land, LandKind, LandShape};
 pub use module::{Module, ModuleLibrary};
 pub use symbol::{
     Direction, Entry, Field, Group, Link, LinkKind, Order, Pin, PinKind, PlaceError, Shape,

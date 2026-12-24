@@ -23,11 +23,7 @@ fn libraries() -> Libraries {
         symbols: library("basic", "R", "from a module"),
         footprint: Footprint {
             name: "R_0603".into(),
-            about: None,
-            lands: Vec::new(),
-            ink: Vec::new(),
-            keepout: None,
-            solid: None,
+            ..Footprint::default()
         },
     };
     Libraries {
@@ -85,20 +81,16 @@ fn footprint(name: &str, lands: &[&str]) -> Footprint {
         number: number.to_string(),
         kind: LandKind::Smd,
         shape: LandShape::Rect,
-        at: Point::default(),
         size: Size {
             width: 1,
             height: 1,
         },
-        drill: None,
+        ..Land::default()
     });
     Footprint {
         name: name.into(),
-        about: None,
         lands: lands.collect(),
-        ink: Vec::new(),
-        keepout: None,
-        solid: None,
+        ..Footprint::default()
     }
 }
 
