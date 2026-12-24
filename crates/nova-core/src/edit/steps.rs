@@ -11,7 +11,7 @@
 /// let mut steps = Steps::new(1);
 /// steps.take("Double".into(), 2);
 /// assert_eq!((*steps.now(), steps.undo_names().next()), (2, Some("Double")));
-/// steps.undo();
+/// steps.go_to(0);
 /// assert_eq!((*steps.now(), steps.is_changed()), (1, false));
 /// ```
 #[derive(Debug, Clone)]
@@ -79,16 +79,6 @@ impl<T: PartialEq> Steps<T> {
         self.position
     }
 
-    /// Takes back the last step. Returns whether there was one.
-    pub fn undo(&mut self) -> bool {
-        self.position > 0 && self.go_to(self.position - 1)
-    }
-
-    /// Takes a step that was taken back. Returns whether there was one.
-    pub fn redo(&mut self) -> bool {
-        self.go_to(self.position + 1)
-    }
-
     /// Goes to where `position` steps were taken, back or forth. A position
     /// past the last step means the last step. Returns whether that is
     /// somewhere else.
@@ -118,10 +108,10 @@ mod tests {
         assert!(!steps.take("Nothing".into(), "a"));
         assert!(steps.take("B".into(), "b") && steps.take("C".into(), "c"));
         steps.mark_saved();
-        assert!(steps.undo() && steps.is_changed());
+        assert!(steps.go_to(1) && steps.is_changed());
         assert_eq!(steps.redo_names().collect::<Vec<_>>(), ["C"]);
-        assert!(steps.redo() && !steps.is_changed() && !steps.redo());
-        assert!(steps.go_to(0) && !steps.undo());
+        assert!(steps.go_to(2) && !steps.is_changed() && !steps.go_to(3));
+        assert!(steps.go_to(0) && !steps.go_to(0));
         assert_eq!(steps.redo_names().collect::<Vec<_>>(), ["B", "C"]);
         // The saved one is not there any more.
         steps.take("D".into(), "d");

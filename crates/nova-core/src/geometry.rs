@@ -16,7 +16,7 @@ pub struct Size {
 }
 
 /// A rectangle between two corners.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Area {
     /// One corner.
     pub from: Point,
@@ -313,7 +313,7 @@ pub enum Align {
 }
 
 /// A line of text.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Text {
     /// What it says.
     pub text: String,

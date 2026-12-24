@@ -8,12 +8,42 @@ use crate::Area;
 use crate::units::Point;
 
 /// A side of the board, written like `:side top`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Side {
     /// The front.
     Top,
     /// The back.
     Bottom,
+}
+
+impl Side {
+    /// The other side.
+    pub fn other(self) -> Self {
+        match self {
+            Side::Top => Side::Bottom,
+            Side::Bottom => Side::Top,
+        }
+    }
+}
+
+/// A layer of copper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Layer {
+    /// The one on the front.
+    Top,
+    /// One inside of the board, counted from `1` below the front.
+    Inner(u8),
+    /// The one on the back.
+    Bottom,
+}
+
+impl From<Side> for Layer {
+    fn from(side: Side) -> Self {
+        match side {
+            Side::Top => Layer::Top,
+            Side::Bottom => Layer::Bottom,
+        }
+    }
 }
 
 /// The contents of one `.nva_pcb` file. An ID is used by one object only.

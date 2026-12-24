@@ -23,6 +23,7 @@ mod edit;
 mod erc;
 mod geometry;
 mod library;
+mod measure;
 mod model;
 mod nets;
 pub mod reference;
@@ -45,10 +46,12 @@ pub use geometry::{
 pub use library::{
     Direction, Entry, Field, Footprint, Group, Hole, Land, LandKind, LandShape, Link, LinkKind,
     Module, ModuleLibrary, Order, Pin, PinKind, PlaceError, Shape, SymbolInfo, SymbolLibrary,
+    is_pin_number, next_pin_number,
 };
+pub use measure::{distance, distance_to_line, is_inside, snap};
 pub use model::{
-    Board, Label, LabelKind, Libraries, NoConnect, Part, PlacedSymbol, Project, Schematic, Side,
-    Track, Wire,
+    Board, Label, LabelKind, Layer, Libraries, NoConnect, Part, PlacedSymbol, Project, Schematic,
+    Side, Track, Wire,
 };
 pub use nets::{Net, NetPin, nets};
 pub use slabs::slabs;
