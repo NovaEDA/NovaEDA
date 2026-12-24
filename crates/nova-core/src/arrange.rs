@@ -45,6 +45,14 @@ impl Arrangement {
         }
     }
 
+    /// What a step that does it begins with.
+    pub fn verb(self) -> &'static str {
+        match self {
+            Arrangement::Across | Arrangement::Down => "Spread",
+            _ => "Align",
+        }
+    }
+
     /// Whether it moves things to the left and right, and not up and down.
     fn is_sideways(self) -> bool {
         matches!(
