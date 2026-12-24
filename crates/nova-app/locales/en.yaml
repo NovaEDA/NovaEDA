@@ -284,3 +284,25 @@ pin_types:
   open_drain: Open drain
   tri_state: Tri-state
   unconnected: Unconnected
+
+# Laying out the board.
+board:
+  # What a screen reader calls the surface it is drawn on.
+  canvas: Board drawing
+  show_board: Show board
+  show_schematic: Show schematic
+  layers: Layers
+  # What a screen reader calls the box that shows or hides a layer.
+  shown: "Show {name}"
+  top: Top
+  inner: "Inner {number}"
+  bottom: Bottom
+  thru: Vias and through pads
+  drill: Holes
+  ink_top: Print, top
+  ink_bottom: Print, bottom
+  courtyard_top: Courtyards, top
+  courtyard_bottom: Courtyards, bottom
+  note: Notes
+  edge: Board edge
+  air: "Open connections ({count})"

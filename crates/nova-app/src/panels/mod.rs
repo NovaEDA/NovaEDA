@@ -5,7 +5,7 @@ mod form;
 mod inspector;
 mod target;
 
-pub(crate) use form::{Reader, Rows, Values};
+pub(crate) use form::{Reader, Rows, Values, choose_grid};
 pub(crate) use inspector::{Edited, arrow_button, text_field};
 pub(crate) use target::{Target, Targeted};
 
@@ -27,6 +27,7 @@ impl NovaApp {
         match &self.page {
             Some(Page::Symbol(_)) => return self.symbol_panels(ui, actions),
             Some(Page::Footprint(_)) => return self.footprint_panels(ui, actions),
+            None if self.board_page().is_some() => return self.board_panels(ui, actions),
             None => {}
         }
         egui::Panel::top("actions").show(ui, |ui| self.actions(ui, actions));
@@ -45,7 +46,8 @@ impl NovaApp {
     fn menu(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let open = self.document.is_some();
         // The sheet is out of sight while something is drawn in its place.
-        let on_sheet = self.page.is_none();
+        let on_board = self.board_page().is_some();
+        let on_sheet = self.page.is_none() && !on_board;
         let texts = &self.texts.menu;
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button(&texts.file, |ui| {
@@ -112,7 +114,7 @@ impl NovaApp {
                     entry(ui, actions, &texts.copy, "Ctrl+C", Action::Copy);
                     entry(ui, actions, &texts.paste, "Ctrl+V", Action::Paste);
                 }
-                if !matches!(self.page, Some(Page::Symbol(_))) {
+                if on_sheet || matches!(self.page, Some(Page::Footprint(_))) {
                     entry(ui, actions, &texts.duplicate, "Ctrl+D", Action::Duplicate);
                 }
                 entry(ui, actions, &texts.delete, "Del", Action::Delete);
@@ -125,6 +127,11 @@ impl NovaApp {
                 entry(ui, actions, &texts.zoom_in, "Ctrl++", Action::ZoomIn);
                 entry(ui, actions, &texts.zoom_out, "Ctrl+-", Action::ZoomOut);
                 entry(ui, actions, &texts.zoom_to_fit, "Home", Action::ZoomToFit);
+                if on_sheet || on_board {
+                    ui.separator();
+                    let name = self.other_side();
+                    entry(ui, actions, name, "Ctrl+B", Action::ToggleBoard);
+                }
             });
             if !on_sheet {
                 return;
@@ -285,6 +292,8 @@ impl NovaApp {
         let texts = &texts.actions;
         let tool = editor.tool().clone();
         ui.horizontal_wrapped(|ui| {
+            self.board_button(ui, actions);
+            ui.separator();
             self.undo_buttons(ui, actions);
             for (name, key, action) in [
                 (&texts.rotate, "R", Action::Rotate),

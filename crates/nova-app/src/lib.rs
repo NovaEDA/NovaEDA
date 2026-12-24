@@ -5,6 +5,7 @@
 //! the menus and panels, and the sheet on which the schematic is drawn.
 
 mod app;
+mod board;
 mod canvas;
 mod chooser;
 mod details;

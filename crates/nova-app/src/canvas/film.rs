@@ -28,6 +28,9 @@ const INNER: [Color32; 8] = [
 /// The color of what is on a film, and that of what is selected there.
 pub(crate) fn mark_color(film: Film, selected: bool) -> Color32 {
     let color = match film {
+        Film::Fill(layer) | Film::Zone(layer) | Film::Barred(layer) => {
+            return mark_color(Film::Copper(layer), selected);
+        }
         Film::Copper(Layer::Top) => Color32::from_rgb(0xc8, 0x34, 0x34),
         Film::Copper(Layer::Bottom) => Color32::from_rgb(0x4d, 0x7f, 0xc4),
         Film::Copper(Layer::Inner(number)) => {
@@ -39,8 +42,11 @@ pub(crate) fn mark_color(film: Film, selected: bool) -> Color32 {
         Film::Ink(Side::Bottom) => Color32::from_rgb(0xd8, 0xa2, 0x98),
         Film::Courtyard(Side::Top) => Color32::from_rgb(0xe0, 0x40, 0xc8),
         Film::Courtyard(Side::Bottom) => Color32::from_rgb(0x40, 0xc8, 0xe0),
-        Film::Number if selected => return BOARD,
-        Film::Number => return Color32::WHITE,
+        Film::Note => Color32::from_rgb(0x9a, 0xa6, 0xb4),
+        Film::Edge => Color32::from_rgb(0xf0, 0xe0, 0x50),
+        Film::Air => Color32::from_rgb(0xd8, 0xe4, 0xf0),
+        Film::Number(_) if selected => return BOARD,
+        Film::Number(_) => return Color32::WHITE,
     };
     match selected {
         true => color.lerp_to_gamma(Color32::WHITE, 0.65),
@@ -56,8 +62,27 @@ pub(crate) fn paint_marks(painter: &egui::Painter, view: &View, marks: &[Mark]) 
     }
 }
 
-/// Shows a mark, moved by so much.
+/// Shows a mark, moved by so much, if it is in sight.
 pub(crate) fn paint_mark(
+    painter: &egui::Painter,
+    view: &View,
+    mark: &Mark,
+    by: Point,
+    color: Color32,
+) {
+    let mut area = mark.area();
+    for corner in [&mut area.from, &mut area.to] {
+        corner.x = corner.x.saturating_add(by.x);
+        corner.y = corner.y.saturating_add(by.y);
+    }
+    let area = egui::Rect::from_two_pos(view.to_screen(area.from), view.to_screen(area.to));
+    if area.expand(2.0).intersects(view.rect) {
+        paint_figure(painter, view, mark, by, color);
+    }
+}
+
+/// Shows a mark that is in sight, moved by so much.
+pub(crate) fn paint_figure(
     painter: &egui::Painter,
     view: &View,
     mark: &Mark,
@@ -70,12 +95,6 @@ pub(crate) fn paint_mark(
             y: point.y.saturating_add(by.y),
         })
     };
-    let area = mark.area();
-    let area = egui::Rect::from_two_pos(at(area.from), at(area.to));
-    // What is outside the canvas is not drawn.
-    if !area.expand(2.0).intersects(view.rect) {
-        return;
-    }
     match &mark.figure {
         Figure::Blob(blob) => {
             let rim = match mark.film {

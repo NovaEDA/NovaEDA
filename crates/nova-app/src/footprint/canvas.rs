@@ -8,7 +8,7 @@ use nova_layout::{Film, FootprintEditor, FootprintTool, PieceId};
 
 use crate::app::{NovaApp, Page};
 use crate::canvas::{
-    BOARD, Drawn, Gesture, SELECTED, View, follow_pointer, mark_color, paint_area, paint_grid,
+    BOARD, Drawn, Gesture, SELECTED, follow_pointer, mark_color, paint_area, paint_dark_grid,
     paint_mark, shift_of, surface,
 };
 
@@ -47,7 +47,7 @@ impl NovaApp {
             let selected = editor.selection().contains(&id);
             let by = if selected { shift } else { Point::default() };
             // The number of a pad with a hole is on the hole, which stays dark.
-            let on_hole = mark.film == Film::Number
+            let on_hole = matches!(mark.film, Film::Number(_))
                 && matches!(id, PieceId::Land(at) if editor.footprint().lands[at].drill.is_some());
             let color = mark_color(mark.film, selected && !on_hole);
             paint_mark(&painter, view, mark, by, color);
@@ -67,18 +67,6 @@ impl NovaApp {
             paint_area(&painter, view, from, to);
         }
     }
-}
-
-/// Dots on a grid and brighter ones on every tenth line of it. The finest ones
-/// that would be too close are left out.
-fn paint_dark_grid(painter: &egui::Painter, view: &View, grid: i64) {
-    let mut step = grid;
-    // This ends, as nothing is shown smaller than some meters to a window.
-    while view.length(step) < 8.0 {
-        step *= 10;
-    }
-    paint_grid(painter, view, step, Color32::from_gray(0x3c));
-    paint_grid(painter, view, 10 * step, Color32::from_gray(0x80));
 }
 
 impl Drawn for FootprintEditor {

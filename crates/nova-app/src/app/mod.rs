@@ -13,6 +13,7 @@ use nova_parser::utils::open::{link_location, open_document};
 use nova_parser::utils::path::is_url;
 use nova_schematic::{EditError, Editor};
 
+use crate::board::BoardPage;
 use crate::canvas::{Gesture, View};
 use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
@@ -73,7 +74,9 @@ impl Default for Fields {
 /// The window of the editor.
 pub struct NovaApp {
     pub(crate) document: Option<Document>,
-    /// What is drawn in the place of the sheet.
+    /// The board, once it was shown.
+    pub(crate) board: Option<BoardPage>,
+    /// What is drawn in the place of the sheet or the board.
     pub(crate) page: Option<Page>,
     pub(crate) recent: Recent,
     /// What the window says, in its language.
@@ -105,6 +108,7 @@ impl NovaApp {
     pub fn new(config: Option<PathBuf>) -> Self {
         NovaApp {
             document: None,
+            board: None,
             page: None,
             recent: Recent::load(config.map(|folder| folder.join("recent"))),
             texts: Rc::default(),
@@ -152,7 +156,8 @@ impl NovaApp {
     /// Where a point of the sheet, or of what is open in its place, is on the
     /// screen.
     pub fn screen_position(&self, point: Point) -> egui::Pos2 {
-        let view = self.page.as_ref().map_or(&self.view, Page::view);
+        let board = self.board_page().map_or(&self.view, |board| &board.view);
+        let view = self.page.as_ref().map_or(board, Page::view);
         view.to_screen(point)
     }
 

@@ -13,6 +13,11 @@ use crate::language::Texts;
 /// Where a text can be beside its position, in the order they are listed.
 const ALIGNS: [Align; 3] = [Align::Left, Align::Middle, Align::Right];
 
+/// The grids there are to choose from, in nanometers.
+const GRIDS: [i64; 10] = [
+    2_540_000, 1_270_000, 1_000_000, 500_000, 250_000, 100_000, 50_000, 25_000, 10_000, 1_000,
+];
+
 /// How many corners of a polygon are listed.
 const MOST_CORNERS: usize = 32;
 
@@ -147,6 +152,27 @@ fn choose(ui: &mut egui::Ui, title: &str, names: &[String], chosen: &mut usize) 
         .labelled_by(title_id);
     ui.end_row();
     Edited::at_once(*chosen != before)
+}
+
+/// A list of grids. Returns the one that was chosen.
+pub(crate) fn choose_grid(ui: &mut egui::Ui, title: &str, present: i64) -> Option<i64> {
+    // With a space before the unit, for reading.
+    let name = |grid: i64| format_mm(grid).replace("mm", " mm");
+    let title = ui.label(title).id;
+    let mut chosen = None;
+    ComboBox::from_id_salt("grid")
+        .width(76.0)
+        .selected_text(name(present))
+        .show_ui(ui, |ui| {
+            for grid in GRIDS {
+                if ui.selectable_label(grid == present, name(grid)).clicked() {
+                    chosen = Some(grid);
+                }
+            }
+        })
+        .response
+        .labelled_by(title);
+    chosen
 }
 
 /// The values of a thing that is drawn, or of the whole drawing, while they

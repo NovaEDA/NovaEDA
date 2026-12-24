@@ -82,6 +82,10 @@ texts! {
         hole_height, line_width, grid, repeat, columns, rows, column_pitch, row_pitch, no_count,
         choose, new, save_as, taken, missing,
     }
+    board: BoardTexts {
+        canvas, show_board, show_schematic, layers, shown, top, inner, bottom, thru, drill,
+        ink_top, ink_bottom, courtyard_top, courtyard_bottom, note, edge, air,
+    }
     symbols: Symbols { title, search, nothing, footprint }
     details: DetailTexts {
         position, rotation, mirrored, yes, no, library_symbol, no_library_symbol,

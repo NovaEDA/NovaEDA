@@ -2,22 +2,16 @@
 
 use std::rc::Rc;
 
-use eframe::egui::{self, Button, ComboBox, Key, Modifiers, ScrollArea};
+use eframe::egui::{self, Button, Key, Modifiers, ScrollArea};
 use nova_core::reference::natural_cmp;
-use nova_core::units::format_mm;
 use nova_core::{InkShape, Land};
 use nova_layout::{Piece, PieceId};
 
 use crate::app::{Action, NovaApp, Page};
-use crate::panels::shortcut_text;
+use crate::panels::{choose_grid, shortcut_text};
 
 use super::fields::{kind_name, rows_of};
 use super::{FootprintPage, TOOLS, ToolKind};
-
-/// The grids there are to choose from, in nanometers.
-const GRIDS: [i64; 10] = [
-    2_540_000, 1_270_000, 1_000_000, 500_000, 250_000, 100_000, 50_000, 25_000, 10_000, 1_000,
-];
 
 impl NovaApp {
     pub(crate) fn footprint_panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -181,25 +175,4 @@ impl NovaApp {
                     });
             });
     }
-}
-
-/// A list of grids. Returns the one that was chosen.
-fn choose_grid(ui: &mut egui::Ui, title: &str, present: i64) -> Option<i64> {
-    // With a space before the unit, for reading.
-    let name = |grid: i64| format_mm(grid).replace("mm", " mm");
-    let title = ui.label(title).id;
-    let mut chosen = None;
-    ComboBox::from_id_salt("grid")
-        .width(76.0)
-        .selected_text(name(present))
-        .show_ui(ui, |ui| {
-            for grid in GRIDS {
-                if ui.selectable_label(grid == present, name(grid)).clicked() {
-                    chosen = Some(grid);
-                }
-            }
-        })
-        .response
-        .labelled_by(title);
-    chosen
 }

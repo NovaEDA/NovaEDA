@@ -3,7 +3,7 @@
 mod film;
 mod pointer;
 
-pub(crate) use film::{BOARD, mark_color, paint_mark, paint_marks};
+pub(crate) use film::{BOARD, mark_color, paint_figure, paint_mark, paint_marks};
 pub(crate) use pointer::{Drawn, Gesture, follow_pointer, shift_of};
 
 use std::collections::BTreeSet;
@@ -15,7 +15,7 @@ use eframe::egui::{
     self, Color32, FontId, Mesh, PointerButton, Pos2, Rect, Role, Sense, Shape, Stroke, StrokeKind,
     Vec2, WidgetInfo,
 };
-use nova_core::{Id, Point, slabs};
+use nova_core::{Area, Id, Point, slabs};
 use nova_schematic::{Anchor, Drawing, Editor, Figure, GRID, Item, Tool, snap};
 
 use crate::app::{Dialog, NovaApp};
@@ -38,7 +38,7 @@ const HIGHLIGHTED: Color32 = Color32::from_rgb(0xd4, 0x00, 0xd4);
 const LEAST_SCALE: f64 = 0.2 / GRID as f64;
 
 /// Which part of the sheet is shown, and how large.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct View {
     /// The grid of what is drawn, which says how large it is shown at first.
     unit: i64,
@@ -70,7 +70,7 @@ impl View {
         }
     }
 
-    pub(crate) fn to_screen(&self, point: Point) -> Pos2 {
+    pub(crate) fn to_screen(self, point: Point) -> Pos2 {
         let middle = self.rect.center();
         Pos2::new(
             middle.x + ((point.x as f64 - self.center.0) * self.scale) as f32,
@@ -78,11 +78,24 @@ impl View {
         )
     }
 
-    pub(crate) fn to_sheet(&self, position: Pos2) -> Point {
+    pub(crate) fn to_sheet(self, position: Pos2) -> Point {
         let offset = position - self.rect.center();
         Point {
             x: (self.center.0 + f64::from(offset.x) / self.scale).round() as i64,
             y: (self.center.1 + f64::from(offset.y) / self.scale).round() as i64,
+        }
+    }
+
+    /// The canvas on the screen.
+    pub(crate) fn rect(&self) -> Rect {
+        self.rect
+    }
+
+    /// The part of the sheet that is shown.
+    pub(crate) fn seen(&self) -> Area {
+        Area {
+            from: self.to_sheet(self.rect.min),
+            to: self.to_sheet(self.rect.max),
         }
     }
 
@@ -332,6 +345,18 @@ pub(crate) fn paint_grid(painter: &egui::Painter, view: &View, grid: i64, color:
             painter.circle_filled(view.to_screen(Point { x, y }), 0.8, color);
         }
     }
+}
+
+/// Dots on a grid and brighter ones on every tenth line of it. The finest ones
+/// that would be too close are left out.
+pub(crate) fn paint_dark_grid(painter: &egui::Painter, view: &View, grid: i64) {
+    let mut step = grid;
+    // This ends, as nothing is shown smaller than some meters to a window.
+    while view.length(step) < 8.0 {
+        step *= 10;
+    }
+    paint_grid(painter, view, step, Color32::from_gray(0x3c));
+    paint_grid(painter, view, 10 * step, Color32::from_gray(0x80));
 }
 
 /// Fills the inside of closed lines. What an odd number of them is around is
