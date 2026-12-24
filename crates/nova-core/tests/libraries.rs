@@ -1,6 +1,7 @@
 use nova_core::{
-    Direction, Entry, FindingKind, Footprint, Land, LandKind, LandShape, Libraries, Module,
-    ModuleLibrary, Pin, PinKind, Point, Shape, Size, SymbolInfo, SymbolLibrary, check_libraries,
+    Direction, Entry, FindingKind, Footprint, Group, Land, LandKind, LandShape, Libraries, Module,
+    ModuleLibrary, Pin, PinKind, PlaceError, Point, Shape, Size, SymbolInfo, SymbolLibrary,
+    check_libraries,
 };
 
 /// A library named `name` with one symbol, described as `about`.
@@ -160,4 +161,120 @@ fn a_symbol_may_use_the_footprint_of_a_module_or_none() {
         },
     };
     assert_eq!(findings(&libraries), []);
+}
+
+/// `mine` with the group `Resistor`, which has a prefix, a tag and a line, and
+/// in it the symbols `0603`, with nothing of its own, and `0402`.
+fn grouped() -> SymbolLibrary {
+    let named = |name: &str| SymbolInfo {
+        name: name.into(),
+        ..SymbolInfo::default()
+    };
+    let group = Group {
+        info: SymbolInfo {
+            prefix: Some("R".into()),
+            tags: vec!["resistor".into()],
+            shapes: vec![line(1)],
+            ..named("Resistor")
+        },
+        entries: vec![
+            Entry::Symbol(named("0603")),
+            Entry::Symbol(SymbolInfo {
+                prefix: Some("RN".into()),
+                ..named("0402")
+            }),
+        ],
+    };
+    SymbolLibrary {
+        name: "mine".into(),
+        entries: vec![Entry::Group(group), Entry::Symbol(named("LED"))],
+    }
+}
+
+fn line(length: i64) -> Shape {
+    Shape::Stroke {
+        from: Point::default(),
+        to: Point { x: length, y: 0 },
+    }
+}
+
+#[test]
+fn a_symbol_is_found_as_the_library_says_it() {
+    let library = grouped();
+    let symbol = library.get("Resistor/0603").unwrap();
+    assert_eq!((symbol.name.as_str(), &symbol.prefix), ("0603", &None));
+    assert!(library.get("LED").is_some());
+    // A group is not a symbol.
+    assert!(library.get("Resistor").is_none());
+    assert!(library.get("Resistor/0805").is_none());
+    assert!(library.get("LED/0603").is_none());
+}
+
+#[test]
+fn what_a_group_hands_down_is_known_before_the_symbol_is_there() {
+    let library = grouped();
+    let handed_down = library.inherited("Resistor");
+    assert_eq!(handed_down.prefix.as_deref(), Some("R"));
+    assert_eq!(handed_down.shapes, [line(1)]);
+    assert_eq!(handed_down.name, "");
+    // A group that is yet to be made adds nothing to those around it.
+    assert_eq!(library.inherited("Resistor/Thin"), handed_down);
+    assert_eq!(library.inherited(""), SymbolInfo::default());
+    assert_eq!(library.inherited("Diode"), SymbolInfo::default());
+
+    let symbol = library.get("Resistor/0402").unwrap();
+    let whole = symbol.taking_over(&handed_down);
+    assert_eq!(Some(whole), library.resolve("Resistor/0402"));
+}
+
+#[test]
+fn a_symbol_is_replaced_or_added_with_its_groups() {
+    let mut library = grouped();
+    let symbol = |name: &str| SymbolInfo {
+        name: name.into(),
+        about: Some("new".into()),
+        ..SymbolInfo::default()
+    };
+    library.put("Resistor", symbol("0603")).unwrap();
+    library.put("Resistor", symbol("0805")).unwrap();
+    library.put("Sensor/Light", symbol("LDR")).unwrap();
+    library.put("", symbol("Lamp")).unwrap();
+    let paths: Vec<String> = (library.resolve_all().into_iter())
+        .map(|(path, _)| path)
+        .collect();
+    let expected = [
+        "Resistor/0603",
+        "Resistor/0402",
+        "Resistor/0805",
+        "LED",
+        "Sensor/Light/LDR",
+        "Lamp",
+    ];
+    assert_eq!(paths, expected);
+    let about = |path: &str| library.get(path).unwrap().about.clone();
+    assert_eq!(about("Resistor/0603").as_deref(), Some("new"));
+    assert_eq!(about("Resistor/0402"), None);
+}
+
+#[test]
+fn a_symbol_with_no_place_changes_nothing() {
+    let mut library = grouped();
+    let before = library.clone();
+    let mut error = |group: &str, name: &str| {
+        let symbol = SymbolInfo {
+            name: name.into(),
+            ..SymbolInfo::default()
+        };
+        library.put(group, symbol).unwrap_err()
+    };
+    assert_eq!(error("", ""), PlaceError::BadName(String::new()));
+    assert_eq!(error("", "a/b"), PlaceError::BadName("a/b".into()));
+    assert_eq!(error("New//Group", "R"), PlaceError::BadName(String::new()));
+    assert_eq!(error("New/LED", ""), PlaceError::BadName(String::new()));
+    assert_eq!(error("LED", "R"), PlaceError::IsSymbol("LED".into()));
+    assert_eq!(
+        error("", "Resistor"),
+        PlaceError::IsGroup("Resistor".into())
+    );
+    assert_eq!(library, before);
 }

@@ -7,10 +7,10 @@ mod transform;
 
 use std::collections::BTreeSet;
 
-use nova_core::{Command, CommandError, History, Id, Object, Point, Project};
+use nova_core::{Command, CommandError, History, Id, Object, Point, Project, SymbolLibrary};
 
 use crate::pick::Index;
-use crate::{Drawing, Tool, draw};
+use crate::{Drawing, Highlight, Tool, draw};
 
 pub(crate) use add::path;
 
@@ -79,6 +79,8 @@ pub struct Editor {
     /// What the selection turns about. It is kept while the same objects are
     /// turned again, so that four turns bring them back.
     pivot: Option<Point>,
+    /// The net that is shown apart from the others.
+    pub(crate) highlight: Option<Highlight>,
 }
 
 impl Editor {
@@ -98,6 +100,7 @@ impl Editor {
             index,
             revision: 0,
             pivot: None,
+            highlight: None,
         }
     }
 
@@ -130,6 +133,21 @@ impl Editor {
     /// Records that the design as it is now was saved.
     pub fn mark_saved(&mut self) {
         self.history.mark_saved();
+    }
+
+    /// Uses a symbol library in the place of the one of its name, or beside the
+    /// others. The parts on the sheet are then drawn and connected as it says.
+    /// This is not a step: libraries are not part of the schematic.
+    pub fn set_library(&mut self, library: SymbolLibrary) {
+        let libraries = &mut self.project.libraries.symbols;
+        match libraries
+            .iter_mut()
+            .find(|known| known.name == library.name)
+        {
+            Some(known) => *known = library,
+            None => libraries.push(library),
+        }
+        self.changed();
     }
 
     /// The selected objects.
@@ -182,6 +200,7 @@ impl Editor {
         selection.retain(|id| self.object(*id).is_some());
         self.selection = selection;
         self.pivot = None;
+        self.follow_highlight();
     }
 
     fn commit(&mut self, name: impl Into<String>, commands: Vec<Command>) -> Result<(), EditError> {

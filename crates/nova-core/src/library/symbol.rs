@@ -103,6 +103,20 @@ pub struct SymbolInfo {
     pub shapes: Vec<Shape>,
 }
 
+/// Why a symbol cannot be put into a library.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PlaceError {
+    /// A name is empty or has a `/`.
+    #[error("{0:?} cannot be a name: it must not be empty or contain `/`")]
+    BadName(String),
+    /// Where a group is needed there is a symbol.
+    #[error("{0:?} is a symbol, not a group")]
+    IsSymbol(String),
+    /// Where the symbol is to go there is a group.
+    #[error("{0:?} is a group, not a symbol")]
+    IsGroup(String),
+}
+
 /// A link to a document.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Link {
@@ -210,13 +224,115 @@ impl SymbolLibrary {
     /// assert_eq!(resolved.prefix.as_deref(), Some("R"));
     /// ```
     pub fn resolve(&self, path: &str) -> Option<SymbolInfo> {
+        let (groups, symbol) = self.find(path)?;
+        Some(inherit(&groups, symbol))
+    }
+
+    /// Returns the symbol at `path` as the library says it, without what it
+    /// takes over from its groups. `path` is as for
+    /// [`SymbolLibrary::resolve`].
+    pub fn get(&self, path: &str) -> Option<&SymbolInfo> {
+        self.find(path).map(|(_, symbol)| symbol)
+    }
+
+    /// What a symbol in the group named by the path `group` takes over: a
+    /// symbol without a name. Groups that are not there add nothing, and an
+    /// empty path means outside of all groups.
+    pub fn inherited(&self, group: &str) -> SymbolInfo {
+        let mut entries = &self.entries;
+        let mut groups = Vec::new();
+        for name in group.split('/') {
+            let Some(Entry::Group(group)) =
+                (entries.iter()).find(|entry| entry.info().name == name)
+            else {
+                break;
+            };
+            groups.push(&group.info);
+            entries = &group.entries;
+        }
+        inherit(&groups, &SymbolInfo::default())
+    }
+
+    /// Puts a symbol into the group named by the path `group`, in the place of
+    /// the one of its name or else after the others. Groups that are not there
+    /// are made, and an empty path means outside of all groups.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PlaceError`], and changes nothing, if a name cannot be used
+    /// or the path is taken by something else.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nova_core::{SymbolInfo, SymbolLibrary};
+    ///
+    /// let mut library = SymbolLibrary { name: "mine".into(), entries: Vec::new() };
+    /// let symbol = SymbolInfo { name: "LDR".into(), ..SymbolInfo::default() };
+    /// library.put("Sensor/Light", symbol)?;
+    /// assert!(library.get("Sensor/Light/LDR").is_some());
+    /// # Ok::<(), nova_core::PlaceError>(())
+    /// ```
+    pub fn put(&mut self, group: &str, symbol: SymbolInfo) -> Result<(), PlaceError> {
+        let groups: Vec<&str> = match group {
+            "" => Vec::new(),
+            path => path.split('/').collect(),
+        };
+        // Everything is checked first, so that no group is made in vain.
+        let names = groups.iter().copied().chain([symbol.name.as_str()]);
+        if let Some(bad) = { names }.find(|name| name.is_empty() || name.contains('/')) {
+            return Err(PlaceError::BadName(bad.to_string()));
+        }
+        let mut entries = Some(&self.entries);
+        for name in &groups {
+            let found = entries.and_then(|all| all.iter().find(|entry| entry.info().name == *name));
+            entries = match found {
+                Some(Entry::Group(group)) => Some(&group.entries),
+                Some(Entry::Symbol(_)) => return Err(PlaceError::IsSymbol(name.to_string())),
+                None => None,
+            };
+        }
+        let is_group =
+            |entry: &Entry| matches!(entry, Entry::Group(group) if group.info.name == symbol.name);
+        if entries.is_some_and(|entries| entries.iter().any(is_group)) {
+            return Err(PlaceError::IsGroup(symbol.name));
+        }
+
+        let mut entries = &mut self.entries;
+        for name in groups {
+            let at = (entries.iter()).position(|entry| entry.info().name == name);
+            let at = at.unwrap_or_else(|| {
+                let info = SymbolInfo {
+                    name: name.to_string(),
+                    ..SymbolInfo::default()
+                };
+                entries.push(Entry::Group(Group {
+                    info,
+                    entries: Vec::new(),
+                }));
+                entries.len() - 1
+            });
+            let Entry::Group(group) = &mut entries[at] else {
+                return Err(PlaceError::IsSymbol(name.to_string()));
+            };
+            entries = &mut group.entries;
+        }
+        match (entries.iter_mut()).find(|entry| entry.info().name == symbol.name) {
+            Some(entry) => *entry = Entry::Symbol(symbol),
+            None => entries.push(Entry::Symbol(symbol)),
+        }
+        Ok(())
+    }
+
+    /// The symbol at `path` with the groups it is in, outermost first.
+    fn find(&self, path: &str) -> Option<(Vec<&SymbolInfo>, &SymbolInfo)> {
         let mut entries = &self.entries;
         let mut groups = Vec::new();
         let mut names = path.split('/').peekable();
         while let Some(name) = names.next() {
             let is_last = names.peek().is_none();
             match entries.iter().find(|entry| entry.info().name == name)? {
-                Entry::Symbol(symbol) if is_last => return Some(inherit(&groups, symbol)),
+                Entry::Symbol(symbol) if is_last => return Some((groups, symbol)),
                 Entry::Group(group) if !is_last => {
                     groups.push(&group.info);
                     entries = &group.entries;
@@ -240,6 +356,15 @@ impl SymbolLibrary {
     /// [`SymbolLibrary::resolve_all`], nothing is copied.
     pub fn for_each_footprint<'a>(&'a self, visit: &mut impl FnMut(&[&'a str], Option<&'a str>)) {
         walk_footprints(&self.entries, None, &mut Vec::new(), visit);
+    }
+}
+
+impl SymbolInfo {
+    /// The symbol with what it takes over from a group filled in, by the rules
+    /// of [`SymbolLibrary::resolve`]. `group` is as from
+    /// [`SymbolLibrary::inherited`].
+    pub fn taking_over(&self, group: &SymbolInfo) -> SymbolInfo {
+        inherit(&[group], self)
     }
 }
 

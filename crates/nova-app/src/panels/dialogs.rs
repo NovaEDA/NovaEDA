@@ -9,6 +9,7 @@ use crate::app::{Action, Dialog, NovaApp};
 use crate::chooser::Chosen;
 use crate::details::Answer;
 use crate::language::Texts;
+use crate::symbol::Targeted;
 
 impl NovaApp {
     pub(crate) fn dialogs(&mut self, ctx: &egui::Context) {
@@ -30,14 +31,16 @@ impl NovaApp {
             }
             Dialog::Unsaved(action) => self.ask_to_save(ctx, action),
             Dialog::Symbol(mut details) => {
-                let done = match details.show(ctx, &texts) {
+                let answer = details.show(ctx, &texts);
+                let draws = answer == Answer::Draw;
+                let done = match answer {
                     Answer::Open => Ok(false),
                     Answer::Cancel => Ok(true),
                     Answer::OpenLink(target) => {
                         let lib = details.lib.as_deref().unwrap_or_default();
                         self.open_link(lib, &target, ctx).map(|()| false)
                     }
-                    Answer::Change => self.editor_mut().map_or(Ok(true), |editor| {
+                    Answer::Change | Answer::Draw => self.editor_mut().map_or(Ok(true), |editor| {
                         let footprint = Some(details.footprint.clone());
                         editor
                             .set_properties(
@@ -51,7 +54,12 @@ impl NovaApp {
                     }),
                 };
                 match done {
-                    Ok(true) => return,
+                    Ok(true) => {
+                        if let Some(lib) = details.lib.filter(|_| draws) {
+                            self.edit_symbol(&lib);
+                        }
+                        return;
+                    }
                     Ok(false) => {}
                     Err(error) => details.error = Some(error),
                 }
@@ -74,14 +82,39 @@ impl NovaApp {
                         };
                         self.perform(Action::Tool(tool), ctx);
                     }
+                    Chosen::Draw(lib) => self.edit_symbol(&lib),
+                    Chosen::New => self.ask_for_new_symbol(),
                 }
+            }
+            Dialog::Target(mut target) => {
+                let Some(document) = &self.document else {
+                    return;
+                };
+                let libraries = &document.editor.project().libraries.symbols;
+                let libraries: Vec<_> = (document.symbol_libraries())
+                    .filter_map(|name| libraries.iter().find(|library| library.name == name))
+                    .collect();
+                match target.show(ctx, &texts, &libraries) {
+                    Targeted::Open => {}
+                    Targeted::Nothing => return,
+                    Targeted::There => match self.go_to_target(&target) {
+                        Ok(()) => return,
+                        Err(error) => target.error = Some(error),
+                    },
+                }
+                self.dialog = Some(Dialog::Target(target));
             }
         }
     }
 
     fn ask_to_save(&mut self, ctx: &egui::Context, action: Action) {
-        let name = self.document.as_ref().map_or("", |d| d.name());
-        let question = self.texts.files.save_changes.replace("{name}", name);
+        // The symbol first, then the design it is of.
+        let of_symbol = self.is_symbol_changed();
+        let name = match &self.symbol {
+            Some(page) if of_symbol => page.lib(),
+            _ => (self.document.as_ref()).map_or(String::new(), |d| d.name().to_string()),
+        };
+        let question = self.texts.files.save_changes.replace("{name}", &name);
         let buttons = &self.texts.buttons;
         let shown = egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
             ui.label(question);
@@ -95,7 +128,12 @@ impl NovaApp {
             .inner
         });
         let (save, discard, cancel) = shown.inner;
-        if discard || (save && self.save()) {
+        if of_symbol && (discard || (save && self.save_symbol())) {
+            if discard {
+                self.leave_symbol();
+            }
+            self.request(action, ctx);
+        } else if !of_symbol && (discard || (save && self.save())) {
             self.perform(action, ctx);
         } else if !save && !cancel && !shown.should_close() {
             self.dialog = Some(Dialog::Unsaved(action));

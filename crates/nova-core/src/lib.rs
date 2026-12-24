@@ -38,7 +38,8 @@ pub use edit::{Command, CommandError, History, Object};
 pub use erc::{erc, netlist_errors};
 pub use library::{
     Area, Direction, Entry, Field, Footprint, Group, Ink, Land, LandKind, LandShape, Link,
-    LinkKind, Module, ModuleLibrary, Order, Pin, PinKind, Shape, Size, SymbolInfo, SymbolLibrary,
+    LinkKind, Module, ModuleLibrary, Order, Pin, PinKind, PlaceError, Shape, Size, SymbolInfo,
+    SymbolLibrary,
 };
 pub use model::{
     Board, Label, LabelKind, Libraries, NoConnect, Part, PlacedSymbol, Project, Schematic, Side,

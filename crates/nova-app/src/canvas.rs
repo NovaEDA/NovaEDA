@@ -17,7 +17,10 @@ const GRID_STEP: f64 = 10.0;
 const REACH: f64 = 6.0;
 
 /// The color of what is selected.
-const SELECTED: Color32 = Color32::from_rgb(0xd9, 0x77, 0x06);
+pub(crate) const SELECTED: Color32 = Color32::from_rgb(0xd9, 0x77, 0x06);
+
+/// The color of the net that is highlighted.
+const HIGHLIGHTED: Color32 = Color32::from_rgb(0xd4, 0x00, 0xd4);
 
 /// Which part of the sheet is shown, and how large.
 #[derive(Debug)]
@@ -52,7 +55,7 @@ impl View {
         )
     }
 
-    fn to_sheet(&self, position: Pos2) -> Point {
+    pub(crate) fn to_sheet(&self, position: Pos2) -> Point {
         let offset = position - self.rect.center();
         Point {
             x: (self.center.0 + f64::from(offset.x) / self.scale).round() as i64,
@@ -114,9 +117,9 @@ impl View {
         view
     }
 
-    /// How far in the sheet `points` of the screen are.
-    fn length(&self, points: f64) -> i64 {
-        (points / self.scale) as i64
+    /// How near in the sheet a click must be.
+    pub(crate) fn reach(&self) -> i64 {
+        (REACH / self.scale) as i64
     }
 }
 
@@ -129,39 +132,50 @@ pub(crate) enum Gesture {
     Move { from: Point, to: Point },
     /// A box around what to select.
     Box { from: Point, to: Point },
+    /// A line or box of a symbol, from where the drag began.
+    Draw,
+}
+
+/// The canvas in all the room there is, which the pointer pans and zooms.
+/// `bounds` is what to show when the whole is asked for.
+pub(crate) fn surface(
+    ui: &mut egui::Ui,
+    name: &str,
+    view: &mut View,
+    bounds: impl FnOnce() -> Option<(Point, Point)>,
+) -> egui::Response {
+    let size = ui.available_size();
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    response.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, name));
+    view.rect = rect;
+    if std::mem::take(&mut view.fit_pending) {
+        *view = View::fitting(rect, bounds());
+    }
+    if let Some(pointer) = response.hover_pos() {
+        let (scroll, zoom) = ui.input(|i| (i.smooth_scroll_delta(), i.zoom_delta()));
+        if zoom != 1.0 {
+            view.zoom_about(pointer, f64::from(zoom));
+        }
+        view.pan(scroll);
+    }
+    if response.dragged_by(PointerButton::Middle) || response.dragged_by(PointerButton::Secondary) {
+        view.pan(response.drag_delta());
+    }
+    response
 }
 
 impl NovaApp {
     /// Draws the sheet and lets the pointer act on it.
     pub(crate) fn canvas(&mut self, ui: &mut egui::Ui) {
-        let size = ui.available_size();
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
-        response.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, &self.texts.sheet.name));
-        self.view.rect = rect;
         let Some(document) = &mut self.document else {
             return;
         };
         let editor = &mut document.editor;
-        if std::mem::take(&mut self.view.fit_pending) {
-            self.view = View::fitting(rect, editor.drawing().bounds());
-        }
-
-        if let Some(pointer) = response.hover_pos() {
-            let (scroll, zoom) = ui.input(|i| (i.smooth_scroll_delta(), i.zoom_delta()));
-            if zoom != 1.0 {
-                self.view.zoom_about(pointer, f64::from(zoom));
-            }
-            self.view.pan(scroll);
-        }
-        if response.dragged_by(PointerButton::Middle)
-            || response.dragged_by(PointerButton::Secondary)
-        {
-            self.view.pan(response.drag_delta());
-        }
-
+        let bounds = || editor.drawing().bounds();
+        let response = surface(ui, &self.texts.sheet.name, &mut self.view, bounds);
         let view = &self.view;
         self.cursor = response.hover_pos().map(|position| view.to_sheet(position));
-        let tolerance = view.length(REACH);
+        let tolerance = view.reach();
         let pointer = response.interact_pointer_pos().map(|p| view.to_sheet(p));
         let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
         let mut error = None;
@@ -199,13 +213,14 @@ impl NovaApp {
         if let Some(at) = pointer {
             match &mut self.gesture {
                 Gesture::Move { to, .. } | Gesture::Box { to, .. } => *to = at,
-                Gesture::None => {}
+                Gesture::Draw | Gesture::None => {}
             }
         }
         if response.drag_stopped_by(PointerButton::Primary) {
             match std::mem::take(&mut self.gesture) {
                 Gesture::Move { from, to } => {
-                    error = editor.move_selection(delta(from, to)).err();
+                    let by = snap(delta(from, to), GRID);
+                    error = editor.move_selection(by).err();
                 }
                 Gesture::Box { from, to } => {
                     let mut selection = match add {
@@ -215,7 +230,7 @@ impl NovaApp {
                     selection.extend(editor.hit_box(from, to));
                     editor.select(selection);
                 }
-                Gesture::None => {}
+                Gesture::Draw | Gesture::None => {}
             }
         }
         if let Some(error) = error {
@@ -231,7 +246,7 @@ impl NovaApp {
             self.dialog = Some(Dialog::Symbol(Box::new(details)));
         }
 
-        self.paint(ui, rect);
+        self.paint(ui, response.rect);
     }
 
     fn paint(&self, ui: &egui::Ui, rect: Rect) {
@@ -241,24 +256,25 @@ impl NovaApp {
         let painter = ui.painter_at(rect);
         let view = &self.view;
         painter.rect_filled(rect, 0.0, Color32::WHITE);
-        paint_grid(&painter, view);
+        paint_grid(&painter, view, GRID, Color32::from_gray(0xc4));
 
         let shift = match self.gesture {
-            Gesture::Move { from, to } => Some(delta(from, to)),
+            Gesture::Move { from, to } => Some(snap(delta(from, to), GRID)),
             _ => None,
         };
-        for item in &editor.drawing().items {
+        for (number, item) in editor.drawing().items.iter().enumerate() {
             let selected = item.id.is_some_and(|id| editor.selection().contains(&id));
-            let color = if selected {
-                SELECTED
-            } else {
-                color_of(item, 255)
+            let highlighted = editor.highlight().is_some_and(|net| net.contains(number));
+            let color = match (selected, highlighted) {
+                (true, _) => SELECTED,
+                (false, true) => HIGHLIGHTED,
+                (false, false) => color_of(item, 255),
             };
             let by = shift.filter(|_| selected).unwrap_or_default();
-            paint_item(&painter, view, item, by, color, selected);
+            paint_item(&painter, view, item, by, color, selected || highlighted);
         }
         if let Some(cursor) = self.cursor {
-            let tolerance = view.length(REACH);
+            let tolerance = view.reach();
             for item in editor.preview(cursor, tolerance) {
                 let color = color_of(&item, 140);
                 paint_item(&painter, view, &item, Point::default(), color, false);
@@ -268,12 +284,17 @@ impl NovaApp {
             painter.circle_filled(view.to_screen(*from), 3.0, SELECTED);
         }
         if let Gesture::Box { from, to } = self.gesture {
-            let area = Rect::from_two_pos(view.to_screen(from), view.to_screen(to));
-            painter.rect_filled(area, 0.0, SELECTED.gamma_multiply(0.1));
-            let stroke = Stroke::new(1.0, SELECTED);
-            painter.rect_stroke(area, 0.0, stroke, StrokeKind::Middle);
+            paint_area(&painter, view, from, to);
         }
     }
+}
+
+/// The box around what to select.
+pub(crate) fn paint_area(painter: &egui::Painter, view: &View, from: Point, to: Point) {
+    let area = Rect::from_two_pos(view.to_screen(from), view.to_screen(to));
+    painter.rect_filled(area, 0.0, SELECTED.gamma_multiply(0.1));
+    let stroke = Stroke::new(1.0, SELECTED);
+    painter.rect_stroke(area, 0.0, stroke, StrokeKind::Middle);
 }
 
 /// Whether the last two clicks were at one place. A click just before them, at
@@ -296,31 +317,29 @@ pub(crate) fn paint_drawing(painter: &egui::Painter, view: &View, drawing: &Draw
     }
 }
 
-/// The grid steps a drag went.
-fn delta(from: Point, to: Point) -> Point {
-    let by = Point {
+/// How far a drag went.
+pub(crate) fn delta(from: Point, to: Point) -> Point {
+    Point {
         x: to.x.saturating_sub(from.x),
         y: to.y.saturating_sub(from.y),
-    };
-    snap(by, GRID)
+    }
 }
 
-fn color_of(item: &Item, alpha: u8) -> Color32 {
+pub(crate) fn color_of(item: &Item, alpha: u8) -> Color32 {
     let [red, green, blue] = item.layer.color();
     Color32::from_rgba_unmultiplied(red, green, blue, alpha)
 }
 
-/// Dots on the grid, as long as they stay apart.
-fn paint_grid(painter: &egui::Painter, view: &View) {
-    let apart = GRID as f64 * view.scale;
+/// Dots on a grid, as long as they stay apart.
+pub(crate) fn paint_grid(painter: &egui::Painter, view: &View, grid: i64, color: Color32) {
+    let apart = grid as f64 * view.scale;
     let step = match apart {
-        _ if apart >= 8.0 => GRID,
-        _ if apart >= 4.0 => 2 * GRID,
+        _ if apart >= 8.0 => grid,
+        _ if apart >= 4.0 => 2 * grid,
         _ => return,
     };
     let first = snap(view.to_sheet(view.rect.min), step);
     let last = view.to_sheet(view.rect.max);
-    let color = Color32::from_gray(0xc4);
     let mut y = first.y;
     while y <= last.y {
         let mut x = first.x;
@@ -332,7 +351,7 @@ fn paint_grid(painter: &egui::Painter, view: &View) {
     }
 }
 
-fn paint_item(
+pub(crate) fn paint_item(
     painter: &egui::Painter,
     view: &View,
     item: &Item,

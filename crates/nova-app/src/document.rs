@@ -1,13 +1,14 @@
 //! A project on disk that is being edited, and the list of recent ones.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-use nova_core::Board;
+use nova_core::{Board, SymbolInfo, SymbolLibrary};
 use nova_parser::import::{import_design, save_design};
 use nova_parser::parser::pcb_parser::save_pcb;
 use nova_parser::parser::prj_parser::create_prj;
-use nova_parser::parser::project::{lock_path, open_project};
+use nova_parser::parser::project::{Library, load_libraries, lock_path, open_project};
 use nova_parser::parser::sch_parser::save_sch;
+use nova_parser::parser::sym_parser::{parse_sym, save_sym, serialize_sym};
 use nova_parser::utils::fs::{Lock, try_lock, write_new, write_replacing};
 use nova_parser::utils::path::is_valid_file_name;
 use nova_schematic::{DEFAULT_SYMBOLS, Editor};
@@ -25,7 +26,18 @@ pub struct Document {
     board: PathBuf,
     /// The board as it is on disk, which is only written when it changes.
     saved_board: Board,
+    libraries: Vec<LibraryPlace>,
+    /// Where new symbol libraries go, if the project has a folder for them.
+    symbol_folder: Option<PathBuf>,
     _lock: Lock,
+}
+
+/// Where a symbol library or a module is.
+#[derive(Debug)]
+struct LibraryPlace {
+    name: String,
+    file: PathBuf,
+    is_module: bool,
 }
 
 impl Document {
@@ -42,7 +54,10 @@ impl Document {
             .map_err(|error| format!("{}: {error}", lock_file.display()))?
             .ok_or_else(|| format!("{}: the project is already open", path.display()))?;
         let opened = open_project(path).map_err(|error| error.to_string())?;
+        let folders = &opened.file.manifest().libraries.symbols;
         Ok(Document {
+            libraries: library_places(path)?,
+            symbol_folder: (folders.first()).map(|folder| opened.file.root().join(folder)),
             manifest: opened.file.manifest_path().to_path_buf(),
             schematic: opened.schematic_path(),
             board: opened.board_path(),
@@ -101,6 +116,129 @@ impl Document {
         Ok(())
     }
 
+    /// The symbol libraries that symbols can be saved in.
+    pub fn symbol_libraries(&self) -> impl Iterator<Item = &str> {
+        let libraries = self.libraries.iter();
+        let libraries = libraries.filter(|place| self.check_place(place).is_ok());
+        libraries.map(|place| place.name.as_str())
+    }
+
+    /// Checks that symbols can be saved in a library, which may be a new one.
+    ///
+    /// # Errors
+    ///
+    /// Returns what to tell the user: it is a module, its name cannot be that
+    /// of a file, or it is outside of the project.
+    pub fn check_library(&self, name: &str) -> Result<(), String> {
+        match self.libraries.iter().find(|place| place.name == name) {
+            Some(place) => self.check_place(place),
+            None => self.new_library(name).map(|_| ()),
+        }
+    }
+
+    fn check_place(&self, place: &LibraryPlace) -> Result<(), String> {
+        match place.is_module {
+            true => Err(format!(
+                "{}: symbols of a module cannot be changed",
+                place.name
+            )),
+            false => self.check_inside(&place.file),
+        }
+    }
+
+    /// The file of a library that is yet to be made.
+    fn new_library(&self, name: &str) -> Result<PathBuf, String> {
+        if !is_valid_file_name(name) {
+            return Err(format!("{name:?}: not a usable library name"));
+        }
+        let folder =
+            (self.symbol_folder.as_ref()).ok_or("the project file names no folder for symbols")?;
+        let file = folder.join(format!("{name}.nva_sym"));
+        self.check_inside(&file)?;
+        Ok(file)
+    }
+
+    /// Checks that a file, which may be yet to be made, is in the folder of the
+    /// project. A project of someone else may name any folder for its
+    /// libraries, or have a link to one: those are read, but not written to.
+    fn check_inside(&self, file: &Path) -> Result<(), String> {
+        let root = std::path::absolute(&self.manifest).ok();
+        let root = root.and_then(|manifest| manifest.parent()?.canonicalize().ok());
+        // Links are followed as far as there is something; the rest of the
+        // path must not lead back up.
+        let path = std::path::absolute(file).unwrap_or_default();
+        let known = (path.ancestors()).find(|path| path.symlink_metadata().is_ok());
+        let is_plain = known
+            .and_then(|known| path.strip_prefix(known).ok())
+            .is_some_and(|rest| rest.components().all(|part| part != Component::ParentDir));
+        let real = known.and_then(|known| known.canonicalize().ok());
+        match (root, real) {
+            (Some(root), Some(real)) if is_plain && real.starts_with(&root) => Ok(()),
+            _ => Err(format!(
+                "{}: outside of the project, where nothing is written",
+                file.display()
+            )),
+        }
+    }
+
+    /// The folder of the library or module with this name, which the links in
+    /// it are relative to.
+    pub fn library_folder(&self, name: &str) -> Option<&Path> {
+        let place = self.libraries.iter().find(|place| place.name == name)?;
+        place.file.parent()
+    }
+
+    /// Puts a symbol into a symbol library of the project, in the group named
+    /// by the path `group`, and writes the library. One that is not there is
+    /// made. The parts on the sheet are then shown as the library says now.
+    ///
+    /// # Errors
+    ///
+    /// Returns what to tell the user: a name cannot be used, or the library
+    /// cannot be read or written. It is then as it was.
+    pub fn save_symbol(
+        &mut self,
+        library: &str,
+        group: &str,
+        symbol: SymbolInfo,
+    ) -> Result<(), String> {
+        let shown = |path: &Path, error: String| format!("{}: {error}", path.display());
+        self.check_library(library)?;
+        let place = self.libraries.iter().find(|place| place.name == library);
+        let library = match place {
+            Some(place) => {
+                // Read again, so that what was changed by hand is kept.
+                let file = &place.file;
+                let mut found = parse_sym(file).map_err(|error| shown(file, error.to_string()))?;
+                found
+                    .put(group, symbol)
+                    .map_err(|error| error.to_string())?;
+                save_sym(file, &found).map_err(|error| shown(file, error.to_string()))?;
+                found
+            }
+            None => {
+                let file = self.new_library(library)?;
+                let mut new = SymbolLibrary {
+                    name: library.to_string(),
+                    entries: Vec::new(),
+                };
+                new.put(group, symbol).map_err(|error| error.to_string())?;
+                let text = serialize_sym(&new).map_err(|error| shown(&file, error.to_string()))?;
+                (file.parent().map_or(Ok(()), std::fs::create_dir_all))
+                    .and_then(|()| write_new(&file, &text))
+                    .map_err(|error| shown(&file, error.to_string()))?;
+                self.libraries.push(LibraryPlace {
+                    name: library.to_string(),
+                    file,
+                    is_module: false,
+                });
+                new
+            }
+        };
+        self.editor.set_library(library);
+        Ok(())
+    }
+
     /// The name of the project.
     pub fn name(&self) -> &str {
         &self.editor.project().name
@@ -115,6 +253,28 @@ impl Document {
     pub fn folder(&self) -> &Path {
         self.manifest.parent().unwrap_or(Path::new("."))
     }
+}
+
+/// Where each library of a project is that has symbols.
+fn library_places(project: &Path) -> Result<Vec<LibraryPlace>, String> {
+    let mut places = Vec::new();
+    for found in load_libraries(project).map_err(|error| error.to_string())? {
+        let mut add = |name, is_module| {
+            places.push(LibraryPlace {
+                name,
+                file: found.path.clone(),
+                is_module,
+            });
+        };
+        match found.library {
+            Library::Symbols(library) => add(library.name, false),
+            Library::Modules(modules) => {
+                (modules.into_iter()).for_each(|module| add(module.name, true));
+            }
+            Library::Footprint(_) => {}
+        }
+    }
+    Ok(places)
 }
 
 /// The name of a project in a folder that is yet to be made.

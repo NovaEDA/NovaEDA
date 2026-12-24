@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 
 use common::{KICAD_SHEET, TempDir};
 use nova_app::{Document, Recent};
-use nova_core::{Board, Id, Part, Point, Side};
+use nova_core::{Board, Id, Part, Point, Side, SymbolInfo};
 use nova_parser::parser::pcb_parser::{parse_pcb, save_pcb};
+use nova_parser::parser::sym_parser::{parse_sym, save_sym};
 
 const R: &str = "std/Passive/R";
 
@@ -127,4 +128,146 @@ fn the_recent_list_keeps_the_newest_first_and_is_stored() {
     let mut unsaved = Recent::load(None);
     unsaved.add(&one);
     assert_eq!(unsaved.paths(), [one]);
+}
+
+fn symbol(name: &str) -> SymbolInfo {
+    SymbolInfo {
+        name: name.into(),
+        about: Some("mine".into()),
+        ..SymbolInfo::default()
+    }
+}
+
+#[test]
+fn a_symbol_is_saved_in_a_library_of_the_project() {
+    let dir = TempDir::new();
+    let folder = dir.path("blink");
+    let mut document = Document::create(&folder).unwrap();
+    let std = folder.join("lib/std.nva_sym");
+    // Changed by another program in the meantime.
+    let mut library = parse_sym(&std).unwrap();
+    library.put("Other", symbol("Lamp")).unwrap();
+    save_sym(&std, &library).unwrap();
+
+    document.save_symbol("std", "Passive", symbol("R")).unwrap();
+    document
+        .save_symbol("std", "Sensor/Light", symbol("LDR"))
+        .unwrap();
+    document.save_symbol("own", "", symbol("Chip")).unwrap();
+    let about = |document: &Document, lib: &str| {
+        let info = document.editor.project().libraries.symbol(lib)?;
+        info.about
+    };
+    let names = [
+        "std/Passive/R",
+        "std/Sensor/Light/LDR",
+        "std/Other/Lamp",
+        "own/Chip",
+    ];
+    for lib in names {
+        assert_eq!(about(&document, lib).as_deref(), Some("mine"), "{lib}");
+    }
+    let libraries: Vec<&str> = document.symbol_libraries().collect();
+    assert_eq!(libraries, ["std", "own"]);
+    assert_eq!(document.library_folder("own"), Some(&*folder.join("lib")));
+    assert!(!document.editor.is_changed());
+    drop(document);
+
+    let again = Document::open(&folder).unwrap();
+    for lib in names.into_iter().chain(["std/Diode/LED"]) {
+        assert!(about(&again, lib).is_some(), "{lib}");
+    }
+}
+
+#[test]
+fn a_symbol_that_cannot_be_saved_leaves_the_library_as_it_was() {
+    let dir = TempDir::new();
+    let folder = dir.path("blink");
+    let mut document = Document::create(&folder).unwrap();
+    let std = folder.join("lib/std.nva_sym");
+    let before = std::fs::read_to_string(&std).unwrap();
+    let mut error = |library: &str, group: &str, name: &str| {
+        (document.save_symbol(library, group, symbol(name))).unwrap_err()
+    };
+    assert!(error("std", "", "Passive").contains("is a group"));
+    assert!(error("std", "Passive/R", "0603").contains("is a symbol"));
+    assert!(error("../out", "", "R").contains("not a usable library name"));
+    assert!(error("new", "", "a/b").contains("cannot be a name"));
+    assert_eq!(std::fs::read_to_string(&std).unwrap(), before);
+    assert!(!folder.join("lib/new.nva_sym").exists());
+
+    // Nor is a file written over that is no library of the project.
+    std::fs::write(folder.join("lib/late.nva_sym"), "mine").unwrap();
+    let error = document.save_symbol("late", "", symbol("R")).unwrap_err();
+    assert!(error.contains("late.nva_sym"), "{error}");
+}
+
+/// Makes the project look for symbols in `folder` alone.
+fn look_in(project: &std::path::Path, folder: &str) {
+    let manifest = project.join("blink.nva_prj");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let line = (text.lines().find(|line| line.starts_with("symbols"))).unwrap();
+    let text = text.replace(line, &format!("symbols = [\"{folder}\"]"));
+    std::fs::write(&manifest, text).unwrap();
+}
+
+#[test]
+fn nothing_is_written_outside_of_the_project() {
+    let dir = TempDir::new();
+    let folder = dir.path("blink");
+    drop(Document::create(&folder).unwrap());
+    let shared = dir.path("shared");
+    std::fs::rename(folder.join("lib"), &shared).unwrap();
+    let before = std::fs::read_to_string(shared.join("std.nva_sym")).unwrap();
+    look_in(&folder, "../shared");
+
+    // What is there is read, but neither changed nor added to.
+    let mut document = Document::open(&folder).unwrap();
+    let libraries = &document.editor.project().libraries;
+    assert!(libraries.symbol("std/Passive/R").is_some());
+    assert_eq!(document.symbol_libraries().count(), 0);
+    for library in ["std", "new"] {
+        let error = (document.save_symbol(library, "", symbol("Chip"))).unwrap_err();
+        assert!(error.contains("outside of the project"), "{error}");
+    }
+    let after = std::fs::read_to_string(shared.join("std.nva_sym")).unwrap();
+    assert_eq!(after, before);
+    assert!(!shared.join("new.nva_sym").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_does_not_lead_out_of_the_project() {
+    let dir = TempDir::new();
+    let folder = dir.path("blink");
+    drop(Document::create(&folder).unwrap());
+    let shared = dir.path("shared");
+    std::fs::rename(folder.join("lib"), &shared).unwrap();
+    std::os::unix::fs::symlink(&shared, folder.join("lib")).unwrap();
+    look_in(&folder, "lib/more");
+
+    let mut document = Document::open(&folder).unwrap();
+    let error = (document.save_symbol("new", "", symbol("Chip"))).unwrap_err();
+    assert!(error.contains("outside of the project"), "{error}");
+    assert!(!shared.join("more").exists());
+}
+
+#[test]
+fn a_folder_that_is_not_there_does_not_lead_out_of_the_project() {
+    let dir = TempDir::new();
+    let folder = dir.path("blink");
+    drop(Document::create(&folder).unwrap());
+    let mut document = Document::open(&folder).unwrap();
+    // A folder that is missing now, but may be made later.
+    std::fs::remove_dir_all(folder.join("lib")).unwrap();
+    document.save_symbol("new", "", symbol("Chip")).unwrap();
+    assert!(folder.join("lib/new.nva_sym").exists());
+    drop(document);
+
+    look_in(&folder, "lib/none/../../../out");
+    if let Ok(mut document) = Document::open(&folder) {
+        let error = (document.save_symbol("new", "", symbol("Chip"))).unwrap_err();
+        assert!(error.contains("outside of the project"), "{error}");
+    }
+    assert!(!dir.path("out").exists());
 }

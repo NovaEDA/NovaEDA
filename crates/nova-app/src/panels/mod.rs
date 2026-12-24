@@ -3,6 +3,8 @@
 mod dialogs;
 mod inspector;
 
+pub(crate) use inspector::{Edited, arrow_button, text_field};
+
 use std::rc::Rc;
 
 use eframe::egui::{self, Button, Key, KeyboardShortcut, Modifiers};
@@ -16,6 +18,10 @@ impl NovaApp {
         egui::Panel::top("menu").show(ui, |ui| self.menu(ui, actions));
         if self.document.is_none() {
             egui::CentralPanel::default().show(ui, |ui| self.welcome(ui, actions));
+            return;
+        }
+        if self.symbol.is_some() {
+            self.symbol_panels(ui, actions);
             return;
         }
         egui::Panel::top("actions").show(ui, |ui| self.actions(ui, actions));
@@ -33,6 +39,8 @@ impl NovaApp {
 
     fn menu(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let open = self.document.is_some();
+        // The sheet is out of sight while a symbol is drawn.
+        let on_sheet = self.symbol.is_none();
         let texts = &self.texts.menu;
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button(&texts.file, |ui| {
@@ -49,6 +57,13 @@ impl NovaApp {
                 if open {
                     ui.separator();
                     entry(ui, actions, &texts.save, "Ctrl+S", Action::Save);
+                }
+                if open && !on_sheet {
+                    let (save_as, close) = (&texts.save_symbol_as, &texts.close_symbol);
+                    entry(ui, actions, save_as, "", Action::SaveSymbolAs);
+                    entry(ui, actions, close, "", Action::CloseSymbol);
+                }
+                if open && on_sheet {
                     let export = Action::Export;
                     entry(ui, actions, &texts.export_svg, "", export(Export::Svg));
                     entry(ui, actions, &texts.export_pdf, "", export(Export::Pdf));
@@ -59,6 +74,8 @@ impl NovaApp {
                         "",
                         export(Export::Netlist),
                     );
+                }
+                if open {
                     ui.separator();
                     entry(ui, actions, &texts.close, "", Action::CloseProject);
                 }
@@ -67,9 +84,9 @@ impl NovaApp {
             if !open {
                 return;
             }
-            let history = self.editor().map(|editor| editor.history());
-            let undo = history.and_then(|history| history.undo_names().next());
-            let redo = history.and_then(|history| history.redo_names().next());
+            let (steps, position) = self.steps();
+            let undo = position.checked_sub(1).map(|last| steps[last]);
+            let redo = steps.get(position);
             ui.menu_button(&texts.edit, |ui| {
                 let undo = match undo {
                     Some(step) => &texts.undo_step.replace("{step}", step),
@@ -82,10 +99,12 @@ impl NovaApp {
                 };
                 entry(ui, actions, redo, "Ctrl+Shift+Z", Action::Redo);
                 ui.separator();
-                entry(ui, actions, &texts.cut, "Ctrl+X", Action::Cut);
-                entry(ui, actions, &texts.copy, "Ctrl+C", Action::Copy);
-                entry(ui, actions, &texts.paste, "Ctrl+V", Action::Paste);
-                entry(ui, actions, &texts.duplicate, "Ctrl+D", Action::Duplicate);
+                if on_sheet {
+                    entry(ui, actions, &texts.cut, "Ctrl+X", Action::Cut);
+                    entry(ui, actions, &texts.copy, "Ctrl+C", Action::Copy);
+                    entry(ui, actions, &texts.paste, "Ctrl+V", Action::Paste);
+                    entry(ui, actions, &texts.duplicate, "Ctrl+D", Action::Duplicate);
+                }
                 entry(ui, actions, &texts.delete, "Del", Action::Delete);
                 entry(ui, actions, &texts.select_all, "Ctrl+A", Action::SelectAll);
                 ui.separator();
@@ -97,11 +116,85 @@ impl NovaApp {
                 entry(ui, actions, &texts.zoom_out, "Ctrl+-", Action::ZoomOut);
                 entry(ui, actions, &texts.zoom_to_fit, "Home", Action::ZoomToFit);
             });
+            if !on_sheet {
+                return;
+            }
+            let selected = self.selected_lib();
             ui.menu_button(&texts.design, |ui| {
                 entry(ui, actions, &texts.number, "", Action::Annotate);
                 entry(ui, actions, &texts.check, "", Action::Check);
+                ui.separator();
+                entry(ui, actions, &texts.new_symbol, "", Action::NewSymbol);
+                ui.add_enabled_ui(selected.is_some(), |ui| {
+                    let action = Action::EditSymbol(selected.unwrap_or_default());
+                    entry(ui, actions, &texts.edit_symbol, "", action);
+                });
             });
         });
+    }
+
+    /// The library symbol of the only part that is selected.
+    fn selected_lib(&self) -> Option<String> {
+        let editor = self.editor()?;
+        let mut selected = editor.selection().iter();
+        let (Some(only), None) = (selected.next(), selected.next()) else {
+            return None;
+        };
+        let symbols = &editor.project().schematic.symbols;
+        symbols.get(only)?.lib.clone()
+    }
+
+    /// The names of the steps of what is being edited, in the order they were
+    /// taken, and how many of them are in effect.
+    fn steps(&self) -> (Vec<&str>, usize) {
+        let mut names: Vec<&str>;
+        if let Some(symbol) = self.symbol_editor() {
+            names = symbol.undo_names().collect();
+            names.reverse();
+            names.extend(symbol.redo_names());
+            (names, symbol.position())
+        } else if let Some(editor) = self.editor() {
+            let history = editor.history();
+            names = history.undo_names().collect();
+            names.reverse();
+            names.extend(history.redo_names());
+            (names, history.position())
+        } else {
+            (Vec::new(), 0)
+        }
+    }
+
+    /// Undo and redo, each with an arrow close to it, which opens the history.
+    pub(crate) fn undo_buttons(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let texts = &self.texts.actions;
+        let (steps, position) = self.steps();
+        let (undo, redo) = (position > 0, position < steps.len());
+        for (name, history, key, enabled, action) in [
+            (
+                &texts.undo,
+                &texts.undo_history,
+                "Ctrl+Z",
+                undo,
+                Action::Undo,
+            ),
+            (
+                &texts.redo,
+                &texts.redo_history,
+                "Ctrl+Shift+Z",
+                redo,
+                Action::Redo,
+            ),
+        ] {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 1.0;
+                let button = ui.add_enabled(enabled, Button::new(name));
+                let button = button.on_hover_text(shortcut_text(ui.ctx(), key));
+                if button.clicked() {
+                    actions.push(action);
+                }
+                self.history_popup(ui, history, actions);
+            });
+        }
     }
 
     fn welcome(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -156,6 +249,7 @@ impl NovaApp {
                 (&texts.power, "", label(LabelKind::Power)),
                 (&texts.ground, "", label(LabelKind::Ground)),
                 (&texts.no_connect, "Q", Tool::NoConnect),
+                (&texts.highlight, "`", Tool::Highlight),
             ] {
                 let mut button = ui.selectable_label(is_same_tool(&choice, tool), name);
                 if !key.is_empty() {
@@ -180,45 +274,8 @@ impl NovaApp {
         let texts = Rc::clone(&self.texts);
         let texts = &texts.actions;
         let tool = editor.tool().clone();
-        let history = editor.history();
-        let can = (
-            history.undo_names().next().is_some(),
-            history.redo_names().next().is_some(),
-        );
-        let mut steps = Vec::new();
         ui.horizontal_wrapped(|ui| {
-            let mut button = |ui: &mut egui::Ui, name: &str, key: &str, enabled, action| {
-                let mut button = ui.add_enabled(enabled, Button::new(name));
-                if !key.is_empty() {
-                    button = button.on_hover_text(shortcut_text(ui.ctx(), key));
-                }
-                if button.clicked() {
-                    actions.push(action);
-                }
-            };
-            // Each with an arrow close to it, which opens the history.
-            for (name, history, key, enabled, action) in [
-                (
-                    &texts.undo,
-                    &texts.undo_history,
-                    "Ctrl+Z",
-                    can.0,
-                    Action::Undo,
-                ),
-                (
-                    &texts.redo,
-                    &texts.redo_history,
-                    "Ctrl+Shift+Z",
-                    can.1,
-                    Action::Redo,
-                ),
-            ] {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 1.0;
-                    button(ui, name, key, enabled, action);
-                    self.history_popup(ui, history, &mut steps);
-                });
-            }
+            self.undo_buttons(ui, actions);
             for (name, key, action) in [
                 (&texts.rotate, "R", Action::Rotate),
                 (&texts.flip, "F", Action::Flip),
@@ -226,9 +283,14 @@ impl NovaApp {
                 (&texts.check, "", Action::Check),
                 (&texts.fit, "Home", Action::ZoomToFit),
             ] {
-                button(ui, name, key, true, action);
+                let mut button = ui.button(name);
+                if !key.is_empty() {
+                    button = button.on_hover_text(key);
+                }
+                if button.clicked() {
+                    actions.push(action);
+                }
             }
-            actions.append(&mut steps);
             if let Tool::Label { name, kind } = &tool {
                 ui.separator();
                 let title = ui.label(&texts.net_name);
@@ -255,7 +317,7 @@ impl NovaApp {
         });
     }
 
-    fn status(&self, ui: &mut egui::Ui) {
+    pub(crate) fn status(&self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if let Some(cursor) = self.cursor {
                 let millimeters = |value: i64| value as f64 / 1e6;
@@ -291,7 +353,7 @@ fn entry(ui: &mut egui::Ui, actions: &mut Vec<Action>, name: &str, keys: &str, a
 }
 
 /// `Ctrl+S` as `⌘S` on a Mac.
-fn shortcut_text(ctx: &egui::Context, keys: &str) -> String {
+pub(crate) fn shortcut_text(ctx: &egui::Context, keys: &str) -> String {
     let Some(rest) = keys.strip_prefix("Ctrl+") else {
         return keys.to_string();
     };

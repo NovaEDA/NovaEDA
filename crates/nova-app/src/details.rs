@@ -2,12 +2,25 @@
 
 use std::collections::{HashMap, HashSet};
 
-use eframe::egui::{self, Grid, Key, RichText, ScrollArea, TextEdit, Vec2};
+use eframe::egui::{self, Button, Grid, Key, RichText, ScrollArea, TextEdit, Vec2};
 use nova_core::reference::natural_cmp;
 use nova_core::units::format_mm;
 use nova_core::{Id, LinkKind, PinKind, Project, Shape, nets};
 
 use crate::language::{PinTypes, Texts};
+
+/// Every type a pin can have.
+pub(crate) const PIN_KINDS: [PinKind; 9] = [
+    PinKind::Passive,
+    PinKind::Input,
+    PinKind::Output,
+    PinKind::Bidirectional,
+    PinKind::PowerIn,
+    PinKind::PowerOut,
+    PinKind::OpenDrain,
+    PinKind::TriState,
+    PinKind::Unconnected,
+];
 
 /// What is known of a symbol, and the texts that can be changed.
 #[derive(Debug)]
@@ -47,6 +60,8 @@ pub(crate) enum Answer {
     Change,
     /// To leave it as it was.
     Cancel,
+    /// To change it, and then to draw its library symbol.
+    Draw,
     /// To open the document at this link.
     OpenLink(String),
 }
@@ -143,7 +158,7 @@ impl Details {
     pub(crate) fn show(&mut self, ctx: &egui::Context, texts: &Texts) -> Answer {
         let mut answer = Answer::Open;
         let modal = egui::Modal::new(egui::Id::unique("symbol details"));
-        let (ok, cancel) = modal
+        let (ok, cancel, draw) = modal
             .show(ctx, |ui| {
                 let room = ui.ctx().content_rect().size() - Vec2::splat(80.0);
                 ui.set_width(room.x.min(520.0));
@@ -161,7 +176,11 @@ impl Details {
                 let buttons = &texts.buttons;
                 ui.horizontal(|ui| {
                     let ok = ui.button(&buttons.ok).clicked();
-                    (ok, ui.button(&buttons.cancel).clicked())
+                    let cancel = ui.button(&buttons.cancel).clicked();
+                    ui.separator();
+                    let draw = Button::new(&texts.menu.edit_symbol);
+                    let draw = ui.add_enabled(self.lib.is_some(), draw).clicked();
+                    (ok, cancel, draw)
                 })
                 .inner
             })
@@ -174,6 +193,8 @@ impl Details {
             Answer::Cancel
         } else if answer != Answer::Open {
             answer
+        } else if draw {
+            Answer::Draw
         } else if ok || enter {
             Answer::Change
         } else {
@@ -269,7 +290,7 @@ fn nets_of(project: &Project, id: Id) -> HashMap<String, String> {
     found
 }
 
-fn type_name(kind: PinKind, texts: &PinTypes) -> &str {
+pub(crate) fn type_name(kind: PinKind, texts: &PinTypes) -> &str {
     match kind {
         PinKind::Passive => &texts.passive,
         PinKind::Input => &texts.input,

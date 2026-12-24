@@ -1,9 +1,9 @@
 //! Opening, saving and exporting projects.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use nova_parser::parser::netlist::serialize_netlist;
-use nova_parser::parser::project::{Library, load_libraries, lock_path};
+use nova_parser::parser::project::lock_path;
 use nova_parser::utils::fs::write_replacing;
 use nova_schematic::{to_pdf, to_svg};
 
@@ -45,6 +45,7 @@ impl NovaApp {
             .ok()
             .and_then(|lock| lock.canonicalize().ok());
         if wanted.is_some() && open == Some(wanted) {
+            self.leave_symbol();
             self.document = None;
         }
         match Document::open(path) {
@@ -76,9 +77,9 @@ impl NovaApp {
     }
 
     fn adopt(&mut self, document: Document) {
+        self.leave_symbol();
         self.recent.add(document.manifest());
         self.catalog = catalog(&document.editor.project().libraries);
-        self.library_folders = library_folders(&document);
         self.last_symbol = None;
         self.message = self.texts.files.opened.replace("{name}", document.name());
         self.document = Some(document);
@@ -142,27 +143,4 @@ impl NovaApp {
         };
         write_replacing(path, &text).map_err(|error| format!("{}: {error}", path.display()))
     }
-}
-
-/// The folder of each library of the project, by the name of the library.
-fn library_folders(document: &Document) -> Vec<(String, PathBuf)> {
-    // The project was just read, so this reads fine as well.
-    let files = load_libraries(document.manifest()).unwrap_or_default();
-    let mut folders = Vec::new();
-    for file in files {
-        let folder = file
-            .path
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
-        match file.library {
-            Library::Symbols(library) => folders.push((library.name, folder)),
-            Library::Modules(modules) => {
-                let names = modules.into_iter().map(|module| module.name);
-                folders.extend(names.map(|name| (name, folder.clone())));
-            }
-            Library::Footprint(_) => {}
-        }
-    }
-    folders
 }
