@@ -317,6 +317,7 @@ impl BoardEditor {
                     contour,
                     layers,
                     barred: barred.into(),
+                    ..Keepout::default()
                 });
                 self.added("Draw keepout".to_string(), keepout)
             }

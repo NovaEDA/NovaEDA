@@ -339,9 +339,11 @@ impl Barred {
     ];
 }
 
-/// An area that something has to stay out of.
+/// An area that something has to stay out of, or that has rules of its own.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Keepout {
+    /// What rules call it, or nothing if none is about it.
+    pub name: String,
     /// The line around it.
     pub contour: Contour,
     /// The layers it is on.

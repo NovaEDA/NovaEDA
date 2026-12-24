@@ -354,6 +354,7 @@ fn edges_holes_and_keepouts_stop_a_track() {
             contour: Contour::rectangle(mm(1, 20), mm(59, 21)),
             layers: BTreeSet::from([Layer::Top]),
             barred: BTreeSet::from([barred]),
+            ..Keepout::default()
         })
     };
     for (barred, stops) in [(Barred::Tracks, true), (Barred::Vias, false)] {

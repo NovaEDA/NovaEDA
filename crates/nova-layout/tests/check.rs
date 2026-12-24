@@ -76,6 +76,7 @@ fn keepout(from: Point, to: Point, barred: Barred) -> Keepout {
         contour: Contour::rectangle(from, to),
         layers: BTreeSet::from([Layer::Top]),
         barred: BTreeSet::from([barred]),
+        ..Keepout::default()
     }
 }
 

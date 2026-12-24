@@ -314,6 +314,7 @@ impl Reader<'_> {
                 contour,
                 layers,
                 barred: barred.map(|(_, barred)| barred).collect(),
+                ..Keepout::default()
             };
             // One that bars nothing only marks a place.
             if !keepout.barred.is_empty() {

@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 
 use crate::units::{Point, format_deg, format_mm};
 use crate::{
-    Barred, Block, BlockPin, Board, Caption, Contour, Dimension, Drawing, Hole, Ink, InkShape,
-    Joint, Keepout, Label, LabelKind, NoConnect, Part, PlacedSymbol, Plane, Rules, Sheet, Side,
-    Size, Sketch, Track, Via, Wire, Zone,
+    Barred, Block, BlockPin, Board, Caption, Contour, CustomRule, Dimension, Drawing, Hole, Ink,
+    InkShape, Joint, Keepout, Label, LabelKind, NoConnect, Part, PlacedSymbol, Plane, Rules, Sheet,
+    Side, Size, Sketch, Track, Via, Wire, Zone,
 };
 
 /// The name of a property and its value, if it has one.
@@ -402,6 +402,8 @@ impl Compared for Setup {
             format!("{} {clearance} {width} {via} {drill} {nets}", class.name)
         });
         let classes = classes.collect::<Vec<_>>().join("; ");
+        let custom: Vec<String> = self.rules.custom.iter().map(rule_text).collect();
+        let custom = custom.join("; ");
         vec![
             ("layers", Some(self.layers.to_string())),
             ("clearance", length(defaults.clearance)),
@@ -409,6 +411,7 @@ impl Compared for Setup {
             ("via size", length(defaults.via)),
             ("via drill", length(defaults.drill)),
             ("classes", (!classes.is_empty()).then_some(classes)),
+            ("rules", (!custom.is_empty()).then_some(custom)),
             ("least clearance", length(limits.clearance)),
             ("least width", length(limits.width)),
             ("least via", length(limits.via)),
@@ -423,6 +426,33 @@ impl Compared for Setup {
             ("vias", Some(vias.to_string())),
         ]
     }
+}
+
+/// A rule with all that it says, such as `HV: classes HV, to classes !HV,
+/// clearance min 1.5mm`.
+fn rule_text(rule: &CustomRule) -> String {
+    let mut parts = Vec::new();
+    for (to, which) in [("", &rule.one), ("to ", &rule.other)] {
+        let kinds: Vec<_> = which.kinds.iter().map(|kind| kind.name()).collect();
+        for (what, names) in [
+            ("kinds", kinds.join(" ")),
+            ("nets", which.nets.join(" ")),
+            ("classes", which.classes.join(" ")),
+            ("parts", which.parts.join(" ")),
+            ("areas", which.areas.join(" ")),
+        ] {
+            if !names.is_empty() {
+                parts.push(format!("{to}{what} {names}"));
+            }
+        }
+    }
+    parts.extend(list(&rule.layers).map(|layers| format!("layers {layers}")));
+    for (quantity, span) in &rule.values {
+        let lengths = span.named();
+        let lengths = lengths.map(|(name, length)| format!(" {name} {}", format_mm(length)));
+        parts.push(quantity.name().to_string() + &lengths.collect::<String>());
+    }
+    format!("{}: {}", rule.name, parts.join(", "))
 }
 
 /// The line around the board.
@@ -657,7 +687,11 @@ impl Compared for Keepout {
 
     fn properties(&self) -> Vec<Property> {
         let barred = self.barred.iter().map(|barred| barred_text(*barred));
-        let mut properties = vec![("layers", list(&self.layers)), ("no", list(barred))];
+        let mut properties = vec![
+            ("called", (!self.name.is_empty()).then(|| self.name.clone())),
+            ("layers", list(&self.layers)),
+            ("no", list(barred)),
+        ];
         properties.extend(contour_properties(&self.contour));
         properties
     }

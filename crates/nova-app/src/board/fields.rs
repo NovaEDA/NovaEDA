@@ -348,6 +348,7 @@ fn read(
         Some(Object::Via(_)) => Object::Via(read_via(form, &layers, texts)?),
         Some(Object::Zone(zone)) => Object::Zone(read_zone(form, zone, &layers, texts)?),
         Some(Object::Keepout(known)) => Object::Keepout(Keepout {
+            name: known.name.clone(),
             layers: read_layers(form, &layers, texts)?,
             barred: (Barred::ALL.into_iter()).filter(|_| form.flag()).collect(),
             contour: form.corners(&known.contour)?,

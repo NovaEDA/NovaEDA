@@ -310,6 +310,7 @@ fn zones_and_areas_to_keep_out_of_are_told_apart() {
             contour: Contour::rectangle(t(20, 120), t(60, 160)),
             layers: BTreeSet::from([Layer::Top]),
             barred: BTreeSet::from([Barred::Fill]),
+            ..Keepout::default()
         },
     );
     let fills = filled(&project).1;

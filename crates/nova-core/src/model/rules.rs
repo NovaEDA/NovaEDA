@@ -1,5 +1,7 @@
 //! What the copper and the holes of a board have to keep to.
 
+use super::CustomRule;
+
 /// The rules of a board. Everything is in nanometers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rules {
@@ -7,6 +9,9 @@ pub struct Rules {
     pub defaults: Sizes,
     /// Nets that are drawn otherwise. The first class that has a net counts.
     pub classes: Vec<NetClass>,
+    /// What counts instead for some of the copper and the holes. The first one
+    /// that says something about a quantity counts.
+    pub custom: Vec<CustomRule>,
     /// What nothing may go below, whatever a class says.
     pub limits: Limits,
     /// How the board is made.
@@ -123,7 +128,7 @@ impl Rules {
 
 /// Whether a name is like the pattern, in which `*` stands for any letters and
 /// `?` for one.
-fn is_match(pattern: &str, name: &str) -> bool {
+pub(super) fn is_match(pattern: &str, name: &str) -> bool {
     let (mut pattern, mut name) = (pattern.chars(), name.chars());
     // Where to go on if what follows the last `*` is not like the name.
     let mut last_star = None;

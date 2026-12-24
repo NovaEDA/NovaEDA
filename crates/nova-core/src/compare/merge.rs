@@ -69,21 +69,6 @@ pub fn merge_schematics(
 /// [`merge_schematics`] does. The outline is one property, and so are the
 /// number of layers and the rules.
 pub fn merge_boards(base: &Board, ours: &Board, theirs: &Board) -> Merged<Board> {
-    /// The value with the changes of both sides, or a conflict.
-    fn whole<T: Clone + PartialEq>(
-        [base, ours, theirs]: [&T; 3],
-        message: &str,
-        conflicts: &mut Vec<Conflict>,
-    ) -> T {
-        let picked = pick(base, ours, theirs);
-        if picked.is_none() {
-            conflicts.push(Conflict {
-                id: None,
-                message: format!("{message} different in ours and theirs"),
-            });
-        }
-        picked.unwrap_or(ours).clone()
-    }
     let sides = [base, ours, theirs];
     let mut conflicts = Vec::new();
     let found = &mut conflicts;

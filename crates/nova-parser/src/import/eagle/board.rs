@@ -127,6 +127,7 @@ impl<'a> Reader<'a, '_> {
                         contour,
                         layers,
                         barred: barred.iter().copied().collect(),
+                        ..Keepout::default()
                     };
                     self.board.keepouts.insert(self.ids.take(None), keepout);
                 }
@@ -311,6 +312,7 @@ impl<'a> Reader<'a, '_> {
                     contour,
                     layers,
                     barred: [Barred::Fill].into(),
+                    ..Keepout::default()
                 };
                 self.board.keepouts.insert(self.ids.take(None), keepout);
                 return Ok(());

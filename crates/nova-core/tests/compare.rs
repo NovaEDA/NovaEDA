@@ -1,7 +1,8 @@
 use nova_core::{
-    Board, Caption, Change, ChangeKind, Contour, Dimension, Id, Ink, InkShape, Label, LabelKind,
-    Layer, Measure, Merged, NoConnect, Part, PlacedSymbol, Plane, Point, Rules, Schematic, Side,
-    Sketch, Track, Via, Wire, Zone, diff_boards, diff_schematics, merge_boards, merge_schematics,
+    Board, Caption, Change, ChangeKind, Contour, CustomRule, Dimension, Id, Ink, InkShape, Keepout,
+    Kind, Label, LabelKind, Layer, Measure, Merged, NoConnect, Part, PlacedSymbol, Plane, Point,
+    Quantity, Rules, Schematic, Side, Sketch, Span, Track, Via, Which, Wire, Zone, diff_boards,
+    diff_schematics, merge_boards, merge_schematics,
 };
 
 fn id(number: u128) -> Id {
@@ -273,6 +274,51 @@ fn one_reference_given_on_both_sides_is_a_conflict() {
     );
     // Both are there, to be numbered again.
     assert_eq!(merged.design.symbols.len(), 5);
+}
+
+#[test]
+fn rules_and_the_areas_they_are_about_are_compared() {
+    let mut old = Board::default();
+    let area = Keepout {
+        contour: Contour::rectangle(mm(0, 0), mm(5, 5)),
+        layers: [Layer::Top].into(),
+        ..Keepout::default()
+    };
+    old.keepouts.insert(id(1), area);
+    let mut new = old.clone();
+    new.keepouts.get_mut(&id(1)).unwrap().name = "BGA".into();
+    let mut rule = CustomRule {
+        name: "HV".into(),
+        one: Which {
+            kinds: [Kind::Track, Kind::Pad].into(),
+            classes: vec!["HV".into()],
+            ..Which::default()
+        },
+        other: Which {
+            nets: vec!["!HV*".into(), "GND".into()],
+            parts: vec!["U1".into()],
+            areas: vec!["BGA".into()],
+            ..Which::default()
+        },
+        layers: [Layer::Top].into(),
+        ..CustomRule::default()
+    };
+    rule.set(Quantity::Clearance, Span::from(1_500_000));
+    let width = Span {
+        least: None,
+        usual: Some(400_000),
+        most: Some(500_000),
+    };
+    rule.set(Quantity::Width, width);
+    new.rules.custom = vec![rule, CustomRule::default()];
+    assert_eq!(
+        lines(&diff_boards(&old, &new)),
+        [
+            "~ board: rules none -> HV: kinds track pad, classes HV, to nets !HV* GND, to parts U1, \
+             to areas BGA, layers top, clearance min 1.5mm, width usual 0.4mm max 0.5mm; : ",
+            "~ keepout: called none -> BGA",
+        ]
+    );
 }
 
 #[test]
