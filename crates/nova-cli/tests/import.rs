@@ -16,7 +16,8 @@ const SHEET: &str = r##"(kicad_sch (version 20231120)
     (property "Reference" "R1") (property "Value" "10k"))
   (wire (pts (xy 50.8 46.99) (xy 60.96 46.99)))
   (label "IN" (at 60.96 46.99 0))
-  (text "a remark" (at 10 10 0)))
+  (text "a remark" (at 10 10 0))
+  (image (at 20 20) (data "")))
 "##;
 
 #[test]
@@ -27,12 +28,13 @@ fn makes_a_project_of_a_kicad_design() {
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(
         run.stdout,
-        "left out 1 text: a Nova schematic has only parts and nets\n\
+        "left out 1 picture: a Nova design has only lines and texts\n\
          created blink: 1 symbol, 1 wire, 0 parts, 0 tracks\n"
     );
     let project = open_project(dir.path("blink")).unwrap().project;
     assert_eq!(project.name, "blink");
     assert_eq!(project.schematic.symbols.len(), 1);
+    assert_eq!(project.schematic.sketches.len(), 1);
     assert!(dir.path("blink/.git").is_dir());
     // As in every new project there are parts to go on with.
     let run = dir.nova(&["lib", "show", "std/Passive/R", "blink"]);
