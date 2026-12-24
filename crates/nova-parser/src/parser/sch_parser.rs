@@ -1,8 +1,10 @@
-//! Reading and saving `.nva_sch` schematics.
+//! Reading and saving `.nva_sch` files, each of which is one sheet of a
+//! schematic.
 //!
 //! ```text
 //! (schematic
 //!   (format 1)
+//!   (name "Power")
 //!   (symbol "1111…" :lib "R_0603/Resistor/0603" :ref "R1" :value "330" :at 25.4mm 25.4mm :turn 0deg)
 //!   (wire "3333…" :from 25.4mm 29.21mm :to 25.4mm 36.83mm)
 //!   (label "4444…" :name "VCC" :kind power :at 25.4mm 21.59mm)
@@ -10,8 +12,9 @@
 //!   (drawing "6666…" :text "Status light" :at 12.7mm 12.7mm :size 2mm))
 //! ```
 //!
-//! A symbol may also have `:footprint "…"` and, if it is mirrored, `:flip yes`.
-//! The kind of a label is `signal`, `power` or `ground`; `signal` is left out.
+//! The name is that of the sheet and can be left out. A symbol may also have
+//! `:footprint "…"` and, if it is mirrored, `:flip yes`. The kind of a label is
+//! `signal`, `global`, `power` or `ground`; `signal` is left out.
 //!
 //! A drawing is a text or a figure for the reader. It is written as on a board,
 //! but its `:width` can be left out, for a line like the others.
@@ -21,8 +24,11 @@
 //! the no-connect marks and the drawings, each in ID order, so that editing one
 //! object changes one line.
 //!
-//! [`parse_sch`] reads a file and [`save_sch`] writes one. See [`sexpr`] for
-//! the text rules.
+//! [`parse_sch`] reads a file and [`save_sch`] writes one. Which files belong
+//! to a design is in its project file, see [`project`]. See [`sexpr`] for the
+//! text rules.
+//!
+//! [`project`]: crate::parser::project
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -33,11 +39,14 @@ use crate::parser::figures::{plain_ink, plain_ink_parts};
 use crate::parser::sexpr::{self, FileError, Form, Node, check_written};
 use crate::utils::fs::write_replacing;
 
-pub use nova_core::{Label, LabelKind, NoConnect, PlacedSymbol, Schematic, Sketch, Wire};
+pub use nova_core::{
+    FIRST_SHEET, Label, LabelKind, NoConnect, PlacedSymbol, Schematic, Sheet, Sketch, Wire,
+};
 
 /// The words for the kinds of labels.
-const LABEL_KINDS: [(LabelKind, &str); 3] = [
+const LABEL_KINDS: [(LabelKind, &str); 4] = [
     (LabelKind::Signal, "signal"),
+    (LabelKind::Global, "global"),
     (LabelKind::Power, "power"),
     (LabelKind::Ground, "ground"),
 ];
@@ -52,7 +61,7 @@ pub fn parse_sch(path: impl AsRef<Path>) -> Result<Schematic, FileError> {
     parse_sch_str(&std::fs::read_to_string(path)?)
 }
 
-/// Reads a schematic from text.
+/// Reads a schematic from text. All of it is on the first sheet.
 ///
 /// # Errors
 ///
@@ -76,9 +85,25 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
 
     let mut schematic = Schematic::default();
     let mut used = HashSet::new();
+    let mut is_named = false;
     for node in lists {
         let mut item = Form::new(node)?;
         let name = item.name();
+        if name == "name" {
+            if std::mem::replace(&mut is_named, true) {
+                return Err(node.error("`name` is there twice").into());
+            }
+            let value = item.value("the name of the sheet")?;
+            let text = value.as_string()?;
+            if text.is_empty() {
+                return Err(value.error("the name of a sheet must not be empty").into());
+            }
+            for sheet in &mut schematic.sheets {
+                sheet.name.clone_from(&text);
+            }
+            item.end()?;
+            continue;
+        }
         if !matches!(name, "symbol" | "wire" | "label" | "nc" | "drawing") {
             return Err(node.error(format!("unknown entry `{name}`")).into());
         }
@@ -101,6 +126,7 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
                     None => false,
                 };
                 let symbol = PlacedSymbol {
+                    sheet: FIRST_SHEET,
                     lib,
                     reference,
                     value,
@@ -113,6 +139,7 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
             }
             "wire" => {
                 let wire = Wire {
+                    sheet: FIRST_SHEET,
                     from: item.point(":from")?,
                     to: item.point(":to")?,
                 };
@@ -130,6 +157,7 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
                 };
                 let at = item.point(":at")?;
                 let label = Label {
+                    sheet: FIRST_SHEET,
                     name: text,
                     kind,
                     at,
@@ -138,11 +166,23 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
             }
             "nc" => {
                 let at = item.point(":at")?;
-                schematic.no_connects.insert(id, NoConnect { at });
+                schematic.no_connects.insert(
+                    id,
+                    NoConnect {
+                        sheet: FIRST_SHEET,
+                        at,
+                    },
+                );
             }
             _ => {
                 let ink = plain_ink(&mut item)?;
-                schematic.sketches.insert(id, Sketch { ink });
+                schematic.sketches.insert(
+                    id,
+                    Sketch {
+                        sheet: FIRST_SHEET,
+                        ink,
+                    },
+                );
             }
         }
         item.end()?;
@@ -150,19 +190,27 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
     Ok(schematic)
 }
 
-/// Writes a schematic as `.nva_sch` text.
+/// Writes a schematic of one sheet as `.nva_sch` text.
 ///
 /// # Errors
 ///
 /// Returns [`FileError::Invalid`] if the text could not be read back as the
-/// same schematic, for example if a wire and a symbol share an ID.
+/// same schematic, for example if a wire and a symbol share an ID, or if it
+/// has several sheets.
 pub fn serialize_sch(schematic: &Schematic) -> Result<String, FileError> {
+    let [sheet] = &schematic.sheets[..] else {
+        return Err(FileError::Invalid("a file holds one sheet".into()));
+    };
     let symbols: Vec<_> = schematic.symbols.iter().collect();
     let wires: Vec<_> = schematic.wires.iter().collect();
     let labels: Vec<_> = schematic.labels.iter().collect();
     let marks: Vec<_> = schematic.no_connects.iter().collect();
     let sketches: Vec<_> = schematic.sketches.iter().collect();
     let mut text = sexpr::document_start("schematic");
+    if !sheet.name.is_empty() {
+        let name = Node::list("name", vec![Node::string(&sheet.name)]);
+        sexpr::write_line(&name, &mut text);
+    }
     sexpr::write_lines(&symbols, |&(id, symbol)| symbol_node(id, symbol), &mut text);
     sexpr::write_lines(&wires, |&(id, wire)| wire_node(id, wire), &mut text);
     sexpr::write_lines(&labels, |&(id, label)| label_node(id, label), &mut text);
@@ -173,7 +221,27 @@ pub fn serialize_sch(schematic: &Schematic) -> Result<String, FileError> {
         &mut text,
     );
     text.push_str(")\n");
-    check_written(text, schematic, parse_sch_str)
+    check_written(text, schematic, |text| {
+        let mut read = parse_sch_str(text)?;
+        // Where the text is kept is not written in it.
+        read.sheets[0].file.clone_from(&sheet.file);
+        Ok(read)
+    })
+}
+
+/// Writes one sheet of a schematic as `.nva_sch` text.
+///
+/// # Errors
+///
+/// Returns [`FileError::Invalid`] if there is no such sheet, and as
+/// [`serialize_sch`] does.
+pub fn serialize_sheet(schematic: &Schematic, sheet: Uuid) -> Result<String, FileError> {
+    let known = (schematic.sheet(sheet))
+        .ok_or_else(|| FileError::Invalid(format!("there is no sheet {sheet}")))?;
+    let mut alone = Schematic::default();
+    alone.sheets[0].name.clone_from(&known.name);
+    alone.add_page(FIRST_SHEET, schematic.page(sheet));
+    serialize_sch(&alone)
 }
 
 fn symbol_node<'a>(id: &Uuid, symbol: &'a PlacedSymbol) -> Node<'a> {
@@ -203,7 +271,7 @@ fn label_kind(word: &Node) -> Result<LabelKind, sexpr::ParseError> {
     (LABEL_KINDS.iter())
         .find(|(_, name)| *name == text)
         .map(|(kind, _)| *kind)
-        .ok_or_else(|| word.error("`:kind` is one of signal, power, ground"))
+        .ok_or_else(|| word.error("`:kind` is one of signal, global, power, ground"))
 }
 
 fn label_node<'a>(id: &Uuid, label: &'a Label) -> Node<'a> {
@@ -236,7 +304,7 @@ fn wire_node(id: &Uuid, wire: &Wire) -> Node<'static> {
     Node::list("wire", parts)
 }
 
-/// Saves a schematic, replacing the file in one step.
+/// Saves a schematic of one sheet, replacing the file in one step.
 ///
 /// # Errors
 ///

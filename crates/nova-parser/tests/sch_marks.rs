@@ -33,7 +33,7 @@ fn refuses_what_a_label_or_flag_cannot_be() {
         (format!("(label {id} :name \"\" :at 0mm 0mm)"), "empty"),
         (
             format!("(label {id} :name \"A\" :kind x :at 0mm 0mm)"),
-            "signal, power, ground",
+            "signal, global, power, ground",
         ),
         (format!("(label {id} :at 0mm 0mm)"), ":name"),
         (
