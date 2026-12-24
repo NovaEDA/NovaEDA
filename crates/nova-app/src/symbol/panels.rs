@@ -2,25 +2,16 @@
 
 use std::rc::Rc;
 
-use eframe::egui::{self, Button, ComboBox, Grid, ScrollArea};
+use eframe::egui::{self, Button, ScrollArea};
 use nova_core::reference::natural_cmp;
-use nova_core::{Direction, Pin, Shape, SymbolInfo};
+use nova_core::{Direction, Pin, Shape};
 use nova_schematic::SymbolTool;
 
 use crate::app::{Action, NovaApp};
-use crate::details::{PIN_KINDS, type_name};
-use crate::language::Texts;
-use crate::panels::{Edited, shortcut_text, text_field};
+use crate::details::type_name;
+use crate::panels::shortcut_text;
 
 use super::SymbolPage;
-use super::fields::{Form, PinForm, SymbolForm, data_sheet};
-
-const DIRECTIONS: [Direction; 4] = [
-    Direction::Right,
-    Direction::Left,
-    Direction::Up,
-    Direction::Down,
-];
 
 impl NovaApp {
     pub(crate) fn symbol_panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -54,8 +45,16 @@ impl NovaApp {
         ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
             for (name, key, tool) in [
                 (&self.texts.tools.select, "Esc", SymbolTool::Select),
-                (&texts.line, "L", SymbolTool::Line { from: None }),
-                (&texts.r#box, "B", SymbolTool::Box { from: None }),
+                (
+                    &self.texts.shapes.line,
+                    "L",
+                    SymbolTool::Line { from: None },
+                ),
+                (
+                    &self.texts.shapes.r#box,
+                    "B",
+                    SymbolTool::Box { from: None },
+                ),
                 (&texts.pin, "P", SymbolTool::Pin { toward }),
             ] {
                 let same = std::mem::discriminant(&tool) == std::mem::discriminant(editor.tool());
@@ -118,30 +117,18 @@ impl NovaApp {
         let Some(SymbolPage { editor, fields, .. }) = &mut self.symbol else {
             return;
         };
-        fields.follow(editor, shape);
-        let is_box = shape.is_some_and(|at| matches!(editor.shapes()[at], Shape::Box { .. }));
-        let title = match &fields.form {
-            Form::Symbol(_) => &texts.symbol.properties,
-            Form::Pin(_) => &texts.symbol.pin,
-            Form::Ends(_) if is_box => &texts.symbol.r#box,
-            Form::Ends(_) => &texts.symbol.line,
-        };
-        ui.heading(title);
-        // One for each form, as a grid keeps the widths of its columns.
-        let edited = Grid::new(("symbol values", title))
-            .num_columns(2)
-            .show(ui, |ui| match &mut fields.form {
-                Form::Symbol(form) => symbol_form(ui, form, editor.inherited(), &texts),
-                Form::Pin(form) => pin_form(ui, form, shape, &texts),
-                Form::Ends(ends) => {
-                    let mut edited = Edited::default();
-                    for (name, text) in ["X1", "Y1", "X2", "Y2"].into_iter().zip(ends) {
-                        edited.add(text_field(ui, shape, name, text, ""));
-                    }
-                    edited
-                }
-            });
-        let edited = edited.inner;
+        fields.follow(editor, shape, &texts);
+        ui.heading(match shape.map(|at| &editor.shapes()[at]) {
+            None => &texts.symbol.properties,
+            Some(Shape::Pin(_)) => &texts.symbol.pin,
+            Some(Shape::Box { .. }) => &texts.shapes.r#box,
+            Some(Shape::Stroke { .. }) => &texts.shapes.line,
+            Some(Shape::Arc { .. }) => &texts.shapes.arc,
+            Some(Shape::Circle { .. }) => &texts.shapes.circle,
+            Some(Shape::Polygon { .. }) => &texts.shapes.polygon,
+            Some(Shape::Text(_)) => &texts.shapes.text,
+        });
+        let edited = fields.rows.show(ui, shape);
         fields.typed |= edited.typed;
         if edited.given_up {
             fields.forget();
@@ -210,86 +197,5 @@ impl NovaApp {
                         }
                     });
             });
-    }
-}
-
-fn symbol_form(
-    ui: &mut egui::Ui,
-    form: &mut SymbolForm,
-    inherited: &SymbolInfo,
-    texts: &Texts,
-) -> Edited {
-    let (words, titles) = (&texts.symbol, &texts.details);
-    let footprint = inherited.footprint.as_deref().unwrap_or_default();
-    // What a part is called without a prefix.
-    let prefix = inherited.prefix.as_deref().unwrap_or("U");
-    let tags = inherited.tags.join(", ");
-    let sheet = data_sheet(inherited).map_or("", |link| &link.target);
-    let mut edited = Edited::default();
-    // What the symbol leaves out it takes over, which is shown as a hint.
-    for (name, text, hint) in [
-        (&words.prefix, &mut form.prefix, prefix),
-        (&titles.description, &mut form.about, ""),
-        (&texts.properties.footprint, &mut form.footprint, footprint),
-        (&titles.keywords, &mut form.tags, &*tags),
-        (&titles.data_sheet, &mut form.data_sheet, sheet),
-        (&words.maker, &mut form.maker, ""),
-        (&words.order_code, &mut form.code, ""),
-    ] {
-        edited.add(text_field(ui, "symbol", name, text, hint));
-    }
-    edited
-}
-
-fn pin_form(ui: &mut egui::Ui, form: &mut PinForm, shape: Option<usize>, texts: &Texts) -> Edited {
-    let (words, titles) = (&texts.symbol, &texts.details);
-    let mut edited = Edited::default();
-    edited.add(text_field(ui, shape, &titles.number, &mut form.number, ""));
-    edited.add(text_field(ui, shape, &titles.name, &mut form.name, ""));
-    let kind = |kind| type_name(kind, &texts.pin_types);
-    edited.add(choice(ui, &titles.kind, &mut form.kind, &PIN_KINDS, kind));
-    let toward = |toward| match toward {
-        Direction::Right => &*words.right,
-        Direction::Left => &*words.left,
-        Direction::Up => &*words.up,
-        Direction::Down => &*words.down,
-    };
-    let title = &words.direction;
-    edited.add(choice(ui, title, &mut form.toward, &DIRECTIONS, toward));
-    for (name, text) in [
-        ("X", &mut form.x),
-        ("Y", &mut form.y),
-        (&*words.length, &mut form.length),
-    ] {
-        edited.add(text_field(ui, shape, name, text, ""));
-    }
-    edited
-}
-
-/// One named value of a few.
-fn choice<'a, T: Copy + PartialEq>(
-    ui: &mut egui::Ui,
-    title: &str,
-    value: &mut T,
-    choices: &[T],
-    name: impl Fn(T) -> &'a str,
-) -> Edited {
-    let title_id = ui.label(title).id;
-    let before = *value;
-    ComboBox::from_id_salt(title)
-        .selected_text(name(*value))
-        .show_ui(ui, |ui| {
-            for &choice in choices {
-                ui.selectable_value(value, choice, name(choice));
-            }
-        })
-        .response
-        .labelled_by(title_id);
-    ui.end_row();
-    let changed = *value != before;
-    Edited {
-        typed: changed,
-        done: changed,
-        given_up: false,
     }
 }

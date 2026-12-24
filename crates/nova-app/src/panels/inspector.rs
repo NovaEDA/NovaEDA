@@ -277,6 +277,15 @@ pub(crate) struct Edited {
 }
 
 impl Edited {
+    /// Of something that is not typed but chosen.
+    pub(super) fn at_once(changed: bool) -> Self {
+        Edited {
+            typed: changed,
+            done: changed,
+            given_up: false,
+        }
+    }
+
     pub(crate) fn add(&mut self, other: Edited) {
         self.typed |= other.typed;
         self.done |= other.done;

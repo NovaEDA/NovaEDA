@@ -1,8 +1,10 @@
 //! The menus, buttons and panels around the sheet.
 
 mod dialogs;
+mod form;
 mod inspector;
 
+pub(crate) use form::{Reader, Rows};
 pub(crate) use inspector::{Edited, arrow_button, text_field};
 
 use std::rc::Rc;

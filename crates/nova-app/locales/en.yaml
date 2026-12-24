@@ -138,12 +138,36 @@ files:
   # What another program gets when it pastes objects of Nova.
   copied: "{count} objects copied in Nova"
 
+# What symbols, footprints and boards are drawn with.
+shapes:
+  line: Line
+  box: Box
+  arc: Arc
+  circle: Circle
+  polygon: Polygon
+  text: Text
+
+# The values of what is drawn.
+values:
+  text: Text
+  size: Size
+  # Which end of a text is at its position.
+  align: Align
+  left: Left
+  middle: Middle
+  right: Right
+  turn: Rotation
+  radius: Radius
+  filled: Filled
+  no_length: "{text}: not a length, such as 2.54, 2.54mm or 100mil"
+  no_size: It must be more than zero
+  no_angle: "{text}: not an angle from 0 to 360 degrees"
+  no_text: The text is empty
+
 # Drawing a symbol of a library.
 symbol:
   # What a screen reader calls the surface it is drawn on.
   canvas: Symbol drawing
-  line: Line
-  box: Box
   pin: Pin
   properties: Symbol
   many: "{count} shapes selected"
@@ -159,7 +183,6 @@ symbol:
   up: Up
   down: Down
   length: Length
-  no_length: "{text}: not a length, such as 2.54, 2.54mm or 100mil"
   # The popup that asks where a symbol goes.
   new: New symbol
   save_as: Save symbol as

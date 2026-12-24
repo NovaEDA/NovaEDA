@@ -1,10 +1,12 @@
 //! The sheet: how it is shown, and what the pointer does on it.
 
+use eframe::egui::emath::Rot2;
+use eframe::egui::epaint::TextShape;
 use eframe::egui::{
-    self, Align2, Color32, FontId, PointerButton, Pos2, Rect, Role, Sense, Stroke, StrokeKind,
+    self, Color32, FontId, Mesh, PointerButton, Pos2, Rect, Role, Sense, Shape, Stroke, StrokeKind,
     Vec2, WidgetInfo,
 };
-use nova_core::Point;
+use nova_core::{Point, slabs};
 use nova_schematic::{Anchor, Drawing, Figure, GRID, Item, Tool, snap};
 
 use crate::app::{Dialog, NovaApp};
@@ -351,6 +353,26 @@ pub(crate) fn paint_grid(painter: &egui::Painter, view: &View, grid: i64, color:
     }
 }
 
+/// Fills the inside of closed lines. What an odd number of them is around is
+/// inside.
+pub(crate) fn fill<L: AsRef<[Point]>>(
+    painter: &egui::Painter,
+    color: Color32,
+    lines: &[L],
+    at: impl Fn(Point) -> Pos2,
+) {
+    let mut mesh = Mesh::default();
+    for slab in slabs(lines) {
+        let first = mesh.vertices.len() as u32;
+        for corner in slab {
+            mesh.colored_vertex(at(corner), color);
+        }
+        mesh.add_triangle(first, first + 1, first + 2);
+        mesh.add_triangle(first, first + 2, first + 3);
+    }
+    painter.add(mesh);
+}
+
 pub(crate) fn paint_item(
     painter: &egui::Painter,
     view: &View,
@@ -392,25 +414,43 @@ pub(crate) fn paint_item(
                 painter.circle_stroke(at(*center), radius, stroke);
             }
         }
+        Figure::Path {
+            points,
+            closed,
+            filled,
+        } => {
+            if *filled {
+                fill(painter, color, &[points], at);
+            }
+            let points = points.iter().map(|point| at(*point)).collect();
+            painter.add(match closed {
+                true => Shape::closed_line(points, stroke),
+                false => Shape::line(points, stroke),
+            });
+        }
         Figure::Text {
             at: position,
             text,
             size,
             anchor,
+            turn,
         } => {
             // In half points, so that zooming does not make endless sizes.
             let size = ((*size as f64 * view.scale) * 2.0).round() as f32 / 2.0;
             if size < 4.0 {
                 return;
             }
-            let align = match anchor {
-                Anchor::Start => Align2::LEFT_BOTTOM,
-                Anchor::Middle => Align2::CENTER_BOTTOM,
-                Anchor::End => Align2::RIGHT_BOTTOM,
+            let galley = painter.layout_no_wrap(text.clone(), FontId::proportional(size), color);
+            let left = match anchor {
+                Anchor::Start => 0.0,
+                Anchor::Middle => galley.size().x / 2.0,
+                Anchor::End => galley.size().x,
             };
             // The letters stand on the point; what hangs below goes under it.
-            let position = at(*position) + Vec2::new(0.0, size * 0.2);
-            painter.text(position, align, text, FontId::proportional(size), color);
+            let corner = Vec2::new(-left, size * 0.2 - galley.size().y);
+            let angle = -(*turn as f32 / 1000.0).to_radians();
+            let corner = at(*position) + Rot2::from_angle(angle) * corner;
+            painter.add(TextShape::new(corner, galley, color).with_angle(angle));
         }
     }
 }

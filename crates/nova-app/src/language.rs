@@ -65,10 +65,15 @@ texts! {
         new_project, untitled, open_project, project, import, importable, export, opened, saved,
         wrote, save_changes, left_out, no_project, over_design, not_written, copied,
     }
+    shapes: ShapeTexts { line, r#box = "box", arc, circle, polygon, text }
+    values: Values {
+        text, size, align, left, middle, right, turn, radius, filled, no_length, no_size, no_angle,
+        no_text,
+    }
     symbol: SymbolTexts {
-        canvas, line, r#box = "box", pin, properties, many, shared, no_pins, prefix, maker,
-        order_code, direction, right, left, up, down, length, no_length, new, save_as,
-        save_as_button, library, libraries, group, groups, name, taken, missing,
+        canvas, pin, properties, many, shared, no_pins, prefix, maker, order_code, direction,
+        right, left, up, down, length, new, save_as, save_as_button, library, libraries, group,
+        groups, name, taken, missing,
     }
     symbols: Symbols { title, search, nothing, footprint }
     details: DetailTexts {
