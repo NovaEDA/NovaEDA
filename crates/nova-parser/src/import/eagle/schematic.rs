@@ -5,14 +5,17 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nova_core::{Groups, Id, LabelKind, Point, Project, Shape, Wire, nets};
+use nova_core::{Groups, Id, Ink, InkShape, LabelKind, Point, Project, Shape, Wire, nets};
 
 use super::library::{Device, Gate, Libraries, Role};
-use super::{Wrong, Xml, children, members, place, spot, text, without_bars};
+use super::{
+    Wrong, Xml, children, curve, drawn_text, is_filled, members, optional, place, spot, text,
+    without_bars,
+};
 use crate::import::build::board::Footprints;
 use crate::import::build::page::{NewLabel, Page, Place, Reach, Unit};
 use crate::import::build::schematic::{Part, finish_schematic, supply_kind, upward_point};
-use crate::import::build::{Ids, Notes, Room, SHEET_DRAWING, SHEET_TEXT, clean, unused};
+use crate::import::build::{FRAME, Ids, Notes, Room, clean, length, unused};
 
 /// The name of the symbol library that is made.
 const LIBRARY: &str = "eagle";
@@ -102,18 +105,30 @@ struct Reader<'a, 'r> {
 
 impl<'a> Reader<'a, '_> {
     fn sheet(&mut self, sheet: Xml<'a>) -> Result<(), Wrong> {
+        let mut page = Page::default();
         for node in children(sheet, "plain").flat_map(|plain| plain.children()) {
-            match node.tag_name().name() {
-                "" => {}
-                "text" => self.notes.left_out(SHEET_TEXT),
-                _ => self.notes.left_out(SHEET_DRAWING),
+            let mut inks = Vec::new();
+            if node.tag_name().name() == "text" {
+                inks.extend(drawn_text(node)?.map(|text| Ink {
+                    shape: InkShape::Text(text),
+                    width: 0,
+                }));
+            } else if let Some(line) = curve(node)? {
+                let width = length(optional(node, "width")?.unwrap_or_default()).max(0);
+                line.downward().add_ink(width, is_filled(node)?, &mut inks);
+                for ink in &mut inks {
+                    ink.width = width;
+                }
+            } else if node.is_element() {
+                self.notes.left_out(FRAME);
             }
+            page.draw(inks, None, &mut self.ids);
         }
         for _ in members(sheet, "moduleinsts", "moduleinst") {
             let why = "Nova does not read the modules of EAGLE yet";
             self.notes.left_out(("module", why));
         }
-        self.pages.push(Page::default());
+        self.pages.push(page);
         for node in members(sheet, "instances", "instance") {
             self.instance(node)?;
         }

@@ -3,7 +3,8 @@
 use std::collections::HashSet;
 
 use nova_core::{
-    Area, Direction, Id, LabelKind, NoConnect, PlacedSymbol, Point, PointIndex, Shape, Wire,
+    Area, Direction, Id, Ink, InkShape, LabelKind, NoConnect, PlacedSymbol, Point, PointIndex,
+    Shape, Sketch, Wire,
 };
 
 use super::Ids;
@@ -121,6 +122,7 @@ pub(crate) struct Page {
     pub(crate) wires: Vec<(Id, Wire)>,
     pub(crate) labels: Vec<NewLabel>,
     pub(crate) no_connects: Vec<(Id, NoConnect)>,
+    pub(crate) sketches: Vec<(Id, Sketch)>,
 }
 
 impl Page {
@@ -134,9 +136,14 @@ impl Page {
         let wires = (self.wires.iter()).flat_map(|(_, wire)| [wire.from, wire.to]);
         let labels = self.labels.iter().map(|label| label.at);
         let marks = self.no_connects.iter().map(|(_, mark)| mark.at);
+        let sketches = (self.sketches.iter()).flat_map(|(_, sketch)| match &sketch.ink.shape {
+            InkShape::Text(text) => text.corners().to_vec(),
+            shape => shape.points(),
+        });
         let all = (shapes.chain(units).chain(wires))
             .chain(labels)
-            .chain(marks);
+            .chain(marks)
+            .chain(sketches);
         Area::around(all).map(|area| (area.from, area.to))
     }
 
@@ -167,6 +174,7 @@ impl Page {
         self.wires.extend(other.wires);
         self.labels.extend(other.labels);
         self.no_connects.extend(other.no_connects);
+        self.sketches.extend(other.sketches);
     }
 
     fn shift(&mut self, by: Point) {
@@ -182,6 +190,22 @@ impl Page {
         }
         for (_, mark) in &mut self.no_connects {
             mark.at = plus(mark.at, by);
+        }
+        for (_, sketch) in &mut self.sketches {
+            sketch.ink.shape = sketch.ink.shape.map(|point| plus(point, by));
+        }
+    }
+
+    /// Adds what is drawn on the sheet. A line without a width is as wide as
+    /// others.
+    pub(crate) fn draw(&mut self, inks: Vec<Ink>, wanted: Option<&str>, ids: &mut Ids) {
+        let mut wanted = wanted;
+        for mut ink in inks {
+            if matches!(ink.shape, InkShape::Text(_)) {
+                ink.width = 0;
+            }
+            self.sketches
+                .push((ids.take(wanted.take()), Sketch { ink }));
         }
     }
 

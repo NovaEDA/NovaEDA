@@ -3,9 +3,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use nova_core::{
-    Align, Barred, Caption, Contour, InkShape, Joint, LabelKind, LandKind, LandShape, Layer,
-    Limits, Making, Net, NetClass, Part, Plane, Point, Shape, Side, Size, Sizes, Text, Via,
-    check_design, erc, is_inside, nets,
+    Align, Barred, Caption, Contour, Dimension, Drawing, Ink, InkShape, Joint, LabelKind, LandKind,
+    LandShape, Layer, Limits, Making, Measure, Net, NetClass, Part, Plane, Point, Shape, Side,
+    Size, Sizes, Text, Via, check_design, erc, is_inside, nets,
 };
 use nova_parser::import::{ImportedDesign, import_design, save_design};
 use nova_parser::parser::project::open_project;
@@ -156,14 +156,139 @@ fn takes_over_a_sheet() {
     let ground = schematic.labels.values().find(|label| label.name == "GND");
     assert_eq!(ground.unwrap().kind, LabelKind::Ground);
     assert_eq!(schematic.no_connects.len(), 1);
+    assert_eq!(schematic.sketches.len(), 1);
+}
+
+/// What is drawn on the sheet with these items.
+fn sketched(items: &str) -> (Vec<Ink>, Vec<String>) {
+    let dir = TempDir::new();
+    dir.write("a.kicad_sch", &sheet(items));
+    let design = dir.import("a.kicad_sch");
+    let sketches = design.project.schematic.sketches.into_values();
+    (sketches.map(|sketch| sketch.ink).collect(), design.notes)
+}
+
+fn written(items: &str) -> Text {
+    let (inks, _) = sketched(items);
+    let texts = inks.into_iter().filter_map(|ink| match ink.shape {
+        InkShape::Text(text) => Some(text),
+        _ => None,
+    });
+    let texts: Vec<Text> = texts.collect();
+    let [text] = &texts[..] else {
+        panic!("{texts:?}");
+    };
+    text.clone()
+}
+
+#[test]
+fn takes_over_what_is_drawn_on_a_sheet() {
+    let stroke = "(stroke (width 0.3) (type dash)) (fill (type none))";
+    let plain = "(stroke (width 0) (type default)) (fill (type none))";
+    let items = [
+        format!("(polyline (pts (xy 0 0) (xy 10 0) (xy 10 5)) {stroke} (uuid \"b\"))"),
+        format!("(rectangle (start 20 0) (end 30 5) {plain})"),
+        format!("(circle (center 40 5) (radius 2) {plain})"),
+        format!("(arc (start 50 0) (mid 52 1) (end 54 0) {plain})"),
+        "(polyline (pts (xy 60 0) (xy 62 0) (xy 62 2) (xy 60 0)) (stroke (width 0)) \
+         (fill (type outline)))"
+            .to_string(),
+        "(image (at 0 0))".to_string(),
+    ];
+    let (inks, notes) = sketched(&items.concat());
+    assert_eq!(inks.len(), 6, "{inks:?}");
+    let has = |shape: InkShape, width: i64| {
+        let ink = Ink { shape, width };
+        assert!(inks.contains(&ink), "{ink:?} is not in {inks:?}");
+    };
+    let line = |from, to| InkShape::Line { from, to };
+    has(line(mm(0.0, 0.0), mm(10.0, 0.0)), 300_000);
+    has(line(mm(10.0, 0.0), mm(10.0, 5.0)), 300_000);
+    // One without a width is as wide as other lines.
+    let polygon = |contour, filled| InkShape::Polygon { contour, filled };
+    let around = Contour::rectangle(mm(20.0, 0.0), mm(30.0, 5.0));
+    has(polygon(around, false), 0);
+    let circle = InkShape::Circle {
+        at: mm(40.0, 5.0),
+        radius: 2_000_000,
+        filled: false,
+    };
+    has(circle, 0);
+    let arc = InkShape::Arc {
+        from: mm(50.0, 0.0),
+        over: mm(52.0, 1.0),
+        to: mm(54.0, 0.0),
+    };
+    has(arc, 0);
+    let corners = [mm(60.0, 0.0), mm(62.0, 0.0), mm(62.0, 2.0)];
+    has(polygon(Contour::polygon(corners), true), 0);
+    let notes = notes.join("\n");
+    assert!(notes.contains("left out 1 picture"), "{notes}");
+}
+
+#[test]
+fn texts_of_a_sheet_are_where_they_were() {
+    let text = |at: &str, justify: &str| {
+        written(&format!(
+            "(text \"one\\ntwo\" (at {at}) (effects (font (size 1.4 1.4)) {justify}))"
+        ))
+    };
+    // Its letters stand on the point, the last line lowest: a line is 2.4 high.
+    let bottom = text("10 20 0", "(justify left bottom)");
+    assert_eq!(bottom.text, "one\ntwo");
+    assert_eq!((bottom.align, bottom.size), (Align::Left, 1_400_000));
+    assert_eq!(bottom.at, mm(10.0, 20.0 - 0.7 - 2.4));
+    assert_eq!(text("10 20 0", "").at, mm(10.0, 20.0 - 1.2));
+    let top = text("10 20 0", "(justify right top)");
+    assert_eq!((top.at, top.align), (mm(10.0, 20.7), Align::Right));
+    // One that leads up has its lines beside each other.
+    let up = text("10 20 90", "(justify left top)");
+    assert_eq!((up.at, up.turn), (mm(10.7, 20.0), 90_000));
+    // None is upside down: only the side changes, which the file says as well.
+    let back = text("10 20 180", "(justify right)");
+    assert_eq!((back.turn, back.align), (0, Align::Right));
+    assert_eq!(text("10 20 270", "").turn, 90_000);
+}
+
+#[test]
+fn a_text_in_a_box_has_the_box_around_it() {
+    let effects = "(effects (font (size 1 1)) (justify left top))";
+    let framed =
+        "(at 10 10 0) (size 20 8) (margins 1 2 1 1) (stroke (width 0.2)) (fill (type none))";
+    let (inks, _) = sketched(&format!("(text_box \"hello\" {framed} {effects})"));
+    let around = InkShape::Polygon {
+        contour: Contour::rectangle(mm(10.0, 10.0), mm(30.0, 18.0)),
+        filled: false,
+    };
     assert!(
-        design
-            .notes
-            .iter()
-            .any(|note| note.contains("left out 1 text")),
-        "{:?}",
-        design.notes
+        inks.iter()
+            .any(|ink| (&ink.shape, ink.width) == (&around, 200_000))
     );
+    let text = written(&format!("(text_box \"hello\" {framed} {effects})"));
+    assert_eq!((text.at, text.align), (mm(11.0, 12.5), Align::Left));
+    // What does not fit in a line goes on in the next one.
+    let long = "word ".repeat(20);
+    let text = written(&format!("(text_box \"{long}\" {framed} {effects})"));
+    let lines: Vec<&str> = text.text.lines().collect();
+    assert!(
+        lines.len() > 3 && lines.iter().all(|line| line.len() < 40),
+        "{lines:?}"
+    );
+    // In the middle, and upward along the left side.
+    let turned = framed.replace("(at 10 10 0)", "(at 10 10 90)");
+    let text = written(&format!(
+        "(text_box \"up\" {turned} (effects (font (size 1 1)) (justify top)))"
+    ));
+    assert_eq!((text.turn, text.align), (90_000, Align::Middle));
+    assert_eq!(text.at, mm(12.5, 14.0));
+    // A table is as many boxes.
+    let cell = |x: i32| format!("(table_cell \"c{x}\" (at {x} 0 0) (size 5 5) {effects})");
+    let (inks, _) = sketched(&format!(
+        "(table (column_count 2) (cells {} {}))",
+        cell(0),
+        cell(5)
+    ));
+    assert_eq!(inks.len(), 4);
 }
 
 #[test]
@@ -680,6 +805,147 @@ fn takes_over_what_is_drawn_on_a_board() {
     let copper = drawn(Plane::Copper(Layer::Inner(1)));
     assert_eq!((copper.net.as_deref(), copper.ink.width), (Some("A"), 0));
     assert_eq!(board.drawings.len(), 3);
+}
+
+#[test]
+fn takes_over_the_dimensions_of_a_board() {
+    let dir = TempDir::new();
+    let dimension = |kind: &str, layer: &str, ends: &str, more: &str| {
+        format!(
+            "(dimension (type {kind}) (layer \"{layer}\") (pts {ends}) {more} \
+             (gr_text \"says\" (at 1 1) (layer \"{layer}\") (effects (font (size 1.5 1.5) (thickness 0.3)))) \
+             (style (thickness 0.2) (arrow_length 1.27)))"
+        )
+    };
+    let format = "(format (prefix \"\") (suffix \"\") (units 3) (units_format 1) (precision 4))";
+    let items = [
+        dimension(
+            "aligned",
+            "Dwgs.User",
+            "(xy 0 0) (xy 10 0)",
+            &format!("(height -5) {format}"),
+        ),
+        dimension(
+            "orthogonal",
+            "F.SilkS",
+            "(xy 0 0) (xy 20 8)",
+            "(height 3) (orientation 0)",
+        ),
+        dimension(
+            "orthogonal",
+            "F.SilkS",
+            "(xy 0 0) (xy 20 8)",
+            "(height 3) (orientation 1)",
+        ),
+        dimension(
+            "radial",
+            "B.SilkS",
+            "(xy 5 5) (xy 9 5)",
+            "(leader_length 2)",
+        ),
+    ];
+    let board = |items: &str| {
+        let text = format!("(kicad_pcb (version 20240108) {items})");
+        import_design(dir.write("a.kicad_pcb", &text)).unwrap()
+    };
+    let design = board(&items.concat());
+    let mut known: Vec<Dimension> = design.project.board.dimensions.into_values().collect();
+    known.sort_by_key(|own| own.length());
+    let expected = |plane, measure, from, to, away| Dimension {
+        plane,
+        measure,
+        from,
+        to,
+        away,
+        size: 1_500_000,
+        width: 200_000,
+    };
+    let (origin, corner) = (mm(0.0, 0.0), mm(20.0, 8.0));
+    let print = Plane::Ink(Side::Top);
+    let round = Plane::Ink(Side::Bottom);
+    let wanted = [
+        expected(
+            round,
+            Measure::Radius,
+            mm(5.0, 5.0),
+            mm(9.0, 5.0),
+            2_000_000,
+        ),
+        expected(print, Measure::Upright, origin, corner, 3_000_000),
+        expected(
+            Plane::Note,
+            Measure::Direct,
+            origin,
+            mm(10.0, 0.0),
+            -5_000_000,
+        ),
+        expected(print, Measure::Level, origin, corner, 3_000_000),
+    ];
+    assert_eq!(known, wanted);
+
+    // What says something of its own, or is no size, is only drawn.
+    let own = "(height 2) (format (override_value \"wide\"))";
+    let items = [
+        dimension("aligned", "Dwgs.User", "(xy 0 0) (xy 10 0)", own),
+        dimension("leader", "Dwgs.User", "(xy 0 0) (xy 10 0)", ""),
+        dimension("center", "Dwgs.User", "(xy 0 0) (xy 3 0)", ""),
+        dimension("aligned", "F.Cu", "(xy 0 0) (xy 10 0)", "(height 2)"),
+        "(dimension 40 (width 0.1) (layer Dwgs.User) (gr_text \"40 mm\" (at 20 0) (layer Dwgs.User) \
+         (effects (font (size 1 1) (thickness 0.15)))) (feature1 (pts (xy 0 0) (xy 0 5))) \
+         (crossbar (pts (xy 0 5) (xy 40 5))))"
+            .to_string(),
+    ];
+    let design = board(&items.concat());
+    let board = &design.project.board;
+    assert_eq!(board.dimensions.len(), 0);
+    let texts = board
+        .drawings
+        .values()
+        .filter_map(|own| match &own.ink.shape {
+            InkShape::Text(text) => Some(text.text.as_str()),
+            _ => None,
+        });
+    let mut texts: Vec<&str> = texts.collect();
+    texts.sort();
+    assert_eq!(texts, ["10", "40 mm", "says", "says"]);
+    let on_copper = |own: &&Drawing| own.plane == Plane::Copper(Layer::Top);
+    assert!(board.drawings.values().filter(on_copper).count() > 3);
+    let cross = InkShape::Line {
+        from: mm(0.0, -3.0),
+        to: mm(0.0, 3.0),
+    };
+    assert!(board.drawings.values().any(|own| own.ink.shape == cross));
+    let across = InkShape::Line {
+        from: mm(0.0, 5.0),
+        to: mm(40.0, 5.0),
+    };
+    assert!(board.drawings.values().any(|own| own.ink.shape == across));
+}
+
+#[test]
+fn a_text_in_a_box_on_a_board_stays() {
+    let dir = TempDir::new();
+    let text = "(kicad_pcb (version 20240108) (gr_text_box \"in\" (start 0 0) (end 10 5) (margins 1 1 1 1) \
+        (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15)) (justify left top)) (border yes) \
+        (stroke (width 0.1) (type solid))) (gr_text_box \"out\" (pts (xy 0 0) (xy 3 4) (xy -1 7) (xy -4 3)) \
+        (angle 306.87) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))) (border no)) \
+        (image (at 0 0) (layer \"F.SilkS\")))";
+    let design = import_design(dir.write("a.kicad_pcb", text)).unwrap();
+    let board = &design.project.board;
+    let texts = board
+        .drawings
+        .values()
+        .filter_map(|own| match &own.ink.shape {
+            InkShape::Text(text) => Some((text.text.as_str(), text.at)),
+            _ => None,
+        });
+    let texts: BTreeMap<&str, Point> = texts.collect();
+    assert_eq!((texts["in"], board.drawings.len()), (mm(1.0, 1.5), 3));
+    // In the middle of the one that is turned.
+    let middle = texts["out"];
+    assert!((middle.x + 500_000).abs() < 10_000 && (middle.y - 3_500_000).abs() < 10_000);
+    let notes = design.notes.join("\n");
+    assert!(notes.contains("left out 1 picture"), "{notes}");
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! The lines and curves of the files of other programs.
 
-use nova_core::{Align, Contour, Ink, InkShape, Point, Shape, Text};
+use nova_core::{Align, Contour, Ink, InkShape, Point, Shape, Text, beside};
 
 use super::build::{length, point};
 
@@ -183,10 +183,36 @@ pub(super) fn bezier([a, b, c, d]: [Spot; 4]) -> Curve {
     Curve::Open(spots.collect())
 }
 
+/// Which part of a text is at its position, seen from top to bottom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Rise {
+    Top,
+    Middle,
+    Bottom,
+}
+
+impl Rise {
+    /// The text at the same place as Nova has it: in the middle of its first
+    /// line.
+    pub(super) fn of(self, text: Text) -> Text {
+        let others = text.text.matches('\n').count() as i64;
+        let others = text.pitch().saturating_mul(others);
+        let up = match self {
+            Rise::Top => -text.size / 2,
+            Rise::Middle => others / 2,
+            Rise::Bottom => others.saturating_add(text.size / 2),
+        };
+        Text {
+            at: beside(text.at, text.turn, 0, up.saturating_neg()),
+            ..text
+        }
+    }
+}
+
 /// A text, unless there is nothing to read or it stands for something else,
 /// such as `${REFERENCE}`.
 pub(super) fn text(says: &str, at: Spot, align: Align, size: f64, turn: u32) -> Option<Text> {
-    let text = super::build::clean(says);
+    let text = super::build::clean_lines(says);
     let size = length(size);
     let is_text = size > 0 && !text.trim().is_empty() && !text.contains("${");
     is_text.then(|| Text {

@@ -3,19 +3,20 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use nova_core::{Id, NoConnect, PinKind, Point, PointIndex, Project, Shape, Wire};
+use nova_core::{Id, Ink, InkShape, NoConnect, PinKind, Point, PointIndex, Project, Shape, Wire};
 
 use super::board::id_of;
 use super::buses::Buses;
-use super::footprints::{read_footprint, short_name};
+use super::footprints::{angle, pen, read_footprint, short_name};
 use super::names::{net_name, plain_name, scoped};
 use super::symbols::{Drawing, UnitDrawing, add_properties, drawing, info_of};
-use super::{children, find, is_yes, list, number, pair, points, word};
+use super::texts::{text, text_box};
+use super::{children, find, is_filled, is_yes, list, number, pair, points, sheet_curve, word};
 use crate::import::build::board::Footprints;
 use crate::import::build::page::{NewLabel, Page, Place, Reach, Unit};
 use crate::import::build::schematic::{NetName, Part, finish_schematic, supply_kind};
 use crate::import::build::{
-    Ids, NOT_FITTED, Notes, Room, SHEET_DRAWING, SHEET_TEXT, clean, millidegrees, point, unused,
+    Ids, NOT_FITTED, Notes, PICTURE, Room, clean, millidegrees, point, unused,
 };
 use crate::import::{ImportError, read as read_file};
 use crate::parser::sexpr::{self, Node, ParseError};
@@ -27,6 +28,38 @@ const LIBRARY: &str = "kicad";
 /// How many sheets are read. Sheets that use each other several times can
 /// stand for more than anyone could look at.
 const MOST_SHEETS: usize = 1000;
+
+/// What something draws on a sheet that is there only for the reader.
+fn drawn(node: &Node, name: &str, items: &[Node]) -> Result<Vec<Ink>, ParseError> {
+    let mut inks = Vec::new();
+    match name {
+        "text" => {
+            // None is upside down.
+            let text = text(node, items, angle(items)? % 180_000)?;
+            inks.extend(text.map(|text| Ink {
+                shape: InkShape::Text(text),
+                width: 0,
+            }));
+        }
+        "text_box" => inks = text_box(node, items, true)?,
+        "table" => {
+            let cells = find(items, "cells").unwrap_or_default();
+            for (node, items) in children(cells, "table_cell") {
+                inks.extend(text_box(node, items, true)?);
+            }
+        }
+        _ => {
+            if let Some(curve) = sheet_curve(node, name, items)? {
+                let width = pen(items)?.max(0);
+                curve.add_ink(width, is_filled("", items), &mut inks);
+                for ink in &mut inks {
+                    ink.width = width;
+                }
+            }
+        }
+    }
+    Ok(inks)
+}
 
 /// Reads the schematic whose first sheet is `file` into the project. Returns
 /// the symbols by their path, such as `/<sheet>/<symbol>`.
@@ -251,13 +284,11 @@ impl Reader<'_> {
                     }
                     inner.push(sheet);
                 }
-                "text" | "text_box" | "table" => {
-                    self.notes.left_out(SHEET_TEXT);
+                "image" => self.notes.left_out(PICTURE),
+                _ => {
+                    let inks = drawn(node, name, items)?;
+                    page.draw(inks, id_of(items), &mut self.ids);
                 }
-                "polyline" | "arc" | "circle" | "rectangle" | "bezier" | "image" | "rule_area" => {
-                    self.notes.left_out(SHEET_DRAWING);
-                }
-                _ => {}
             }
         }
         self.look_for_touching(&page, &junctions);

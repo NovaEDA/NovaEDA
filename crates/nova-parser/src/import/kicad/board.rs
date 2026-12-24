@@ -7,12 +7,14 @@ use nova_core::{
     Zone,
 };
 
+use super::dimensions::{self, Measured};
 use super::footprints::{Seen, angle, footprint, layer, pen, short_name};
 use super::names::board_net_name;
-use super::{children, curve, effects, find, is_filled, is_yes, list, number, pair, rules, word};
+use super::texts::{self, effects, text_box};
+use super::{children, curve, find, is_filled, is_yes, list, number, pair, rules, word};
 use crate::import::build::board::{Footprints, add_tracks, caption, cut};
 use crate::import::build::{
-    EMPTY_ZONE, Ids, MASK_DRAWING, Notes, ODD_DRAWING, clean, clean_number, length, point,
+    EMPTY_ZONE, Ids, MASK_DRAWING, Notes, PICTURE, clean, clean_number, length, point,
 };
 use crate::import::curves::{self, Curve};
 use crate::parser::sexpr::{self, FileError, Node, ParseError, Value};
@@ -142,8 +144,37 @@ impl Reader<'_> {
             },
             "via" => self.via(node, items),
             "zone" => self.zone(node, items, false),
-            "gr_text_box" | "table" | "dimension" | "image" => {
-                self.notes.left_out(ODD_DRAWING);
+            "gr_text_box" => {
+                let Some(plane) = self.plane(items) else {
+                    return Ok(());
+                };
+                self.draw(node, items, plane, text_box(node, items, false)?)
+            }
+            "table" => {
+                let Some(plane) = self.plane(items) else {
+                    return Ok(());
+                };
+                let cells = find(items, "cells").unwrap_or_default();
+                for (node, items) in children(cells, "table_cell") {
+                    self.draw(node, items, plane, text_box(node, items, false)?)?;
+                }
+                Ok(())
+            }
+            "dimension" => {
+                let Some(plane) = self.plane(items) else {
+                    return Ok(());
+                };
+                match dimensions::read(node, items, plane)? {
+                    Measured::Dimension(dimension) => {
+                        let id = self.ids.take(id_of(items));
+                        self.board.dimensions.insert(id, dimension);
+                        Ok(())
+                    }
+                    Measured::Drawn(inks) => self.draw(node, items, plane, inks),
+                }
+            }
+            "image" => {
+                self.notes.left_out(PICTURE);
                 Ok(())
             }
             _ => match name.strip_prefix("gr_") {
@@ -318,21 +349,17 @@ impl Reader<'_> {
 
     /// Reads a `gr_…` thing: a line at the edge of the board, or a drawing.
     fn drawing(&mut self, node: &Node, kind: &str, items: &[Node]) -> Result<(), ParseError> {
-        let name = layer(items).unwrap_or_default();
-        if name == "Edge.Cuts" {
+        if layer(items) == Some("Edge.Cuts") {
             self.edges.extend(curve(node, kind, items)?);
             return Ok(());
         }
-        let Some(plane) = plane(name) else {
-            self.notes.left_out(MASK_DRAWING);
+        let Some(plane) = self.plane(items) else {
             return Ok(());
         };
         let mut inks: Vec<Ink> = Vec::new();
         if kind == "text" {
             let effects = effects(items)?;
-            let says = items.first().and_then(word).unwrap_or_default();
-            let at = pair(node, items, "at")?;
-            let text = curves::text(says, at, effects.align, effects.size, angle(items)?);
+            let text = texts::text(node, items, angle(items)?)?;
             // Seen from the front it leads the other way.
             let text = text.map(|text| match effects.is_mirrored {
                 true => text.turned(180_000, false),
@@ -345,6 +372,26 @@ impl Reader<'_> {
         } else if let Some(curve) = curve(node, kind, items)? {
             curve.add_ink(pen(items)?, is_filled(kind, items), &mut inks);
         }
+        self.draw(node, items, plane, inks)
+    }
+
+    /// The plane that something drawn is on, unless Nova has none like it.
+    fn plane(&mut self, items: &[Node]) -> Option<Plane> {
+        let plane = plane(layer(items).unwrap_or_default());
+        if plane.is_none() {
+            self.notes.left_out(MASK_DRAWING);
+        }
+        plane
+    }
+
+    /// Puts what is drawn with a pen on the board.
+    fn draw(
+        &mut self,
+        node: &Node,
+        items: &[Node],
+        plane: Plane,
+        inks: Vec<Ink>,
+    ) -> Result<(), ParseError> {
         let net = match plane {
             Plane::Copper(_) => {
                 self.layers(items);

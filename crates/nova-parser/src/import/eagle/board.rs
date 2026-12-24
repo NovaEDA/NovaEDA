@@ -3,8 +3,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use nova_core::{
-    Barred, Board, Caption, Drawing, Id, Ink, InkShape, Joint, Keepout, Layer, Part, Plane, Point,
-    Side, Text, Track, Via, Zone,
+    Barred, Board, Caption, Dimension, Drawing, Id, Ink, InkShape, Joint, Keepout, Layer, Measure,
+    Part, Plane, Point, Side, Text, Track, Via, Zone,
 };
 
 use super::library::{Libraries, hole};
@@ -16,7 +16,7 @@ use super::{
 use crate::import::build::board::{Footprints, add_tracks, caption, cut};
 use crate::import::build::schematic::upward_point;
 use crate::import::build::{
-    EMPTY_ZONE, Ids, MASK_DRAWING, NOT_FITTED, Notes, ODD_DRAWING, clean, clean_number, length,
+    ARROW, EMPTY_ZONE, FRAME, Ids, MASK_DRAWING, NOT_FITTED, Notes, clean, clean_number, length,
 };
 use crate::import::curves::Curve;
 
@@ -100,7 +100,7 @@ impl<'a> Reader<'a, '_> {
         }
         let Some(number) = node.attribute("layer") else {
             if !kind.is_empty() {
-                self.notes.left_out(ODD_DRAWING);
+                self.notes.left_out(FRAME);
             }
             return Ok(());
         };
@@ -147,7 +147,16 @@ impl<'a> Reader<'a, '_> {
             _ => self.layers.find(number).map_or(Plane::Note, Plane::Copper),
         };
         let mut inks: Vec<Ink> = Vec::new();
-        if kind == "text" {
+        if kind == "dimension" {
+            match dimension(node, plane)? {
+                Some(dimension) if matches!(plane, Plane::Copper(_)) => inks = dimension.inks(),
+                Some(dimension) => {
+                    let id = self.ids.take(None);
+                    self.board.dimensions.insert(id, dimension);
+                }
+                None => self.notes.left_out(ARROW),
+            }
+        } else if kind == "text" {
             let says = node.text().unwrap_or_default();
             let ratio = optional(node, "ratio")?.unwrap_or(8.0) / 100.0;
             // Texts such as `>DRAWING_NAME` stand for something else.
@@ -168,7 +177,7 @@ impl<'a> Reader<'a, '_> {
             let width = length(optional(node, "width")?.unwrap_or_default());
             line.add_ink(width, is_filled(node)?, &mut inks);
         } else {
-            self.notes.left_out(ODD_DRAWING);
+            self.notes.left_out(FRAME);
         }
         for ink in inks {
             let net = None;
@@ -327,6 +336,43 @@ impl<'a> Reader<'a, '_> {
         self.board.zones.insert(self.ids.take(None), zone);
         Ok(())
     }
+}
+
+/// Reads `<dimension x1="0" y1="0" x2="9" y2="0" x3="4" y3="5" textsize="1.27"
+/// layer="47" dtype="horizontal"/>`. The third point is on its line. `None` for
+/// one that is only an arrow.
+fn dimension(node: Xml, plane: Plane) -> Result<Option<Dimension>, Wrong> {
+    /// The width of a line that the file gives none.
+    const LINE: f64 = 0.13;
+    let measure = match node.attribute("dtype").unwrap_or("parallel") {
+        "parallel" => Measure::Direct,
+        "horizontal" => Measure::Level,
+        "vertical" => Measure::Upright,
+        "radius" => Measure::Radius,
+        "diameter" => Measure::Diameter,
+        _ => return Ok(None),
+    };
+    let [from, to, line] =
+        [("x1", "y1"), ("x2", "y2"), ("x3", "y3")].map(|(x, y)| spot(node, x, y).map(upward_point));
+    let (mut from, to) = (from?, to?);
+    if measure == Measure::Diameter {
+        // Both points are on the edge.
+        from = Point {
+            x: from.x / 2 + to.x / 2,
+            y: from.y / 2 + to.y / 2,
+        };
+    }
+    let mut dimension = Dimension {
+        plane,
+        measure,
+        from,
+        to,
+        away: 0,
+        size: length(number(node, "textsize")?).max(1),
+        width: length(optional(node, "width")?.unwrap_or(LINE)).max(1),
+    };
+    dimension.away = dimension.away_at(line?);
+    Ok(Some(dimension))
 }
 
 /// The caption as the footprint of the part has it, if it is given as it is on

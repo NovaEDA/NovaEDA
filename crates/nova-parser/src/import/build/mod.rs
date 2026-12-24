@@ -55,9 +55,9 @@ pub(super) const MASK_DRAWING: Loss = (
     "drawing",
     "on the solder mask, paste or glue, which Nova makes of the lands",
 );
-pub(super) const ODD_DRAWING: Loss = ("picture, table or dimension", "a Nova board has none");
-pub(super) const SHEET_TEXT: Loss = ("text", "a Nova schematic has only parts and nets");
-pub(super) const SHEET_DRAWING: Loss = ("drawing", "a Nova schematic has only parts and nets");
+pub(super) const PICTURE: Loss = ("picture", "a Nova design has only lines and texts");
+pub(super) const FRAME: Loss = ("frame", "Nova draws none around a sheet");
+pub(super) const ARROW: Loss = ("arrow", "a Nova board has only dimensions");
 
 /// Said if a part has a mark that it is not to be fitted.
 pub(super) const NOT_FITTED: &str =
@@ -160,6 +160,14 @@ pub(super) fn clean(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
+}
+
+/// Text on as many lines as it has, without other characters that no file
+/// holds.
+pub(super) fn clean_lines(text: &str) -> String {
+    let lines = text.trim_end().split('\n');
+    let lines = lines.map(|line| clean(line.trim_end_matches('\r')));
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// The number of a pin or a land, which a Nova file has without quotes.

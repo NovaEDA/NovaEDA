@@ -3,9 +3,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use nova_core::{
-    Align, Barred, Caption, Contour, Direction, InkShape, Joint, LabelKind, LandKind, LandShape,
-    Layer, Limits, Net, NetClass, PinKind, Plane, Point, Shape, Side, Sizes, Text, Via, Zone,
-    check_design, nets, text_width,
+    Align, Barred, Caption, Contour, Direction, Ink, InkShape, Joint, LabelKind, LandKind,
+    LandShape, Layer, Limits, Measure, Net, NetClass, PinKind, Plane, Point, Shape, Side, Sizes,
+    Text, Via, Zone, check_design, nets, text_width,
 };
 use nova_parser::import::{ImportedDesign, import_design, save_design};
 use nova_parser::parser::project::open_project;
@@ -652,6 +652,129 @@ fn takes_over_the_copper_of_a_board() {
     for note in ["1 drawing: on the solder mask", "hatched"] {
         assert!(notes.contains(note), "{note}: {notes}");
     }
+}
+
+#[test]
+fn takes_over_what_is_drawn_on_a_sheet() {
+    let dir = TempDir::new();
+    let plain = r#"<plain><text x="10" y="5" size="2" layer="97">Hello
+there</text><wire x1="0" y1="0" x2="5" y2="0" width="0.3" layer="97" curve="180"/>
+<rectangle x1="1" y1="1" x2="2" y2="2" layer="97"/><frame x1="0" y1="0" x2="9" y2="9" columns="8" rows="5" layer="94"/></plain>"#;
+    let text = schematic(
+        &resistor("R1"),
+        &[(&instance("R1", "G$1", 0.0, 0.0, "R0"), "")],
+    );
+    dir.write("a.sch", text.replacen("<plain/>", plain, 1));
+    let design = import_design(dir.0.join("a.sch")).unwrap();
+    let sketches = design.project.schematic.sketches.values();
+    let inks: Vec<&Ink> = sketches.map(|sketch| &sketch.ink).collect();
+    assert_eq!(inks.len(), 3, "{inks:?}");
+    let text = inks.iter().find_map(|ink| match &ink.shape {
+        InkShape::Text(text) => Some(text),
+        _ => None,
+    });
+    let text = text.unwrap();
+    // The lower line stands on the point.
+    assert_eq!(
+        (&*text.text, text.at.x, text.align),
+        ("Hello\nthere", 10_000_000, Align::Left)
+    );
+    assert!(text.at.y < -8_000_000, "{:?}", text.at);
+    let is_arc = |ink: &&&Ink| matches!(ink.shape, InkShape::Arc { .. }) && ink.width == 300_000;
+    assert!(inks.iter().any(|ink| is_arc(&ink)));
+    assert!(inks.iter().any(|ink| ink.shape.is_filled()));
+    let notes = design.notes.join("\n");
+    assert!(notes.contains("left out 1 frame"), "{notes}");
+}
+
+#[test]
+fn takes_over_the_dimensions_of_a_board() {
+    let dir = TempDir::new();
+    let own = |kind: &str, ends: &str| {
+        format!("<dimension {ends} textsize=\"1.27\" layer=\"47\" {kind}/>")
+    };
+    let ends = "x1=\"0\" y1=\"0\" x2=\"10\" y2=\"0\" x3=\"5\" y3=\"4\"";
+    let plain = [
+        own("", ends),
+        own("dtype=\"horizontal\" width=\"0.2\"", ends),
+        own(
+            "dtype=\"vertical\"",
+            "x1=\"0\" y1=\"0\" x2=\"0\" y2=\"7\" x3=\"-3\" y3=\"2\"",
+        ),
+        own(
+            "dtype=\"diameter\"",
+            "x1=\"-2\" y1=\"0\" x2=\"2\" y2=\"0\" x3=\"3\" y3=\"0\"",
+        ),
+        own(
+            "dtype=\"radius\"",
+            "x1=\"1\" y1=\"0\" x2=\"2\" y2=\"0\" x3=\"3\" y3=\"0\"",
+        ),
+        own("dtype=\"leader\"", ends),
+    ];
+    let board = format!("<board><plain>{}</plain></board>", plain.concat());
+    dir.write("a.brd", file(&board));
+    let design = import_design(dir.0.join("a.brd")).unwrap();
+    let known = design.project.board.dimensions.values();
+    let mut known: Vec<_> = known
+        .map(|own| {
+            (
+                own.measure,
+                own.text(),
+                own.from,
+                own.to,
+                own.away,
+                own.width,
+            )
+        })
+        .collect();
+    known.sort_by_key(|own| own.0);
+    let (origin, end) = (mm(0.0, 0.0), mm(10.0, 0.0));
+    let usual = 130_000;
+    let expected = [
+        (
+            Measure::Level,
+            "10".to_string(),
+            origin,
+            end,
+            -4_000_000,
+            200_000,
+        ),
+        (
+            Measure::Upright,
+            "7".to_string(),
+            origin,
+            mm(0.0, -7.0),
+            -3_000_000,
+            usual,
+        ),
+        (
+            Measure::Direct,
+            "10".to_string(),
+            origin,
+            end,
+            -4_000_000,
+            usual,
+        ),
+        (
+            Measure::Radius,
+            "R1".to_string(),
+            mm(1.0, 0.0),
+            mm(2.0, 0.0),
+            1_000_000,
+            usual,
+        ),
+        (
+            Measure::Diameter,
+            "\u{2300}4".to_string(),
+            origin,
+            mm(2.0, 0.0),
+            1_000_000,
+            usual,
+        ),
+    ];
+    assert_eq!(known, expected);
+    let notes = design.notes.join("\n");
+    assert!(notes.contains("left out 1 arrow"), "{notes}");
 }
 
 #[test]

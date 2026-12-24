@@ -109,6 +109,7 @@ pub(crate) fn finish_schematic(
     }
     schematic.wires = page.wires.into_iter().collect();
     schematic.no_connects = page.no_connects.into_iter().collect();
+    schematic.sketches = page.sketches.into_iter().collect();
 
     // A name of one sheet is not the global net of that name.
     let global: HashSet<String> = (labels.iter())

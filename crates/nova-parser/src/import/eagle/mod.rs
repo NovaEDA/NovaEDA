@@ -17,7 +17,7 @@ use roxmltree::{Document, ParsingOptions};
 use super::build::board::{Footprints, link_by_reference};
 use super::build::page::Place;
 use super::build::schematic::upward_point;
-use super::build::{Notes, millidegrees};
+use super::build::{Notes, length, millidegrees};
 use super::curves::{self, Curve, Spot};
 use super::{ImportError, ImportedDesign, kicad};
 
@@ -286,10 +286,16 @@ fn placed_text(node: Xml, says: &str) -> Result<Option<Text>, Wrong> {
     // Which part of the text is at its position, and how far its middle is
     // above that.
     let align = node.attribute("align").unwrap_or("bottom-left");
+    let line = Text {
+        size: length(size),
+        ..Text::default()
+    };
+    // How far its last line is below the first one.
+    let others = says.trim_end().matches('\n').count() as f64 * line.pitch() as f64 / 1e6;
     let above = match align {
-        _ if align.starts_with("bottom") => size / 2.0,
+        _ if align.starts_with("bottom") => size / 2.0 + others,
         _ if align.starts_with("top") => -size / 2.0,
-        _ => 0.0,
+        _ => others / 2.0,
     };
     let side = match align {
         _ if align.ends_with("left") => Align::Left,
