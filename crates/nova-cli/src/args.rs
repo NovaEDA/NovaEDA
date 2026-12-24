@@ -276,7 +276,7 @@ pub(crate) enum ExportCommand {
 
     /// Where the parts are on the board, as CSV.
     ///
-    /// The positions are those of the board file, where `y` grows downward.
+    /// The positions fit the Gerber files, where `y` grows upward.
     Pos {
         /// A project folder or project file.
         #[arg(default_value = ".")]
@@ -284,6 +284,46 @@ pub(crate) enum ExportCommand {
         /// The file to write. It is printed if left out.
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
+    },
+
+    /// The layers of the board as Gerber files.
+    ///
+    /// The exit code is 1 if the board has errors against its rules. The files
+    /// are written all the same.
+    Gerber {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The folder for the files. It is made if it is not there.
+        #[arg(short, long, value_name = "FOLDER")]
+        output: PathBuf,
+    },
+
+    /// The holes of the board as Excellon files.
+    ///
+    /// The exit code is 1 if the board has errors against its rules. The files
+    /// are written all the same.
+    Drill {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The folder for the files. It is made if it is not there.
+        #[arg(short, long, value_name = "FOLDER")]
+        output: PathBuf,
+    },
+
+    /// All that a factory needs in one ZIP file: the layers, the holes, the
+    /// bill of materials and where the parts are.
+    ///
+    /// The exit code is 1 if the board has errors against its rules. The file
+    /// is written all the same.
+    Fab {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The file to write.
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
     },
 }
 

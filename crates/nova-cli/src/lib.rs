@@ -84,6 +84,9 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Export(ExportCommand::Pos { path, output }) => {
             export::pos(path, output.as_deref())
         }
+        Command::Export(ExportCommand::Gerber { path, output }) => export::gerber(path, output),
+        Command::Export(ExportCommand::Drill { path, output }) => export::drill(path, output),
+        Command::Export(ExportCommand::Fab { path, output }) => export::fab(path, output),
         Command::Lib(command) => lib_command(command),
     }
 }
