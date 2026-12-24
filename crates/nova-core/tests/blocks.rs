@@ -315,3 +315,29 @@ fn blocks_and_buses_are_compared_and_merged() {
     assert_eq!(merged.design.blocks[&left].references.len(), 1);
     assert_eq!(merged.design.blocks[&right], base.blocks[&right]);
 }
+
+#[test]
+fn signals_name_a_net_before_ports_do() {
+    let (mut design, _, _) = channels();
+    let channel = design.project.schematic.sheets[1].id;
+    design.on(channel);
+    design.wire((0, 2), (9, 2));
+    design.label("Z", LabelKind::Signal, (9, 2));
+    design.label("Y", LabelKind::Signal, (5, 2));
+    assert_eq!(design.joined()[1], "Left/Y: R2.2 R2.1");
+}
+
+#[test]
+fn long_names_are_not_copied_without_end() {
+    let mut design = Design::new();
+    let sheet = design.sheet("Long");
+    for y in 0..900 {
+        design.block("", "Long", (0, y), &[]);
+    }
+    design.on(sheet);
+    design.label(&"a".repeat(1_000_000), LabelKind::Signal, (0, 0));
+    let whole = whole(&design.project.schematic);
+    assert!(whole.is_cut);
+    assert!(whole.places.len() > 10);
+    assert_eq!(whole.places.len(), whole.schematic.sheets.len());
+}

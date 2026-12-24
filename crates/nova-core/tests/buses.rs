@@ -3,7 +3,7 @@
 mod common;
 
 use common::Design;
-use nova_core::{FindingKind, LabelKind, bus_members};
+use nova_core::{FindingKind, LabelKind, bus_members, nets};
 
 fn members(name: &str) -> Option<String> {
     bus_members(name).map(|members| members.join(" "))
@@ -102,7 +102,7 @@ fn two_names_of_one_bus_go_together() {
     let mut design = on_a_bus("D0", "A1");
     design.label("D[0..1]", LabelKind::Signal, (50, 10));
     design.label("A[1..2]", LabelKind::Signal, (60, 10));
-    assert_eq!(design.joined(), ["D0: R1.2 R2.2"]);
+    assert_eq!(design.joined(), ["A1: R1.2 R2.2"]);
 
     // By name, if they have the same ones.
     let mut design = on_a_bus("D0", "D1");
@@ -159,5 +159,60 @@ fn buses_of_unlike_sizes_are_told() {
     assert_eq!(
         design.erc(FindingKind::BusMismatch),
         ["the bus D[0..7] of 8 nets is also A[0..3] of 4 nets"]
+    );
+}
+
+#[test]
+fn two_wires_can_leave_a_bus_at_one_point() {
+    let mut design = Design::new();
+    design.bus((0, 0), (0, 100));
+    design.label("D[0..1]", LabelKind::Signal, (0, 0));
+    for (name, reference, x) in [("D0", "R1", -10), ("D1", "R2", 10)] {
+        design.wire((0, 50), (x, 50));
+        design.label(name, LabelKind::Signal, (x, 50));
+        design.resistor(reference, (x, 52));
+    }
+    let names: Vec<_> = (nets(&design.project).into_iter())
+        .filter(|net| net.pins.len() == 1 && !net.wires.is_empty())
+        .map(|net| net.name)
+        .collect();
+    assert_eq!(names, ["D0", "D1"]);
+    assert!(design.erc(FindingKind::OffTheBus).is_empty());
+}
+
+#[test]
+fn pins_of_blocks_can_touch_the_name_of_a_bus() {
+    let mut design = Design::new();
+    let inner = design.sheet("Inner");
+    design.block("A", "Inner", (100, 0), &[("D[0..1]", 0)]);
+    design.label("Q[0..1]", LabelKind::Signal, (100, 0));
+    design.resistor("R1", (0, 0));
+    design.label("Q1", LabelKind::Signal, (0, -2));
+    design.on(inner);
+    design.resistor("R2", (0, 0));
+    design.label("D1", LabelKind::Signal, (0, -2));
+    design.bus((50, 0), (50, 10));
+    design.label("D[0..1]", LabelKind::Port, (50, 0));
+    assert_eq!(design.joined(), ["Q1: R1.1 R2.1"]);
+    assert!(design.erc(FindingKind::MisplacedName).is_empty());
+}
+
+#[test]
+fn many_large_buses_do_not_fill_the_memory() {
+    let mut design = Design::new();
+    design.bus((0, 0), (0, 1));
+    // The same name again and again takes room once.
+    for x in 0..300 {
+        design.label("A[0..4000]", LabelKind::Signal, (x, 9));
+    }
+    assert!(design.erc(FindingKind::BusMismatch).is_empty());
+    let long = "b".repeat(200);
+    for x in 0..1000 {
+        design.label(&format!("{long}{x}[0..4000]"), LabelKind::Signal, (0, 0));
+    }
+    let told = design.erc(FindingKind::BusMismatch);
+    assert_eq!(
+        told.last().map(String::as_str),
+        Some("the buses have too many nets; some are left out")
     );
 }

@@ -10,8 +10,8 @@ use crate::{Block, Command, FIRST_SHEET, Id, Object, Project, Schematic, Sheet};
 /// can stand for more than anyone could.
 const MOST_PLACES: usize = 1000;
 
-/// How many objects all these sheets have at most.
-const MOST_OBJECTS: usize = 2_000_000;
+/// How many bytes the copies of sheets take at most, about.
+const MOST_BYTES: usize = 200_000_000;
 
 /// Where a sheet is in the design.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -52,7 +52,8 @@ pub fn id_in(path: &[Id], id: Id) -> Id {
 
 /// A schematic in which each sheet is there once for every time it is used,
 /// with [IDs](id_in) and references of its own. Nets, lists of parts and the
-/// board are about this one.
+/// board are about this one. The texts and figures of sheets that blocks show
+/// are left out, as they are only to look at.
 #[derive(Debug)]
 pub struct Whole<'a> {
     /// All of it. Its sheets are called after the blocks that lead to them,
@@ -246,12 +247,17 @@ pub fn whole(schematic: &Schematic) -> Whole<'_> {
     let mut origins = HashMap::new();
     let mut pages: HashMap<Id, Schematic> = HashMap::new();
     let mut kept = Vec::with_capacity(places.len());
+    let mut room = MOST_BYTES;
     for (place, title) in places {
         let Some(sheet) = schematic.sheet(place.sheet) else {
             continue;
         };
         let page = (pages.entry(place.sheet)).or_insert_with(|| schematic.page(place.sheet));
-        if origins.len() + page.ids().count() > MOST_OBJECTS {
+        if !place.path.is_empty() {
+            page.sketches.clear();
+            room = room.saturating_sub(bytes_of(page));
+        }
+        if room == 0 {
             is_cut = true;
             break;
         }
@@ -288,6 +294,29 @@ pub fn whole(schematic: &Schematic) -> Whole<'_> {
         origins,
         shown,
     }
+}
+
+/// About how much a copy of a sheet takes.
+fn bytes_of(page: &Schematic) -> usize {
+    // With the entries of all maps that are made of it.
+    const OBJECT: usize = 300;
+    let symbols = page.symbols.values().map(|symbol| {
+        let texts = [&symbol.reference, &symbol.value];
+        let named = [&symbol.lib, &symbol.footprint].into_iter().flatten();
+        texts
+            .into_iter()
+            .chain(named)
+            .map(String::len)
+            .sum::<usize>()
+    });
+    let labels = page.labels.values().map(|label| label.name.len());
+    let blocks = page.blocks.values().map(|block| {
+        let pins = block.pins.iter().map(|pin| OBJECT + pin.name.len());
+        let references = block.references.iter();
+        let references = references.map(|(path, name)| OBJECT + path.len() * 16 + name.len());
+        block.name.len() + block.file.len() + pins.chain(references).sum::<usize>()
+    });
+    page.ids().count() * OBJECT + symbols.chain(labels).chain(blocks).sum::<usize>()
 }
 
 impl Schematic {

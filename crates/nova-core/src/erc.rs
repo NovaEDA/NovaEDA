@@ -162,7 +162,7 @@ fn check_buses(whole: &Whole, findings: &mut Vec<Finding>) {
                 findings.push(finding(FindingKind::BusMismatch, other.id, "", message));
             }
         }
-        let members = bus.names.iter().flat_map(|name| &name.members);
+        let members = bus.names.iter().flat_map(|name| name.members.iter());
         let members: HashSet<&str> = members.map(String::as_str).collect();
         for (wire, on_wire) in &bus.wires {
             let message = match on_wire.first() {
@@ -173,6 +173,13 @@ fn check_buses(whole: &Whole, findings: &mut Vec<Finding>) {
             };
             findings.push(finding(FindingKind::OffTheBus, *wire, "", message));
         }
+    }
+    if buses.is_cut {
+        findings.push(Finding {
+            kind: FindingKind::BusMismatch,
+            ids: Vec::new(),
+            message: "the buses have too many nets; some are left out".to_string(),
+        });
     }
     let singles = buses.singles.iter().map(|id| (id, true));
     for (id, is_single) in singles.chain(buses.strays.iter().map(|id| (id, false))) {

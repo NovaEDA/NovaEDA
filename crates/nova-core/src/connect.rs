@@ -1,5 +1,7 @@
 //! Helpers for finding out what is joined to what.
 
+use std::collections::HashSet;
+
 use crate::{Point, Wire};
 
 /// Things, numbered from 0, that are put into groups step by step.
@@ -60,8 +62,28 @@ impl Groups {
         wires: &[(usize, Wire)],
         others: impl IntoIterator<Item = (Point, usize)>,
     ) {
-        let wire_ends =
-            (wires.iter()).flat_map(|(number, wire)| [(wire.from, *number), (wire.to, *number)]);
+        self.join_beside(wires, &[], others);
+    }
+
+    /// As [`Groups::join_touching`], on a sheet with these buses. Wires that
+    /// end at one point of a bus are not joined by that.
+    pub(crate) fn join_beside(
+        &mut self,
+        wires: &[(usize, Wire)],
+        buses: &[Wire],
+        others: impl IntoIterator<Item = (Point, usize)>,
+    ) {
+        let mut on_buses: HashSet<Point> = HashSet::new();
+        if !buses.is_empty() {
+            let ends = wires.iter().flat_map(|(_, wire)| [wire.from, wire.to]);
+            let ends = PointIndex::new(ends.map(|end| (end, ())));
+            for bus in buses {
+                on_buses.extend(ends.on(bus).map(|(end, ())| end));
+            }
+        }
+        let wire_ends = (wires.iter())
+            .flat_map(|(number, wire)| [(wire.from, *number), (wire.to, *number)])
+            .filter(|(end, _)| !on_buses.contains(end));
         let mut ends: Vec<(Point, usize)> = wire_ends.chain(others).collect();
         // One thing for each point is enough, as the others are joined to it.
         ends.sort_unstable_by_key(|(point, _)| (point.x, point.y));

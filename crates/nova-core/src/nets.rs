@@ -2,12 +2,12 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::bus::{Buses, Scope};
+use crate::bus::{Buses, Scope, is_bus_name};
 use crate::reference::natural_cmp;
 use crate::whole::{Whole, whole};
 use crate::{
     Groups, Id, Label, LabelKind, Libraries, Pin, PinKind, Point, Project, Schematic, Shape,
-    SymbolInfo, Wire, bus_members,
+    SymbolInfo, Wire,
 };
 
 /// A pin of a symbol on the schematic.
@@ -30,10 +30,10 @@ pub(crate) struct PlacedPin {
 /// Pins, wires and labels that are connected to one another.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Net {
-    /// The name of its first label, or else one made from its first pin, such
+    /// The name of one of its labels, or else one made from its first pin, such
     /// as `N_R1_2`. Empty for a net with neither. No other net has the name.
-    /// Labels for all sheets come before the others, then those in fewer
-    /// blocks, and ports after other signals.
+    /// Labels for all sheets come before the others, and ports after them. Of
+    /// the same kind, the one in fewer blocks counts, then the first by name.
     ///
     /// The name of a net that is only labeled on a further sheet begins with
     /// that of the sheet, as in `Power/OUT`. If another net has the name too,
@@ -60,7 +60,7 @@ pub struct Net {
 /// - What is at a pin of a block is joined to the ports of its name on the
 ///   sheet that the block shows.
 /// - A wire that ends on a bus is joined to the net of the bus that its label
-///   names. If a bus has several names, their nets are joined by name, or else
+///   names, but not to other wires that end there. If a bus has several names, their nets are joined by name, or else
 ///   by their place.
 /// - Wires that only cross are not joined, nor is what is on different sheets.
 ///
@@ -94,7 +94,7 @@ pub fn nets_of(whole: &Whole, libraries: &Libraries) -> Vec<Net> {
     let schematic = &*whole.schematic;
     let wires: Vec<Wire> = schematic.wires.values().copied().collect();
     let labels: Vec<(&Id, &Label)> = (schematic.labels.iter())
-        .filter(|(_, label)| bus_members(&label.name).is_none())
+        .filter(|(_, label)| !is_bus_name(&label.name))
         .collect();
     // The pins of blocks, with their sheet and the one that the block shows.
     let doors: Vec<(Id, Point, Id, &str)> = (schematic.blocks.iter())
@@ -103,7 +103,7 @@ pub fn nets_of(whole: &Whole, libraries: &Libraries) -> Vec<Net> {
             let pins = block.pins.iter();
             pins.map(move |pin| (block.sheet, pin.at, shown, pin.name.as_str()))
         })
-        .filter(|(.., name)| bus_members(name).is_none())
+        .filter(|(.., name)| !is_bus_name(name))
         .collect();
     let pins = placed_pins(schematic, libraries);
     // The wires are numbered first, then the labels, then the pins of symbols
@@ -111,29 +111,33 @@ pub fn nets_of(whole: &Whole, libraries: &Libraries) -> Vec<Net> {
     let first_pin = wires.len() + labels.len();
     let first_door = first_pin + pins.len();
     let mut groups = Groups::new(first_door + doors.len());
-    // What is on each sheet: its wires, and the ends of all else.
-    type OnSheet = (Vec<(usize, Wire)>, Vec<(Point, usize)>);
+    // What is on each sheet: its wires, its buses, and the ends of all else.
+    type OnSheet = (Vec<(usize, Wire)>, Vec<Wire>, Vec<(Point, usize)>);
     let mut sheets: BTreeMap<Id, OnSheet> = BTreeMap::new();
     for (number, wire) in wires.iter().enumerate() {
-        let (wires, _) = sheets.entry(wire.sheet).or_default();
+        let (wires, ..) = sheets.entry(wire.sheet).or_default();
         wires.push((number, *wire));
     }
+    for bus in schematic.buses.values() {
+        let (_, buses, _) = sheets.entry(bus.sheet).or_default();
+        buses.push(*bus);
+    }
     for (number, (_, label)) in labels.iter().enumerate() {
-        let (_, ends) = sheets.entry(label.sheet).or_default();
+        let (.., ends) = sheets.entry(label.sheet).or_default();
         ends.push((label.at, wires.len() + number));
     }
     for (number, placed) in pins.iter().enumerate() {
         if let Some(at) = placed.at {
-            let (_, ends) = sheets.entry(placed.sheet).or_default();
+            let (.., ends) = sheets.entry(placed.sheet).or_default();
             ends.push((at, first_pin + number));
         }
     }
     for (number, (sheet, at, ..)) in doors.iter().enumerate() {
-        let (_, ends) = sheets.entry(*sheet).or_default();
+        let (.., ends) = sheets.entry(*sheet).or_default();
         ends.push((*at, first_door + number));
     }
-    for (wires, ends) in sheets.into_values() {
-        groups.join_touching(&wires, ends);
+    for (wires, buses, ends) in sheets.into_values() {
+        groups.join_beside(&wires, &buses, ends);
     }
 
     // The first thing of each name.
@@ -150,9 +154,11 @@ pub fn nets_of(whole: &Whole, libraries: &Libraries) -> Vec<Net> {
         let first = *named.entry((Scope::Port(*shown), name)).or_insert(item);
         groups.join(first, item);
     }
-    let buses = match schematic.buses.is_empty() {
-        true => Buses::default(),
-        false => Buses::of(whole),
+    // Without lines, buses are where pins of blocks touch something.
+    let has_buses = !(schematic.buses.is_empty() && schematic.blocks.is_empty());
+    let buses = match has_buses {
+        true => Buses::of(whole),
+        false => Buses::default(),
     };
     let own_labels: HashMap<Id, usize> = match buses.buses.is_empty() {
         true => HashMap::new(),
@@ -178,6 +184,11 @@ pub fn nets_of(whole: &Whole, libraries: &Libraries) -> Vec<Net> {
             }
             first
         };
+        for name in bus.names.iter().filter(|name| name.scopes.len() > 1) {
+            for member in name.members.iter() {
+                item_of(&name.scopes, member);
+            }
+        }
         let mut joined = Vec::new();
         if let Some(first) = bus.names.first() {
             for same in bus.pairs() {
@@ -232,23 +243,14 @@ pub fn nets_of(whole: &Whole, libraries: &Libraries) -> Vec<Net> {
         .map(|(number, (place, sheet))| (sheet.id, (place.path.len(), number)))
         .collect();
     // The best label of each net: how good it is, and which.
-    let mut best: Vec<Option<(LabelRank, usize)>> = vec![None; nets.len()];
+    let mut best: Vec<Option<(LabelRank<'_>, usize)>> = vec![None; nets.len()];
     for (number, (id, label)) in labels.iter().enumerate() {
         let net = net_of(wires.len() + number, &mut nets);
         best.resize(nets.len(), None);
         nets[net].labels.push(**id);
-        let is_port = label.kind == LabelKind::Port;
-        let rank = match label.kind.is_global() {
-            true => (0, (0, 0), false),
-            false => (
-                1,
-                places.get(&label.sheet).copied().unwrap_or_default(),
-                is_port,
-            ),
-        };
-        let (rank, own) = ((rank.0, rank.1.0, rank.2, rank.1.1), number);
-        if best[net].is_none_or(|best| (rank, own) < best) {
-            best[net] = Some((rank, own));
+        let rank = LabelRank::of(label, places.get(&label.sheet).copied());
+        if best[net].is_none_or(|(known, _)| rank < known) {
+            best[net] = Some((rank, number));
         }
     }
     let mut found: Vec<Option<&Label>> = Vec::with_capacity(nets.len());
@@ -270,10 +272,30 @@ pub fn nets_of(whole: &Whole, libraries: &Libraries) -> Vec<Net> {
     nets
 }
 
-/// Which label gives its name to a net, the least first: those that are not
-/// for all sheets, by how many blocks they are in, whether they are ports, and
-/// the place of their sheet.
-type LabelRank = (u8, usize, bool, usize);
+/// Which label gives its name to a net: the least one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct LabelRank<'a> {
+    /// Those for all sheets, then signals, then ports.
+    kind: u8,
+    /// The number of blocks it is in, and of its sheet.
+    place: (usize, usize),
+    name: &'a str,
+}
+
+impl<'a> LabelRank<'a> {
+    fn of(label: &'a Label, place: Option<(usize, usize)>) -> Self {
+        let (kind, place) = match label.kind {
+            LabelKind::Signal => (1, place),
+            LabelKind::Port => (2, place),
+            LabelKind::Global | LabelKind::Power | LabelKind::Ground => (0, None),
+        };
+        LabelRank {
+            kind,
+            place: place.unwrap_or_default(),
+            name: &label.name,
+        }
+    }
+}
 
 /// Names the nets that have no name for all sheets. `best` is the label that
 /// each is called after.

@@ -1,6 +1,7 @@
 //! Buses: what their names stand for, and what is on them.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::whole::Whole;
 use crate::{Groups, Id, Label, LabelKind, Point, PointIndex, Wire};
@@ -8,8 +9,14 @@ use crate::{Groups, Id, Label, LabelKind, Point, PointIndex, Wire};
 /// The most nets that one name stands for.
 const MOST_MEMBERS: usize = 4096;
 
-/// The most letters that the names of one bus have together.
-const MOST_LETTERS: usize = 1 << 20;
+/// The most bytes that the names of one bus take together.
+const ROOM_OF_NAME: usize = 1 << 20;
+
+/// The most bytes that all buses of a design take together.
+const ROOM_OF_ALL: usize = 1 << 27;
+
+/// What a net of a bus takes beside its name.
+const ROOM_OF_NET: usize = 64;
 
 /// How deep groups can be in one another.
 const DEEPEST: usize = 16;
@@ -33,66 +40,103 @@ const DEEPEST: usize = 16;
 /// assert_eq!(bus_members("RESET"), None);
 /// ```
 pub fn bus_members(name: &str) -> Option<Vec<String>> {
-    if !name.ends_with('}') && !name.contains("..") {
-        return None;
-    }
-    let mut room = MOST_LETTERS;
+    let mut room = ROOM_OF_NAME;
     let members = members_in(name, DEEPEST, &mut room)?;
     let is_fine = room > 0 && members.len() <= MOST_MEMBERS;
     Some(if is_fine { members } else { Vec::new() })
 }
 
+/// Whether a name stands for several nets, as [`bus_members`] tells.
+pub(crate) fn is_bus_name(name: &str) -> bool {
+    Several::of(name).is_some()
+}
+
+/// The two ways to name several nets.
+enum Several<'a> {
+    /// `prefix[low..high]suffix`
+    Range {
+        prefix: &'a str,
+        low: usize,
+        high: usize,
+        suffix: &'a str,
+    },
+    /// `prefix{item item}`
+    Group {
+        prefix: &'a str,
+        items: Vec<&'a str>,
+    },
+}
+
+impl<'a> Several<'a> {
+    fn of(name: &'a str) -> Option<Self> {
+        if let Some(inside) = name.strip_suffix('}')
+            && let Some((prefix, inside)) = inside.split_once('{')
+        {
+            // This is how KiCad writes a line over a name.
+            if prefix.ends_with('~') {
+                return None;
+            }
+            let items = split_items(inside).filter(|items| !items.is_empty())?;
+            return Some(Several::Group { prefix, items });
+        }
+        let (prefix, rest) = name.split_once('[')?;
+        let (range, suffix) = rest.split_once(']')?;
+        let (from, to) = range.split_once("..")?;
+        let number = |text: &str| {
+            let text = text.trim();
+            let is_number = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+            // One that is too large is a number too.
+            is_number.then(|| text.parse::<usize>().unwrap_or(usize::MAX))
+        };
+        let (from, to) = (number(from)?, number(to)?);
+        Some(Several::Range {
+            prefix,
+            low: from.min(to),
+            high: from.max(to),
+            suffix,
+        })
+    }
+}
+
 /// As [`bus_members`], with groups up to `depth`. Nothing more is put together
 /// when there is no `room` left.
 fn members_in(name: &str, depth: usize, room: &mut usize) -> Option<Vec<String>> {
-    if let Some(inside) = name.strip_suffix('}')
-        && let Some((prefix, inside)) = inside.split_once('{')
-    {
-        // This is how KiCad writes a line over a name.
-        if prefix.ends_with('~') {
-            return None;
-        }
-        let items = split_items(inside)?;
-        if items.is_empty() {
-            return None;
-        }
-        let mut all = Vec::new();
-        for item in items {
-            let own = match depth {
-                0 => None,
-                _ => members_in(item, depth - 1, room),
-            };
-            for member in own.unwrap_or_else(|| vec![item.to_string()]) {
-                *room = room.saturating_sub(prefix.len() + member.len() + 1);
-                if *room == 0 {
-                    return Some(Vec::new());
+    match Several::of(name)? {
+        Several::Group { prefix, items } => {
+            let mut all = Vec::new();
+            for item in items {
+                let own = match depth {
+                    0 => None,
+                    _ => members_in(item, depth - 1, room),
+                };
+                for member in own.unwrap_or_else(|| vec![item.to_string()]) {
+                    *room = room.saturating_sub(prefix.len() + member.len() + 1);
+                    if *room == 0 {
+                        return Some(Vec::new());
+                    }
+                    all.push(match prefix {
+                        "" => member,
+                        prefix => format!("{prefix}.{member}"),
+                    });
                 }
-                all.push(match prefix {
-                    "" => member,
-                    prefix => format!("{prefix}.{member}"),
-                });
             }
+            Some(all)
         }
-        return Some(all);
+        Several::Range {
+            prefix,
+            low,
+            high,
+            suffix,
+        } => {
+            let letters = prefix.len() + suffix.len() + 4;
+            *room = room.saturating_sub(letters.saturating_mul((high - low).saturating_add(1)));
+            if *room == 0 || high - low >= MOST_MEMBERS {
+                return Some(Vec::new());
+            }
+            let members = (low..=high).map(|index| format!("{prefix}{index}{suffix}"));
+            Some(members.collect())
+        }
     }
-    let (prefix, rest) = name.split_once('[')?;
-    let (range, suffix) = rest.split_once(']')?;
-    let (from, to) = range.split_once("..")?;
-    let number = |text: &str| {
-        let text = text.trim();
-        let is_number = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-        // One that is too large is a number too.
-        is_number.then(|| text.parse::<usize>().unwrap_or(usize::MAX))
-    };
-    let (from, to) = (number(from)?, number(to)?);
-    let (low, high) = (from.min(to), from.max(to));
-    let letters = (prefix.len() + suffix.len() + 4).saturating_mul((high - low).saturating_add(1));
-    *room = room.saturating_sub(letters);
-    if *room == 0 || high - low >= MOST_MEMBERS {
-        return Some(Vec::new());
-    }
-    let members = (low..=high).map(|index| format!("{prefix}{index}{suffix}"));
-    Some(members.collect())
 }
 
 /// Splits what is in a group at its blanks, but not within groups in it.
@@ -145,7 +189,7 @@ pub(crate) struct BusName {
     pub(crate) id: Id,
     /// The name as it is written.
     pub(crate) name: String,
-    pub(crate) members: Vec<String>,
+    pub(crate) members: Rc<[String]>,
     pub(crate) scopes: Vec<Scope>,
 }
 
@@ -161,10 +205,43 @@ pub(crate) struct Bus {
     pub(crate) wires: Vec<(Id, Vec<Id>)>,
 }
 
+/// The nets of names, each name once.
+struct Members<'a> {
+    known: HashMap<&'a str, Option<Rc<[String]>>>,
+    room: usize,
+}
+
+impl<'a> Members<'a> {
+    /// As [`bus_members`]. When too much was asked for, all names stand for
+    /// nothing.
+    fn of(&mut self, name: &'a str) -> Option<Rc<[String]>> {
+        let is_full = self.room == 0;
+        let room = &mut self.room;
+        let members = (self.known.entry(name)).or_insert_with(|| {
+            if is_full {
+                return is_bus_name(name).then(|| Rc::from([]));
+            }
+            let members = bus_members(name)?;
+            let letters: usize = members.iter().map(String::len).sum();
+            *room = room.saturating_sub(letters);
+            Some(Rc::from(members))
+        });
+        let members = members.clone()?;
+        self.room = (self.room).saturating_sub(members.len() * ROOM_OF_NET);
+        Some(match self.room {
+            0 => Rc::from([]),
+            _ => members,
+        })
+    }
+}
+
 /// The buses of a design.
 #[derive(Debug, Default)]
 pub(crate) struct Buses {
     pub(crate) buses: Vec<Bus>,
+    /// Whether there are too many nets on them. Some names then stand for
+    /// nothing.
+    pub(crate) is_cut: bool,
     /// Labels for several nets that are on no bus.
     pub(crate) strays: Vec<Id>,
     /// Labels for one net that are on a bus.
@@ -185,9 +262,13 @@ impl Buses {
         }
         let mut pages: BTreeMap<Id, Page> = BTreeMap::new();
         let mut found = Buses::default();
+        let mut known = Members {
+            known: HashMap::new(),
+            room: ROOM_OF_ALL,
+        };
         for (id, label) in &schematic.labels {
             let page = pages.entry(label.sheet).or_default();
-            match bus_members(&label.name) {
+            match known.of(&label.name) {
                 Some(members) => page.names.push((
                     label.at,
                     BusName {
@@ -204,7 +285,7 @@ impl Buses {
             let page = pages.entry(block.sheet).or_default();
             let scopes: Vec<Scope> = (whole.shown_by(*id).into_iter()).map(Scope::Port).collect();
             for pin in &block.pins {
-                if let Some(members) = bus_members(&pin.name) {
+                if let Some(members) = known.of(&pin.name) {
                     let name = BusName {
                         id: *id,
                         name: pin.name.clone(),
@@ -219,6 +300,7 @@ impl Buses {
             let page = pages.entry(line.sheet).or_default();
             page.lines.push((*id, *line));
         }
+        found.is_cut = known.room == 0;
         // Without lines there is nothing for the wires to be on.
         pages.retain(|_, page| !page.lines.is_empty() || !page.names.is_empty());
         for (id, wire) in &schematic.wires {
@@ -227,7 +309,6 @@ impl Buses {
             }
         }
         for page in pages.into_values() {
-            let is_block = |id: &Id| schematic.blocks.contains_key(id);
             let first = found.buses.len();
             // The lines are numbered first, then the names.
             let count = page.lines.len();
@@ -238,18 +319,35 @@ impl Buses {
             let names = page.names.iter().enumerate();
             groups.join_touching(&lines, names.map(|(number, (at, _))| (*at, count + number)));
             let mut numbers: HashMap<usize, usize> = HashMap::new();
+            let mut bus_of = Vec::with_capacity(count);
             for (number, (id, _)) in page.lines.iter().enumerate() {
                 let bus = *numbers.entry(groups.of(number)).or_insert_with(|| {
                     found.buses.push(Bus::default());
                     found.buses.len() - 1
                 });
                 found.buses[bus].lines.push(*id);
+                bus_of.push(bus - first);
             }
+            // Names can touch each other without a line.
+            let mut alone: BTreeMap<usize, Vec<BusName>> = BTreeMap::new();
             for (number, (_, name)) in page.names.into_iter().enumerate() {
-                match numbers.get(&groups.of(count + number)) {
+                let group = groups.of(count + number);
+                match numbers.get(&group) {
                     Some(bus) => found.buses[*bus].names.push(name),
-                    None if is_block(&name.id) => {}
-                    None => found.strays.push(name.id),
+                    None => alone.entry(group).or_default().push(name),
+                }
+            }
+            for names in alone.into_values() {
+                let is_label = |name: &&BusName| schematic.labels.contains_key(&name.id);
+                if names.iter().all(|name| is_label(&name)) {
+                    found.strays.extend(names.iter().map(|name| name.id));
+                }
+                // A port leads to the blocks also without a line.
+                if names.len() > 1 || names.iter().any(|name| name.scopes.len() > 1) {
+                    found.buses.push(Bus {
+                        names,
+                        ..Bus::default()
+                    });
                 }
             }
 
@@ -263,7 +361,8 @@ impl Buses {
                 .collect();
             let singles = page.singles.iter().enumerate();
             let singles = singles.map(|(number, (_, at))| (*at, count + number));
-            groups.join_touching(&wires, singles);
+            let lines: Vec<Wire> = page.lines.iter().map(|(_, line)| *line).collect();
+            groups.join_beside(&wires, &lines, singles);
             let mut names_of: HashMap<usize, Vec<Id>> = HashMap::new();
             for (number, (id, _)) in page.singles.iter().enumerate() {
                 let group = names_of.entry(groups.of(count + number)).or_default();
@@ -273,11 +372,7 @@ impl Buses {
             let ends = PointIndex::new(ends);
             let mut on_bus: Vec<Vec<usize>> = vec![Vec::new(); found.buses.len() - first];
             for (number, (_, line)) in page.lines.iter().enumerate() {
-                // The group of a line was found above.
-                let id = page.lines[number].0;
-                let bus = (found.buses[first..].iter()).position(|bus| bus.lines.contains(&id));
-                let Some(bus) = bus else { continue };
-                on_bus[bus].extend(ends.on(line).map(|(_, wire)| wire));
+                on_bus[bus_of[number]].extend(ends.on(line).map(|(_, wire)| wire));
                 found
                     .singles
                     .extend(labels.on(line).map(|(_, label)| label));
