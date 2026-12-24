@@ -16,7 +16,7 @@ use super::SymbolPage;
 
 impl NovaApp {
     /// Draws the symbol and lets the pointer act on it.
-    pub(super) fn symbol_canvas(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn symbol_canvas(&mut self, ui: &mut egui::Ui) {
         let Some(Page::Symbol(SymbolPage { editor, view, .. })) = &mut self.page else {
             return;
         };

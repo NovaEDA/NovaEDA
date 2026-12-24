@@ -3,11 +3,13 @@
 mod dialogs;
 mod form;
 mod inspector;
+mod page;
 mod repeat;
 mod target;
 
 pub(crate) use form::{Reader, Rows, Values, choose_grid};
 pub(crate) use inspector::{Edited, arrow_button, text_field};
+pub(crate) use page::{ToolButton, numbered_list};
 pub(crate) use repeat::{Repeat, Repeated};
 pub(crate) use target::{Target, Targeted};
 
@@ -27,8 +29,7 @@ impl NovaApp {
             return;
         }
         match &self.page {
-            Some(Page::Symbol(_)) => return self.symbol_panels(ui, actions),
-            Some(Page::Footprint(_)) => return self.footprint_panels(ui, actions),
+            Some(_) => return self.page_panels(ui, actions),
             None if self.board_page().is_some() => return self.board_panels(ui, actions),
             None => {}
         }

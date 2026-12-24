@@ -394,10 +394,8 @@ impl NovaApp {
                 ],
             );
         }
-        if !typing && self.footprint_editor().is_some() {
-            take(ctx, &self.footprint_keys());
-        } else if !typing && self.symbol_editor().is_some() {
-            take(ctx, &self.symbol_keys());
+        if !typing && self.page.is_some() {
+            take(ctx, &self.page_keys());
         } else if !typing && self.board_page().is_some() {
             take(ctx, &self.board_keys());
         } else if !typing && self.document.is_some() {

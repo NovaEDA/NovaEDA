@@ -1,101 +1,21 @@
-//! The buttons and panels around the footprint that is being drawn.
+//! The values of the footprint that is drawn, and the list of its pads.
 
 use std::rc::Rc;
 
-use eframe::egui::{self, Button, Key, Modifiers, ScrollArea};
+use eframe::egui::{self, Button};
 use nova_core::Land;
 use nova_core::reference::natural_cmp;
 use nova_layout::{Piece, PieceId};
 
 use crate::app::{Action, NovaApp, Page};
-use crate::panels::{action_button, choose_grid};
+use crate::panels::numbered_list;
 
+use super::FootprintPage;
 use super::fields::{kind_name, rows_of, shape_name};
-use super::{FootprintPage, TOOLS, ToolKind};
 
 impl NovaApp {
-    pub(crate) fn footprint_panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        egui::Panel::top("actions").show(ui, |ui| self.footprint_actions(ui, actions));
-        egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
-        egui::Panel::left("tools")
-            .default_size(104.0)
-            .resizable(false)
-            .show(ui, |ui| self.footprint_tools(ui, actions));
-        egui::Panel::right("inspector")
-            .default_size(280.0)
-            .resizable(true)
-            .show(ui, |ui| {
-                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                    self.footprint_values(ui);
-                    ui.separator();
-                    self.pad_list(ui, actions);
-                    self.history_list(ui, actions);
-                });
-            });
-        egui::CentralPanel::no_frame().show(ui, |ui| self.footprint_canvas(ui));
-    }
-
-    /// The keys that only a footprint has.
-    pub(crate) fn footprint_keys(&self) -> Vec<(Modifiers, Key, Action)> {
-        let Some(editor) = self.footprint_editor() else {
-            return Vec::new();
-        };
-        let tools = TOOLS.iter().filter_map(|(key, kind)| {
-            // Escape does more than to put the tool away.
-            let key = Key::from_name(key).filter(|key| *key != Key::Escape)?;
-            let tool = Action::FootprintTool(kind.tool(editor));
-            Some((Modifiers::NONE, key, tool))
-        });
-        let duplicate = (Modifiers::COMMAND, Key::D, Action::Duplicate);
-        [duplicate].into_iter().chain(tools).collect()
-    }
-
-    fn footprint_tools(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let Some(editor) = self.footprint_editor() else {
-            return;
-        };
-        let present = ToolKind::of(editor.tool());
-        ui.add_space(4.0);
-        ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
-            for (key, kind) in TOOLS {
-                let button = ui.selectable_label(kind == present, kind.name(&self.texts));
-                if button.on_hover_text(key).clicked() {
-                    actions.push(Action::FootprintTool(kind.tool(editor)));
-                }
-            }
-        });
-    }
-
-    fn footprint_actions(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let Some(editor) = self.footprint_editor() else {
-            return;
-        };
-        ui.horizontal_wrapped(|ui| {
-            self.undo_buttons(ui, actions);
-            let (texts, buttons) = (&self.texts.actions, &self.texts.buttons);
-            let repeat = format!("{}…", self.texts.repeat.title);
-            let mut button = |ui: &mut egui::Ui, name: &str, key: &str, action| {
-                action_button(ui, actions, name, key, action);
-            };
-            button(ui, &texts.rotate, "R", Action::Rotate);
-            button(ui, &texts.flip, "F", Action::Flip);
-            button(ui, &texts.fit, "Home", Action::ZoomToFit);
-            button(ui, &repeat, "", Action::Repeat);
-            ui.separator();
-            button(ui, &buttons.save, "Ctrl+S", Action::Save);
-            button(ui, &buttons.save_as, "", Action::SaveAs);
-            button(ui, &buttons.close, "", Action::ClosePage);
-            ui.separator();
-            if let Some(grid) = choose_grid(ui, &self.texts.footprint.grid, editor.grid()) {
-                actions.push(Action::SetGrid(grid));
-            }
-            ui.separator();
-            ui.strong(&editor.footprint().name);
-        });
-    }
-
     /// The values of the selected piece, or of the footprint if none is.
-    fn footprint_values(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn footprint_values(&mut self, ui: &mut egui::Ui) {
         let Some(page) = self.footprint_page() else {
             return;
         };
@@ -131,36 +51,23 @@ impl NovaApp {
     }
 
     /// Every pad by its number. A click on one selects it.
-    fn pad_list(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    pub(crate) fn pad_list(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let Some(editor) = self.footprint_editor() else {
             return;
         };
         let mut pads: Vec<(usize, &Land)> = editor.footprint().lands.iter().enumerate().collect();
         pads.sort_by(|(_, a), (_, b)| natural_cmp(&a.number, &b.number));
-        let title = &self.texts.footprint.pads;
-        let title = title.replace("{count}", &pads.len().to_string());
-        egui::CollapsingHeader::new(title)
-            .id_salt("pads")
-            .default_open(true)
-            .show(ui, |ui| {
-                if pads.is_empty() {
-                    ui.weak(&self.texts.footprint.no_pads);
-                }
-                ScrollArea::vertical()
-                    .id_salt("pad-list")
-                    .max_height(240.0)
-                    .show_rows(ui, 18.0, pads.len(), |ui, rows| {
-                        for (index, land) in &pads[rows] {
-                            let id = PieceId::Land(*index);
-                            let kind = kind_name(land.kind, &self.texts);
-                            let name = format!("{}  {kind}", land.number);
-                            let selected = editor.selection().contains(&id);
-                            let line = Button::selectable(selected, name).truncate();
-                            if ui.add(line).clicked() {
-                                actions.push(Action::SelectPiece(id));
-                            }
-                        }
-                    });
-            });
+        let words = &self.texts.footprint;
+        numbered_list(ui, &words.pads, &words.no_pads, pads.len(), |ui, row| {
+            let (index, land) = pads[row];
+            let id = PieceId::Land(index);
+            let kind = kind_name(land.kind, &self.texts);
+            let name = format!("{}  {kind}", land.number);
+            let selected = editor.selection().contains(&id);
+            let line = Button::selectable(selected, name).truncate();
+            if ui.add(line).clicked() {
+                actions.push(Action::SelectPiece(id));
+            }
+        });
     }
 }

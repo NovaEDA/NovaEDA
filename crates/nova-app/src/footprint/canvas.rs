@@ -16,7 +16,7 @@ use super::FootprintPage;
 
 impl NovaApp {
     /// Draws the footprint and lets the pointer act on it.
-    pub(super) fn footprint_canvas(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn footprint_canvas(&mut self, ui: &mut egui::Ui) {
         let Some(Page::Footprint(FootprintPage { editor, view, .. })) = &mut self.page else {
             return;
         };

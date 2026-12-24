@@ -12,7 +12,7 @@ use crate::app::{Action, Dialog, NovaApp, Page};
 use crate::canvas::View;
 use crate::chooser::{Chooser, Purpose, catalog};
 use crate::language::Texts;
-use crate::panels::{Target, Values};
+use crate::panels::{Target, ToolButton, Values};
 
 pub(crate) use pins::{PinTable, Typed};
 
@@ -36,6 +36,18 @@ impl SymbolPage {
     /// Puts what was typed in the panel into the symbol.
     pub(crate) fn commit(&mut self, texts: &Texts) -> Result<(), String> {
         fields::commit(&mut self.values, &mut self.editor, texts)
+    }
+
+    /// The drawing tools, in the order they are listed.
+    pub(crate) fn tools<'t>(&self, texts: &'t Texts) -> Vec<ToolButton<'t>> {
+        let present = ToolKind::of(self.editor.tool());
+        let tools = TOOLS.iter().map(|(key, kind)| ToolButton {
+            key,
+            name: kind.name(texts),
+            is_present: *kind == present,
+            action: Action::SymbolTool(kind.tool(&self.editor)),
+        });
+        tools.collect()
     }
 }
 
