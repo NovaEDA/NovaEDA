@@ -2118,6 +2118,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "nova-core",
+ "nova-layout",
  "nova-parser",
  "nova-schematic",
  "rfd",

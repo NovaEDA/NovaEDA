@@ -45,7 +45,8 @@ texts! {
         file, new, open, import, recent, save, export_svg, export_pdf, export_netlist, close, quit,
         edit, undo, undo_step, redo, redo_step, cut, copy, paste, duplicate, delete, select_all,
         rotate, flip, view, zoom_in, zoom_out, zoom_to_fit, design, number, check, new_symbol,
-        edit_symbol, save_symbol_as, close_symbol,
+        edit_symbol, save_symbol_as, close_symbol, new_footprint, edit_footprint,
+        save_footprint_as, close_footprint,
     }
     welcome: Welcome { new, open, import, recent }
     tools: Tools { select, symbol, wire, label, power, ground, no_connect, highlight }
@@ -53,7 +54,7 @@ texts! {
     actions: Actions {
         undo, undo_history, redo, redo_history, rotate, flip, number, check, fit, net_name,
     }
-    buttons: Buttons { save, discard, cancel, close, ok, place, create }
+    buttons: Buttons { save, save_as, discard, cancel, close, ok, place, create, edit }
     properties: Properties {
         title, nothing, many, reference, value, footprint, name, kind, signal, power, ground, wire,
         no_connect, open_data_sheet,
@@ -72,8 +73,14 @@ texts! {
     }
     symbol: SymbolTexts {
         canvas, pin, properties, many, shared, no_pins, prefix, maker, order_code, direction,
-        right, left, up, down, length, new, save_as, save_as_button, library, libraries, group,
+        right, left, up, down, length, new, save_as, library, libraries, group,
         groups, name, taken, missing,
+    }
+    footprint: FootprintTexts {
+        canvas, properties, many, model, pad, pads, no_pads, through_pad, hole, courtyard, surface,
+        back, through, shape, rectangle, round, oval, width, height, corner, hole_width,
+        hole_height, line_width, grid, repeat, columns, rows, column_pitch, row_pitch, no_count,
+        choose, new, save_as, taken, missing,
     }
     symbols: Symbols { title, search, nothing, footprint }
     details: DetailTexts {

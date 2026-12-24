@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use eframe::egui::{self, Event, Key, KeyboardShortcut, Modifiers, Popup, ViewportCommand};
 use nova_core::{Direction, Id, LabelKind, Point};
+use nova_layout::{FootprintTool, PieceId};
 use nova_schematic::{Editor, SymbolTool, Tool};
 
 use super::{Dialog, Export, NovaApp};
@@ -52,12 +53,25 @@ pub(crate) enum Action {
     NewSymbol,
     /// Opens a library symbol to draw it.
     EditSymbol(String),
-    SaveSymbolAs,
-    CloseSymbol,
+    NewFootprint,
+    /// Asks which footprint of a library to draw.
+    ChooseFootprint,
+    /// Saves what is drawn in the place of the sheet under another name.
+    SaveAs,
+    /// Goes back to the sheet.
+    ClosePage,
     /// Takes a tool for drawing a symbol in hand.
     SymbolTool(SymbolTool),
     /// Selects a shape of the symbol.
     SelectShape(usize),
+    /// Takes a tool for drawing a footprint in hand.
+    FootprintTool(FootprintTool),
+    /// Selects a piece of the footprint.
+    SelectPiece(PieceId),
+    /// Draws the footprint on another grid.
+    SetGrid(i64),
+    /// Asks how often to repeat what is selected of the footprint.
+    Repeat,
 }
 
 impl NovaApp {
@@ -72,12 +86,12 @@ impl NovaApp {
                 | Action::CloseProject
                 | Action::Quit
         );
-        if discards || action == Action::CloseSymbol {
+        if discards || action == Action::ClosePage {
             self.commit_fields();
-            if !self.commit_symbol() {
+            if !self.commit_page() {
                 return;
             }
-            if self.is_symbol_changed() || (discards && self.is_changed()) {
+            if self.is_page_changed() || (discards && self.is_changed()) {
                 self.dialog = Some(Dialog::Unsaved(action));
                 return;
             }
@@ -86,7 +100,7 @@ impl NovaApp {
     }
 
     pub(crate) fn perform(&mut self, action: Action, ctx: &egui::Context) {
-        if self.perform_on_symbol(&action) {
+        if self.perform_on_page(&action) {
             return;
         }
         let texts = Rc::clone(&self.texts);
@@ -129,7 +143,7 @@ impl NovaApp {
                 self.save();
             }
             Action::CloseProject => {
-                self.leave_symbol();
+                self.leave_page();
                 self.document = None;
                 self.message.clear();
             }
@@ -208,7 +222,8 @@ impl NovaApp {
             }
             Action::ChooseSymbol => {
                 self.commit_fields();
-                let chooser = Chooser::new(&self.catalog, self.last_symbol.clone());
+                let chooser =
+                    Chooser::of_symbols(Rc::clone(&self.catalog), self.last_symbol.clone());
                 self.dialog = Some(Dialog::Choose(chooser));
             }
             Action::Annotate => self.edit(|editor| editor.annotate(false)),
@@ -257,11 +272,17 @@ impl NovaApp {
             }
             Action::NewSymbol => self.ask_for_new_symbol(),
             Action::EditSymbol(lib) => self.edit_symbol(&lib),
-            // About a symbol, but none is open.
-            Action::SaveSymbolAs
-            | Action::CloseSymbol
+            Action::NewFootprint => self.ask_for_new_footprint(),
+            Action::ChooseFootprint => self.choose_footprint(),
+            // About a symbol or a footprint, but none is open.
+            Action::SaveAs
+            | Action::ClosePage
             | Action::SymbolTool(_)
-            | Action::SelectShape(_) => {}
+            | Action::SelectShape(_)
+            | Action::FootprintTool(_)
+            | Action::SelectPiece(_)
+            | Action::SetGrid(_)
+            | Action::Repeat => {}
         }
     }
 
@@ -327,7 +348,9 @@ impl NovaApp {
                 ],
             );
         }
-        if !typing && self.symbol.is_some() {
+        if !typing && self.footprint_editor().is_some() {
+            take(ctx, &self.footprint_keys());
+        } else if !typing && self.symbol_editor().is_some() {
             let toward = Direction::Right;
             let tool = Action::SymbolTool;
             take(

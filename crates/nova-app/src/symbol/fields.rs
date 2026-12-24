@@ -6,7 +6,7 @@ use nova_schematic::SymbolEditor;
 
 use crate::details::{PIN_KINDS, type_name};
 use crate::language::Texts;
-use crate::panels::{Reader, Rows};
+use crate::panels::{Reader, Rows, Values};
 
 const DIRECTIONS: [Direction; 4] = [
     Direction::Right,
@@ -15,75 +15,34 @@ const DIRECTIONS: [Direction; 4] = [
     Direction::Down,
 ];
 
-/// The values of the selected shape, or of the symbol, while they are edited.
-#[derive(Debug, Default)]
-pub(super) struct Fields {
-    /// The state of the symbol they were read from, and the shape.
-    of: Option<(u64, Option<usize>)>,
-    pub rows: Rows,
-    /// Whether something was typed that is not yet in the symbol.
-    pub typed: bool,
+/// The values of a shape, or of the symbol.
+pub(super) fn rows_of(editor: &SymbolEditor, shape: Option<usize>, texts: &Texts) -> Rows {
+    match shape.and_then(|index| editor.shapes().get(index)) {
+        Some(shape) => rows_of_shape(shape, texts),
+        None => rows_of_symbol(editor.symbol(), editor.inherited(), texts),
+    }
 }
 
-impl Fields {
-    /// Reads the values of a shape, or of the symbol, unless they are here
-    /// already.
-    pub(super) fn follow(&mut self, editor: &SymbolEditor, shape: Option<usize>, texts: &Texts) {
-        let of = Some((editor.revision(), shape));
-        if self.of == of {
-            return;
-        }
-        self.of = of;
-        self.typed = false;
-        self.rows = match shape.and_then(|index| editor.shapes().get(index)) {
-            Some(shape) => rows_of_shape(shape, texts),
-            None => rows_of_symbol(editor.symbol(), editor.inherited(), texts),
-        };
-    }
-
-    /// Whether they are of this shape, or with `None` of the symbol.
-    pub(super) fn is_of(&self, shape: Option<usize>) -> bool {
-        self.of.is_some_and(|(_, of)| of == shape)
-    }
-
-    /// Gives up what was typed.
-    pub(super) fn forget(&mut self) {
-        self.of = None;
-        self.typed = false;
-    }
-
-    /// Puts what was typed into the symbol.
-    pub(super) fn commit(
-        &mut self,
-        editor: &mut SymbolEditor,
-        texts: &Texts,
-    ) -> Result<(), String> {
-        if !std::mem::take(&mut self.typed) {
-            return Ok(());
-        }
-        // Read again after the change, and if it cannot be made too.
-        let Some((revision, shape)) = self.of.take() else {
-            return Ok(());
-        };
-        if revision != editor.revision() {
-            return Ok(());
-        }
-        let mut form = self.rows.read(texts);
-        match shape {
-            None => {
-                let symbol = read_symbol(&mut form, editor.symbol())?;
-                editor.set_properties(symbol);
-            }
-            Some(index) => {
-                let Some(known) = editor.shapes().get(index) else {
-                    return Ok(());
-                };
-                let shape = read_shape(&mut form, known)?;
-                (editor.set_shape(index, shape)).map_err(|error| error.to_string())?;
-            }
-        }
-        Ok(())
-    }
+/// Puts what was typed into the symbol.
+pub(super) fn commit(
+    values: &mut Values<usize>,
+    editor: &mut SymbolEditor,
+    texts: &Texts,
+) -> Result<(), String> {
+    let Some((shape, rows)) = values.take(editor.revision()) else {
+        return Ok(());
+    };
+    let mut form = rows.read(texts);
+    let Some(index) = shape else {
+        let symbol = read_symbol(&mut form, editor.symbol())?;
+        editor.set_properties(symbol);
+        return Ok(());
+    };
+    let Some(known) = editor.shapes().get(index) else {
+        return Ok(());
+    };
+    let shape = read_shape(&mut form, known)?;
+    (editor.set_shape(index, shape)).map_err(|error| error.to_string())
 }
 
 /// The text without the space around it, if there is any.

@@ -6,6 +6,7 @@ license-file.workspace = true
 
 [dependencies]
 nova-core = { path = "../nova-core" }
+nova-layout = { path = "../nova-layout" }
 nova-parser = { path = "../nova-parser" }
 nova-schematic = { path = "../nova-schematic" }
 eframe = "0.38.1"

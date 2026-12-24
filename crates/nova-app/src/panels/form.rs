@@ -149,6 +149,69 @@ fn choose(ui: &mut egui::Ui, title: &str, names: &[String], chosen: &mut usize) 
     Edited::at_once(*chosen != before)
 }
 
+/// The values of a thing that is drawn, or of the whole drawing, while they
+/// are edited.
+#[derive(Debug)]
+pub(crate) struct Values<I> {
+    /// The state of the drawing they were read from, and the thing.
+    of: Option<(u64, Option<I>)>,
+    rows: Rows,
+    /// Whether something was typed that is not yet in the drawing.
+    typed: bool,
+}
+
+impl<I> Default for Values<I> {
+    fn default() -> Self {
+        Values {
+            of: None,
+            rows: Rows::default(),
+            typed: false,
+        }
+    }
+}
+
+impl<I: Copy + PartialEq + Hash + Debug> Values<I> {
+    /// Whether they are of this thing, or with `None` of the whole.
+    pub(crate) fn is_of(&self, thing: Option<I>) -> bool {
+        self.of.is_some_and(|(_, of)| of == thing)
+    }
+
+    /// Shows the values of a thing of the drawing in this state. `read` gives
+    /// them, unless they are here already. Returns whether what was typed is
+    /// to be put into the drawing now.
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        revision: u64,
+        thing: Option<I>,
+        read: impl FnOnce() -> Rows,
+    ) -> bool {
+        let of = Some((revision, thing));
+        if self.of != of {
+            self.of = of;
+            self.typed = false;
+            self.rows = read();
+        }
+        let edited = self.rows.show(ui, thing);
+        self.typed |= edited.typed;
+        if edited.given_up {
+            self.of = None;
+            self.typed = false;
+        }
+        edited.done && !edited.given_up
+    }
+
+    /// What was typed and what it is of, unless nothing was. After this they
+    /// are read again, even if the drawing cannot be changed like that.
+    pub(crate) fn take(&mut self, revision: u64) -> Option<(Option<I>, &Rows)> {
+        if !std::mem::take(&mut self.typed) {
+            return None;
+        }
+        let (of, thing) = self.of.take()?;
+        (of == revision).then_some((thing, &self.rows))
+    }
+}
+
 /// Reads [`Rows`] in the order in which they were put there.
 #[derive(Debug)]
 pub(crate) struct Reader<'r> {

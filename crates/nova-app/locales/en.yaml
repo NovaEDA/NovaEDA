@@ -40,6 +40,10 @@ menu:
   edit_symbol: Edit symbol…
   save_symbol_as: Save symbol as…
   close_symbol: Close symbol
+  new_footprint: New footprint…
+  edit_footprint: Edit footprint…
+  save_footprint_as: Save footprint as…
+  close_footprint: Close footprint
 
 # Shown while no project is open.
 welcome:
@@ -78,12 +82,14 @@ actions:
 
 buttons:
   save: Save
+  save_as: Save as…
   discard: Discard
   cancel: Cancel
   close: Close
   ok: OK
   place: Place
   create: Create
+  edit: Edit
 
 # The panel on the right.
 properties:
@@ -186,7 +192,6 @@ symbol:
   # The popup that asks where a symbol goes.
   new: New symbol
   save_as: Save symbol as
-  save_as_button: Save as…
   library: Library
   libraries: Known libraries
   group: Group
@@ -194,6 +199,49 @@ symbol:
   name: Name
   taken: "there is a symbol {name} already"
   missing: "No library of the project has {name}"
+
+# Drawing a footprint.
+footprint:
+  # What a screen reader calls the surface it is drawn on.
+  canvas: Footprint drawing
+  properties: Footprint
+  many: "{count} pieces selected"
+  model: 3D model
+  pad: Pad
+  pads: "Pads ({count})"
+  no_pads: There are no pads yet
+  through_pad: Through pad
+  hole: Hole
+  # The area that the part takes.
+  courtyard: Courtyard
+  # How a pad is soldered.
+  surface: Surface
+  back: Surface, other side
+  through: Through hole
+  shape: Shape
+  rectangle: Rectangle
+  round: Round
+  oval: Oval
+  width: Width
+  height: Height
+  corner: Corner radius
+  hole_width: Hole width
+  hole_height: Hole height
+  line_width: Line width
+  grid: Grid
+  # The popup that asks how often to repeat what is selected.
+  repeat: Repeat
+  columns: Columns
+  rows: Rows
+  column_pitch: Column pitch
+  row_pitch: Row pitch
+  no_count: "{text}: not a whole number of more than zero"
+  # The popups that ask for a footprint or its name.
+  choose: Choose a footprint
+  new: New footprint
+  save_as: Save footprint as
+  taken: "there is a footprint {name} already"
+  missing: "No library of the project has a footprint {name}"
 
 # The popup in which a symbol is chosen.
 symbols:

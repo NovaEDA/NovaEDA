@@ -83,10 +83,10 @@ fn a_symbol_is_drawn_saved_and_placed() {
     press(&mut window, Key::F);
     click(&mut window, g(4, 0));
     assert_eq!(drawing(&window).shapes().len(), 3);
-    assert!(drawing(&window).is_changed());
+    assert!(drawing(&window).steps().is_changed());
     command(&mut window, Key::S);
     assert!(
-        !drawing(&window).is_changed(),
+        !drawing(&window).steps().is_changed(),
         "{}",
         window.state().message()
     );
@@ -347,12 +347,12 @@ fn steps_of_a_symbol_are_its_own() {
     command(&mut window, Key::Z);
     // There is nothing more to take back, on the sheet neither.
     command(&mut window, Key::Z);
-    assert_eq!(drawing(&window).position(), 0);
+    assert_eq!(drawing(&window).steps().position(), 0);
     let editor = window.state().editor().unwrap();
     assert_eq!(editor.history().position(), 1);
     window.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
     window.run();
-    assert_eq!(drawing(&window).position(), 1);
+    assert_eq!(drawing(&window).steps().position(), 1);
 
     // The arrow beside the buttons shows them by name.
     button(&mut window, "Redo history");
@@ -360,7 +360,7 @@ fn steps_of_a_symbol_are_its_own() {
     let last = steps.next_back().unwrap().rect().center();
     drop(steps);
     click_at(&mut window, last);
-    assert_eq!(drawing(&window).position(), 2);
+    assert_eq!(drawing(&window).steps().position(), 2);
     assert_eq!(drawing(&window).shapes(), turned);
 }
 
@@ -441,7 +441,7 @@ fn a_symbol_can_be_saved_under_another_name() {
     dialog.get_by_label("Save").click();
     window.run();
     assert!(!is_dialog_open(&window), "{}", window.state().message());
-    assert!(!drawing(&window).is_changed());
+    assert!(!drawing(&window).steps().is_changed());
     let (old, new) = (
         library_symbol(&window, "std/Passive/R").unwrap(),
         library_symbol(&window, "mine/Resistor").unwrap(),

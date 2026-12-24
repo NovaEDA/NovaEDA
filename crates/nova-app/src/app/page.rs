@@ -1,0 +1,193 @@
+//! What is drawn in the place of the sheet: a symbol or a footprint of a
+//! library.
+
+use nova_core::Steps;
+
+use super::{Action, Dialog, NovaApp};
+use crate::canvas::{Gesture, View};
+use crate::footprint::FootprintPage;
+use crate::panels::Target;
+use crate::symbol::SymbolPage;
+
+/// What is open in the place of the sheet.
+#[derive(Debug)]
+pub(crate) enum Page {
+    Symbol(SymbolPage),
+    Footprint(FootprintPage),
+}
+
+/// Does the same with the editor of any page.
+macro_rules! with_editor {
+    ($page:expr, $editor:ident => $body:expr) => {
+        match $page {
+            Page::Symbol(SymbolPage {
+                editor: $editor, ..
+            }) => $body,
+            Page::Footprint(FootprintPage {
+                editor: $editor, ..
+            }) => $body,
+        }
+    };
+}
+
+impl Page {
+    /// What the project calls it.
+    pub(crate) fn name(&self) -> String {
+        match self {
+            Page::Symbol(page) => page.lib(),
+            Page::Footprint(page) => page.editor.footprint().name.clone(),
+        }
+    }
+
+    pub(crate) fn view(&self) -> &View {
+        match self {
+            Page::Symbol(page) => &page.view,
+            Page::Footprint(page) => &page.view,
+        }
+    }
+
+    fn view_mut(&mut self) -> &mut View {
+        match self {
+            Page::Symbol(page) => &mut page.view,
+            Page::Footprint(page) => &mut page.view,
+        }
+    }
+
+    pub(crate) fn is_changed(&self) -> bool {
+        with_editor!(self, editor => editor.steps().is_changed())
+    }
+
+    /// The names of its steps in the order they were taken, and how many of
+    /// them are in effect.
+    pub(crate) fn steps(&self) -> (Vec<&str>, usize) {
+        fn names<T: PartialEq>(steps: &Steps<T>) -> (Vec<&str>, usize) {
+            let mut names: Vec<&str> = steps.undo_names().collect();
+            names.reverse();
+            names.extend(steps.redo_names());
+            (names, steps.position())
+        }
+        with_editor!(self, editor => names(editor.steps()))
+    }
+
+    /// Where it goes under another name, to begin with.
+    fn target(&self) -> Target {
+        match self {
+            Page::Symbol(page) => {
+                let name = page.editor.symbol().name.clone();
+                Target::of_symbol(page.library.clone(), page.group.clone(), name, true)
+            }
+            Page::Footprint(page) => {
+                Target::of_footprint(page.editor.footprint().name.clone(), true)
+            }
+        }
+    }
+}
+
+impl NovaApp {
+    /// Whether something with changes that are not saved is open in the place
+    /// of the sheet.
+    pub(crate) fn is_page_changed(&self) -> bool {
+        self.page.as_ref().is_some_and(Page::is_changed)
+    }
+
+    /// Opens something in the place of the sheet.
+    pub(crate) fn show_page(&mut self, mut page: Page) {
+        self.commit_fields();
+        self.gesture = Gesture::None;
+        self.cursor = None;
+        self.message.clear();
+        page.view_mut().fit_pending = true;
+        self.page = Some(page);
+    }
+
+    /// Goes back to the sheet.
+    pub(crate) fn leave_page(&mut self) {
+        if self.page.take().is_some() {
+            self.gesture = Gesture::None;
+            self.cursor = None;
+        }
+    }
+
+    /// Puts what was typed in the panel into what is open in the place of the
+    /// sheet. Returns whether that was possible, and says why if it was not.
+    pub(crate) fn commit_page(&mut self) -> bool {
+        let result = match &mut self.page {
+            None => Ok(()),
+            Some(Page::Symbol(page)) => page.commit(&self.texts),
+            Some(Page::Footprint(page)) => page.commit(&self.texts),
+        };
+        if let Err(error) = result {
+            self.message = error;
+            return false;
+        }
+        true
+    }
+
+    /// Writes the open symbol or footprint into the libraries of the project.
+    /// Returns whether it is saved.
+    pub fn save_page(&mut self) -> bool {
+        self.commit_page()
+            && match self.page {
+                None => false,
+                Some(Page::Symbol(_)) => self.save_symbol(),
+                Some(Page::Footprint(_)) => self.save_footprint(),
+            }
+    }
+
+    /// Does what was asked for to what is open in the place of the sheet.
+    /// Returns `false` if there is nothing, or if it is about something else.
+    pub(super) fn perform_on_page(&mut self, action: &Action) -> bool {
+        if self.page.is_none() {
+            return false;
+        }
+        if *action != Action::Cancel && !self.commit_page() {
+            // Said why; doing more would hide it.
+            return true;
+        }
+        if self.perform_on_symbol(action) || self.perform_on_footprint(action) {
+            return true;
+        }
+        let Some(page) = &mut self.page else {
+            return false;
+        };
+        match action {
+            Action::Undo => {
+                with_editor!(page, editor => editor.undo());
+            }
+            Action::Redo => {
+                with_editor!(page, editor => editor.redo());
+            }
+            Action::GoTo(position) => {
+                with_editor!(page, editor => editor.go_to(*position));
+            }
+            Action::Delete => with_editor!(page, editor => editor.delete_selection()),
+            Action::SelectAll => with_editor!(page, editor => editor.select_all()),
+            Action::Rotate => with_editor!(page, editor => editor.rotate()),
+            Action::Flip => with_editor!(page, editor => editor.flip()),
+            Action::Cancel => match std::mem::take(&mut self.gesture) {
+                Gesture::None | Gesture::Draw => with_editor!(page, editor => editor.cancel()),
+                // What is being dragged is put back first.
+                Gesture::Move { .. } | Gesture::Box { .. } => {}
+            },
+            Action::ZoomIn => page.view_mut().zoom(1.25),
+            Action::ZoomOut => page.view_mut().zoom(0.8),
+            Action::ZoomToFit => page.view_mut().fit_pending = true,
+            Action::Save => {
+                self.save_page();
+            }
+            Action::SaveAs => self.dialog = Some(Dialog::Target(page.target())),
+            Action::ClosePage => self.leave_page(),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Goes where the user said: opens something new there, or saves there
+    /// what is open.
+    pub(crate) fn go_to_target(&mut self, target: &Target) -> Result<(), String> {
+        match target.is_footprint {
+            true => self.go_to_footprint(target),
+            false => self.go_to_symbol(target),
+        }
+    }
+}

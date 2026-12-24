@@ -1,13 +1,21 @@
 //! The sheet: how it is shown, and what the pointer does on it.
 
+mod film;
+mod pointer;
+
+pub(crate) use film::{BOARD, mark_color, paint_mark, paint_marks};
+pub(crate) use pointer::{Drawn, Gesture, follow_pointer, shift_of};
+
+use std::collections::BTreeSet;
+
 use eframe::egui::emath::Rot2;
 use eframe::egui::epaint::TextShape;
 use eframe::egui::{
     self, Color32, FontId, Mesh, PointerButton, Pos2, Rect, Role, Sense, Shape, Stroke, StrokeKind,
     Vec2, WidgetInfo,
 };
-use nova_core::{Point, slabs};
-use nova_schematic::{Anchor, Drawing, Figure, GRID, Item, Tool, snap};
+use nova_core::{Id, Point, slabs};
+use nova_schematic::{Anchor, Drawing, Editor, Figure, GRID, Item, Tool, snap};
 
 use crate::app::{Dialog, NovaApp};
 use crate::details::Details;
@@ -27,6 +35,8 @@ const HIGHLIGHTED: Color32 = Color32::from_rgb(0xd4, 0x00, 0xd4);
 /// Which part of the sheet is shown, and how large.
 #[derive(Debug)]
 pub(crate) struct View {
+    /// The grid of what is drawn, which says how large it is shown at first.
+    unit: i64,
     /// Points of the screen for one nanometer.
     scale: f64,
     /// The point of the sheet in the middle of the canvas.
@@ -39,16 +49,22 @@ pub(crate) struct View {
 
 impl Default for View {
     fn default() -> Self {
+        View::new(GRID)
+    }
+}
+
+impl View {
+    /// Shows things that are drawn on a grid of this step.
+    pub(crate) fn new(unit: i64) -> Self {
         View {
-            scale: GRID_STEP / GRID as f64,
+            unit,
+            scale: GRID_STEP / unit as f64,
             center: (0.0, 0.0),
             rect: Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0)),
             fit_pending: false,
         }
     }
-}
 
-impl View {
     pub(crate) fn to_screen(&self, point: Point) -> Pos2 {
         let middle = self.rect.center();
         Pos2::new(
@@ -77,7 +93,7 @@ impl View {
     /// Shows the sheet larger or smaller around the middle.
     pub(crate) fn zoom(&mut self, factor: f64) {
         let least = 0.2 / GRID as f64;
-        let most = 200.0 / GRID as f64;
+        let most = 200.0 / self.unit as f64;
         self.scale = (self.scale * factor).clamp(least, most);
     }
 
@@ -98,10 +114,10 @@ impl View {
     }
 
     /// Shows all that is within `bounds` in `rect`.
-    pub(crate) fn fitting(rect: Rect, bounds: Option<(Point, Point)>) -> Self {
+    pub(crate) fn fitting(rect: Rect, bounds: Option<(Point, Point)>, unit: i64) -> Self {
         let mut view = View {
             rect,
-            ..View::default()
+            ..View::new(unit)
         };
         let Some((low, high)) = bounds else {
             return view;
@@ -110,12 +126,12 @@ impl View {
             (low.x as f64 + high.x as f64) / 2.0,
             (low.y as f64 + high.y as f64) / 2.0,
         );
-        let margin = 8.0 * GRID as f64;
+        let margin = 8.0 * unit as f64;
         let width = (high.x as f64 - low.x as f64) + margin;
         let height = (high.y as f64 - low.y as f64) + margin;
         let fitting = (f64::from(rect.width()) / width).min(f64::from(rect.height()) / height);
         // A small drawing is not blown up to fill the window.
-        view.scale = fitting.min(2.0 * GRID_STEP / GRID as f64);
+        view.scale = fitting.min(2.0 * GRID_STEP / unit as f64);
         view
     }
 
@@ -123,19 +139,11 @@ impl View {
     pub(crate) fn reach(&self) -> i64 {
         (REACH / self.scale) as i64
     }
-}
 
-/// What the pointer is dragging.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
-pub(crate) enum Gesture {
-    #[default]
-    None,
-    /// What is selected.
-    Move { from: Point, to: Point },
-    /// A box around what to select.
-    Box { from: Point, to: Point },
-    /// A line or box of a symbol, from where the drag began.
-    Draw,
+    /// How many points of the screen a length is.
+    pub(crate) fn length(&self, length: i64) -> f32 {
+        (length as f64 * self.scale) as f32
+    }
 }
 
 /// The canvas in all the room there is, which the pointer pans and zooms.
@@ -151,7 +159,7 @@ pub(crate) fn surface(
     response.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, name));
     view.rect = rect;
     if std::mem::take(&mut view.fit_pending) {
-        *view = View::fitting(rect, bounds());
+        *view = View::fitting(rect, bounds(), view.unit);
     }
     if let Some(pointer) = response.hover_pos() {
         let (scroll, zoom) = ui.input(|i| (i.smooth_scroll_delta(), i.zoom_delta()));
@@ -177,71 +185,14 @@ impl NovaApp {
         let response = surface(ui, &self.texts.sheet.name, &mut self.view, bounds);
         let view = &self.view;
         self.cursor = response.hover_pos().map(|position| view.to_sheet(position));
-        let tolerance = view.reach();
-        let pointer = response.interact_pointer_pos().map(|p| view.to_sheet(p));
-        let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-        let mut error = None;
-
-        if response.secondary_clicked() {
-            editor.cancel();
-        }
-        let selecting = *editor.tool() == Tool::Select;
-        // With another tool, a click that slid is still a click.
-        let clicked = response.clicked_by(PointerButton::Primary)
-            || (!selecting && response.drag_stopped_by(PointerButton::Primary));
-        if clicked {
-            if let Some(at) = pointer {
-                error = editor.click(at, tolerance, add).err();
-            }
-        } else if selecting && response.drag_started_by(PointerButton::Primary) {
-            let origin = ui.input(|i| i.pointer.press_origin());
-            if let Some(from) = origin.map(|position| view.to_sheet(position)) {
-                self.gesture = match editor.hit(from, tolerance) {
-                    Some(id) => {
-                        if !editor.selection().contains(&id) {
-                            let mut selection = match add {
-                                true => editor.selection().clone(),
-                                false => Default::default(),
-                            };
-                            selection.insert(id);
-                            editor.select(selection);
-                        }
-                        Gesture::Move { from, to: from }
-                    }
-                    None => Gesture::Box { from, to: from },
-                };
-            }
-        }
-        if let Some(at) = pointer {
-            match &mut self.gesture {
-                Gesture::Move { to, .. } | Gesture::Box { to, .. } => *to = at,
-                Gesture::Draw | Gesture::None => {}
-            }
-        }
-        if response.drag_stopped_by(PointerButton::Primary) {
-            match std::mem::take(&mut self.gesture) {
-                Gesture::Move { from, to } => {
-                    let by = snap(delta(from, to), GRID);
-                    error = editor.move_selection(by).err();
-                }
-                Gesture::Box { from, to } => {
-                    let mut selection = match add {
-                        true => editor.selection().clone(),
-                        false => Default::default(),
-                    };
-                    selection.extend(editor.hit_box(from, to));
-                    editor.select(selection);
-                }
-                Gesture::Draw | Gesture::None => {}
-            }
-        }
-        if let Some(error) = error {
-            self.message = error.to_string();
+        if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.gesture) {
+            self.message = error;
         }
         // The first click of the two has selected it.
-        if selecting
+        let pointer = response.interact_pointer_pos().map(|p| view.to_sheet(p));
+        if editor.is_selecting()
             && is_double_click(&response)
-            && let Some(id) = pointer.and_then(|at| editor.hit(at, tolerance))
+            && let Some(id) = pointer.and_then(|at| editor.hit(at, view.reach()))
             && let Some(details) = Details::of(editor.project(), id, &self.texts)
         {
             editor.select([id]);
@@ -260,10 +211,7 @@ impl NovaApp {
         painter.rect_filled(rect, 0.0, Color32::WHITE);
         paint_grid(&painter, view, GRID, Color32::from_gray(0xc4));
 
-        let shift = match self.gesture {
-            Gesture::Move { from, to } => Some(snap(delta(from, to), GRID)),
-            _ => None,
-        };
+        let shift = shift_of(self.gesture, GRID);
         for (number, item) in editor.drawing().items.iter().enumerate() {
             let selected = item.id.is_some_and(|id| editor.selection().contains(&id));
             let highlighted = editor.highlight().is_some_and(|net| net.contains(number));
@@ -272,7 +220,7 @@ impl NovaApp {
                 (false, true) => HIGHLIGHTED,
                 (false, false) => color_of(item, 255),
             };
-            let by = shift.filter(|_| selected).unwrap_or_default();
+            let by = if selected { shift } else { Point::default() };
             paint_item(&painter, view, item, by, color, selected || highlighted);
         }
         if let Some(cursor) = self.cursor {
@@ -288,6 +236,42 @@ impl NovaApp {
         if let Gesture::Box { from, to } = self.gesture {
             paint_area(&painter, view, from, to);
         }
+    }
+}
+
+impl Drawn for Editor {
+    type Id = Id;
+
+    fn is_selecting(&self) -> bool {
+        *self.tool() == Tool::Select
+    }
+
+    fn click(&mut self, at: Point, reach: i64, add: bool) -> Result<(), String> {
+        (self.click(at, reach, add)).map_err(|error| error.to_string())
+    }
+
+    fn hit(&self, at: Point, reach: i64) -> Option<Id> {
+        self.hit(at, reach)
+    }
+
+    fn hit_box(&self, from: Point, to: Point) -> Vec<Id> {
+        self.hit_box(from, to)
+    }
+
+    fn selection(&self) -> &BTreeSet<Id> {
+        self.selection()
+    }
+
+    fn select(&mut self, selection: BTreeSet<Id>) {
+        self.select(selection);
+    }
+
+    fn move_selection(&mut self, by: Point) -> Result<(), String> {
+        (self.move_selection(snap(by, GRID))).map_err(|error| error.to_string())
+    }
+
+    fn cancel(&mut self) {
+        self.cancel();
     }
 }
 
@@ -316,14 +300,6 @@ pub(crate) fn paint_drawing(painter: &egui::Painter, view: &View, drawing: &Draw
             color_of(item, 255),
             false,
         );
-    }
-}
-
-/// How far a drag went.
-pub(crate) fn delta(from: Point, to: Point) -> Point {
-    Point {
-        x: to.x.saturating_sub(from.x),
-        y: to.y.saturating_sub(from.y),
     }
 }
 
@@ -435,22 +411,37 @@ pub(crate) fn paint_item(
             anchor,
             turn,
         } => {
-            // In half points, so that zooming does not make endless sizes.
-            let size = ((*size as f64 * view.scale) * 2.0).round() as f32 / 2.0;
-            if size < 4.0 {
-                return;
-            }
-            let galley = painter.layout_no_wrap(text.clone(), FontId::proportional(size), color);
             let left = match anchor {
                 Anchor::Start => 0.0,
-                Anchor::Middle => galley.size().x / 2.0,
-                Anchor::End => galley.size().x,
+                Anchor::Middle => 0.5,
+                Anchor::End => 1.0,
             };
-            // The letters stand on the point; what hangs below goes under it.
-            let corner = Vec2::new(-left, size * 0.2 - galley.size().y);
-            let angle = -(*turn as f32 / 1000.0).to_radians();
-            let corner = at(*position) + Rot2::from_angle(angle) * corner;
-            painter.add(TextShape::new(corner, galley, color).with_angle(angle));
+            let size = view.length(*size);
+            write(painter, at(*position), text, size, left, *turn, color);
         }
     }
+}
+
+/// Writes a line of text on a point of the screen, of which this part is left
+/// of the point. `size` is that of the font.
+fn write(
+    painter: &egui::Painter,
+    at: Pos2,
+    text: &str,
+    size: f32,
+    left: f32,
+    turn: u32,
+    color: Color32,
+) {
+    // In half points, so that zooming does not make endless sizes.
+    let size = (size * 2.0).round() / 2.0;
+    if size < 4.0 {
+        return;
+    }
+    let galley = painter.layout_no_wrap(text.to_string(), FontId::proportional(size), color);
+    // The letters stand on the point; what hangs below goes under it.
+    let corner = Vec2::new(-left * galley.size().x, size * 0.2 - galley.size().y);
+    let angle = -(turn as f32 / 1000.0).to_radians();
+    let corner = at + Rot2::from_angle(angle) * corner;
+    painter.add(TextShape::new(corner, galley, color).with_angle(angle));
 }

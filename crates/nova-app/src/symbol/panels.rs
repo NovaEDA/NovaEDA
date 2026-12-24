@@ -7,11 +7,12 @@ use nova_core::reference::natural_cmp;
 use nova_core::{Direction, Pin, Shape};
 use nova_schematic::SymbolTool;
 
-use crate::app::{Action, NovaApp};
+use crate::app::{Action, NovaApp, Page};
 use crate::details::type_name;
 use crate::panels::shortcut_text;
 
 use super::SymbolPage;
+use super::fields::rows_of;
 
 impl NovaApp {
     pub(crate) fn symbol_panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -67,12 +68,12 @@ impl NovaApp {
     }
 
     fn symbol_actions(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let Some(page) = &self.symbol else {
+        let Some(page) = self.symbol_page() else {
             return;
         };
         ui.horizontal_wrapped(|ui| {
             self.undo_buttons(ui, actions);
-            let (texts, symbol) = (&self.texts.actions, &self.texts.symbol);
+            let texts = &self.texts.actions;
             let mut button = |ui: &mut egui::Ui, name: &str, key: &str, action| {
                 let mut button = ui.button(name);
                 if !key.is_empty() {
@@ -87,8 +88,8 @@ impl NovaApp {
             button(ui, &texts.fit, "Home", Action::ZoomToFit);
             ui.separator();
             button(ui, &self.texts.buttons.save, "Ctrl+S", Action::Save);
-            button(ui, &symbol.save_as_button, "", Action::SaveSymbolAs);
-            button(ui, &self.texts.buttons.close, "", Action::CloseSymbol);
+            button(ui, &self.texts.buttons.save_as, "", Action::SaveAs);
+            button(ui, &self.texts.buttons.close, "", Action::ClosePage);
             ui.separator();
             ui.strong(page.lib());
         });
@@ -102,7 +103,7 @@ impl NovaApp {
             [] => None,
             [shape] => Some(shape),
             _ => {
-                self.commit_symbol();
+                self.commit_page();
                 let count = self.symbol_editor().map_or(0, |e| e.selection().len());
                 let many = &self.texts.symbol.many;
                 ui.heading(&self.texts.properties.title);
@@ -110,14 +111,13 @@ impl NovaApp {
                 return;
             }
         };
-        if (self.symbol.as_ref()).is_some_and(|page| !page.fields.is_of(shape)) {
-            self.commit_symbol();
+        if (self.symbol_page()).is_some_and(|page| !page.values.is_of(shape)) {
+            self.commit_page();
         }
         let texts = Rc::clone(&self.texts);
-        let Some(SymbolPage { editor, fields, .. }) = &mut self.symbol else {
+        let Some(Page::Symbol(SymbolPage { editor, values, .. })) = &mut self.page else {
             return;
         };
-        fields.follow(editor, shape, &texts);
         ui.heading(match shape.map(|at| &editor.shapes()[at]) {
             None => &texts.symbol.properties,
             Some(Shape::Pin(_)) => &texts.symbol.pin,
@@ -128,33 +128,15 @@ impl NovaApp {
             Some(Shape::Polygon { .. }) => &texts.shapes.polygon,
             Some(Shape::Text(_)) => &texts.shapes.text,
         });
-        let edited = fields.rows.show(ui, shape);
-        fields.typed |= edited.typed;
-        if edited.given_up {
-            fields.forget();
-        } else if edited.done {
-            self.commit_symbol();
+        let read = || rows_of(editor, shape, &texts);
+        if values.show(ui, editor.revision(), shape, read) {
+            self.commit_page();
         }
         let is_shared = self.symbol_editor().is_some_and(|editor| {
             editor.symbol().shapes.is_empty() && !editor.inherited().shapes.is_empty()
         });
         if is_shared && shape.is_none() {
             ui.weak(&texts.symbol.shared);
-        }
-    }
-
-    /// Puts what was typed in the panel into the symbol. Returns whether that
-    /// was possible, and says why if it was not.
-    pub(crate) fn commit_symbol(&mut self) -> bool {
-        let Some(SymbolPage { editor, fields, .. }) = &mut self.symbol else {
-            return true;
-        };
-        match fields.commit(editor, &self.texts) {
-            Ok(()) => true,
-            Err(error) => {
-                self.message = error;
-                false
-            }
         }
     }
 

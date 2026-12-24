@@ -9,6 +9,7 @@ mod canvas;
 mod chooser;
 mod details;
 mod document;
+mod footprint;
 mod language;
 mod panels;
 mod symbol;

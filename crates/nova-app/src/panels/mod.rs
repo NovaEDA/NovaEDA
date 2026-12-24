@@ -3,9 +3,11 @@
 mod dialogs;
 mod form;
 mod inspector;
+mod target;
 
-pub(crate) use form::{Reader, Rows};
+pub(crate) use form::{Reader, Rows, Values};
 pub(crate) use inspector::{Edited, arrow_button, text_field};
+pub(crate) use target::{Target, Targeted};
 
 use std::rc::Rc;
 
@@ -13,7 +15,7 @@ use eframe::egui::{self, Button, Key, KeyboardShortcut, Modifiers};
 use nova_core::LabelKind;
 use nova_schematic::Tool;
 
-use crate::app::{Action, Export, NovaApp};
+use crate::app::{Action, Export, NovaApp, Page};
 
 impl NovaApp {
     pub(crate) fn panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -22,9 +24,10 @@ impl NovaApp {
             egui::CentralPanel::default().show(ui, |ui| self.welcome(ui, actions));
             return;
         }
-        if self.symbol.is_some() {
-            self.symbol_panels(ui, actions);
-            return;
+        match &self.page {
+            Some(Page::Symbol(_)) => return self.symbol_panels(ui, actions),
+            Some(Page::Footprint(_)) => return self.footprint_panels(ui, actions),
+            None => {}
         }
         egui::Panel::top("actions").show(ui, |ui| self.actions(ui, actions));
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
@@ -41,8 +44,8 @@ impl NovaApp {
 
     fn menu(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let open = self.document.is_some();
-        // The sheet is out of sight while a symbol is drawn.
-        let on_sheet = self.symbol.is_none();
+        // The sheet is out of sight while something is drawn in its place.
+        let on_sheet = self.page.is_none();
         let texts = &self.texts.menu;
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button(&texts.file, |ui| {
@@ -60,10 +63,13 @@ impl NovaApp {
                     ui.separator();
                     entry(ui, actions, &texts.save, "Ctrl+S", Action::Save);
                 }
-                if open && !on_sheet {
-                    let (save_as, close) = (&texts.save_symbol_as, &texts.close_symbol);
-                    entry(ui, actions, save_as, "", Action::SaveSymbolAs);
-                    entry(ui, actions, close, "", Action::CloseSymbol);
+                if let Some(page) = &self.page {
+                    let (save_as, close) = match page {
+                        Page::Symbol(_) => (&texts.save_symbol_as, &texts.close_symbol),
+                        Page::Footprint(_) => (&texts.save_footprint_as, &texts.close_footprint),
+                    };
+                    entry(ui, actions, save_as, "", Action::SaveAs);
+                    entry(ui, actions, close, "", Action::ClosePage);
                 }
                 if open && on_sheet {
                     let export = Action::Export;
@@ -105,6 +111,8 @@ impl NovaApp {
                     entry(ui, actions, &texts.cut, "Ctrl+X", Action::Cut);
                     entry(ui, actions, &texts.copy, "Ctrl+C", Action::Copy);
                     entry(ui, actions, &texts.paste, "Ctrl+V", Action::Paste);
+                }
+                if !matches!(self.page, Some(Page::Symbol(_))) {
                     entry(ui, actions, &texts.duplicate, "Ctrl+D", Action::Duplicate);
                 }
                 entry(ui, actions, &texts.delete, "Del", Action::Delete);
@@ -131,6 +139,10 @@ impl NovaApp {
                     let action = Action::EditSymbol(selected.unwrap_or_default());
                     entry(ui, actions, &texts.edit_symbol, "", action);
                 });
+                ui.separator();
+                entry(ui, actions, &texts.new_footprint, "", Action::NewFootprint);
+                let action = Action::ChooseFootprint;
+                entry(ui, actions, &texts.edit_footprint, "", action);
             });
         });
     }
@@ -149,15 +161,11 @@ impl NovaApp {
     /// The names of the steps of what is being edited, in the order they were
     /// taken, and how many of them are in effect.
     fn steps(&self) -> (Vec<&str>, usize) {
-        let mut names: Vec<&str>;
-        if let Some(symbol) = self.symbol_editor() {
-            names = symbol.undo_names().collect();
-            names.reverse();
-            names.extend(symbol.redo_names());
-            (names, symbol.position())
+        if let Some(page) = &self.page {
+            page.steps()
         } else if let Some(editor) = self.editor() {
             let history = editor.history();
-            names = history.undo_names().collect();
+            let mut names: Vec<&str> = history.undo_names().collect();
             names.reverse();
             names.extend(history.redo_names());
             (names, history.position())

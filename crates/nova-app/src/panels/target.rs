@@ -1,18 +1,21 @@
-//! The popup that asks for the library, the group and the name of a symbol.
+//! The popup that asks where a symbol goes, or what a footprint is called.
 
 use eframe::egui::{self, Grid, Key, Popup, ScrollArea, TextEdit};
 use nova_core::{Entry, SymbolLibrary};
 
 use crate::language::Texts;
-use crate::panels::arrow_button;
 
-/// Where a symbol is to go, as far as it was typed.
+use super::arrow_button;
+
+/// Where a symbol or a footprint is to go, as far as it was typed.
 #[derive(Debug)]
 pub(crate) struct Target {
+    /// Whether it is a footprint, which only has a name.
+    pub is_footprint: bool,
     pub library: String,
     pub group: String,
     pub name: String,
-    /// Whether the open symbol goes there, and not a new one.
+    /// Whether the one that is open goes there, and not a new one.
     pub is_move: bool,
     /// Why it cannot go there.
     pub error: Option<String>,
@@ -27,19 +30,29 @@ pub(crate) enum Targeted {
     Open,
     /// It was given up.
     Nothing,
-    /// The symbol is to go there.
+    /// It is to go there.
     There,
 }
 
 impl Target {
-    pub(super) fn new(library: String, group: String, name: String, is_move: bool) -> Self {
+    /// Asks about a symbol, or with `is_move` about the one that is open.
+    pub(crate) fn of_symbol(library: String, group: String, name: String, is_move: bool) -> Self {
         Target {
+            is_footprint: false,
             library,
             group,
             name,
             is_move,
             error: None,
             focus: true,
+        }
+    }
+
+    /// Asks about a footprint, or with `is_move` about the one that is open.
+    pub(crate) fn of_footprint(name: String, is_move: bool) -> Self {
+        Target {
+            is_footprint: true,
+            ..Target::of_symbol(String::new(), String::new(), name, is_move)
         }
     }
 
@@ -53,26 +66,34 @@ impl Target {
         let names: Vec<String> = libraries.iter().map(|known| known.name.clone()).collect();
         let known = libraries.iter().find(|known| known.name == self.library);
         let groups = known.map_or(Vec::new(), |known| groups(&known.entries));
-        let (title, button) = match self.is_move {
-            true => (&texts.symbol.save_as, &texts.buttons.save),
-            false => (&texts.symbol.new, &texts.buttons.create),
+        let title = match (self.is_footprint, self.is_move) {
+            (false, true) => &texts.symbol.save_as,
+            (false, false) => &texts.symbol.new,
+            (true, true) => &texts.footprint.save_as,
+            (true, false) => &texts.footprint.new,
+        };
+        let button = match self.is_move {
+            true => &texts.buttons.save,
+            false => &texts.buttons.create,
         };
         let cancel = &texts.buttons.cancel;
         // Escape closes an open list first.
         let is_picking = Popup::is_any_open(ctx);
-        let modal = egui::Modal::new(egui::Id::unique("symbol target"));
+        let modal = egui::Modal::new(egui::Id::unique("target"));
         let shown = modal.show(ctx, |ui| {
             ui.set_width(360.0);
             ui.heading(title);
             ui.add_space(4.0);
             let texts = &texts.symbol;
             Grid::new("target").num_columns(2).show(ui, |ui| {
-                field(ui, &texts.library, &mut self.library, |ui, text| {
-                    pick(ui, &texts.libraries, &names, text);
-                });
-                field(ui, &texts.group, &mut self.group, |ui, text| {
-                    pick(ui, &texts.groups, &groups, text);
-                });
+                if !self.is_footprint {
+                    field(ui, &texts.library, &mut self.library, |ui, text| {
+                        pick(ui, &texts.libraries, &names, text);
+                    });
+                    field(ui, &texts.group, &mut self.group, |ui, text| {
+                        pick(ui, &texts.groups, &groups, text);
+                    });
+                }
                 let name = field(ui, &texts.name, &mut self.name, |_, _| {});
                 if std::mem::take(&mut self.focus) {
                     name.request_focus();

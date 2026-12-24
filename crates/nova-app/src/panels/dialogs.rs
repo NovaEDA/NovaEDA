@@ -8,8 +8,10 @@ use nova_schematic::Tool;
 use crate::app::{Action, Dialog, NovaApp};
 use crate::chooser::Chosen;
 use crate::details::Answer;
+use crate::footprint::Repeated;
 use crate::language::Texts;
-use crate::symbol::Targeted;
+
+use super::Targeted;
 
 impl NovaApp {
     pub(crate) fn dialogs(&mut self, ctx: &egui::Context) {
@@ -70,10 +72,15 @@ impl NovaApp {
                     return;
                 };
                 let libraries = &document.editor.project().libraries;
-                match chooser.show(ctx, &texts, &self.catalog, libraries) {
+                let of_footprints = chooser.is_of_footprints();
+                match chooser.show(ctx, &texts, libraries) {
                     Chosen::Open => self.dialog = Some(Dialog::Choose(chooser)),
                     Chosen::Nothing => {}
-                    Chosen::Symbol(lib) => {
+                    Chosen::New if of_footprints => self.ask_for_new_footprint(),
+                    Chosen::This(name) | Chosen::Draw(name) if of_footprints => {
+                        self.edit_footprint(&name);
+                    }
+                    Chosen::This(lib) => {
                         self.last_symbol = Some(lib.clone());
                         let tool = Tool::Place {
                             lib,
@@ -104,14 +111,24 @@ impl NovaApp {
                 }
                 self.dialog = Some(Dialog::Target(target));
             }
+            Dialog::Repeat(mut repeat) => match repeat.show(ctx, &texts) {
+                Repeated::Open => self.dialog = Some(Dialog::Repeat(repeat)),
+                Repeated::Nothing => {}
+                Repeated::So => {
+                    if let Err(error) = self.repeat_pieces(&repeat) {
+                        repeat.error = Some(error);
+                        self.dialog = Some(Dialog::Repeat(repeat));
+                    }
+                }
+            },
         }
     }
 
     fn ask_to_save(&mut self, ctx: &egui::Context, action: Action) {
-        // The symbol first, then the design it is of.
-        let of_symbol = self.is_symbol_changed();
-        let name = match &self.symbol {
-            Some(page) if of_symbol => page.lib(),
+        // What is in the place of the sheet first, then the design.
+        let of_page = self.is_page_changed();
+        let name = match &self.page {
+            Some(page) if of_page => page.name(),
             _ => (self.document.as_ref()).map_or(String::new(), |d| d.name().to_string()),
         };
         let question = self.texts.files.save_changes.replace("{name}", &name);
@@ -128,12 +145,12 @@ impl NovaApp {
             .inner
         });
         let (save, discard, cancel) = shown.inner;
-        if of_symbol && (discard || (save && self.save_symbol())) {
+        if of_page && (discard || (save && self.save_page())) {
             if discard {
-                self.leave_symbol();
+                self.leave_page();
             }
             self.request(action, ctx);
-        } else if !of_symbol && (discard || (save && self.save())) {
+        } else if !of_page && (discard || (save && self.save())) {
             self.perform(action, ctx);
         } else if !save && !cancel && !shown.should_close() {
             self.dialog = Some(Dialog::Unsaved(action));
