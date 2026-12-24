@@ -37,7 +37,9 @@ pub(crate) trait Drawn {
 
     /// Ends the figure that was dragged. One that went nowhere was a click
     /// that slid, and goes on.
-    fn end_figure(&mut self, _at: Point, _reach: i64) {}
+    fn end_figure(&mut self, _at: Point, _reach: i64) -> Result<(), String> {
+        Ok(())
+    }
 
     fn hit(&self, at: Point, reach: i64) -> Option<Self::Id>;
 
@@ -94,7 +96,7 @@ pub(crate) fn follow_pointer<D: Drawn>(
             selection.extend(editor.hit_box(from, to));
             editor.select(selection);
         }
-        Gesture::Draw => editor.end_figure(at, reach),
+        Gesture::Draw => return editor.end_figure(at, reach),
         // With another tool, a click that slid is still a click.
         Gesture::None if !editor.is_selecting() => return editor.click(at, reach, add),
         Gesture::None => {}

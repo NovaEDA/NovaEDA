@@ -98,7 +98,7 @@ impl Drawn for SymbolEditor {
         begins
     }
 
-    fn end_figure(&mut self, at: Point, reach: i64) {
+    fn end_figure(&mut self, at: Point, reach: i64) -> Result<(), String> {
         match *self.tool() {
             SymbolTool::Line { from: Some(from) } if snap(at, FINE_GRID) != from => {
                 self.click(at, reach, false);
@@ -109,6 +109,7 @@ impl Drawn for SymbolEditor {
             }
             _ => {}
         }
+        Ok(())
     }
 
     fn hit(&self, at: Point, reach: i64) -> Option<usize> {

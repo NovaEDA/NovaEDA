@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use eframe::egui::{self, Button, Key, Modifiers, Role, ScrollArea, Sense, Vec2, WidgetInfo};
+use eframe::egui::{self, Button, Role, ScrollArea, Sense, Vec2, WidgetInfo};
 use nova_core::Side;
 use nova_layout::Film;
 
@@ -19,6 +19,10 @@ impl NovaApp {
         }
         egui::Panel::top("actions").show(ui, |ui| self.board_actions(ui, actions));
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
+        egui::Panel::left("tools")
+            .default_size(104.0)
+            .resizable(false)
+            .show(ui, |ui| self.board_tools(ui, actions));
         egui::Panel::right("inspector")
             .default_size(260.0)
             .resizable(true)
@@ -67,26 +71,6 @@ impl NovaApp {
         }
     }
 
-    /// The keys that only a board has.
-    pub(crate) fn board_keys(&self) -> Vec<(Modifiers, Key, Action)> {
-        let Some(editor) = self.board_editor() else {
-            return Vec::new();
-        };
-        let layers = editor.layers();
-        let present = layers.iter().position(|layer| *layer == editor.layer());
-        let present = present.unwrap_or_default();
-        let next = (present + 1) % layers.len();
-        let before = (present + layers.len() - 1) % layers.len();
-        let keys = [
-            (Key::PageUp, layers[0]),
-            (Key::PageDown, layers[layers.len() - 1]),
-            (Key::Plus, layers[next]),
-            (Key::Minus, layers[before]),
-        ];
-        let keys = keys.map(|(key, layer)| (Modifiers::NONE, key, Action::WorkOn(layer)));
-        keys.into()
-    }
-
     fn board_actions(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let Some(editor) = self.board_editor() else {
             return;
@@ -114,6 +98,7 @@ impl NovaApp {
             if let Some(grid) = choose_grid(ui, &self.texts.footprint.grid, editor.grid()) {
                 actions.push(Action::SetGrid(grid));
             }
+            self.choose_width(ui, actions);
         });
     }
 

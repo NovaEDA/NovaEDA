@@ -3,10 +3,11 @@
 mod canvas;
 mod fields;
 mod panels;
+mod tools;
 mod update;
 
-use nova_core::Project;
-use nova_layout::{BoardEditor, BoardItem, Step};
+use nova_core::{Layer, Point, Project};
+use nova_layout::{BoardEditor, BoardItem, DrawnAs, Step};
 
 use crate::app::{Action, NovaApp};
 use crate::canvas::{Gesture, View};
@@ -15,6 +16,7 @@ use crate::panels::Values;
 
 use canvas::Pictures;
 
+pub(crate) use tools::ToolKind;
 pub(crate) use update::{Updated, Updating};
 
 /// The board as it is shown. It stays as it is while the sheet is in front.
@@ -25,6 +27,8 @@ pub(crate) struct BoardPage {
     pub(crate) view: View,
     pictures: Pictures,
     values: Values<BoardItem>,
+    /// What becomes of figures that are drawn.
+    drawn_as: DrawnAs,
 }
 
 impl NovaApp {
@@ -55,6 +59,7 @@ impl NovaApp {
                 view,
                 pictures: Pictures::default(),
                 values: Values::default(),
+                drawn_as: DrawnAs::Ink,
             });
         }
         self.commit_fields();
@@ -67,12 +72,35 @@ impl NovaApp {
 
     /// Makes a step of what the editor of the board says.
     fn change_board(&mut self, change: impl FnOnce(&mut BoardEditor, &Project) -> Option<Step>) {
+        self.act_on_board(|board, project| Ok(change(board, project)));
+    }
+
+    /// The same for what may not be possible, which is then said.
+    fn act_on_board(
+        &mut self,
+        act: impl FnOnce(&mut BoardEditor, &Project) -> Result<Option<Step>, String>,
+    ) {
         let (Some(document), Some(page)) = (&mut self.document, &mut self.board) else {
             return;
         };
-        if let Err(error) = page.change(&mut document.editor, change) {
+        if let Err(error) = page.act(&mut document.editor, act) {
             self.message = error;
         }
+    }
+
+    /// Works on another layer of the board. A route that is begun goes on
+    /// there from where the pointer is.
+    fn work_on(&mut self, layer: Layer) {
+        let Some(page) = &self.board else {
+            return;
+        };
+        let end = page.editor.route().map(|route| route.end());
+        let at: Point = self.cursor.or(end).unwrap_or_default();
+        let reach = page.view.reach();
+        self.act_on_board(|board, project| {
+            board.go_to_layer(project, at, reach, layer)?;
+            Ok(None)
+        });
     }
 
     /// Puts what was typed in the panel on the board. Returns whether that was
@@ -109,7 +137,30 @@ impl NovaApp {
         let Some(page) = &mut self.board else {
             return false;
         };
+        let (is_routing, layer) = (page.editor.is_routing(), page.editor.layer());
         match action {
+            Action::Undo | Action::Delete if is_routing => {
+                page.editor.step_back();
+            }
+            Action::BoardTool(ToolKind::Via) if is_routing => self.work_on(tools::beyond(layer)),
+            Action::BoardTool(kind) => {
+                let what = page.drawn_as;
+                self.change_board(|board, project| {
+                    board.set_tool(kind.tool(board, project, what));
+                    None
+                });
+            }
+            Action::DrawAs(what) => {
+                page.drawn_as = *what;
+                self.change_board(|board, project| {
+                    let kind = ToolKind::for_drawing(board.tool(), *what);
+                    board.set_tool(kind.tool(board, project, *what));
+                    None
+                });
+            }
+            Action::SetWidth(width) => page.editor.set_width(*width),
+            Action::Bend => page.editor.bend_otherwise(),
+            Action::Finish => self.change_board(BoardEditor::finish),
             Action::Rotate => self.change_board(BoardEditor::rotate),
             Action::Flip => self.change_board(BoardEditor::flip),
             Action::Delete => self.change_board(|board, project| board.delete_selection(project)),
@@ -124,7 +175,7 @@ impl NovaApp {
             Action::ZoomOut => page.view.zoom(0.8),
             Action::ZoomToFit => page.view.fit_pending = true,
             Action::SetGrid(grid) => page.editor.set_grid(*grid),
-            Action::WorkOn(layer) => page.editor.set_layer(*layer),
+            Action::WorkOn(layer) => self.work_on(*layer),
             Action::ShowFilm(film, is_shown) => page.editor.show(*film, *is_shown),
             // These are about the sheet, which is out of sight.
             Action::Cut
@@ -156,8 +207,17 @@ impl BoardPage {
         editor: &mut nova_schematic::Editor,
         change: impl FnOnce(&mut BoardEditor, &Project) -> Option<Step>,
     ) -> Result<(), String> {
+        self.act(editor, |board, project| Ok(change(board, project)))
+    }
+
+    /// The same for what may not be possible.
+    fn act(
+        &mut self,
+        editor: &mut nova_schematic::Editor,
+        act: impl FnOnce(&mut BoardEditor, &Project) -> Result<Option<Step>, String>,
+    ) -> Result<(), String> {
         self.editor.follow(editor.project(), editor.revision());
-        let Some(step) = change(&mut self.editor, editor.project()) else {
+        let Some(step) = act(&mut self.editor, editor.project())? else {
             return Ok(());
         };
         (editor.execute(step.name, step.commands)).map_err(|error| error.to_string())?;

@@ -16,7 +16,7 @@ use nova_core::{
     Command, Contour, Drawing, Footprint, Id, Ink, InkShape, Joint, Land, Layer, Object, Part,
     PlacedSymbol, Plane, Point, Project, Side, Size, Text, Track, Via, Zone,
 };
-use nova_layout::{BoardEditor, BoardItem, Film};
+use nova_layout::{BoardEditor, BoardItem, BoardTool, Film};
 use nova_parser::parser::fp_parser::save_fp;
 use nova_parser::parser::pcb_parser::parse_pcb;
 
@@ -517,4 +517,154 @@ fn pictures_of_the_board() {
     write(&mut window, "board-update.png");
     button(&mut window, "Update");
     write(&mut window, "board-updated.png");
+    press(&mut window, Key::X);
+    click(&mut window, mm(32, 10));
+    click(&mut window, mm(32, 20));
+    point_at(&mut window, mm(20, 25));
+    write(&mut window, "board-route.png");
+    point_at(&mut window, mm(24, 32));
+    write(&mut window, "board-clash.png");
+}
+
+/// Points at a place without a click.
+fn point_at(window: &mut Window, point: Point) {
+    let at = screen(window, point);
+    window.hover_at(at);
+    window.run();
+}
+
+fn tracks(window: &Window) -> Vec<&Track> {
+    project(window).board.tracks.values().collect()
+}
+
+#[test]
+fn a_track_is_led_with_the_mouse() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Route");
+    click(&mut window, mm(12, 10));
+    assert!(editor(&window).is_routing());
+    // Straight ahead is a pad of another net, and that is said.
+    click(&mut window, mm(32, 10));
+    assert!(window.state().message().contains("R2.1 (IN)"));
+    assert_eq!(tracks(&window).len(), 1);
+    for at in [mm(12, 20), mm(32, 20), mm(32, 10)] {
+        click(&mut window, at);
+    }
+    assert!(!editor(&window).is_routing());
+    assert_eq!(last_step(&window), Some("Route OUT"));
+    assert_eq!(tracks(&window).len(), 4);
+    window.get_by_label("Open connections (1)");
+    // One step takes all of it back.
+    command(&mut window, Key::Z);
+    assert_eq!(tracks(&window).len(), 1);
+}
+
+#[test]
+fn the_keys_of_a_route() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    press(&mut window, Key::X);
+    click(&mut window, mm(12, 10));
+    click(&mut window, mm(12, 14));
+    click(&mut window, mm(12, 18));
+    // The last place is taken back, and the design stays as it is.
+    press(&mut window, Key::Backspace);
+    assert!(editor(&window).is_routing());
+    assert_eq!(last_step(&window), Some("Lay out"));
+    point_at(&mut window, mm(20, 20));
+    press(&mut window, Key::V);
+    assert_eq!(editor(&window).layer(), Layer::Bottom);
+    click(&mut window, mm(30, 25));
+    press(&mut window, Key::Enter);
+    assert_eq!(last_step(&window), Some("Route OUT"));
+    let board = &project(&window).board;
+    let via = board.vias.values().next().expect("the via");
+    assert_eq!((via.at, via.net.as_deref()), (mm(20, 20), Some("OUT")));
+    assert!(
+        tracks(&window)
+            .iter()
+            .any(|track| track.layer == Layer::Bottom)
+    );
+
+    // Escape gives a route up, then puts the tool away.
+    click(&mut window, mm(8, 10));
+    press(&mut window, Key::Escape);
+    assert!(!editor(&window).is_routing());
+    assert_eq!(*editor(&window).tool(), BoardTool::Route(None));
+    press(&mut window, Key::Escape);
+    assert_eq!(*editor(&window).tool(), BoardTool::Select);
+}
+
+#[test]
+fn a_layer_from_the_list_goes_on_with_the_route() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    press(&mut window, Key::X);
+    click(&mut window, mm(12, 10));
+    click(&mut window, mm(12, 20));
+    button(&mut window, "Bottom");
+    assert!(editor(&window).is_routing());
+    press(&mut window, Key::Enter);
+    let vias = &project(&window).board.vias;
+    let places: Vec<Point> = vias.values().map(|via| via.at).collect();
+    assert_eq!(places, [mm(12, 20)]);
+}
+
+#[test]
+fn the_width_of_tracks_is_chosen() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    (window.get_by_role_and_label(Role::ComboBox, "Track width")).click();
+    window.run();
+    button(&mut window, "0.5 mm");
+    assert_eq!(editor(&window).width(), Some(MM / 2));
+    press(&mut window, Key::X);
+    click(&mut window, mm(12, 10));
+    click(&mut window, mm(12, 20));
+    assert!(editor(&window).is_routing());
+    press(&mut window, Key::Enter);
+    assert_eq!(last_step(&window), Some("Route OUT"));
+    assert!(tracks(&window).iter().any(|track| track.width == MM / 2));
+}
+
+#[test]
+fn vias_and_areas_are_drawn_on_the_board() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Add via");
+    click(&mut window, mm(20, 20));
+    assert_eq!(last_step(&window), Some("Place via OUT"));
+    assert_eq!(selected(&window).len(), 1);
+    // A zone, which is then in hand.
+    window
+        .get_by_role_and_label(Role::ComboBox, "Draw as")
+        .click();
+    window.run();
+    button(&mut window, "Zone");
+    button(&mut window, "Box");
+    click(&mut window, mm(4, 15));
+    click(&mut window, mm(15, 25));
+    assert_eq!(last_step(&window), Some("Draw zone OUT"));
+    let board = &project(&window).board;
+    let new = board.zones.iter().find(|(known, _)| **known != id(ZONE));
+    let (new, zone) = new.expect("the new zone");
+    assert_eq!(zone.layers, BTreeSet::from([Layer::Top]));
+    assert_eq!(selected(&window), [BoardItem::Object(*new)]);
+    // Lines have no inside to fill.
+    let line = window.get_by_role_and_label(Role::Button, "Line");
+    assert!(line.accesskit_node().is_disabled());
+}
+
+#[test]
+fn a_figure_is_drawn_by_dragging() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    press(&mut window, Key::L);
+    let (from, to) = (screen(&window, mm(5, 20)), screen(&window, mm(15, 20)));
+    drag(&mut window, from, to);
+    assert_eq!(last_step(&window), Some("Draw line"));
+    let drawings = &project(&window).board.drawings;
+    let drawing = drawings.values().next().expect("the line");
+    assert_eq!(drawing.plane, Plane::Ink(Side::Top));
 }

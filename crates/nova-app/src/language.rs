@@ -88,6 +88,7 @@ texts! {
         part, track, via, zone, keepout, cut, many, side, layer, on_layer, from_layer, to_layer,
         print_reference, clearance, least_width, pads, solid, thermal, apart, gap, spoke, rank,
         no_tracks, no_vias, no_pads, no_fill, no_parts, no_layer, same_layer, wide_hole, no_rank,
+        route, add_via, add_hole, draw_as, print, a_note, track_width, by_rules, route_keys,
     }
     update: UpdateTexts {
         ask, title, removes, keeps_footprints, nothing, one, many, update,

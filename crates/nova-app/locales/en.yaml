@@ -343,6 +343,18 @@ board:
   same_layer: A via goes from one layer to another
   wide_hole: The hole has to be narrower than the copper around it
   no_rank: "{text}: not a whole number"
+  # The tools.
+  route: Route
+  add_via: Add via
+  add_hole: Add hole
+  # What becomes of a figure that is drawn.
+  draw_as: Draw as
+  print: Print
+  a_note: Note
+  track_width: Track width
+  by_rules: By the rules
+  # The keys while a track is led.
+  route_keys: "V: via to the other side   /: bend   Backspace: back   Enter: end   Esc: give up"
 
 # The popup that shows what the board lacks of the schematic.
 update:

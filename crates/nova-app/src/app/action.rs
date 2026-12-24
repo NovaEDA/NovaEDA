@@ -5,10 +5,11 @@ use std::rc::Rc;
 
 use eframe::egui::{self, Event, Key, KeyboardShortcut, Modifiers, Popup, ViewportCommand};
 use nova_core::{Direction, Id, LabelKind, Layer, Point};
-use nova_layout::{Film, FootprintTool, PieceId};
+use nova_layout::{DrawnAs, Film, FootprintTool, PieceId};
 use nova_schematic::{Editor, SymbolTool, Tool};
 
 use super::{Dialog, Export, NovaApp};
+use crate::board::ToolKind;
 use crate::canvas::Gesture;
 use crate::chooser::Chooser;
 
@@ -76,6 +77,16 @@ pub(crate) enum Action {
     UpdateBoard,
     /// Works on another layer of the board.
     WorkOn(Layer),
+    /// Takes a tool for laying out the board in hand.
+    BoardTool(ToolKind),
+    /// Draws something else on the board.
+    DrawAs(DrawnAs),
+    /// Makes new tracks this wide, or as the rules say.
+    SetWidth(Option<i64>),
+    /// Lets a track bend at the other end of its way.
+    Bend,
+    /// Ends a track where it is.
+    Finish,
     /// Shows or hides what is on a film of the board.
     ShowFilm(Film, bool),
     /// Asks how often to repeat what is selected of the footprint.
@@ -294,6 +305,11 @@ impl NovaApp {
             | Action::ToggleBoard
             | Action::UpdateBoard
             | Action::WorkOn(_)
+            | Action::BoardTool(_)
+            | Action::DrawAs(_)
+            | Action::SetWidth(_)
+            | Action::Bend
+            | Action::Finish
             | Action::ShowFilm(..)
             | Action::Repeat => {}
         }

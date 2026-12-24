@@ -94,19 +94,20 @@ impl Drawn for FootprintEditor {
         begins
     }
 
-    fn end_figure(&mut self, at: Point, reach: i64) {
+    fn end_figure(&mut self, at: Point, reach: i64) -> Result<(), String> {
         let FootprintTool::Draw { pen, .. } = self.tool() else {
-            return;
+            return Ok(());
         };
         let is_line = pen.kind() == PenKind::Line;
         if pen.begun().last() == Some(&snap(at, self.grid())) {
-            return;
+            return Ok(());
         }
         self.click(at, reach, false);
         if is_line {
             // Nothing goes on from the end of a line that was dragged.
             self.cancel();
         }
+        Ok(())
     }
 
     fn hit(&self, at: Point, reach: i64) -> Option<PieceId> {

@@ -3,17 +3,20 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Shape, Stroke};
-use nova_core::{Area, Id, Point, slabs};
-use nova_layout::{BoardEditor, BoardItem, BoardMark, Film, Island, Owner};
+use eframe::egui::{self, Align2, Color32, FontId, Mesh, Pos2, Rect, Shape, Stroke, Vec2};
+use nova_core::{Area, Id, PenKind, Point, Project, slabs, snap};
+use nova_layout::{BoardEditor, BoardItem, BoardMark, BoardTool, Film, Island, Owner};
 use nova_schematic::Editor;
 
 use super::BoardPage;
 use crate::app::NovaApp;
 use crate::canvas::{
-    BOARD, Drawn, Gesture, View, follow_pointer, mark_color, paint_area, paint_dark_grid,
+    BOARD, Drawn, Gesture, SELECTED, View, follow_pointer, mark_color, paint_area, paint_dark_grid,
     paint_figure, shift_of, surface,
 };
+
+/// What cannot be where the pointer is.
+const CLASH: Color32 = Color32::from_rgb(0xff, 0x6a, 0xf0);
 
 impl NovaApp {
     /// Draws the board and lets the pointer act on it.
@@ -34,7 +37,18 @@ impl NovaApp {
         if let Err(error) = follow_pointer(ui, &response, &view, &mut laid, &mut self.gesture) {
             self.message = error;
         }
-        page.paint(&ui.painter_at(response.rect), self.gesture);
+        let painter = ui.painter_at(response.rect);
+        page.paint(&painter, self.gesture);
+        page.paint_plan(&painter, document.editor.project(), self.cursor);
+        if page.editor.is_routing() {
+            let at = response.rect.left_bottom() + Vec2::new(8.0, -8.0);
+            say(
+                &painter,
+                at,
+                &self.texts.board.route_keys,
+                Color32::LIGHT_GRAY,
+            );
+        }
     }
 }
 
@@ -48,11 +62,37 @@ impl Drawn for Laid<'_> {
     type Id = BoardItem;
 
     fn is_selecting(&self) -> bool {
-        true
+        *self.page.editor.tool() == BoardTool::Select
     }
 
     fn click(&mut self, at: Point, reach: i64, add: bool) -> Result<(), String> {
-        self.page.editor.click(at, reach, add);
+        let click = |board: &mut BoardEditor, project: &_| board.click(project, at, reach, add);
+        self.page.act(self.design, click)
+    }
+
+    fn begin_figure(&mut self, from: Point, reach: i64) -> bool {
+        let begins = match self.page.editor.tool() {
+            BoardTool::Draw { pen, .. } => pen.begun().is_empty() && pen.kind() != PenKind::Text,
+            _ => false,
+        };
+        // The first click of a figure is always possible.
+        begins && self.click(from, reach, false).is_ok()
+    }
+
+    fn end_figure(&mut self, at: Point, reach: i64) -> Result<(), String> {
+        let editor = &self.page.editor;
+        let BoardTool::Draw { pen, .. } = editor.tool() else {
+            return Ok(());
+        };
+        let is_line = pen.kind() == PenKind::Line;
+        if pen.begun().last() == Some(&snap(at, editor.grid())) {
+            return Ok(());
+        }
+        self.click(at, reach, false)?;
+        if is_line {
+            // Nothing goes on from the end of a line that was dragged.
+            self.cancel();
+        }
         Ok(())
     }
 
@@ -133,6 +173,43 @@ impl BoardPage {
             paint_area(painter, view, from, to);
         }
     }
+}
+
+impl BoardPage {
+    /// Shows what a click would put on the board, or why it cannot be there.
+    fn paint_plan(&self, painter: &egui::Painter, project: &Project, cursor: Option<Point>) {
+        let (editor, view) = (&self.editor, &self.view);
+        if let BoardTool::Draw { pen, .. } = editor.tool() {
+            for point in pen.begun() {
+                painter.circle_filled(view.to_screen(*point), 3.0, SELECTED);
+            }
+        }
+        let Some(cursor) = cursor else {
+            return;
+        };
+        let preview = editor.preview(project, cursor, view.reach());
+        for mark in &preview.marks {
+            let color = match (&preview.clash, mark.film) {
+                (Some(_), film) if film != Film::Drill => CLASH,
+                (_, film) => mark_color(film, false),
+            };
+            let color = color.gamma_multiply(0.8);
+            paint_figure(painter, view, mark, Point::default(), color);
+        }
+        if let Some(clash) = &preview.clash {
+            let at = view.to_screen(cursor) + Vec2::new(14.0, -10.0);
+            say(painter, at, clash, CLASH);
+        }
+    }
+}
+
+/// Writes on the drawing, right of and above a place.
+fn say(painter: &egui::Painter, at: Pos2, text: &str, color: Color32) {
+    let font = FontId::proportional(13.0);
+    let text = painter.layout_no_wrap(text.to_string(), font, color);
+    let area = Align2::LEFT_BOTTOM.anchor_size(at, text.size());
+    painter.rect_filled(area.expand(4.0), 3.0, Color32::from_black_alpha(200));
+    painter.galley(area.min, text, color);
 }
 
 /// Whether an item is selected, or is the reference of a part that is.
