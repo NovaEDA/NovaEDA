@@ -81,7 +81,7 @@ fn a_sheet_is_there_once_for_each_block() {
 #[test]
 fn the_pins_of_a_block_lead_to_the_ports_of_its_sheet() {
     let (mut design, ..) = channels();
-    let commands = number_copies(&design.project);
+    let commands = number_copies(&design.project, &design.project.schematic);
     apply(&mut design, commands);
     assert_eq!(
         design.joined(),
@@ -96,7 +96,7 @@ fn the_pins_of_a_block_lead_to_the_ports_of_its_sheet() {
 #[test]
 fn a_name_on_the_sheet_around_comes_before_that_of_a_port() {
     let (mut design, ..) = channels();
-    let commands = number_copies(&design.project);
+    let commands = number_copies(&design.project, &design.project.schematic);
     apply(&mut design, commands);
     design.on(FIRST_SHEET);
     design.label("BETWEEN", LabelKind::Signal, (0, 100));
@@ -111,7 +111,7 @@ fn signals_of_a_sheet_are_called_after_its_block() {
     design.resistor("R7", (50, 0));
     design.resistor("R8", (50, 4));
     design.label("MID", LabelKind::Signal, (50, 2));
-    let commands = number_copies(&design.project);
+    let commands = number_copies(&design.project, &design.project.schematic);
     apply(&mut design, commands);
     let names: Vec<_> = design.joined();
     assert!(
@@ -137,7 +137,7 @@ fn blocks_can_be_in_blocks() {
     design.on(inner);
     design.resistor("R1", (0, 0));
     design.label("Y", LabelKind::Port, (0, 2));
-    let commands = number_copies(&design.project);
+    let commands = number_copies(&design.project, &design.project.schematic);
     assert_eq!(commands.len(), 1, "one block remembers it");
     apply(&mut design, commands);
     assert_eq!(references(&design), ["A/C R1", "B/C R2"]);
@@ -151,11 +151,11 @@ fn copies_get_references_of_their_own() {
     let (mut design, [left, right], inside) = channels();
     assert_eq!(references(&design), ["Left R2", "Main R1", "Right R2"]);
     assert_eq!(design.erc(FindingKind::DuplicateReference).len(), 1);
-    let commands = number_copies(&design.project);
+    let commands = number_copies(&design.project, &design.project.schematic);
     apply(&mut design, commands);
     assert_eq!(references(&design), ["Left R2", "Main R1", "Right R3"]);
     assert!(design.erc(FindingKind::DuplicateReference).is_empty());
-    assert!(number_copies(&design.project).is_empty());
+    assert!(number_copies(&design.project, &design.project.schematic).is_empty());
     let blocks = &design.project.schematic.blocks;
     assert!(blocks[&left].references.is_empty());
     assert_eq!(blocks[&right].references[&vec![inside]], "R3");
@@ -163,13 +163,13 @@ fn copies_get_references_of_their_own() {
     // The symbol belongs to the one that is left.
     apply(&mut design, vec![Command::Remove(left)]);
     assert_eq!(references(&design), ["Main R1", "Right R3"]);
-    assert!(number_copies(&design.project).is_empty());
+    assert!(number_copies(&design.project, &design.project.schematic).is_empty());
 }
 
 #[test]
 fn numbering_goes_through_all_copies_and_renames_their_parts() {
     let (mut design, [left, right], inside) = channels();
-    let commands = number_copies(&design.project);
+    let commands = number_copies(&design.project, &design.project.schematic);
     apply(&mut design, commands);
     let part = Part {
         symbol: Some(id_in(&[right], inside)),
@@ -356,4 +356,23 @@ fn long_titles_are_cut_short_in_names() {
     let names = nova_core::nets(&design.project).into_iter();
     let longest = names.map(|net| net.name.len()).max();
     assert!(longest.unwrap() < 1000, "{longest:?}");
+}
+
+#[test]
+fn a_new_copy_does_not_rename_the_old_one() {
+    let mut design = Design::new();
+    let sheet = design.sheet("Left");
+    design.on(FIRST_SHEET);
+    design.block("Left", "Left", (0, 10), &[]);
+    design.on(sheet);
+    let part = design.resistor("R1", (0, 0));
+    let before = design.project.schematic.clone();
+    // It comes first, as it is above the other one.
+    design.on(FIRST_SHEET);
+    let above = design.block("Above", "Left", (0, 0), &[]);
+    let commands = number_copies(&design.project, &before);
+    let [Command::Replace(id, Object::Block(block))] = &commands[..] else {
+        panic!("{commands:?}");
+    };
+    assert_eq!((*id, block.references[&vec![part]].as_str()), (above, "R2"));
 }

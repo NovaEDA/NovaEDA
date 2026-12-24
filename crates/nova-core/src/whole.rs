@@ -374,18 +374,28 @@ pub struct Renaming<'a> {
 impl<'a> Renaming<'a> {
     /// Starts with nothing changed.
     pub fn new(schematic: &'a Schematic) -> Self {
+        Self::since(schematic, schematic)
+    }
+
+    /// The symbols keep what they are called at the places that `before` has
+    /// already.
+    fn since(schematic: &'a Schematic, before: &Schematic) -> Self {
         let whole = whole(schematic);
+        let old: HashSet<Id> = places(before).iter().map(|(place, _)| place.id()).collect();
         let mut places = HashMap::new();
         let mut owners = HashSet::new();
         let mut owned = HashSet::new();
         let of_sheet: HashMap<Id, usize> = (whole.schematic.sheets.iter().enumerate())
             .map(|(number, sheet)| (sheet.id, number))
             .collect();
-        let mut symbols: Vec<(usize, Id)> = (whole.schematic.symbols.iter())
-            .filter_map(|(id, symbol)| Some((*of_sheet.get(&symbol.sheet)?, *id)))
+        let mut symbols: Vec<(bool, usize, Id)> = (whole.schematic.symbols.iter())
+            .filter_map(|(id, symbol)| {
+                let is_new = !old.contains(&symbol.sheet);
+                Some((is_new, *of_sheet.get(&symbol.sheet)?, *id))
+            })
             .collect();
         symbols.sort_unstable();
-        for (place, id) in symbols {
+        for (_, place, id) in symbols {
             let origin = whole.origin(id);
             let path = &whole.places[place].path;
             let is_own = own_reference(schematic, path, origin).is_none();
@@ -442,22 +452,24 @@ impl<'a> Renaming<'a> {
 }
 
 /// Gives the symbols of sheets that are used several times references of their
-/// own, for each time but the first. Those that have one keep it. Returns the
-/// commands that do so.
+/// own, for each time but the first. Those that have one keep it, and so do
+/// those at places that the design had `before`. Returns the commands that do
+/// so.
 ///
 /// # Examples
 ///
 /// ```
 /// use nova_core::{Project, number_copies};
 ///
-/// assert!(number_copies(&Project::default()).is_empty());
+/// let project = Project::default();
+/// assert!(number_copies(&project, &project.schematic).is_empty());
 /// ```
-pub fn number_copies(project: &Project) -> Vec<Command> {
+pub fn number_copies(project: &Project, before: &Schematic) -> Vec<Command> {
     let schematic = &project.schematic;
     if schematic.blocks.is_empty() {
         return Vec::new();
     }
-    let mut renaming = Renaming::new(schematic);
+    let mut renaming = Renaming::since(schematic, before);
     let whole = whole(schematic);
     let symbols = &whole.schematic.symbols;
     let mut free = FreeReferences::new(symbols.values().map(|symbol| symbol.reference.as_str()));
