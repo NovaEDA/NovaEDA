@@ -371,7 +371,18 @@ pub(super) struct Cases<'p> {
 #[derive(PartialEq, Eq, Hash)]
 struct Alike {
     net: Option<u32>,
-    about: Option<(Kind, Option<Id>, Option<usize>, Vec<usize>)>,
+    about: Option<About>,
+}
+
+/// What custom rules can ask about something besides its net.
+#[derive(PartialEq, Eq, Hash)]
+struct About {
+    kind: Kind,
+    part: Option<Id>,
+    /// The place of its land in the footprint, if rules ask for that.
+    land: Option<usize>,
+    /// The numbers of the areas it is in.
+    areas: Vec<usize>,
 }
 
 impl<'p> Cases<'p> {
@@ -410,32 +421,34 @@ impl<'p> Cases<'p> {
                 Kind::Zone => self.demands.areas_around(blob, layers),
                 _ => self.demands.areas_at(blob, layers),
             };
-            let pad = match owner {
+            let land = match owner {
                 Owner::Land(_, number) if self.demands.is_about_pads => Some(number),
                 _ => None,
             };
-            (kind, part, pad, areas)
+            About {
+                kind,
+                part,
+                land,
+                areas,
+            }
         });
         let alike = Alike { net, about };
         if let Some(number) = self.known.get(&alike) {
             return *number;
         }
         let class = net.and_then(|net| self.classes[net as usize]);
-        let (kind, part, pad, areas) = match &alike.about {
-            Some((kind, part, pad, areas)) => (*kind, *part, *pad, self.demands.names(areas)),
-            None => (Kind::Track, None, None, Vec::new()),
-        };
-        let part = part.and_then(|part| self.project.board.parts.get(&part));
+        let about = alike.about.as_ref();
+        let part = about.and_then(|about| self.project.board.parts.get(&about.part?));
         let footprint = part.and_then(|part| part.footprint.as_deref());
         let footprint = footprint.and_then(|name| self.project.libraries.footprint(name));
-        let pad = pad.and_then(|pad| footprint?.lands.get(pad));
+        let land = about.and_then(|about| footprint?.lands.get(about.land?));
         let thing = Thing {
-            kind,
+            kind: about.map_or(Kind::Track, |about| about.kind),
             net: net.map(|net| self.nets[net as usize]),
             class: class.map(|class| &*class.name),
             part: part.map(|part| &*part.reference),
-            pad: pad.map(|pad| &*pad.number),
-            areas,
+            pad: land.map(|land| &*land.number),
+            areas: about.map_or(Vec::new(), |about| self.demands.names(&about.areas)),
         };
         let number = self.all.len() as u32;
         self.all.push(self.demands.case(&thing, class));
