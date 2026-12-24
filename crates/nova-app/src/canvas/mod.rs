@@ -7,6 +7,7 @@ pub(crate) use film::{BOARD, mark_color, paint_mark, paint_marks};
 pub(crate) use pointer::{Drawn, Gesture, follow_pointer, shift_of};
 
 use std::collections::BTreeSet;
+use std::iter::successors;
 
 use eframe::egui::emath::Rot2;
 use eframe::egui::epaint::TextShape;
@@ -31,6 +32,10 @@ pub(crate) const SELECTED: Color32 = Color32::from_rgb(0xd9, 0x77, 0x06);
 
 /// The color of the net that is highlighted.
 const HIGHLIGHTED: Color32 = Color32::from_rgb(0xd4, 0x00, 0xd4);
+
+/// Points of the screen for one nanometer when things are shown as small as
+/// can be.
+const LEAST_SCALE: f64 = 0.2 / GRID as f64;
 
 /// Which part of the sheet is shown, and how large.
 #[derive(Debug)]
@@ -92,9 +97,8 @@ impl View {
 
     /// Shows the sheet larger or smaller around the middle.
     pub(crate) fn zoom(&mut self, factor: f64) {
-        let least = 0.2 / GRID as f64;
         let most = 200.0 / self.unit as f64;
-        self.scale = (self.scale * factor).clamp(least, most);
+        self.scale = (self.scale * factor).clamp(LEAST_SCALE, most);
     }
 
     /// Zooms while the point under `position` stays there.
@@ -131,7 +135,7 @@ impl View {
         let height = (high.y as f64 - low.y as f64) + margin;
         let fitting = (f64::from(rect.width()) / width).min(f64::from(rect.height()) / height);
         // A small drawing is not blown up to fill the window.
-        view.scale = fitting.min(2.0 * GRID_STEP / unit as f64);
+        view.scale = fitting.clamp(LEAST_SCALE, 2.0 * GRID_STEP / unit as f64);
         view
     }
 
@@ -318,14 +322,15 @@ pub(crate) fn paint_grid(painter: &egui::Painter, view: &View, grid: i64, color:
     };
     let first = snap(view.to_sheet(view.rect.min), step);
     let last = view.to_sheet(view.rect.max);
-    let mut y = first.y;
-    while y <= last.y {
-        let mut x = first.x;
-        while x <= last.x {
+    // A file can have things at the very end of what a position can say.
+    let steps = |first: i64, last: i64| {
+        let steps = successors(Some(first), move |at| at.checked_add(step));
+        steps.take_while(move |at| *at <= last)
+    };
+    for y in steps(first.y, last.y) {
+        for x in steps(first.x, last.x) {
             painter.circle_filled(view.to_screen(Point { x, y }), 0.8, color);
-            x += step;
         }
-        y += step;
     }
 }
 

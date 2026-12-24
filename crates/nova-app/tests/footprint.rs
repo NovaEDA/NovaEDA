@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use eframe::egui::{Key, Role};
 use egui_kittest::kittest::Queryable;
 use nova_app::NovaApp;
-use nova_core::{Footprint, InkShape, LandKind, LandShape, Point, Size};
+use nova_core::{Footprint, InkShape, Land, LandKind, LandShape, Point, Size};
 use nova_layout::{FootprintEditor, FootprintTool};
 use nova_parser::parser::fp_parser::{parse_fp, save_fp};
 
@@ -407,6 +407,36 @@ fn a_footprint_is_chosen_and_saved_where_it_was() {
     assert_eq!((&*copy.name, copy.lands.len()), ("R_big", 1));
     assert!(parse_fp(&file).is_ok());
     assert!(known(&window, "R_big").is_some() && known(&window, "R_0603").is_some());
+}
+
+#[test]
+fn a_footprint_as_large_as_a_file_can_say_is_shown() {
+    let dir = TempDir::new();
+    let mut window = with_footprints(&dir);
+    let far = |number: &str, x, y| Land {
+        number: number.into(),
+        at: Point { x, y },
+        size: size(10, 10),
+        ..Land::default()
+    };
+    let (low, high) = (i64::MIN + MM, i64::MAX - MM);
+    let footprint = Footprint {
+        name: "R_0603".into(),
+        lands: vec![far("1", low, low), far("2", high, high)],
+        ..Footprint::default()
+    };
+    save_fp(dir.path("blink/lib/small/any.nva_fp"), &footprint).unwrap();
+    let path = dir.path("blink/blink.nva_prj");
+    window.state_mut().open(&path);
+    window.run();
+    menu(&mut window, "Design", "Edit footprint…");
+    button(&mut window, "R_0603");
+    answer(&mut window, "Edit");
+    assert_eq!(drawing(&window).footprint().lands.len(), 2);
+    for key in [Key::Minus, Key::Minus, Key::Plus, Key::Home] {
+        press(&mut window, key);
+    }
+    button(&mut window, "Fit");
 }
 
 #[test]

@@ -73,6 +73,7 @@ impl NovaApp {
 /// that would be too close are left out.
 fn paint_dark_grid(painter: &egui::Painter, view: &View, grid: i64) {
     let mut step = grid;
+    // This ends, as nothing is shown smaller than some meters to a window.
     while view.length(step) < 8.0 {
         step *= 10;
     }
