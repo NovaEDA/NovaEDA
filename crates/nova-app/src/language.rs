@@ -106,7 +106,7 @@ texts! {
     board: BoardTexts {
         canvas, show_board, show_schematic, show_both, show_one, layers, shown, top, inner, bottom, thru, drill,
         ink_top, ink_bottom, courtyard_top, courtyard_bottom, note, edge, air, outline, reference,
-        part, track, via, zone, keepout, cut, many, side, layer, on_layer, from_layer, to_layer,
+        part, track, via, zone, keepout, area, bars_nothing, cut, many, side, layer, on_layer, from_layer, to_layer,
         print_reference, clearance, least_width, pads, solid, thermal, apart, gap, spoke, rank,
         no_tracks, no_vias, no_pads, no_fill, no_parts, no_layer, same_layer, wide_hole, no_rank,
         lock, copy_layout, copy_layout_to, all_others, locked, held, all_held, route, add_via, add_hole, dimension, measure_as, measures, level, upright,
@@ -120,6 +120,11 @@ texts! {
         ask, title, board, layers, limits, clearance, width, via, drill, ring, hole_gap,
         hole_clearance, edge_clearance, mask, defaults, add, remove, unnamed, name, nets,
         nets_hint, no_layers, used, no_name, taken, making, thickness, paste, open_vias,
+    }
+    rules: RulesTexts {
+        title, add, remove, up, down, first, one, other, in_column, kinds, classes, parts, areas,
+        layers, drawing, all, names_hint, least, usual, most, no_length, not_in_order, counting,
+        nothing, at_least, from_to, usually, it_is, by_rule, by_class, by_limits,
     }
     settings: SettingsTexts {
         ask, ask_keys, title, general, colors, keys, files, drawing, theme, system, light, dark,

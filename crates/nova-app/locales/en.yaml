@@ -500,6 +500,9 @@ board:
   via: Via
   zone: Zone
   keepout: Keepout
+  # A keepout that bars nothing is there for rules.
+  area: "Area {name}"
+  bars_nothing: It has to bar something or have a name
   cut: Cut-out
   many: "{count} items selected"
   side: Side
@@ -634,6 +637,45 @@ setup:
   # How much smaller than a pad the opening for the solder paste is, on each side.
   paste: Paste inside of pads
   open_vias: No mask on vias
+
+# The rules for some of the copper, on their pages in the popup before and in
+# the panel beside the board.
+rules:
+  title: Rules for some of the copper
+  add: New rule
+  remove: Remove rule
+  up: Move up
+  down: Move down
+  first: "The first rule that says something counts, instead of the classes and limits"
+  # The two columns: what it is for, and what a distance is measured to.
+  one: For
+  other: Against
+  # What a screen reader calls a field.
+  in_column: "{row} ({column})"
+  kinds: Kinds
+  classes: Classes
+  parts: Parts
+  areas: Areas
+  layers: "Layers (all if none):"
+  drawing: Drawing
+  # What stands in an empty field.
+  all: All
+  names_hint: "Such as HV*, !HV_GND: * is any letters, ? is one, ! leaves out. U1.3 is a pad of a part."
+  least: Least
+  usual: Usual
+  most: Most
+  no_length: A rule needs a length
+  not_in_order: "{name}: the least, the usual and the most have to go up"
+  # The panel with what counts for what is selected.
+  counting: Rules that count
+  nothing: None
+  at_least: "At least {least}"
+  from_to: "{least} to {most}"
+  usually: "usually {length}"
+  it_is: "it is {length}"
+  by_rule: "Rule {name}"
+  by_class: "Class {name}"
+  by_limits: Limit of the board
 
 # The popup that shows what the board lacks of the schematic.
 update:

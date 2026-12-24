@@ -29,6 +29,7 @@ impl NovaApp {
             .show(ui, |ui| {
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     self.board_values(ui);
+                    self.counting_rules(ui);
                     ui.separator();
                     self.fault_list(ui, actions);
                     ui.heading(&self.texts.board.layers);

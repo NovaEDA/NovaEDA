@@ -319,6 +319,12 @@ impl<I: Copy + PartialEq + Hash + Debug> Values<I> {
     }
 }
 
+/// Reads a length, which is in millimeters if it has no unit.
+pub(crate) fn read_length(text: &str, texts: &Texts) -> Result<i64, String> {
+    let found = parse_length(text).or_else(|| parse_mm(&format!("{text}mm")));
+    found.ok_or_else(|| texts.values.no_length.replace("{text}", text))
+}
+
 /// Reads [`Rows`] in the order in which they were put there.
 #[derive(Debug)]
 pub(crate) struct Reader<'r> {
@@ -354,9 +360,8 @@ impl Reader<'_> {
 
     /// A length, which is in millimeters if it has no unit.
     pub(crate) fn length(&mut self) -> Result<i64, String> {
-        let text = self.text().to_string();
-        let found = parse_length(&text).or_else(|| parse_mm(&format!("{text}mm")));
-        found.ok_or_else(|| self.texts.values.no_length.replace("{text}", &text))
+        let texts = self.texts;
+        read_length(self.text(), texts)
     }
 
     /// A length of more than nothing.

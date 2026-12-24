@@ -14,9 +14,10 @@ use eframe::egui::{Key, Modifiers, Role, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nova_app::NovaApp;
 use nova_core::{
-    Command, Contour, Dimension, Drawing, FIRST_SHEET, Footprint, Id, Ink, InkShape, Joint,
-    LabelKind, Land, Layer, Making, Measure, NetClass, Object, Part, PlacedSymbol, Plane, Point,
-    Project, Rules, Side, Size, Sizes, Text, Track, Via, Zone,
+    Barred, Command, Contour, CustomRule, Dimension, Drawing, FIRST_SHEET, Footprint, Id, Ink,
+    InkShape, Joint, Keepout, Kind, LabelKind, Land, Layer, Making, Measure, NetClass, Object,
+    Part, PlacedSymbol, Plane, Point, Project, Quantity, Rules, Side, Size, Sizes, Span, Text,
+    Track, Via, Which, Zone,
 };
 use nova_layout::{BoardEditor, BoardItem, BoardTool, Film};
 use nova_parser::parser::fp_parser::save_fp;
@@ -112,6 +113,17 @@ fn board(dir: &TempDir) -> Window {
     let mut window = design(dir);
     button(&mut window, "Show board");
     window
+}
+
+/// Changes the design as if it had been done by hand.
+fn execute(window: &mut Window, command: Command) {
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.execute("Change", vec![command]).unwrap();
+    window.run();
+}
+
+fn add(window: &mut Window, number: u128, object: Object) {
+    execute(window, Command::Add(id(number), object));
 }
 
 fn editor(window: &Window) -> &BoardEditor {
@@ -576,6 +588,13 @@ fn pictures_of_the_board() {
     button(&mut window, "New class");
     retype(&mut window, "Name", "Power");
     write(&mut window, "board-setup.png");
+    button(&mut window, "New rule");
+    retype(&mut window, "Name", "High voltage");
+    retype(&mut window, "Nets (For)", "HV*");
+    button(&mut window, "Track (For)");
+    retype(&mut window, "Clearance (Least)", "1.5");
+    retype(&mut window, "Track width (Usual)", "0.5");
+    write(&mut window, "board-rule.png");
     let dir = TempDir::new();
     let mut window = board(&dir);
     press(&mut window, Key::D);
@@ -990,6 +1009,148 @@ fn classes_of_nets_are_added_and_removed() {
     press(&mut window, Key::Escape);
     assert!(!is_dialog_open(&window));
     assert_eq!(project(&window).board.rules.classes.len(), 1);
+}
+
+#[test]
+fn rules_for_some_of_the_copper_are_written() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Board setup…");
+    button(&mut window, "New rule");
+    retype(&mut window, "Name", "mains");
+    button(&mut window, "Track (For)");
+    button(&mut window, "Via (For)");
+    retype(&mut window, "Nets (For)", "HV*, !HV_GND,");
+    retype(&mut window, "Classes (Against)", "!Power");
+    retype(&mut window, "Areas (For)", "left side");
+    button(&mut window, "Layer Top");
+    retype(&mut window, "Clearance (Least)", "1.5");
+    retype(&mut window, "Track width (Least)", "0.4");
+    retype(&mut window, "Track width (Most)", "0.2");
+    button(&mut window, "OK");
+    let message = "Track width: the least, the usual and the most have to go up";
+    assert!(shows(&window, message));
+    retype(&mut window, "Track width (Most)", "0.5mm");
+    button(&mut window, "OK");
+    assert!(!is_dialog_open(&window));
+    let words = |words: &[&str]| words.iter().map(|word| word.to_string()).collect();
+    let mut expected = CustomRule {
+        name: "mains".into(),
+        one: Which {
+            kinds: [Kind::Track, Kind::Via].into(),
+            nets: words(&["HV*", "!HV_GND"]),
+            areas: words(&["left side"]),
+            ..Which::default()
+        },
+        other: Which {
+            classes: words(&["!Power"]),
+            ..Which::default()
+        },
+        layers: [Layer::Top].into(),
+        ..CustomRule::default()
+    };
+    expected.set(Quantity::Clearance, Span::from(1_500_000));
+    let width = Span {
+        least: Some(400_000),
+        usual: None,
+        most: Some(500_000),
+    };
+    expected.set(Quantity::Width, width);
+    assert_eq!(project(&window).board.rules.custom, [expected]);
+}
+
+#[test]
+fn rules_are_put_in_order_and_removed() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Board setup…");
+    for name in ["first", "second", "third"] {
+        button(&mut window, "New rule");
+        retype(&mut window, "Name", name);
+        // It has to say something.
+        button(&mut window, "OK");
+        assert!(shows(&window, "A rule needs a length"));
+        retype(&mut window, "Hole size (Usual)", "0.3");
+    }
+    button(&mut window, "Move up");
+    button(&mut window, "Move up");
+    assert!((window.get_by_label("Move up").accesskit_node()).is_disabled());
+    button(&mut window, "second");
+    assert!((window.get_by_label("Move down").accesskit_node()).is_disabled());
+    button(&mut window, "first");
+    button(&mut window, "Move down");
+    button(&mut window, "second");
+    button(&mut window, "Remove rule");
+    button(&mut window, "OK");
+    let custom = &project(&window).board.rules.custom;
+    let names: Vec<&str> = custom.iter().map(|rule| &*rule.name).collect();
+    assert_eq!(names, ["third", "first"]);
+}
+
+#[test]
+fn a_keepout_that_bars_nothing_is_an_area_for_rules() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let keepout = Keepout {
+        contour: Contour::rectangle(mm(5, 20), mm(15, 30)),
+        layers: [Layer::Top].into(),
+        barred: [Barred::Tracks].into(),
+        ..Keepout::default()
+    };
+    add(&mut window, 7, Object::Keepout(keepout));
+    click(&mut window, mm(5, 25));
+    assert_eq!(selected(&window), [item(7)]);
+    assert!(shows(&window, "Keepout"));
+    // Without a name it is good for nothing.
+    button(&mut window, "No tracks");
+    assert!(shows(&window, "It has to bar something or have a name"));
+    retype(&mut window, "Name", "fine pitch");
+    press(&mut window, Key::Enter);
+    button(&mut window, "No tracks");
+    let area = &project(&window).board.keepouts[&id(7)];
+    assert_eq!((&*area.name, area.barred.len()), ("fine pitch", 0));
+    assert!(shows(&window, "Area fine pitch"));
+}
+
+#[test]
+fn it_is_shown_which_rules_count_for_what_is_selected() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let track = |y, net: &str| Track {
+        from: mm(5, y),
+        to: mm(35, y),
+        width: 200_000,
+        layer: Layer::Top,
+        net: Some(net.into()),
+    };
+    add(&mut window, 7, Object::Track(track(25, "HV")));
+    add(&mut window, 8, Object::Track(track(28, "LV")));
+    let mut rule = CustomRule {
+        name: "mains".into(),
+        ..CustomRule::default()
+    };
+    rule.one.nets.push("HV".into());
+    rule.set(Quantity::Clearance, Span::from(3 * MM));
+    let width = Span {
+        least: Some(100_000),
+        usual: Some(200_000),
+        most: Some(1_000_000),
+    };
+    rule.set(Quantity::Width, width);
+    let mut rules = Rules::default();
+    rules.custom.push(rule);
+    execute(&mut window, Command::SetRules(rules));
+    click(&mut window, mm(20, 25));
+    button(&mut window, "Rules that count");
+    assert!(shows(&window, "0.1mm to 1mm, usually 0.2mm"));
+    assert!(shows(&window, "At least 3mm"));
+    assert!(shows(&window, "Rule mains"));
+    // From copper to the edge.
+    assert!(shows(&window, "Limit of the board"));
+    let (from, to) = (screen(&window, mm(3, 24)), screen(&window, mm(37, 29)));
+    drag(&mut window, from, to);
+    assert_eq!(selected(&window), [item(7), item(8)]);
+    assert!(shows(&window, "At least 3mm, it is 2.8mm"));
 }
 
 #[test]

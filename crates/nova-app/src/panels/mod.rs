@@ -13,7 +13,7 @@ mod target;
 
 pub(crate) use blocks::{BlockAsked, NewBlock};
 pub(crate) use context::menu_point;
-pub(crate) use form::{Reader, Rows, Values, choose_grid};
+pub(crate) use form::{Reader, Rows, Values, choose_grid, read_length};
 pub(crate) use inspector::{Edited, NetPins, arrow_button, text_field};
 pub(crate) use page::{ToolButton, numbered_list};
 pub(crate) use repeat::{Repeat, Repeated};

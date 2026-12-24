@@ -77,6 +77,9 @@ pub(super) fn title(project: &Project, item: BoardItem, texts: &Texts) -> String
         Some(Object::Track(_)) => words.track.clone(),
         Some(Object::Via(_)) => words.via.clone(),
         Some(Object::Zone(_)) => words.zone.clone(),
+        Some(Object::Keepout(area)) if area.barred.is_empty() => {
+            words.area.replace("{name}", &area.name)
+        }
         Some(Object::Keepout(_)) => words.keepout.clone(),
         Some(Object::Hole(_)) => texts.footprint.hole.clone(),
         Some(Object::Cut(_)) => words.cut.clone(),
@@ -133,6 +136,7 @@ pub(super) fn rows_of(project: &Project, item: BoardItem, texts: &Texts) -> Rows
         }
         Some(Object::Zone(zone)) => rows_of_zone(&mut rows, &zone, board, texts),
         Some(Object::Keepout(keepout)) => {
+            rows.text(&texts.setup.name, &*keepout.name);
             layer_flags(&mut rows, &keepout.layers, board, words);
             for barred in Barred::ALL {
                 rows.flag(barred_name(barred, words), keepout.barred.contains(&barred));
@@ -347,12 +351,18 @@ fn read(
         }),
         Some(Object::Via(_)) => Object::Via(read_via(form, &layers, texts)?),
         Some(Object::Zone(zone)) => Object::Zone(read_zone(form, zone, &layers, texts)?),
-        Some(Object::Keepout(known)) => Object::Keepout(Keepout {
-            name: known.name.clone(),
-            layers: read_layers(form, &layers, texts)?,
-            barred: (Barred::ALL.into_iter()).filter(|_| form.flag()).collect(),
-            contour: form.corners(&known.contour)?,
-        }),
+        Some(Object::Keepout(known)) => {
+            let keepout = Keepout {
+                name: form.text().to_string(),
+                layers: read_layers(form, &layers, texts)?,
+                barred: (Barred::ALL.into_iter()).filter(|_| form.flag()).collect(),
+                contour: form.corners(&known.contour)?,
+            };
+            if keepout.barred.is_empty() && keepout.name.is_empty() {
+                return Err(texts.board.bars_nothing.clone());
+            }
+            Object::Keepout(keepout)
+        }
         Some(Object::Hole(_)) => Object::Hole(Hole {
             at: form.point()?,
             drill: Size {
