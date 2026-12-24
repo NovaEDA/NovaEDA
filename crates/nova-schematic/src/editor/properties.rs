@@ -92,6 +92,34 @@ impl Editor {
         self.set_properties(id, &symbol.reference, &symbol.value, footprint)
     }
 
+    /// Gives every selected symbol a footprint of its own.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::Command`] if a symbol cannot be changed.
+    pub fn set_footprints(&mut self, footprint: &str) -> Result<(), EditError> {
+        let symbols = &self.project.schematic.symbols;
+        let selected = self.selection.iter().filter_map(|id| {
+            let symbol = symbols.get(id)?;
+            Some((*id, symbol))
+        });
+        let selected: Vec<_> = selected.collect();
+        let name = match selected[..] {
+            [(_, only)] => format!("Change footprint of {}", only.reference),
+            _ => format!("Change footprint of {} symbols", selected.len()),
+        };
+        let commands = selected.into_iter().map(|(id, symbol)| {
+            let footprint = Some(footprint.to_string());
+            let symbol = PlacedSymbol {
+                footprint,
+                ..symbol.clone()
+            };
+            Command::Replace(id, Object::Symbol(symbol))
+        });
+        let commands = commands.collect();
+        self.execute(name, commands)
+    }
+
     /// Changes the name and kind of a label.
     ///
     /// # Errors

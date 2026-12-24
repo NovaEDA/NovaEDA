@@ -341,6 +341,32 @@ fn several_properties_change_as_one_step_named_by_what_changed() {
 }
 
 #[test]
+fn every_selected_symbol_gets_a_footprint_in_one_step() {
+    let mut editor = editor();
+    let ids = [0, 10, 20].map(|x| place(&mut editor, g(x, 0)));
+    let label = editor.add_label("A", LabelKind::Signal, g(9, 9)).unwrap();
+    let footprints = |editor: &Editor| {
+        let symbols = &editor.project().schematic.symbols;
+        ids.map(|id| symbols[&id].footprint.clone().unwrap_or_default())
+    };
+    editor.select([ids[0], ids[1], label]);
+    editor.set_footprints("R_0603").unwrap();
+    assert_eq!(footprints(&editor), ["R_0603", "R_0603", ""]);
+    assert_eq!(last_step(&editor), "Change footprint of 2 symbols");
+    editor.undo();
+    assert_eq!(footprints(&editor), ["", "", ""]);
+
+    editor.select([ids[2]]);
+    editor.set_footprints("R_0402").unwrap();
+    assert_eq!(last_step(&editor), "Change footprint of R3");
+    let steps = editor.history().len();
+    editor.set_footprints("R_0402").unwrap();
+    editor.select([label]);
+    editor.set_footprints("R_0402").unwrap();
+    assert_eq!(editor.history().len(), steps, "nothing changed");
+}
+
+#[test]
 fn knows_whether_there_is_something_to_save() {
     let mut editor = editor();
     assert!(!editor.is_changed());
