@@ -15,6 +15,7 @@ use nova_schematic::{EditError, Editor};
 use crate::canvas::{Gesture, View};
 use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
+use crate::symbol::{SymbolPage, Target};
 use crate::{Document, Recent, Texts};
 
 pub(crate) use action::Action;
@@ -32,6 +33,8 @@ pub(crate) enum Dialog {
     Symbol(Box<Details>),
     /// Which symbol to place.
     Choose(Chooser),
+    /// Where a symbol that is drawn goes.
+    Target(Target),
 }
 
 /// The texts of the properties panel while they are being edited.
@@ -65,6 +68,8 @@ impl Default for Fields {
 /// The window of the editor.
 pub struct NovaApp {
     pub(crate) document: Option<Document>,
+    /// The symbol that is drawn, in the place of the sheet.
+    pub(crate) symbol: Option<SymbolPage>,
     pub(crate) recent: Recent,
     /// What the window says, in its language.
     pub(crate) texts: Rc<Texts>,
@@ -94,6 +99,7 @@ impl NovaApp {
     pub fn new(config: Option<PathBuf>) -> Self {
         NovaApp {
             document: None,
+            symbol: None,
             recent: Recent::load(config.map(|folder| folder.join("recent"))),
             texts: Rc::default(),
             view: View::default(),
@@ -137,9 +143,11 @@ impl NovaApp {
         &self.title
     }
 
-    /// Where a point of the sheet is on the screen.
+    /// Where a point of the sheet, or of the symbol that is open, is on the
+    /// screen.
     pub fn screen_position(&self, point: Point) -> egui::Pos2 {
-        self.view.to_screen(point)
+        let view = self.symbol.as_ref().map_or(&self.view, |page| &page.view);
+        view.to_screen(point)
     }
 
     fn is_changed(&self) -> bool {
@@ -147,7 +155,7 @@ impl NovaApp {
     }
 
     /// Shows an error until the user closes it.
-    fn report(&mut self, error: String) {
+    pub(crate) fn report(&mut self, error: String) {
         self.message = error.lines().next().unwrap_or_default().to_string();
         self.dialog = Some(Dialog::Error(error));
     }
@@ -225,7 +233,10 @@ impl NovaApp {
     fn watch_window(&mut self, ctx: &egui::Context) {
         if ctx.input(|input| input.viewport().close_requested()) && !self.quitting {
             self.commit_fields();
-            if self.is_changed() {
+            if !self.commit_symbol() {
+                // Why is said below; the value has to be looked at first.
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            } else if self.is_symbol_changed() || self.is_changed() {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.dialog = Some(Dialog::Unsaved(Action::Quit));
             }
@@ -240,7 +251,12 @@ impl NovaApp {
                 } else {
                     ""
                 };
-                format!("{}{mark} - Nova", document.name())
+                let design = format!("{}{mark} - Nova", document.name());
+                match &self.symbol {
+                    Some(page) if self.is_symbol_changed() => format!("{}* - {design}", page.lib()),
+                    Some(page) => format!("{} - {design}", page.lib()),
+                    None => design,
+                }
             }
             None => "Nova".to_string(),
         };

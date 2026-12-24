@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use eframe::egui::{self, Event, Key, KeyboardShortcut, Modifiers, Popup, ViewportCommand};
-use nova_core::{Id, LabelKind, Point};
-use nova_schematic::{Editor, Tool};
+use nova_core::{Direction, Id, LabelKind, Point};
+use nova_schematic::{Editor, SymbolTool, Tool};
 
 use super::{Dialog, Export, NovaApp};
 use crate::canvas::Gesture;
@@ -49,6 +49,15 @@ pub(crate) enum Action {
     Show(Vec<Id>),
     /// Opens a link of a library symbol: the symbol and the target.
     OpenLink(String, String),
+    NewSymbol,
+    /// Opens a library symbol to draw it.
+    EditSymbol(String),
+    SaveSymbolAs,
+    CloseSymbol,
+    /// Takes a tool for drawing a symbol in hand.
+    SymbolTool(SymbolTool),
+    /// Selects a shape of the symbol.
+    SelectShape(usize),
 }
 
 impl NovaApp {
@@ -63,9 +72,12 @@ impl NovaApp {
                 | Action::CloseProject
                 | Action::Quit
         );
-        if discards {
+        if discards || action == Action::CloseSymbol {
             self.commit_fields();
-            if self.is_changed() {
+            if !self.commit_symbol() {
+                return;
+            }
+            if self.is_symbol_changed() || (discards && self.is_changed()) {
                 self.dialog = Some(Dialog::Unsaved(action));
                 return;
             }
@@ -74,6 +86,9 @@ impl NovaApp {
     }
 
     pub(crate) fn perform(&mut self, action: Action, ctx: &egui::Context) {
+        if self.perform_on_symbol(&action) {
+            return;
+        }
         let texts = Rc::clone(&self.texts);
         let files = &texts.files;
         match action {
@@ -114,6 +129,7 @@ impl NovaApp {
                 self.save();
             }
             Action::CloseProject => {
+                self.leave_symbol();
                 self.document = None;
                 self.message.clear();
             }
@@ -239,6 +255,13 @@ impl NovaApp {
                     self.report(error);
                 }
             }
+            Action::NewSymbol => self.ask_for_new_symbol(),
+            Action::EditSymbol(lib) => self.edit_symbol(&lib),
+            // About a symbol, but none is open.
+            Action::SaveSymbolAs
+            | Action::CloseSymbol
+            | Action::SymbolTool(_)
+            | Action::SelectShape(_) => {}
         }
     }
 
@@ -284,21 +307,14 @@ impl NovaApp {
         };
         take(ctx, &files);
         let typing = ctx.text_edit_focused();
+        let none = Modifiers::NONE;
         if !typing && self.document.is_some() {
-            let label = |kind| {
-                Action::Tool(Tool::Label {
-                    name: String::new(),
-                    kind,
-                })
-            };
-            let none = Modifiers::NONE;
             take(
                 ctx,
                 &[
                     (COMMAND, Key::Z, Action::Undo),
                     (COMMAND, Key::Y, Action::Redo),
                     (COMMAND, Key::A, Action::SelectAll),
-                    (COMMAND, Key::D, Action::Duplicate),
                     (COMMAND, Key::Plus, Action::ZoomIn),
                     (COMMAND, Key::Equals, Action::ZoomIn),
                     (COMMAND, Key::Minus, Action::ZoomOut),
@@ -306,12 +322,37 @@ impl NovaApp {
                     (none, Key::Delete, Action::Delete),
                     (none, Key::Backspace, Action::Delete),
                     (none, Key::Home, Action::ZoomToFit),
+                    (none, Key::R, Action::Rotate),
+                    (none, Key::F, Action::Flip),
+                ],
+            );
+        }
+        if !typing && self.symbol.is_some() {
+            let toward = Direction::Right;
+            let tool = Action::SymbolTool;
+            take(
+                ctx,
+                &[
+                    (none, Key::L, tool(SymbolTool::Line { from: None })),
+                    (none, Key::B, tool(SymbolTool::Box { from: None })),
+                    (none, Key::P, tool(SymbolTool::Pin { toward })),
+                ],
+            );
+        } else if !typing && self.document.is_some() {
+            let label = |kind| {
+                Action::Tool(Tool::Label {
+                    name: String::new(),
+                    kind,
+                })
+            };
+            take(
+                ctx,
+                &[
+                    (COMMAND, Key::D, Action::Duplicate),
                     (none, Key::W, Action::Tool(Tool::Wire { from: None })),
                     (none, Key::L, label(LabelKind::Signal)),
                     (none, Key::Q, Action::Tool(Tool::NoConnect)),
                     (none, Key::Backtick, Action::Highlight),
-                    (none, Key::R, Action::Rotate),
-                    (none, Key::F, Action::Flip),
                     (none, Key::P, Action::ChooseSymbol),
                 ],
             );

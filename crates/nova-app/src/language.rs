@@ -44,7 +44,8 @@ texts! {
     menu: Menu {
         file, new, open, import, recent, save, export_svg, export_pdf, export_netlist, close, quit,
         edit, undo, undo_step, redo, redo_step, cut, copy, paste, duplicate, delete, select_all,
-        rotate, flip, view, zoom_in, zoom_out, zoom_to_fit, design, number, check,
+        rotate, flip, view, zoom_in, zoom_out, zoom_to_fit, design, number, check, new_symbol,
+        edit_symbol, save_symbol_as, close_symbol,
     }
     welcome: Welcome { new, open, import, recent }
     tools: Tools { select, symbol, wire, label, power, ground, no_connect, highlight }
@@ -52,7 +53,7 @@ texts! {
     actions: Actions {
         undo, undo_history, redo, redo_history, rotate, flip, number, check, fit, net_name,
     }
-    buttons: Buttons { save, discard, cancel, close, ok, place }
+    buttons: Buttons { save, discard, cancel, close, ok, place, create }
     properties: Properties {
         title, nothing, many, reference, value, footprint, name, kind, signal, power, ground, wire,
         no_connect, open_data_sheet,
@@ -63,6 +64,11 @@ texts! {
     files: Files {
         new_project, untitled, open_project, project, import, importable, export, opened, saved,
         wrote, save_changes, left_out, no_project, over_design, not_written, copied,
+    }
+    symbol: SymbolTexts {
+        canvas, line, r#box = "box", pin, properties, many, shared, no_pins, prefix, maker,
+        order_code, direction, right, left, up, down, length, no_length, new, save_as,
+        save_as_button, library, libraries, group, groups, name, taken, missing,
     }
     symbols: Symbols { title, search, nothing, footprint }
     details: DetailTexts {

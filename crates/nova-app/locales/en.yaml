@@ -36,6 +36,10 @@ menu:
   design: Design
   number: Number symbols
   check: Check rules
+  new_symbol: New symbol…
+  edit_symbol: Edit symbol…
+  save_symbol_as: Save symbol as…
+  close_symbol: Close symbol
 
 # Shown while no project is open.
 welcome:
@@ -79,6 +83,7 @@ buttons:
   close: Close
   ok: OK
   place: Place
+  create: Create
 
 # The panel on the right.
 properties:
@@ -132,6 +137,40 @@ files:
   not_written: "Not written:"
   # What another program gets when it pastes objects of Nova.
   copied: "{count} objects copied in Nova"
+
+# Drawing a symbol of a library.
+symbol:
+  # What a screen reader calls the surface it is drawn on.
+  canvas: Symbol drawing
+  line: Line
+  box: Box
+  pin: Pin
+  properties: Symbol
+  many: "{count} shapes selected"
+  shared: The drawing is that of the group. Once it is changed, the symbol has its own.
+  no_pins: There are no pins yet
+  prefix: Prefix
+  maker: Maker
+  order_code: Order code
+  # Where the body of the symbol is, seen from the end of a pin.
+  direction: Direction
+  right: Right
+  left: Left
+  up: Up
+  down: Down
+  length: Length
+  no_length: "{text}: not a length, such as 2.54, 2.54mm or 100mil"
+  # The popup that asks where a symbol goes.
+  new: New symbol
+  save_as: Save symbol as
+  save_as_button: Save as…
+  library: Library
+  libraries: Known libraries
+  group: Group
+  groups: Known groups
+  name: Name
+  taken: "there is a symbol {name} already"
+  missing: "No library of the project has {name}"
 
 # The popup in which a symbol is chosen.
 symbols:

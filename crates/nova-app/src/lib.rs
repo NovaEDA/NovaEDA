@@ -11,6 +11,7 @@ mod details;
 mod document;
 mod language;
 mod panels;
+mod symbol;
 
 pub use app::{Export, NovaApp};
 pub use document::{Document, Recent, config_folder};

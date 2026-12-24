@@ -1,6 +1,8 @@
 //! The panel on the right: what is selected, what the rules check found and
 //! what was done.
 
+use std::fmt::Debug;
+use std::hash::Hash;
 use std::rc::Rc;
 
 use eframe::egui::{
@@ -60,11 +62,15 @@ impl NovaApp {
         egui::Grid::new("properties").num_columns(2).show(ui, |ui| {
             let fields = &mut self.fields;
             if is_symbol {
-                edited.add(text_field(ui, id, &texts.reference, &mut fields.reference));
-                edited.add(text_field(ui, id, &texts.value, &mut fields.value));
-                edited.add(text_field(ui, id, &texts.footprint, &mut fields.footprint));
+                for (name, text) in [
+                    (&texts.reference, &mut fields.reference),
+                    (&texts.value, &mut fields.value),
+                    (&texts.footprint, &mut fields.footprint),
+                ] {
+                    edited.add(text_field(ui, id, name, text, ""));
+                }
             } else if is_label {
-                edited.add(text_field(ui, id, &texts.name, &mut fields.name));
+                edited.add(text_field(ui, id, &texts.name, &mut fields.name, ""));
                 ui.label(&texts.kind);
                 ui.horizontal(|ui| {
                     for (kind, name) in [
@@ -201,7 +207,7 @@ impl NovaApp {
             });
     }
 
-    fn history_list(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    pub(crate) fn history_list(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         egui::CollapsingHeader::new(&self.texts.history.title)
             .id_salt("history")
             .default_open(true)
@@ -210,20 +216,7 @@ impl NovaApp {
 
     /// A small button with an arrow, called `name`, that opens the history.
     pub(super) fn history_popup(&self, ui: &mut egui::Ui, name: &str, actions: &mut Vec<Action>) {
-        let size = Vec2::new(16.0, ui.spacing().interact_size.y);
-        let arrow = ui.add(Button::new("").min_size(size).sense(Sense::click()));
-        arrow.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
-        // Drawn, as not every font has arrows.
-        let (middle, color) = (
-            arrow.rect.center(),
-            ui.style().interact(&arrow).fg_stroke.color,
-        );
-        let corners = [(-3.5, -2.0), (3.5, -2.0), (0.0, 2.5)];
-        let corners = corners.map(|(x, y)| middle + Vec2::new(x, y));
-        let triangle = Shape::convex_polygon(corners.to_vec(), color, egui::Stroke::NONE);
-        ui.painter().add(triangle);
-
-        let arrow = arrow.on_hover_text(name);
+        let arrow = arrow_button(ui, name);
         let is_opening = arrow.clicked();
         Popup::menu(&arrow).show(|ui| {
             ui.set_min_width(180.0);
@@ -237,16 +230,9 @@ impl NovaApp {
     /// Every step in the order it was taken, the undone ones last. A click on
     /// one goes there. With `reveal` the present one is scrolled to.
     fn history_steps(&self, ui: &mut egui::Ui, reveal: bool, actions: &mut Vec<Action>) {
-        let Some(editor) = self.editor() else {
-            return;
-        };
-        let history = editor.history();
-        let position = history.position();
-        let mut names: Vec<&str> = history.undo_names().collect();
-        names.push(&self.texts.history.opened);
-        names.reverse();
-        names.extend(history.redo_names());
-        for (step, name) in names.into_iter().enumerate() {
+        let (names, position) = self.steps();
+        let names = [&*self.texts.history.opened].into_iter().chain(names);
+        for (step, name) in names.enumerate() {
             let text = match step > position {
                 true => RichText::new(name).weak(),
                 false => RichText::new(name),
@@ -262,30 +248,55 @@ impl NovaApp {
     }
 }
 
+/// A small button with an arrow, called `name`.
+pub(crate) fn arrow_button(ui: &mut egui::Ui, name: &str) -> egui::Response {
+    let size = Vec2::new(16.0, ui.spacing().interact_size.y);
+    let arrow = ui.add(Button::new("").min_size(size).sense(Sense::click()));
+    arrow.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+    // Drawn, as not every font has arrows.
+    let (middle, color) = (
+        arrow.rect.center(),
+        ui.style().interact(&arrow).fg_stroke.color,
+    );
+    let corners = [(-3.5, -2.0), (3.5, -2.0), (0.0, 2.5)];
+    let corners = corners.map(|(x, y)| middle + Vec2::new(x, y));
+    let triangle = Shape::convex_polygon(corners.to_vec(), color, egui::Stroke::NONE);
+    ui.painter().add(triangle);
+    arrow.on_hover_text(name)
+}
+
 /// What happened to the fields of the properties panel.
 #[derive(Debug, Default)]
-struct Edited {
+pub(crate) struct Edited {
     /// Something was typed.
-    typed: bool,
+    pub typed: bool,
     /// A field was left.
-    done: bool,
+    pub done: bool,
     /// It was left with Escape, which gives the text up.
-    given_up: bool,
+    pub given_up: bool,
 }
 
 impl Edited {
-    fn add(&mut self, other: Edited) {
+    pub(crate) fn add(&mut self, other: Edited) {
         self.typed |= other.typed;
         self.done |= other.done;
         self.given_up |= other.given_up;
     }
 }
 
-/// One named text of the properties of the object `id`.
-fn text_field(ui: &mut egui::Ui, id: Id, title: &str, text: &mut String) -> Edited {
+/// One named text of the properties of the object `of`. `hint` is shown while
+/// it is empty.
+pub(crate) fn text_field(
+    ui: &mut egui::Ui,
+    of: impl Hash + Debug,
+    title: &str,
+    text: &mut String,
+    hint: &str,
+) -> Edited {
     let title = ui.label(title);
     // Its own for each object, so that one never takes another's text.
-    let field = egui::TextEdit::singleline(text).id_salt((id, title.id));
+    let field = egui::TextEdit::singleline(text).id_salt((of, title.id));
+    let field = field.hint_text(hint).desired_width(f32::INFINITY);
     let field = ui.add(field).labelled_by(title.id);
     ui.end_row();
     let done = field.lost_focus();

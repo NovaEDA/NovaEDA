@@ -87,6 +87,10 @@ pub(crate) enum Chosen {
     Nothing,
     /// This symbol is to be placed.
     Symbol(String),
+    /// This symbol is to be drawn.
+    Draw(String),
+    /// A new symbol is to be made.
+    New,
 }
 
 impl Chooser {
@@ -178,6 +182,7 @@ impl Chooser {
         libraries: &Libraries,
     ) -> Chosen {
         let mut taken = false;
+        let (mut draw, mut new) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("choose symbol"));
         let shown = modal.show(ctx, |ui| {
             // As large as is useful, but never larger than the window.
@@ -210,7 +215,12 @@ impl Chooser {
             ui.horizontal(|ui| {
                 let place = Button::new(&texts.buttons.place);
                 taken |= ui.add_enabled(self.chosen.is_some(), place).clicked();
-                ui.button(&texts.buttons.cancel).clicked()
+                let cancel = ui.button(&texts.buttons.cancel).clicked();
+                ui.separator();
+                let edit = Button::new(&texts.menu.edit_symbol);
+                draw = ui.add_enabled(self.chosen.is_some(), edit).clicked();
+                new = ui.button(&texts.menu.new_symbol).clicked();
+                cancel
             })
             .inner
         });
@@ -218,6 +228,8 @@ impl Chooser {
             return Chosen::Nothing;
         }
         match &self.chosen {
+            _ if new => Chosen::New,
+            Some(lib) if draw => Chosen::Draw(lib.clone()),
             Some(lib) if taken || ctx.input(|i| i.key_pressed(Key::Enter)) => {
                 Chosen::Symbol(lib.clone())
             }
