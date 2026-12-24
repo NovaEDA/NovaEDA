@@ -1,4 +1,4 @@
-use nova_core::{Footprint, Id, LabelKind, Point, Project, Shape, SymbolLibrary, nets};
+use nova_core::{Command, Footprint, Id, LabelKind, Point, Project, Shape, SymbolLibrary, nets};
 use nova_parser::parser::sym_parser::parse_sym_str;
 use nova_schematic::{DEFAULT_SYMBOLS, Editor, GRID, Tool, snap};
 
@@ -51,6 +51,27 @@ fn connected(editor: &Editor) -> Vec<String> {
 
 fn last_step(editor: &Editor) -> String {
     editor.history().undo_names().next().unwrap().to_string()
+}
+
+#[test]
+fn steps_on_the_board_are_in_the_same_history() {
+    let mut editor = editor();
+    let id = place(&mut editor, g(0, 0));
+    editor.mark_saved();
+    let revision = editor.revision();
+    editor
+        .execute("Set layers", vec![Command::SetLayers(4)])
+        .unwrap();
+    assert_eq!(editor.project().board.layers, 4);
+    assert_eq!(last_step(&editor), "Set layers");
+    assert!(editor.is_changed() && editor.revision() != revision);
+    // One that does not fit is no step.
+    let twice = vec![Command::Remove(id), Command::Remove(id)];
+    assert!(editor.execute("Remove", twice).is_err());
+    assert_eq!(last_step(&editor), "Set layers");
+    editor.undo();
+    assert_eq!(editor.project().board.layers, 2);
+    assert!(!editor.is_changed());
 }
 
 #[test]

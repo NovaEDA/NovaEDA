@@ -110,7 +110,7 @@ impl Editor {
         }
 
         let name = self.step_name("Move");
-        self.commit(name, commands)
+        self.execute(name, commands)
     }
 
     /// The point the selection turns about: the middle of a lone symbol, or
@@ -164,7 +164,7 @@ impl Editor {
             })
             .collect();
         let name = self.step_name(verb);
-        self.commit(name, commands)?;
+        self.execute(name, commands)?;
         self.pivot = Some(pivot);
         Ok(())
     }

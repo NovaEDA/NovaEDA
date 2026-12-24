@@ -58,7 +58,7 @@ impl Editor {
                 commands.push(Command::Replace(*part_id, Object::Part(part)));
             }
         }
-        self.commit(name, commands)
+        self.execute(name, commands)
     }
 
     /// Renames a symbol, as [`Editor::set_properties`] does.
@@ -108,7 +108,7 @@ impl Editor {
         label.name = name.to_string();
         label.kind = kind;
         let step = format!("Change label {name}");
-        self.commit(step, vec![Command::Replace(id, Object::Label(label))])
+        self.execute(step, vec![Command::Replace(id, Object::Label(label))])
     }
 
     /// Numbers the symbols that have no number, or with `all` every symbol.
@@ -118,6 +118,6 @@ impl Editor {
     /// Returns [`EditError::Command`] if a symbol cannot be changed.
     pub fn annotate(&mut self, all: bool) -> Result<(), EditError> {
         let commands = annotation_commands(&self.project, all);
-        self.commit("Annotate", commands)
+        self.execute("Annotate", commands)
     }
 }

@@ -31,7 +31,7 @@ impl Editor {
         let commands = (self.selection.iter().copied())
             .map(Command::Remove)
             .collect();
-        self.commit(name, commands)
+        self.execute(name, commands)
     }
 
     /// Puts the copied objects down with their top left at `at`, and selects
@@ -94,7 +94,7 @@ impl Editor {
             1 => format!("{verb} 1 object"),
             count => format!("{verb} {count} objects"),
         };
-        self.commit(name, commands)?;
+        self.execute(name, commands)?;
         self.select(ids);
         Ok(())
     }

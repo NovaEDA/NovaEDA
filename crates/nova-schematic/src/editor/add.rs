@@ -33,7 +33,7 @@ impl Editor {
             flip,
         };
         let id = Id::new_v4();
-        self.commit(name, vec![Command::Add(id, Object::Symbol(symbol))])?;
+        self.execute(name, vec![Command::Add(id, Object::Symbol(symbol))])?;
         Ok(id)
     }
 
@@ -50,7 +50,7 @@ impl Editor {
         let commands = (wires.iter())
             .map(|&(id, wire)| Command::Add(id, Object::Wire(wire)))
             .collect();
-        self.commit("Draw wire", commands)?;
+        self.execute("Draw wire", commands)?;
         Ok(wires.into_iter().map(|(id, _)| id).collect())
     }
 
@@ -71,7 +71,7 @@ impl Editor {
         };
         let id = Id::new_v4();
         let step = format!("Add label {name}");
-        self.commit(step, vec![Command::Add(id, Object::Label(label))])?;
+        self.execute(step, vec![Command::Add(id, Object::Label(label))])?;
         Ok(id)
     }
 
@@ -87,7 +87,7 @@ impl Editor {
         }
         let id = Id::new_v4();
         let mark = Object::NoConnect(NoConnect { at });
-        self.commit("Add no-connect mark", vec![Command::Add(id, mark)])?;
+        self.execute("Add no-connect mark", vec![Command::Add(id, mark)])?;
         Ok(id)
     }
 
@@ -101,7 +101,7 @@ impl Editor {
         let commands = (self.selection.iter().copied())
             .map(Command::Remove)
             .collect();
-        self.commit(name, commands)
+        self.execute(name, commands)
     }
 }
 

@@ -193,7 +193,18 @@ impl Editor {
         self.follow_highlight();
     }
 
-    fn commit(&mut self, name: impl Into<String>, commands: Vec<Command>) -> Result<(), EditError> {
+    /// Makes one step of commands, which can be for the board of the design
+    /// too, and shows the design as it then is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::Command`], and changes nothing, if one of them
+    /// does not fit the design.
+    pub fn execute(
+        &mut self,
+        name: impl Into<String>,
+        commands: Vec<Command>,
+    ) -> Result<(), EditError> {
         self.history
             .execute_group(&mut self.project, name, commands)?;
         self.changed();
