@@ -13,9 +13,9 @@ mod sizes;
 use std::collections::HashMap;
 
 use nova_core::units::format_mm;
-use nova_core::{Board, FindingKind, Footprint, Id, Layer, Limits, Point, Project};
+use nova_core::{Board, FindingKind, Footprint, Id, Layer, Limits, Point, Project, parallel};
 
-use crate::copper::{Copper, Metal, Owner, in_parallel};
+use crate::copper::{Copper, Metal, Owner};
 use crate::{BoardItem, Filler, Layers, Scene};
 
 /// How much less than what is asked for is still enough, in nanometers. Places
@@ -282,7 +282,8 @@ impl Scene {
             print::mask,
             print::print,
         ];
-        let mut faults: Vec<Fault> = in_parallel(&rules, |rule| rule(&check)).concat();
+        let mut faults: Vec<Fault> =
+            parallel::map(&rules, usize::MAX, |rule| rule(&check)).concat();
         // What is against one rule stays in the order it was found in.
         let order: HashMap<&str, usize> = (Rule::all().map(Rule::name)).zip(0..).collect();
         faults.sort_by_key(|fault| {

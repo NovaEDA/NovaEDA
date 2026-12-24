@@ -16,8 +16,8 @@ use crate::shape::{Tree, grown};
 use crate::{Blob, Figure, Place, drill, land as land_copper};
 
 pub(crate) use coast::Coast;
+pub(crate) use fill::spokes_of;
 pub use fill::{Fill, Filler, fill};
-pub(crate) use fill::{in_parallel, spokes_of};
 pub use links::{Air, Links};
 
 /// Which layers of a board something is on.

@@ -10,10 +10,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::FRAC_PI_2;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nova_core::{
     Area, Barred, Board, Id, Joint, LandShape, Layer, Point, Project, Side, Zone, distance,
+    parallel,
 };
 
 use super::{Coast, Copper, Metal, Owner, edge_lines, is_same_net, joint_of};
@@ -101,7 +101,7 @@ impl Filler {
             let now: Vec<usize> = (0..tasks.len())
                 .filter(|&at| tasks[at].turn == turn)
                 .collect();
-            let filled = in_parallel(&now, |&at| {
+            let filled = parallel::map(&now, usize::MAX, |&at| {
                 let task = &tasks[at];
                 let over = task.after.iter().filter_map(|other| {
                     let filled = done[*other].as_ref()?;
@@ -143,37 +143,6 @@ impl Filler {
             })
             .collect()
     }
-}
-
-/// Does the same with all of them, on as many threads as the computer can run
-/// at once.
-pub(crate) fn in_parallel<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
-    let next = AtomicUsize::new(0);
-    let work_on = || {
-        let mut done = Vec::new();
-        while let Some((at, one)) =
-            Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|at| Some((at, all.get(at)?)))
-        {
-            done.push((at, work(one)));
-        }
-        done
-    };
-    let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
-        // This thread works as well.
-        let others = threads.min(all.len()).saturating_sub(1);
-        let others: Vec<_> = (0..others).map(|_| scope.spawn(work_on)).collect();
-        let mut done = work_on();
-        for other in others {
-            match other.join() {
-                Ok(more) => done.extend(more),
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
-        }
-        done
-    });
-    done.sort_unstable_by_key(|(at, _)| *at);
-    done.into_iter().map(|(_, done)| done).collect()
 }
 
 /// All zones on all of their layers. Those that others stay away from come

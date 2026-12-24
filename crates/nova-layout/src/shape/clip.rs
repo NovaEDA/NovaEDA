@@ -8,7 +8,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use nova_core::{Area, Point};
+use nova_core::{Area, Point, parallel};
 
 use super::Blob;
 use super::cells::Cells;
@@ -25,6 +25,10 @@ const FURTHEST: i64 = 1 << 40;
 /// How often lines are cut. Rounding can make a line that was cut meet others,
 /// but only few times in a row.
 const ROUNDS: usize = 40;
+
+/// So many lines are compared with the others in one go. More are worth
+/// another thread.
+const MANY: usize = 4096;
 
 /// Copper in one piece, or another area without gaps.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -160,22 +164,25 @@ fn cut(mut lines: Vec<Line>) -> Vec<Line> {
     for _ in 0..ROUNDS {
         let ends: Vec<(Point, Point)> = lines.iter().map(|line| (line.from, line.to)).collect();
         let cells = Cells::new(&ends);
-        let mut cuts: Vec<(u32, Point)> = Vec::new();
-        for (number, line) in lines.iter().enumerate() {
-            if !line.is_new {
-                continue;
+        let new: Vec<usize> = (0..lines.len()).filter(|&at| lines[at].is_new).collect();
+        let parts: Vec<&[usize]> = new.chunks(MANY).collect();
+        let cuts = parallel::map(&parts, usize::MAX, |part| {
+            let mut cuts: Vec<(u32, Point)> = Vec::new();
+            for &number in *part {
+                cells.near(ends[number], |other| {
+                    // Two new ones find each other, which is once too often.
+                    if other == number || (lines[other].is_new && other < number) {
+                        return;
+                    }
+                    let [own, others] = meeting(&lines[number], &lines[other]);
+                    let named = |number: usize, at: Option<Point>| Some((number as u32, at?));
+                    cuts.extend(own.into_iter().filter_map(|at| named(number, at)));
+                    cuts.extend(others.into_iter().filter_map(|at| named(other, at)));
+                });
             }
-            cells.near(ends[number], |other| {
-                // Two new ones find each other, which is once too often.
-                if other == number || (lines[other].is_new && other < number) {
-                    return;
-                }
-                let [own, others] = meeting(line, &lines[other]);
-                let named = |number: usize, at: Option<Point>| Some((number as u32, at?));
-                cuts.extend(own.into_iter().filter_map(|at| named(number, at)));
-                cuts.extend(others.into_iter().filter_map(|at| named(other, at)));
-            });
-        }
+            cuts
+        });
+        let mut cuts = cuts.concat();
         if cuts.is_empty() {
             break;
         }

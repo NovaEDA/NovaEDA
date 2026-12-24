@@ -1,8 +1,12 @@
 //! What the copper of a board connects, and what it does not yet.
 
-use nova_core::{Groups, Point, distance};
+use nova_core::{Groups, Point, distance, parallel};
 
 use super::{Fill, Metal, Owner, is_same_net};
+
+/// So many pieces of copper are compared with those around them in one go. More
+/// are worth another thread.
+const MANY: usize = 1024;
 
 /// A line through the air between two pieces of copper of the same net that
 /// nothing connects yet.
@@ -31,59 +35,65 @@ impl Links {
     /// Finds out what touches what.
     pub fn new(metal: &Metal, fills: &[Fill]) -> Self {
         let copper = &metal.copper;
-        let islands: usize = fills.iter().map(|fill| fill.islands.len()).sum();
-        let mut groups = Groups::new(copper.len() + islands);
-        for (number, one) in copper.iter().enumerate() {
-            for other in metal.copper_near(&one.blob.area(), 0) {
-                let two = &copper[other];
-                if other > number
-                    && is_same_net(one.net, two.net)
-                    && !one.layers.common(two.layers).is_empty()
-                    && groups.of(number) != groups.of(other)
-                    && one.blob.gap(&two.blob).width <= 0.0
-                {
-                    groups.join(number, other);
-                }
-            }
-        }
+        // The islands are numbered on from the copper.
+        let mut count = copper.len();
+        let firsts: Vec<usize> = (fills.iter())
+            .map(|fill| {
+                let first = count;
+                count += fill.islands.len();
+                first
+            })
+            .collect();
         let mut of_net: Vec<Vec<usize>> = vec![Vec::new(); metal.nets.len()];
         for (number, copper) in copper.iter().enumerate() {
             if let Some(net) = copper.net {
                 of_net[net as usize].push(number);
             }
         }
-        let mut first = copper.len();
-        let mut on_layer = 0;
-        for (at, fill) in fills.iter().enumerate() {
-            if at > 0 && fills[at - 1].layer != fill.layer {
-                on_layer = at;
-            }
-            let coast = &fill.coast;
+
+        let pieces: Vec<usize> = (0..copper.len()).collect();
+        let pieces: Vec<&[usize]> = pieces.chunks(MANY).collect();
+        let touching = parallel::map(&pieces, usize::MAX, |pieces| {
+            let pairs = pieces.iter().flat_map(|&number| {
+                let near = metal.copper_near(&copper[number].blob.area(), 0);
+                near.into_iter().map(move |other| (number, other))
+            });
+            let touching = pairs.filter(|&(number, other)| {
+                let (one, two) = (&copper[number], &copper[other]);
+                other > number
+                    && is_same_net(one.net, two.net)
+                    && !one.layers.common(two.layers).is_empty()
+                    && one.blob.gap(&two.blob).width <= 0.0
+            });
+            touching.collect::<Vec<_>>()
+        });
+        let numbers: Vec<usize> = (0..fills.len()).collect();
+        let filled = parallel::map(&numbers, usize::MAX, |&at| {
+            let (fill, first) = (&fills[at], firsts[at]);
             let layer = metal.layer_number(fill.layer);
+            let mut joined = Vec::new();
             let same = fill.net.and_then(|net| of_net.get(net as usize));
             for &number in same.into_iter().flatten() {
                 if copper[number].layers.has(layer) {
-                    for island in coast.touched(&copper[number].blob) {
-                        groups.join(number, first + island as usize);
-                    }
+                    let touched = fill.coast.touched(&copper[number].blob).into_iter();
+                    joined.extend(touched.map(|island| (number, first + island as usize)));
                 }
             }
             // Zones of one net can be side by side.
-            let mut before = copper.len()
-                + (fills[..on_layer].iter())
-                    .map(|fill| fill.islands.len())
-                    .sum::<usize>();
-            for other in &fills[on_layer..at] {
-                if is_same_net(fill.net, other.net) {
-                    coast.meet(&other.coast, |own, other| {
-                        groups.join(first + own as usize, before + other as usize);
+            for (other, before) in fills[..at].iter().zip(&firsts) {
+                if other.layer == fill.layer && is_same_net(fill.net, other.net) {
+                    fill.coast.meet(&other.coast, |own, other| {
+                        joined.push((first + own as usize, before + other as usize));
                     });
                 }
-                before += other.islands.len();
             }
-            first += fill.islands.len();
+            joined
+        });
+
+        let mut groups = Groups::new(count);
+        for (one, other) in touching.into_iter().chain(filled).flatten() {
+            groups.join(one, other);
         }
-        let count = copper.len() + islands;
         Links {
             groups: (0..count).map(|item| groups.of(item) as u32).collect(),
         }
