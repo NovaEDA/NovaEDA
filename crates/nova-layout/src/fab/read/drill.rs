@@ -4,7 +4,9 @@ use std::collections::{BTreeSet, HashMap};
 
 use nova_core::Point;
 
-use super::{Digits, INCH, MM, MOST, Plot, PlotKind, Plotted, ReadError, kind_of, length, words};
+use super::{
+    Digits, INCH, MM, MOST, Plot, PlotKind, Plotted, ReadError, TOO_MUCH, kind_of, length, words,
+};
 use crate::Blob;
 use crate::fab::Form;
 
@@ -271,7 +273,7 @@ impl Reader {
         let is_clear = false;
         self.pieces.push(Plotted { form, is_clear });
         match self.pieces.len() > MOST {
-            true => Err("there is too much in it".to_string()),
+            true => Err(TOO_MUCH.to_string()),
             false => Ok(()),
         }
     }

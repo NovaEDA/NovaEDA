@@ -136,12 +136,12 @@ fn primitive(values: &[f64], unit: f64, pieces: &mut Vec<(bool, Blob)>) -> Optio
             pieces.push((is_there, polygon(&corners, or_none(5))?));
         }
         4 => {
+            // The first corner comes again at the end, and then the turn.
             let count = of(1)? as usize;
-            let places = values.get(2..2 + 2 * count.checked_add(1)?)?;
+            let end = count.checked_add(1)?.checked_mul(2)?.checked_add(2)?;
+            let places = values.get(2..end)?;
             let corners: Vec<(f64, f64)> = places.chunks(2).map(|at| (at[0], at[1])).collect();
-            // The last one is the first one again.
-            let corners = &corners[..count];
-            pieces.push((is_there, polygon(corners, or_none(2 + places.len()))?));
+            pieces.push((is_there, polygon(corners.get(..count)?, or_none(end))?));
         }
         5 => {
             let count = of(1)? as usize;

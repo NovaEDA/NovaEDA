@@ -7,8 +7,8 @@ use nova_core::{Point, arc_points, beside};
 
 use super::macros::{Macro, Stamp, regular, stamp};
 use super::{
-    Digits, INCH, MM, MOST, Plot, PlotKind, Plotted, ReadError, hull, kind_by_name, kind_of,
-    length, words,
+    Digits, INCH, MM, MOST, Plot, PlotKind, Plotted, ReadError, TOO_MUCH, hull, kind_by_name,
+    kind_of, length, weight, words,
 };
 use crate::fab::Form;
 use crate::{Blob, Island};
@@ -79,6 +79,8 @@ struct Reader {
     is_area: bool,
     /// What is collected, the innermost last.
     open: Vec<(Until, Vec<Plotted>)>,
+    /// How much was made so far, also of what is not in the picture.
+    made: usize,
     kind: Option<PlotKind>,
     notes: BTreeSet<String>,
 }
@@ -104,6 +106,7 @@ pub(super) fn read(name: &str, text: &str) -> Result<Plot, ReadError> {
         line: Vec::new(),
         is_area: false,
         open: vec![(Until::End, Vec::new())],
+        made: 0,
         kind: None,
         notes: BTreeSet::new(),
     };
@@ -224,7 +227,7 @@ impl Reader {
                         Some(number) => {
                             let number = number.parse().map_err(|_| wrong())?;
                             if self.open.len() > 50 {
-                                return Err("there is too much in it".to_string());
+                                return Err(TOO_MUCH.to_string());
                             }
                             self.open.push((Until::Tool(number), Vec::new()));
                         }
@@ -318,6 +321,8 @@ impl Reader {
                     .map_err(|part| format!("{part} in the aperture {name} makes no sense"))?
             }
         };
+        let points = (stamp.blobs.iter()).map(|blob| 1 + blob.core.len());
+        self.made(points.sum())?;
         self.tools.insert(number, Rc::new(Tool::Stamp(stamp)));
         Ok(())
     }
@@ -419,18 +424,25 @@ impl Reader {
         }
     }
 
+    /// Counts what is made, and stops if it is too much.
+    fn made(&mut self, much: usize) -> Result<(), String> {
+        self.made = self.made.saturating_add(much);
+        match self.made > MOST {
+            true => Err(TOO_MUCH.to_string()),
+            false => Ok(()),
+        }
+    }
+
     /// Adds pieces to what is collected.
     fn add(&mut self, forms: impl IntoIterator<Item = Form>) -> Result<(), String> {
         let is_clear = self.is_clear;
-        let pieces = forms.into_iter().map(|form| Plotted { form, is_clear });
-        let Some((_, open)) = self.open.last_mut() else {
-            return Ok(());
-        };
-        open.extend(pieces);
-        match open.len() > MOST {
-            true => Err("there is too much in it".to_string()),
-            false => Ok(()),
+        for form in forms {
+            self.made(weight(&form))?;
+            if let Some((_, open)) = self.open.last_mut() {
+                open.push(Plotted { form, is_clear });
+            }
         }
+        Ok(())
     }
 
     /// Ends what is collected last, and puts it where it belongs.
@@ -444,13 +456,15 @@ impl Reader {
                 self.tools.insert(number, Rc::new(Tool::Block(pieces)));
             }
             Until::Repeated { count, by } => {
+                if pieces.is_empty() {
+                    return Ok(());
+                }
+                let once: usize = pieces.iter().map(|piece| weight(&piece.form)).sum();
+                let times = count.0.saturating_mul(count.1);
+                self.made(times.saturating_mul(once))?;
                 let Some((_, open)) = self.open.last_mut() else {
                     return Ok(());
                 };
-                let all = (count.0.checked_mul(count.1))
-                    .and_then(|times| times.checked_mul(pieces.len()))
-                    .filter(|all| all + open.len() <= MOST);
-                all.ok_or("there is too much in it")?;
                 for column in 0..count.0 as i64 {
                     for row in 0..count.1 as i64 {
                         let by = Point {

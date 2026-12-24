@@ -518,9 +518,9 @@ fn gerber_files_of_others_are_read() {
 
     // Arcs in one quarter, and a whole circle.
     let plot = gerber("%ADD10C,0.02*%D10*\nG74*\nX10000Y0D02*\nG03X0Y10000I10000J0D01*");
-    assert!(has(&plot, 0.7071, 0.7071) && !has(&plot, -0.7071, 0.7071));
+    assert!(has(&plot, 0.707, 0.707) && !has(&plot, -0.707, 0.707));
     let plot = gerber("%ADD10C,0.02*%D10*\nG75*\nX10000Y0D02*\nG02X10000Y0I-10000J0D01*");
-    assert!(has(&plot, -0.7071, 0.7071) && has(&plot, 0.0, -1.0) && !has(&plot, 0.0, 0.0));
+    assert!(has(&plot, -0.707, 0.707) && has(&plot, 0.0, -1.0) && !has(&plot, 0.0, 0.0));
 
     // Areas, one after the other, with a round side.
     let plot = gerber(
@@ -643,4 +643,43 @@ fn corners_are_kept_round() {
     project.board.outline = Some(outline);
     let files = Fabrication::new(&project).files("a");
     assert_eq!(file(&files, ".gko").matches("G02*").count(), 1);
+}
+
+#[test]
+fn a_small_file_cannot_ask_for_too_much() {
+    let head = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,0.1*%\nD10*\n";
+    // Nothing, however often it is repeated, is nothing.
+    let nothing = "%SRX4000000000Y4000000000I0J0*%\n%SR*%\nM02*\n";
+    let plot = read_plot("a.gtl", &format!("{head}{nothing}")).unwrap();
+    assert!(plot.pieces.is_empty());
+
+    // Each tool is ten times the one before it.
+    let mut text = head.to_string();
+    let mut before = 10;
+    for tool in 11..40 {
+        text += &format!("%ABD{tool}*%\nD{before}*\n");
+        text += &"X0Y0D03*\n".repeat(10);
+        text += "%AB*%\n";
+        before = tool;
+    }
+    let error = read_plot("a.gtl", &(text + "M02*\n")).unwrap_err();
+    assert!(error.what.contains("too much"), "{error}");
+
+    // Many tools that are each below the limit.
+    let mut text = format!("{head}%ABD11*%\nD10*\n");
+    text += &"X0Y0D03*\n".repeat(1000);
+    text += "%AB*%\n%ABD12*%\nD11*\n";
+    text += &"X0Y0D03*\n".repeat(1000);
+    text += "%AB*%\n";
+    for tool in 13..60 {
+        text += &format!("%ABD{tool}*%\nD12*\nX0Y0D03*\n%AB*%\n");
+    }
+    let error = read_plot("a.gtl", &(text + "M02*\n")).unwrap_err();
+    assert!(error.what.contains("too much"), "{error}");
+
+    for count in ["9223372036854775807", "4611686018427387904", "1e300"] {
+        let own = format!("%AMBOX*4,1,{count},0,0,1,0,1,1,0,0,0*%\n%ADD11BOX*%\nM02*\n");
+        let error = read_plot("a.gtl", &format!("{head}{own}")).unwrap_err();
+        assert!(error.what.contains("BOX"), "{error}");
+    }
 }

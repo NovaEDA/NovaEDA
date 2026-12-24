@@ -9,8 +9,12 @@ use thiserror::Error;
 
 use super::{Form, Sheet};
 
-/// The most pieces that a file may have.
-const MOST: usize = 5_000_000;
+/// The most points that all pieces of a file may have, those that are made
+/// on the way counted too. A few lines can ask for any number of them.
+const MOST: usize = 10_000_000;
+
+/// What is said if there are more.
+const TOO_MUCH: &str = "there is too much in it";
 
 /// How many nanometers an inch and a millimeter have.
 const INCH: f64 = 25_400_000.0;
@@ -187,6 +191,20 @@ impl Digits {
         };
         Some(sign * value)
     }
+}
+
+/// How much of what a file may ask for a form takes.
+fn weight(form: &Form) -> usize {
+    let points = match form {
+        Form::Flash(blob) => blob.core.len(),
+        Form::Line { points, .. } => points.len(),
+        Form::Area(island) => {
+            let holes = island.holes.iter().map(Vec::len);
+            island.outline.len() + holes.sum::<usize>()
+        }
+        Form::Around { contour, .. } => contour.corners.len(),
+    };
+    1 + points
 }
 
 /// A length in nanometers, unless it is far too large.
