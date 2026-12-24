@@ -560,6 +560,8 @@ fn pictures_of_the_board() {
     point_at(&mut window, mm(5, 20));
     write(&mut window, "board-problem.png");
     button(&mut window, "Board setup…");
+    button(&mut window, "New class");
+    retype(&mut window, "Name", "Power");
     write(&mut window, "board-setup.png");
 }
 

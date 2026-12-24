@@ -18,6 +18,9 @@ const WARNING: Color32 = Color32::from_rgb(0xff, 0xc8, 0x3d);
 /// How much of the board is seen at most around a problem, in nanometers.
 const AROUND: i64 = 25_000_000;
 
+/// How large a mark is on the board, in nanometers.
+const MARK: i64 = 400_000;
+
 /// How far from a mark the pointer can be on the screen to be on it.
 const REACH: f32 = 8.0;
 
@@ -83,6 +86,8 @@ impl Faults {
     pub(super) fn paint(&self, painter: &egui::Painter, view: &View, cursor: Option<Point>) {
         let cursor = cursor.map(|cursor| view.to_screen(cursor));
         let shown = painter.clip_rect().expand(REACH);
+        // Small ones while much of the board is seen, which has many.
+        let radius = view.length(MARK).clamp(2.5, 6.0);
         let mut pointed: Option<(f32, &Fault)> = None;
         for (fault, at) in self.marks() {
             let at = view.to_screen(at);
@@ -90,7 +95,12 @@ impl Faults {
                 continue;
             }
             let color = color_of(fault.level());
-            painter.circle(at, 5.0, color.gamma_multiply(0.35), Stroke::new(1.5, color));
+            painter.circle(
+                at,
+                radius,
+                color.gamma_multiply(0.35),
+                Stroke::new(1.5, color),
+            );
             if self.seen.as_ref() == Some(fault) {
                 painter.circle_stroke(at, 12.0, Stroke::new(2.0, color));
             }
