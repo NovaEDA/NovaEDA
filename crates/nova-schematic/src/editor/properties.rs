@@ -98,22 +98,44 @@ impl Editor {
     ///
     /// Returns [`EditError::Command`] if a symbol cannot be changed.
     pub fn set_footprints(&mut self, footprint: &str) -> Result<(), EditError> {
+        let ids: Vec<Id> = self.selection.iter().copied().collect();
+        self.change_each(&ids, "footprint", |symbol| {
+            symbol.footprint = Some(footprint.to_string());
+        })
+    }
+
+    /// Gives several symbols the same value. IDs of something else are left
+    /// out.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::Command`] if a symbol cannot be changed.
+    pub fn set_values(
+        &mut self,
+        ids: impl IntoIterator<Item = Id>,
+        value: &str,
+    ) -> Result<(), EditError> {
+        let ids: Vec<Id> = ids.into_iter().collect();
+        self.change_each(&ids, "value", |symbol| symbol.value = value.to_string())
+    }
+
+    /// Changes the same thing, called `what`, of several symbols in one step.
+    fn change_each(
+        &mut self,
+        ids: &[Id],
+        what: &str,
+        change: impl Fn(&mut PlacedSymbol),
+    ) -> Result<(), EditError> {
         let symbols = &self.project.schematic.symbols;
-        let selected = self.selection.iter().filter_map(|id| {
-            let symbol = symbols.get(id)?;
-            Some((*id, symbol))
-        });
+        let selected = ids.iter().filter_map(|id| Some((*id, symbols.get(id)?)));
         let selected: Vec<_> = selected.collect();
         let name = match selected[..] {
-            [(_, only)] => format!("Change footprint of {}", only.reference),
-            _ => format!("Change footprint of {} symbols", selected.len()),
+            [(_, only)] => format!("Change {what} of {}", only.reference),
+            _ => format!("Change {what} of {} symbols", selected.len()),
         };
         let commands = selected.into_iter().map(|(id, symbol)| {
-            let footprint = Some(footprint.to_string());
-            let symbol = PlacedSymbol {
-                footprint,
-                ..symbol.clone()
-            };
+            let mut symbol = symbol.clone();
+            change(&mut symbol);
             Command::Replace(id, Object::Symbol(symbol))
         });
         let commands = commands.collect();

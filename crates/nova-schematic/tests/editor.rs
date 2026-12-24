@@ -367,6 +367,22 @@ fn every_selected_symbol_gets_a_footprint_in_one_step() {
 }
 
 #[test]
+fn several_symbols_get_a_value_in_one_step() {
+    let mut editor = editor();
+    let ids = [0, 10, 20].map(|x| place(&mut editor, g(x, 0)));
+    let label = editor.add_label("A", LabelKind::Signal, g(9, 9)).unwrap();
+    // Whatever is selected.
+    editor.select([ids[2]]);
+    editor.set_values([ids[0], ids[1], label], "4k7").unwrap();
+    let symbols = &editor.project().schematic.symbols;
+    assert_eq!(
+        ids.map(|id| symbols[&id].value.as_str()),
+        ["4k7", "4k7", "R"]
+    );
+    assert_eq!(last_step(&editor), "Change value of 2 symbols");
+}
+
+#[test]
 fn knows_whether_there_is_something_to_save() {
     let mut editor = editor();
     assert!(!editor.is_changed());
