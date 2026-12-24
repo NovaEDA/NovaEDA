@@ -76,8 +76,6 @@ pub struct NovaApp {
     /// What the rules check found, and the state of the design then.
     pub(crate) findings: Option<(u64, Vec<Finding>)>,
     pub(crate) catalog: Vec<Choice>,
-    /// The folder of each library, for data sheets named by a path.
-    library_folders: Vec<(String, PathBuf)>,
     /// The library symbol that was placed last.
     pub(crate) last_symbol: Option<String>,
     /// The name the label tool places.
@@ -104,7 +102,6 @@ impl NovaApp {
             dialog: None,
             findings: None,
             catalog: Vec::new(),
-            library_folders: Vec::new(),
             last_symbol: None,
             label_name: String::new(),
             focus_label: false,
@@ -201,9 +198,9 @@ impl NovaApp {
         ctx: &egui::Context,
     ) -> Result<(), String> {
         let library = lib.split('/').next().unwrap_or_default();
-        let folder = (self.library_folders.iter())
-            .find(|(name, _)| name == library)
-            .map_or(Path::new(""), |(_, folder)| folder);
+        let folder = (self.document.as_ref())
+            .and_then(|document| document.library_folder(library))
+            .unwrap_or(Path::new(""));
         let location = link_location(target, folder)?;
         if is_url(&location) {
             ctx.open_url(egui::OpenUrl::new_tab(location));
