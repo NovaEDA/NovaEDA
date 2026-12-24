@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use crate::units::{Point, format_deg, format_mm};
 use crate::{
     Barred, Board, Caption, Contour, Dimension, Drawing, Hole, Ink, InkShape, Joint, Keepout,
-    Label, LabelKind, NoConnect, Part, PlacedSymbol, Plane, Rules, Side, Size, Sketch, Track, Via,
-    Wire, Zone,
+    Label, LabelKind, NoConnect, Part, PlacedSymbol, Plane, Rules, Sheet, Side, Size, Sketch,
+    Track, Via, Wire, Zone,
 };
 
 /// The name of a property and its value, if it has one.
@@ -99,6 +99,7 @@ fn optional_text(text: &Option<String>) -> String {
 fn kind_text(kind: LabelKind) -> &'static str {
     match kind {
         LabelKind::Signal => "signal",
+        LabelKind::Global => "global",
         LabelKind::Power => "power",
         LabelKind::Ground => "ground",
     }
@@ -108,6 +109,19 @@ fn side_text(side: Side) -> &'static str {
     match side {
         Side::Top => "top",
         Side::Bottom => "bottom",
+    }
+}
+
+impl Compared for Sheet {
+    const NAMED_BY: Option<&'static str> = Some("name");
+
+    fn name(&self) -> String {
+        format!("sheet {}", self.title())
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        let given = |text: &str| Some(text.to_string()).filter(|text| !text.is_empty());
+        vec![("name", given(&self.name)), ("file", given(&self.file))]
     }
 }
 
@@ -171,6 +185,7 @@ impl Compared for PlacedSymbol {
             messages,
         );
         PlacedSymbol {
+            sheet: self.sheet,
             lib,
             reference,
             value,
@@ -228,7 +243,12 @@ impl Compared for Label {
             messages,
         );
         let at = merge_placement(base.map(|base| base.at), self.at, theirs.at, messages);
-        Label { name, kind, at }
+        Label {
+            sheet: self.sheet,
+            name,
+            kind,
+            at,
+        }
     }
 }
 

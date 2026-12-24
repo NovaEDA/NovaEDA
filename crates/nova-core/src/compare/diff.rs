@@ -5,7 +5,7 @@ use std::fmt;
 
 use super::objects::{Compared, Outline, Property, Setup};
 use crate::reference::natural_cmp;
-use crate::{Board, Id, Schematic};
+use crate::{Board, Id, Schematic, Sheet};
 
 /// What happened to an object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,10 +69,15 @@ impl fmt::Display for Change {
     }
 }
 
-/// Finds what differs between two schematics: symbols first, then wires,
-/// labels, no-connect marks and drawings, each by name.
+/// Finds what differs between two schematics: sheets first, then symbols,
+/// wires, labels, no-connect marks and drawings, each by name.
 pub fn diff_schematics(old: &Schematic, new: &Schematic) -> Vec<Change> {
+    let sheets = |schematic: &Schematic| -> BTreeMap<Id, Sheet> {
+        let sheets = schematic.sheets.iter();
+        sheets.map(|sheet| (sheet.id, sheet.clone())).collect()
+    };
     let mut changes = Vec::new();
+    diff_maps(&sheets(old), &sheets(new), &mut changes);
     diff_maps(&old.symbols, &new.symbols, &mut changes);
     diff_maps(&old.wires, &new.wires, &mut changes);
     diff_maps(&old.labels, &new.labels, &mut changes);

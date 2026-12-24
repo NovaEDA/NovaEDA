@@ -4,7 +4,7 @@ use std::mem;
 
 use crate::{
     Contour, Dimension, Drawing, Hole, Id, Keepout, Label, NoConnect, Part, PlacedSymbol, Project,
-    Rules, Sketch, Track, Via, Wire, Zone,
+    Rules, Sheet, Sketch, Track, Via, Wire, Zone,
 };
 
 /// Makes [`Object`] of the kinds of things a design has, and the functions that
@@ -119,6 +119,32 @@ objects! {
     Dimension(Dimension) in board.dimensions;
 }
 
+impl Object {
+    /// The sheet of the schematic it is on. What is on the board has none.
+    pub fn sheet(&self) -> Option<Id> {
+        match self {
+            Object::Symbol(symbol) => Some(symbol.sheet),
+            Object::Wire(wire) => Some(wire.sheet),
+            Object::Label(label) => Some(label.sheet),
+            Object::NoConnect(mark) => Some(mark.sheet),
+            Object::Sketch(sketch) => Some(sketch.sheet),
+            _ => None,
+        }
+    }
+
+    /// Puts it on another sheet, if it is of the schematic.
+    pub fn set_sheet(&mut self, sheet: Id) {
+        match self {
+            Object::Symbol(symbol) => symbol.sheet = sheet,
+            Object::Wire(wire) => wire.sheet = sheet,
+            Object::Label(label) => label.sheet = sheet,
+            Object::NoConnect(mark) => mark.sheet = sheet,
+            Object::Sketch(sketch) => sketch.sheet = sheet,
+            _ => {}
+        }
+    }
+}
+
 /// One change to a design.
 ///
 /// Editors do not change a [`Project`] directly. They give commands to a
@@ -132,6 +158,9 @@ pub enum Command {
     /// Puts another state of an object in place of the current one, to move,
     /// turn or edit it.
     Replace(Id, Object),
+    /// Sets which sheets the schematic has, and their order. What is on a sheet
+    /// has to be removed with it by commands of its own.
+    SetSheets(Vec<Sheet>),
     /// Sets or removes the outline of the board.
     SetOutline(Option<Contour>),
     /// Sets how many layers of copper the board has.
@@ -170,6 +199,7 @@ impl Command {
     pub fn between(from: &Project, to: &Project) -> Vec<Command> {
         let mut commands = differences(from, to);
         commands.extend([
+            Command::SetSheets(to.schematic.sheets.clone()),
             Command::SetOutline(to.board.outline.clone()),
             Command::SetLayers(to.board.layers),
             Command::SetRules(to.board.rules.clone()),
@@ -205,6 +235,10 @@ impl Command {
                 None if is_known(project, *id) => Err(CommandError::KindMismatch(*id)),
                 None => Err(CommandError::NotFound(*id)),
             },
+            Command::SetSheets(sheets) => {
+                let old = mem::replace(&mut project.schematic.sheets, sheets.clone());
+                Ok(Command::SetSheets(old))
+            }
             Command::SetOutline(outline) => {
                 let old = mem::replace(&mut project.board.outline, outline.clone());
                 Ok(Command::SetOutline(old))
@@ -225,6 +259,7 @@ impl Command {
     pub(crate) fn changes(&self, project: &Project) -> bool {
         match self {
             Command::Replace(id, object) => !holds(project, *id, object),
+            Command::SetSheets(sheets) => project.schematic.sheets != *sheets,
             Command::SetOutline(outline) => project.board.outline != *outline,
             Command::SetLayers(layers) => project.board.layers != *layers,
             Command::SetRules(rules) => project.board.rules != *rules,
@@ -247,6 +282,7 @@ impl Command {
                 Some(old) => change_name(&old, new),
                 None => format!("Edit {}", label(new)),
             },
+            Command::SetSheets(_) => "Change the sheets".into(),
             Command::SetOutline(new) => match (&project.board.outline, new) {
                 (None, _) => "Add outline".into(),
                 (Some(_), None) => "Delete outline".into(),

@@ -36,6 +36,8 @@ pub struct Conflict {
 /// - changed one property in different ways. The design has that of `ours`,
 /// - deleted and changed an object. The design still has it, changed,
 /// - gave a reference such as `R5` to different symbols. The design has both.
+///
+/// The names and the order of the sheets are one property.
 pub fn merge_schematics(
     base: &Schematic,
     ours: &Schematic,
@@ -43,7 +45,9 @@ pub fn merge_schematics(
 ) -> Merged<Schematic> {
     let mut conflicts = Vec::new();
     let found = &mut conflicts;
+    let sheets = [&base.sheets, &ours.sheets, &theirs.sheets];
     let design = Schematic {
+        sheets: whole(sheets, "sheets: they are", found),
         symbols: merge_maps(&base.symbols, &ours.symbols, &theirs.symbols, found),
         wires: merge_maps(&base.wires, &ours.wires, &theirs.wires, found),
         labels: merge_maps(&base.labels, &ours.labels, &theirs.labels, found),
@@ -101,6 +105,22 @@ pub fn merge_boards(base: &Board, ours: &Board, theirs: &Board) -> Merged<Board>
         ),
     };
     Merged { design, conflicts }
+}
+
+/// The value with the changes of both sides, or a conflict.
+fn whole<T: Clone + PartialEq>(
+    [base, ours, theirs]: [&T; 3],
+    message: &str,
+    conflicts: &mut Vec<Conflict>,
+) -> T {
+    let picked = pick(base, ours, theirs);
+    if picked.is_none() {
+        conflicts.push(Conflict {
+            id: None,
+            message: format!("{message} different in ours and theirs"),
+        });
+    }
+    picked.unwrap_or(ours).clone()
 }
 
 fn merge_maps<T: Compared>(

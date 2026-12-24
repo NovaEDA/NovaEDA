@@ -12,4 +12,6 @@ pub use board::{
 pub use dimension::{Dimension, Measure};
 pub use project::{Libraries, Project};
 pub use rules::{Limits, Making, NetClass, Rules, Sizes};
-pub use schematic::{Label, LabelKind, NoConnect, PlacedSymbol, Schematic, Sketch, Wire};
+pub use schematic::{
+    FIRST_SHEET, Label, LabelKind, NoConnect, PlacedSymbol, Schematic, Sheet, Sketch, Wire,
+};

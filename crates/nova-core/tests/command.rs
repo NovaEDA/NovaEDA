@@ -13,6 +13,7 @@ fn at(x: i64, y: i64) -> Point {
 
 fn resistor(reference: &str) -> PlacedSymbol {
     PlacedSymbol {
+        sheet: Id::nil(),
         flip: false,
         footprint: None,
         lib: None,
@@ -39,6 +40,7 @@ fn change_symbol(
 
 fn wire() -> Object {
     Object::Wire(Wire {
+        sheet: Id::nil(),
         from: at(0, 0),
         to: at(1, 0),
     })

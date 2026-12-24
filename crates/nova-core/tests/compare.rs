@@ -17,6 +17,7 @@ fn mm(x: i64, y: i64) -> Point {
 
 fn symbol(reference: &str, value: &str, at: Point) -> PlacedSymbol {
     PlacedSymbol {
+        sheet: Id::nil(),
         lib: Some("std/Passive/R".into()),
         reference: reference.into(),
         value: value.into(),
@@ -43,7 +44,14 @@ fn schematic() -> Schematic {
         .symbols
         .insert(id(1), symbol("R1", "330", mm(10, 10)));
     let (from, to) = (mm(0, 0), mm(5, 0));
-    schematic.wires.insert(id(2), Wire { from, to });
+    schematic.wires.insert(
+        id(2),
+        Wire {
+            sheet: Id::nil(),
+            from,
+            to,
+        },
+    );
     schematic
 }
 
@@ -74,12 +82,19 @@ fn schematic_changes_are_told_by_what_the_objects_are_called() {
     new.symbols.insert(id(11), symbol("R2", "1k", mm(2, 2)));
     new.wires.clear();
     let label = Label {
+        sheet: Id::nil(),
         name: "VCC".into(),
         kind: LabelKind::Power,
         at: mm(0, 0),
     };
     new.labels.insert(id(3), label);
-    new.no_connects.insert(id(4), NoConnect { at: mm(7, 8) });
+    new.no_connects.insert(
+        id(4),
+        NoConnect {
+            sheet: Id::nil(),
+            at: mm(7, 8),
+        },
+    );
 
     let changes = diff_schematics(&old, &new);
     assert_eq!(
@@ -310,6 +325,7 @@ fn boards_are_merged_like_schematics() {
 #[test]
 fn drawings_of_a_schematic_are_compared_and_merged() {
     let line = |to| Sketch {
+        sheet: Id::nil(),
         ink: Ink {
             shape: InkShape::Line { from: mm(0, 0), to },
             width: 0,

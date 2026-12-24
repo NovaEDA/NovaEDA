@@ -44,18 +44,18 @@ impl Groups {
         self.parents[b] = a;
     }
 
-    /// Joins what touches. The wires are the things numbered from 0, and
-    /// `others` are more things with the points they are at.
+    /// Joins what touches on one sheet. `wires` come with their numbers among
+    /// the things, and `others` are more things with the points they are at.
     ///
     /// Things at the same point are joined, and a wire with all that lies or
     /// ends on it. Wires that only cross are not.
     pub fn join_touching(
         &mut self,
-        wires: &[Wire],
+        wires: &[(usize, Wire)],
         others: impl IntoIterator<Item = (Point, usize)>,
     ) {
-        let wire_ends = (wires.iter().enumerate())
-            .flat_map(|(number, wire)| [(wire.from, number), (wire.to, number)]);
+        let wire_ends =
+            (wires.iter()).flat_map(|(number, wire)| [(wire.from, *number), (wire.to, *number)]);
         let mut ends: Vec<(Point, usize)> = wire_ends.chain(others).collect();
         // One thing for each point is enough, as the others are joined to it.
         ends.sort_unstable_by_key(|(point, _)| (point.x, point.y));
@@ -67,9 +67,9 @@ impl Groups {
             is_same
         });
         let ends = PointIndex::new(ends);
-        for (number, wire) in wires.iter().enumerate() {
+        for (number, wire) in wires {
             for (_, other) in ends.on(wire) {
-                self.join(number, other);
+                self.join(*number, other);
             }
         }
     }
@@ -80,10 +80,11 @@ impl Groups {
 /// # Examples
 ///
 /// ```
-/// use nova_core::{Point, PointIndex, Wire};
+/// use nova_core::{FIRST_SHEET, Point, PointIndex, Wire};
 ///
 /// let index = PointIndex::new([(Point { x: 1, y: 0 }, "a"), (Point { x: 1, y: 5 }, "b")]);
-/// let wire = Wire { from: Point { x: 0, y: 0 }, to: Point { x: 9, y: 0 } };
+/// let (from, to) = (Point { x: 0, y: 0 }, Point { x: 9, y: 0 });
+/// let wire = Wire { sheet: FIRST_SHEET, from, to };
 /// let found: Vec<_> = index.on(&wire).collect();
 /// assert_eq!(found, [(Point { x: 1, y: 0 }, "a")]);
 /// ```

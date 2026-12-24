@@ -34,6 +34,7 @@ fn project() -> Project {
 fn turned(project: &mut Project, reference: &str, (x, y): (i64, i64), degrees: u32) {
     let id = Id::from_u128(1000 + project.schematic.symbols.len() as u128);
     let symbol = PlacedSymbol {
+        sheet: Id::nil(),
         lib: Some("basic/R".into()),
         reference: reference.into(),
         value: String::new(),
@@ -53,6 +54,7 @@ fn place(project: &mut Project, reference: &str, at: (i64, i64)) {
 fn wire(project: &mut Project, number: u128, from: (i64, i64), to: (i64, i64)) {
     let point = |(x, y)| Point { x, y };
     let wire = Wire {
+        sheet: Id::nil(),
         from: point(from),
         to: point(to),
     };
@@ -189,6 +191,7 @@ fn coordinates_at_the_limits_are_handled() {
 /// Adds a signal label.
 fn label(project: &mut Project, number: u128, name: &str, (x, y): (i64, i64)) {
     let label = Label {
+        sheet: Id::nil(),
         name: name.into(),
         kind: LabelKind::Signal,
         at: Point { x, y },
@@ -231,6 +234,7 @@ fn a_mark_for_no_connection_joins_nothing() {
     let mut project = project();
     for (number, x) in [(1, 0), (2, 5)] {
         let mark = NoConnect {
+            sheet: Id::nil(),
             at: Point { x, y: 0 },
         };
         (project.schematic.no_connects).insert(Id::from_u128(number), mark);
@@ -280,12 +284,14 @@ fn labels_and_marks_are_changed_by_commands() {
         history.undo_names().next().unwrap().to_string()
     };
     let label = Object::Label(Label {
+        sheet: Id::nil(),
         name: "VCC".into(),
         kind: LabelKind::Power,
         at: Point::default(),
     });
     assert_eq!(add(&mut project, 1, label), "Add label VCC");
     let mark = Object::NoConnect(NoConnect {
+        sheet: Id::nil(),
         at: Point::default(),
     });
     assert_eq!(add(&mut project, 2, mark), "Add no-connect mark");

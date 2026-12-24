@@ -54,6 +54,7 @@ fn project() -> Project {
 
 fn place(project: &mut Project, number: u128, lib: &str, reference: &str, (x, y): (i64, i64)) {
     let symbol = PlacedSymbol {
+        sheet: Id::nil(),
         lib: Some(format!("basic/{lib}")),
         reference: reference.into(),
         value: String::new(),
@@ -71,6 +72,7 @@ fn place(project: &mut Project, number: u128, lib: &str, reference: &str, (x, y)
 fn wire(project: &mut Project, number: u128, from: (i64, i64), to: (i64, i64)) {
     let point = |(x, y)| Point { x, y };
     let wire = Wire {
+        sheet: Id::nil(),
         from: point(from),
         to: point(to),
     };
@@ -79,6 +81,7 @@ fn wire(project: &mut Project, number: u128, from: (i64, i64), to: (i64, i64)) {
 
 fn label(project: &mut Project, number: u128, name: &str, kind: LabelKind, at: (i64, i64)) {
     let label = Label {
+        sheet: Id::nil(),
         name: name.into(),
         kind,
         at: Point { x: at.0, y: at.1 },
@@ -90,7 +93,10 @@ fn label(project: &mut Project, number: u128, name: &str, kind: LabelKind, at: (
 }
 
 fn mark(project: &mut Project, number: u128, (x, y): (i64, i64)) {
-    let mark = NoConnect { at: Point { x, y } };
+    let mark = NoConnect {
+        sheet: Id::nil(),
+        at: Point { x, y },
+    };
     project
         .schematic
         .no_connects

@@ -48,6 +48,8 @@ pub enum FindingKind {
     LabelConnectsNothing,
     /// One net has two names.
     NetNameConflict,
+    /// A label that is only for its sheet has the name of one for all sheets.
+    LocalAndGlobal,
     /// Outputs of different parts drive one net.
     OutputConflict,
     /// A power input is on a net that nothing supplies.
@@ -75,6 +77,7 @@ impl FindingKind {
             FindingKind::StrayNoConnect => "stray-no-connect",
             FindingKind::LabelConnectsNothing => "label-connects-nothing",
             FindingKind::NetNameConflict => "net-name-conflict",
+            FindingKind::LocalAndGlobal => "local-and-global",
             FindingKind::OutputConflict => "output-conflict",
             FindingKind::PowerNotDriven => "power-not-driven",
         }

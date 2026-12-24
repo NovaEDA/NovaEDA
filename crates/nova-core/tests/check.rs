@@ -48,6 +48,7 @@ fn project() -> Project {
 
 fn add_symbol(project: &mut Project, number: u128, reference: &str, lib: Option<&str>) {
     let symbol = PlacedSymbol {
+        sheet: Id::nil(),
         lib: lib.map(Into::into),
         reference: reference.into(),
         value: String::new(),
@@ -76,7 +77,11 @@ fn add_part(
 }
 
 fn add_wire(project: &mut Project, number: u128, to: Point) {
-    let wire = Wire { from: at(0, 0), to };
+    let wire = Wire {
+        sheet: Id::nil(),
+        from: at(0, 0),
+        to,
+    };
     project.schematic.wires.insert(id(number), wire);
 }
 

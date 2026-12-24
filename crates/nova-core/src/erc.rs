@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use crate::check::{check_schematic, finding};
 use crate::nets::{PlacedPin, placed_pins};
 use crate::reference::natural_cmp;
-use crate::{Finding, FindingKind, Id, Label, LabelKind, Net, PinKind, Project, nets};
+use crate::{Finding, FindingKind, Id, Label, LabelKind, Net, PinKind, Point, Project, nets};
 
 /// The mistakes with which a netlist would not say what the circuit is: a
 /// symbol that no library has, an unsupported turn, and a reference used twice
@@ -30,6 +30,7 @@ pub fn netlist_errors(project: &Project) -> Vec<Finding> {
 /// - a pin that nothing is connected to and that has no no-connect mark,
 /// - a mark on a connected pin, or on no pin,
 /// - a label that connects fewer than two pins, or two names for one net,
+/// - a label for one sheet that is called like one for all sheets,
 /// - outputs of different parts driving one net,
 /// - a power input on a net that no power output and no power symbol supplies.
 ///
@@ -61,8 +62,8 @@ pub fn erc(project: &Project) -> Vec<Finding> {
     let pins: HashMap<(Id, String), PlacedPin> = (placed_pins(project).into_iter())
         .map(|placed| ((placed.pin.symbol, placed.pin.number.clone()), placed))
         .collect();
-    let marks: HashSet<(i64, i64)> = (schematic.no_connects.values())
-        .map(|mark| (mark.at.x, mark.at.y))
+    let marks: HashSet<(Id, Point)> = (schematic.no_connects.values())
+        .map(|mark| (mark.sheet, mark.at))
         .collect();
     // The points of the marks that are on a pin.
     let mut used = HashSet::new();
@@ -79,8 +80,8 @@ pub fn erc(project: &Project) -> Vec<Finding> {
         let mut marked = Vec::new();
         for placed in &found {
             if let Some(at) = placed.at
-                && marks.contains(&(at.x, at.y))
-                && used.insert((at.x, at.y))
+                && marks.contains(&(placed.sheet, at))
+                && used.insert((placed.sheet, at))
             {
                 marked.push(*placed);
             }
@@ -109,13 +110,42 @@ pub fn erc(project: &Project) -> Vec<Finding> {
     }
 
     for (id, mark) in &schematic.no_connects {
-        if !used.contains(&(mark.at.x, mark.at.y)) {
+        if !used.contains(&(mark.sheet, mark.at)) {
             let kind = FindingKind::StrayNoConnect;
             let message = "a no-connect mark is on no pin";
             findings.push(finding(kind, *id, "", message));
         }
     }
+    check_reach(project, &mut findings);
     findings
+}
+
+/// Finds the names that a sheet has for itself while others share them.
+fn check_reach(project: &Project, findings: &mut Vec<Finding>) {
+    let labels = &project.schematic.labels;
+    let global = labels.values().filter(|label| label.kind.is_global());
+    let global: HashSet<&str> = global.map(|label| label.name.as_str()).collect();
+    let nets = nets(project);
+    let is_joined = |id: &Id| {
+        let net = nets.iter().find(|net| net.labels.contains(id));
+        net.is_some_and(|net| {
+            let mut others = net.labels.iter().map(|other| &labels[other]);
+            others.any(|other| other.kind.is_global() && other.name == labels[id].name)
+        })
+    };
+    let mut told = HashSet::new();
+    for (id, label) in labels {
+        let name = label.name.as_str();
+        if !label.kind.is_global()
+            && global.contains(name)
+            && !is_joined(id)
+            && told.insert((label.sheet, name))
+        {
+            let message =
+                format!("label {name} is only for its sheet, but another sheet has a global one");
+            findings.push(finding(FindingKind::LocalAndGlobal, *id, "", message));
+        }
+    }
 }
 
 fn check_labels(
@@ -176,7 +206,10 @@ fn check_drive(
     }
 
     let supplied = pins.iter().any(|placed| placed.kind == PinKind::PowerOut)
-        || (net.labels.iter()).any(|id| project.schematic.labels[id].kind != LabelKind::Signal);
+        || (net.labels.iter()).any(|id| {
+            let kind = project.schematic.labels[id].kind;
+            matches!(kind, LabelKind::Power | LabelKind::Ground)
+        });
     if let Some(taker) = pins.iter().find(|placed| placed.kind == PinKind::PowerIn)
         && !supplied
     {

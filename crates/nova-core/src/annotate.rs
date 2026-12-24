@@ -9,8 +9,8 @@ use crate::{Command, Id, Object, Part, PlacedSymbol, Project};
 /// `R?`, or with `all` to every symbol. Only the ones that change are
 /// returned; the project is not changed.
 ///
-/// Symbols are numbered in reading order, top to bottom and then left to
-/// right, each with the lowest number free for its prefix. The prefix is that
+/// Symbols are numbered sheet by sheet in reading order, top to bottom and then
+/// left to right, each with the lowest number free for its prefix. The prefix is that
 /// of the library symbol, or else the start of the present reference, or `U`.
 ///
 /// # Examples
@@ -30,7 +30,12 @@ pub fn annotate(project: &Project, all: bool) -> Vec<(Id, String)> {
     let mut waiting: Vec<_> = (symbols.iter())
         .filter(|(_, symbol)| unnumbered(symbol))
         .collect();
-    waiting.sort_by_key(|(id, symbol)| (symbol.at.y, symbol.at.x, **id));
+    let sheets = project.schematic.sheets.iter().enumerate();
+    let places: HashMap<Id, usize> = sheets.map(|(place, sheet)| (sheet.id, place)).collect();
+    waiting.sort_by_key(|(id, symbol)| {
+        let place = places.get(&symbol.sheet).copied().unwrap_or(usize::MAX);
+        (place, symbol.at.y, symbol.at.x, **id)
+    });
 
     // Many parts share a symbol, which is then resolved once.
     let mut prefixes: HashMap<&str, Option<String>> = HashMap::new();
