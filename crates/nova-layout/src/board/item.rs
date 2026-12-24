@@ -34,8 +34,8 @@ impl BoardItem {
 pub(super) enum Change {
     /// Everything goes this far.
     Move(Point),
-    /// A quarter counter-clockwise about a point.
-    Turn(Point),
+    /// Counter-clockwise about a point, in millidegrees.
+    Turn(Point, u32),
     /// To the other side of the board, mirrored left to right at a point.
     Flip(Point),
 }
@@ -51,9 +51,9 @@ impl Change {
                 x: point.x.saturating_add(by.x),
                 y: point.y.saturating_add(by.y),
             },
-            Change::Turn(pivot) => {
+            Change::Turn(pivot, angle) => {
                 let (x, y) = from(pivot);
-                beside(pivot, 90_000, x, y)
+                beside(pivot, angle, x, y)
             }
             Change::Flip(pivot) => {
                 let (x, y) = from(pivot);
@@ -66,7 +66,7 @@ impl Change {
     fn turn(self, turn: u32) -> u32 {
         match self {
             Change::Move(_) => turn,
-            Change::Turn(_) => (turn % FULL_TURN + 90_000) % FULL_TURN,
+            Change::Turn(_, angle) => (turn % FULL_TURN + angle % FULL_TURN) % FULL_TURN,
             Change::Flip(_) => (FULL_TURN - turn % FULL_TURN) % FULL_TURN,
         }
     }
@@ -180,9 +180,11 @@ fn changed_caption(caption: Caption, place: &Place, change: Change) -> Caption {
             ..caption
         },
         // About itself, as it belongs to its part.
-        Change::Turn(_) => {
-            let back = place.side == Side::Bottom;
-            let turn = if back { 270_000 } else { 90_000 };
+        Change::Turn(_, angle) => {
+            let turn = match place.side {
+                Side::Top => angle % FULL_TURN,
+                Side::Bottom => FULL_TURN - angle % FULL_TURN,
+            };
             Caption {
                 turn: (caption.turn % FULL_TURN + turn) % FULL_TURN,
                 ..caption
@@ -192,7 +194,7 @@ fn changed_caption(caption: Caption, place: &Place, change: Change) -> Caption {
     }
 }
 
-fn changed_object(board: &Board, object: Object, change: Change) -> Object {
+pub(super) fn changed_object(board: &Board, object: Object, change: Change) -> Object {
     let point = |at: Point| change.point(at);
     let layer = |layer: Layer| change.layer(layer, board);
     match object {
@@ -244,7 +246,7 @@ fn changed_drawing(board: &Board, mut drawing: Drawing, change: Change) -> Drawi
     if let InkShape::Text(text) = &mut drawing.ink.shape {
         match change {
             Change::Move(_) => {}
-            Change::Turn(_) => *text = text.turned(90_000, false),
+            Change::Turn(_, angle) => *text = text.turned(angle, false),
             Change::Flip(_) => *text = text.turned(0, true),
         }
     }
@@ -259,7 +261,7 @@ fn changed_drawing(board: &Board, mut drawing: Drawing, change: Change) -> Drawi
 fn changed_dimension(dimension: &Dimension, change: Change) -> Dimension {
     let mut changed = match change {
         Change::Move(by) => dimension.moved(by),
-        Change::Turn(pivot) => dimension.turned(pivot, 90_000),
+        Change::Turn(pivot, angle) => dimension.turned(pivot, angle),
         Change::Flip(pivot) => dimension.mirrored(pivot.x),
     };
     if let Plane::Ink(side) = changed.plane {

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use nova_core::reference::natural_cmp;
 use nova_core::{
     Area, Board, Caption, Command, Footprint, Id, NetClass, Object, Part, PlacedSymbol, Point,
-    Project, SymbolInfo, Text, nets, snap,
+    Project, SymbolInfo, Text, Whole, nets_of, snap, whole,
 };
 
 use crate::{Place, Step, area_of, footprint_marks};
@@ -65,7 +65,8 @@ pub struct BoardUpdate {
 ///
 /// New parts are put beside the board. The others stay where they are. A net
 /// without a label keeps the name that it has on the board, and if a net has
-/// another name now, the tracks, vias and zones on it go along.
+/// another name now, the tracks, vias and zones on it go along. A sheet that
+/// blocks show has its parts once for each of them.
 ///
 /// # Examples
 ///
@@ -79,7 +80,8 @@ pub struct BoardUpdate {
 pub fn update_board(project: &Project, options: UpdateOptions) -> BoardUpdate {
     let mut update = BoardUpdate::default();
     let parts = &project.board.parts;
-    let pairs = Pairs::new(project);
+    let whole = whole(&project.schematic);
+    let pairs = Pairs::new(project, &whole);
     let mut changed: BTreeMap<Id, Part> = parts.clone();
     let mut new = Vec::new();
     for (id, symbol) in &pairs.symbols {
@@ -119,7 +121,7 @@ pub fn update_board(project: &Project, options: UpdateOptions) -> BoardUpdate {
         }
     }
     if options.removes {
-        let symbols = &project.schematic.symbols;
+        let symbols = &whole.schematic.symbols;
         changed.retain(|id, part| {
             let is_gone = part.symbol.is_some_and(|id| !symbols.contains_key(&id));
             if is_gone {
@@ -132,7 +134,7 @@ pub fn update_board(project: &Project, options: UpdateOptions) -> BoardUpdate {
         });
     }
 
-    let wiring = Wiring::new(project, &pairs);
+    let wiring = Wiring::new(project, &whole, &pairs);
     wiring.connect(&pairs, &mut changed, &mut new, &mut update.changes);
     let renamed = wiring.renamed(project, &pairs);
     // Parts that are only on the board have pads on these nets too.
@@ -201,21 +203,24 @@ struct Pairs<'p> {
 }
 
 impl<'p> Pairs<'p> {
-    fn new(project: &'p Project) -> Self {
-        let schematic = &project.schematic;
+    fn new(project: &'p Project, whole: &'p Whole) -> Self {
+        let schematic = &whole.schematic;
         let mut symbols: Vec<_> = (schematic.symbols.iter())
             .map(|(id, symbol)| (*id, symbol))
             .collect();
         symbols.sort_by(|(_, a), (_, b)| natural_cmp(&a.reference, &b.reference));
         let mut part_of = HashMap::new();
         let mut loose: HashMap<&str, Id> = HashMap::new();
+        // Those whose symbol is gone, which can have been made anew.
+        let mut left: HashMap<&str, Id> = HashMap::new();
         for (id, part) in &project.board.parts {
             match part.symbol {
-                // One whose symbol is gone stands for none.
                 Some(symbol) if schematic.symbols.contains_key(&symbol) => {
                     part_of.entry(symbol).or_insert(*id);
                 }
-                Some(_) => {}
+                Some(_) => {
+                    left.entry(&part.reference).or_insert(*id);
+                }
                 None => {
                     loose.entry(&part.reference).or_insert(*id);
                 }
@@ -223,7 +228,8 @@ impl<'p> Pairs<'p> {
         }
         for (id, symbol) in &symbols {
             if !part_of.contains_key(id)
-                && let Some(part) = loose.remove(symbol.reference.as_str())
+                && let Some(part) = (loose.remove(symbol.reference.as_str()))
+                    .or_else(|| left.remove(symbol.reference.as_str()))
             {
                 part_of.insert(*id, part);
             }
@@ -262,14 +268,14 @@ struct Wiring {
 }
 
 impl Wiring {
-    fn new(project: &Project, pairs: &Pairs) -> Self {
+    fn new(project: &Project, whole: &Whole, pairs: &Pairs) -> Self {
         let parts = &project.board.parts;
         let before = |symbol: Id, number: &str| {
             let part = &parts[pairs.part_of.get(&symbol)?];
             part.nets.get(number).map(String::as_str)
         };
         // A pin that nothing touches is on no net.
-        let mut wanted = nets(project);
+        let mut wanted = nets_of(whole, &project.libraries);
         wanted.retain(|net| net.pins.len() > 1 || !(net.pins.is_empty() || net.labels.is_empty()));
 
         let mut taken: HashSet<&str> = (wanted.iter())

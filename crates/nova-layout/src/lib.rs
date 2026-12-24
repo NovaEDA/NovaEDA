@@ -17,7 +17,7 @@ mod update;
 
 pub use board::{
     BoardEditor, BoardItem, BoardMark, BoardTool, DrawnAs, Preview, Route, Scene, Step, Trails,
-    films_of, object_of,
+    Twin, copy_layout, films_of, object_of, twins,
 };
 pub use check::{Fault, Level, Rule, drc};
 pub use copper::{Air, Bore, Copper, Fill, Filler, Layers, Links, Metal, Owner, fill};

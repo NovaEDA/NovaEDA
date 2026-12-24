@@ -1,10 +1,11 @@
 //! Bringing the board up to date with the schematic.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nova_core::{
-    Area, Contour, FIRST_SHEET, Footprint, History, Id, Label, LabelKind, Land, Layer, NetClass,
-    Part, PlacedSymbol, Point, Project, Side, Size, Sizes, Track, Via, Wire, Zone,
+    Area, Block, Contour, FIRST_SHEET, Footprint, History, Id, Label, LabelKind, Land, Layer,
+    NetClass, Part, PlacedSymbol, Point, Project, Sheet, Side, Size, Sizes, Track, Via, Wire, Zone,
+    id_in, number_copies,
 };
 use nova_layout::{BoardUpdate, Place, UpdateOptions, area_of, footprint_marks, update_board};
 use nova_parser::parser::sym_parser::parse_sym_str;
@@ -457,4 +458,67 @@ fn what_cannot_be_placed_is_said() {
         ]
     );
     assert_eq!(project.board.parts.len(), 3);
+}
+
+/// The project with `R1` to `R3` on a sheet of their own, which the blocks 101
+/// and 102 show.
+fn twice() -> Project {
+    let mut project = project();
+    let sheet = Sheet::new("Channel", "sheets/Channel.nva_sch");
+    let schematic = &mut project.schematic;
+    let symbols = schematic.symbols.values_mut();
+    symbols.for_each(|symbol| symbol.sheet = sheet.id);
+    let labels = schematic.labels.values_mut();
+    labels.for_each(|label| label.sheet = sheet.id);
+    let wires = schematic.wires.values_mut();
+    wires.for_each(|wire| wire.sheet = sheet.id);
+    for (number, name) in [(101, "Left"), (102, "Right")] {
+        let block = Block {
+            sheet: FIRST_SHEET,
+            file: sheet.file.clone(),
+            name: name.into(),
+            at: mm(0, number as i64),
+            size: Size {
+                width: MM,
+                height: MM,
+            },
+            pins: Vec::new(),
+            references: BTreeMap::new(),
+        };
+        schematic.blocks.insert(id(number), block);
+    }
+    schematic.sheets.push(sheet);
+    for command in number_copies(&project, &project.schematic.clone()) {
+        command.apply(&mut project).unwrap();
+    }
+    project
+}
+
+#[test]
+fn a_sheet_that_is_used_twice_has_its_parts_twice() {
+    let mut project = twice();
+    let update = apply(&mut project, ALL);
+    assert_eq!(update.problems, [""; 0]);
+    assert_eq!(project.board.parts.len(), 6);
+    assert_eq!(part(&project, "R1").symbol, Some(id_in(&[id(101)], id(1))));
+    assert_eq!(part(&project, "R4").symbol, Some(id_in(&[id(102)], id(1))));
+    assert_eq!(nets(&project, "R1")[0], ("1", "Left/SDA"));
+    assert_eq!(nets(&project, "R4")[0], ("1", "Right/SDA"));
+    assert_ne!(nets(&project, "R1")[1], nets(&project, "R4")[1]);
+    let update = update_board(&project, ALL);
+    assert_eq!(said(&update), [""; 0]);
+}
+
+#[test]
+fn a_part_whose_symbol_was_made_anew_is_found_by_its_reference() {
+    let mut project = laid_out();
+    let symbols = &mut project.schematic.symbols;
+    let r3 = symbols.remove(&id(3)).unwrap();
+    symbols.insert(id(30), r3);
+    let at = part(&project, "R3").at;
+    let update = apply(&mut project, ALL);
+    assert_eq!(said(&update), ["Join R3 with its symbol"]);
+    assert_eq!(project.board.parts.len(), 3);
+    let r3 = part(&project, "R3");
+    assert_eq!((r3.symbol, r3.at), (Some(id(30)), at));
 }

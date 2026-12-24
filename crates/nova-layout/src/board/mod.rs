@@ -7,12 +7,13 @@ mod route;
 pub(crate) mod scene;
 mod tool;
 mod trail;
+mod twins;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use nova_core::{
     Alike, Area, Arrangement, Board, Command, Footprint, Id, Layer, Object, Part, Point, Project,
-    arrange, distance, snap,
+    arrange, distance, snap, whole,
 };
 
 use crate::footprint::is_in_box;
@@ -25,6 +26,7 @@ pub use route::Route;
 pub use scene::{BoardMark, Scene, films_of};
 pub use tool::{BoardTool, DrawnAs, Preview};
 pub use trail::Trails;
+pub use twins::{Twin, copy_layout, twins};
 
 /// The grid that a new editor puts things on, `0.1mm`.
 const GRID: i64 = 100_000;
@@ -343,9 +345,10 @@ impl BoardEditor {
     /// something that is selected.
     pub fn select_alike(&mut self, project: &Project, how: Alike) {
         let board = &project.board;
+        let whole = whole(&project.schematic);
         let of = |id: Id| {
             let part = board.parts.get(&id);
-            let symbol = || project.schematic.symbols.get(&part?.symbol?);
+            let symbol = || whole.schematic.symbols.get(&part?.symbol?);
             match how {
                 Alike::Value => symbol().map(|symbol| &symbol.value),
                 Alike::Footprint => part?.footprint.as_ref(),
@@ -430,7 +433,7 @@ impl BoardEditor {
     pub fn rotate(&mut self, project: &Project) -> Option<Step> {
         let pivot = self.pivot(project);
         self.pivot = Some(pivot);
-        self.change("Rotate", project, Change::Turn(pivot))
+        self.change("Rotate", project, Change::Turn(pivot, 90_000))
     }
 
     /// Brings what is selected to the other side of the board.
