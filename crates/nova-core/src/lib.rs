@@ -32,7 +32,7 @@ mod text;
 pub mod units;
 
 pub use annotate::{annotate, annotation_commands};
-pub use check::{Finding, FindingKind, check_design, check_libraries};
+pub use check::{Finding, FindingKind, check_board, check_design, check_libraries};
 pub use compare::{
     Change, ChangeKind, Conflict, Merged, PropertyChange, diff_boards, diff_schematics,
     merge_boards, merge_schematics,
