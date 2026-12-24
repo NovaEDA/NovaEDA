@@ -179,6 +179,9 @@ impl NovaApp {
                 }
                 entry(ui, actions, &texts.delete, "Del", Action::Delete);
                 entry(ui, actions, &texts.select_all, "Ctrl+A", Action::SelectAll);
+                if on_sheet || on_board {
+                    entry(ui, actions, &self.texts.find.ask, "Ctrl+F", Action::Find);
+                }
                 ui.separator();
                 entry(ui, actions, &texts.rotate, "R", Action::Rotate);
                 entry(ui, actions, &texts.flip, "F", Action::Flip);

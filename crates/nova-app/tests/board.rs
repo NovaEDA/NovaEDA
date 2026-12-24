@@ -1068,6 +1068,23 @@ fn the_sheet_and_the_board_are_shown_side_by_side() {
 }
 
 #[test]
+fn parts_and_nets_of_the_board_are_found() {
+    let dir = TempDir::new();
+    let (mut window, symbols) = linked(&dir);
+    let sheet = window.state_mut().editor_mut().unwrap();
+    sheet.set_values([symbols[1]], "4k7").unwrap();
+    button(&mut window, "Show board");
+    command(&mut window, Key::F);
+    retype(&mut window, "Look for", "4k7");
+    press(&mut window, Key::Enter);
+    assert_eq!(selected(&window), [item(TWO)]);
+    retype(&mut window, "Look for", "out");
+    window.get_by_label_contains("OUT  ").click();
+    window.run();
+    assert_eq!(editor(&window).highlight(), Some("OUT"));
+}
+
+#[test]
 fn a_pad_leads_to_its_pin() {
     let dir = TempDir::new();
     let (mut window, [first, _]) = linked(&dir);

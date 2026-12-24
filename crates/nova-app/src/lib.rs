@@ -10,6 +10,7 @@ mod canvas;
 mod chooser;
 mod details;
 mod document;
+mod find;
 mod footprint;
 mod language;
 mod panels;

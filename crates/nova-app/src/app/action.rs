@@ -45,6 +45,8 @@ pub(crate) enum Action {
     Duplicate,
     Delete,
     SelectAll,
+    /// Looks for parts and nets by what is written on them.
+    Find,
     Rotate,
     Flip,
     Cancel,
@@ -143,6 +145,10 @@ impl NovaApp {
     }
 
     pub(crate) fn perform(&mut self, action: Action, ctx: &egui::Context) {
+        let is_covered = self.page.is_some() || self.plots.is_some();
+        if action == Action::Cancel && !is_covered && self.finder.take().is_some() {
+            return;
+        }
         if self.perform_on_plots(&action)
             || self.perform_on_page(&action)
             || self.perform_on_board(&action)
@@ -236,6 +242,7 @@ impl NovaApp {
                     editor.redo();
                 }
             }
+            Action::Find => self.ask_to_find(),
             Action::GoTo(position) => self.edit(|editor| editor.go_to(position)),
             Action::Copy => self.copy(ctx),
             Action::Cut => {
@@ -403,6 +410,7 @@ impl NovaApp {
         take(ctx, &files);
         if self.document.is_some() && self.page.is_none() {
             let keys = [
+                (COMMAND, Key::F, Action::Find),
                 (SHIFT_COMMAND, Key::B, Action::ToggleSplit),
                 (COMMAND, Key::B, Action::ToggleBoard),
                 (Modifiers::NONE, Key::F8, Action::UpdateBoard),

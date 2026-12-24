@@ -99,6 +99,8 @@ properties:
   many: "{count} objects selected"
   reference: Reference
   value: Value
+  # Several symbols that do not have the same value.
+  different: different values
   footprint: Footprint
   name: Name
   kind: Kind
@@ -146,6 +148,16 @@ files:
   not_written: "Not written:"
   # What another program gets when it pastes objects of Nova.
   copied: "{count} objects copied in Nova"
+
+# The window in which parts and nets are looked for.
+find:
+  ask: Find…
+  title: Find
+  what: Look for
+  hint: reference, value or net
+  found: "{count} found"
+  select_all: Select all
+  net: net
 
 # Changes that were not saved when the program ended the last time.
 lost:

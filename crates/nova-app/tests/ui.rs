@@ -3,8 +3,8 @@
 mod common;
 
 use common::window::{
-    Window, button, click_at, command, drag, g, is_dialog_open, press, project, screen, shows,
-    window,
+    Window, button, click_at, command, drag, g, is_dialog_open, press, project, retype, screen,
+    shows, window,
 };
 use common::{KICAD_SHEET, TempDir};
 use std::path::PathBuf;
@@ -13,7 +13,7 @@ use std::time::Duration;
 use eframe::egui::{self, Key, Modifiers, Role};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nova_app::{Export, NovaApp};
-use nova_core::{Id, Point};
+use nova_core::{Id, LabelKind, Point};
 use nova_schematic::Tool;
 
 const R: &str = "std/Passive/R";
@@ -424,6 +424,87 @@ fn importing_opens_the_design_and_says_what_was_left_out() {
     assert_eq!(symbols(&window), 1);
 }
 
+/// What the window for finding lists, from the top.
+fn found(window: &Window) -> Vec<String> {
+    let lines = window.get_all_by_role(Role::Button);
+    let lines = lines.filter_map(|line| line.accesskit_node().label());
+    let lines = lines.filter(|text| text.contains("  "));
+    lines
+        .map(|text| text.split("  ").next().unwrap().to_string())
+        .collect()
+}
+
+fn look_for(window: &mut Window, text: &str) {
+    command(window, Key::F);
+    retype(window, "Look for", text);
+    window.run();
+}
+
+#[test]
+fn parts_and_nets_are_found_and_gone_to() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let ids = [0, 10, 200].map(|x| place(&mut window, g(x, 0)));
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.set_values([ids[0], ids[2]], "4k7").unwrap();
+    editor.add_wire(g(0, 3), g(10, 3)).unwrap();
+    editor
+        .add_label("R2_IN", LabelKind::Signal, g(5, 3))
+        .unwrap();
+    window.run();
+
+    look_for(&mut window, "r2");
+    assert_eq!(found(&window), ["R2", "R2_IN"], "the best name comes first");
+    look_for(&mut window, "4k7");
+    assert_eq!(found(&window), ["R1", "R3"]);
+    let selected = |window: &Window| -> Vec<Id> {
+        let editor = window.state().editor().unwrap();
+        editor.selection().iter().copied().collect()
+    };
+    press(&mut window, Key::Enter);
+    assert_eq!(selected(&window), [ids[0]]);
+    press(&mut window, Key::Enter);
+    assert_eq!(selected(&window), [ids[2]]);
+    let canvas = window.get_by_label("Schematic").rect();
+    assert!(canvas.contains(screen(&window, g(200, 0))));
+    press(&mut window, Key::Enter);
+    assert_eq!(selected(&window), [ids[0]], "it goes around");
+
+    look_for(&mut window, "r2_in");
+    window.get_by_label_contains("R2_IN  ").click();
+    window.run();
+    assert_eq!(highlighted(&window), Some("R2_IN"));
+    press(&mut window, Key::Escape);
+    assert!(window.query_by_label("Look for").is_none());
+    assert_eq!(highlighted(&window), Some("R2_IN"));
+}
+
+#[test]
+fn the_value_of_all_that_was_found_is_changed_at_once() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let ids = [0, 10, 20].map(|x| place(&mut window, g(x, 0)));
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.set_values([ids[0], ids[2]], "4k7").unwrap();
+    look_for(&mut window, "4k7");
+    button(&mut window, "Select all");
+    retype(&mut window, "Value", "10k");
+    press(&mut window, Key::Enter);
+    let values = |window: &Window| {
+        let symbols = &window.state().editor().unwrap().project().schematic.symbols;
+        ids.map(|id| symbols[&id].value.clone())
+    };
+    assert_eq!(values(&window), ["10k", "R", "10k"]);
+
+    // What was typed is for those that were selected then.
+    retype(&mut window, "Value", "22k");
+    let empty = screen(&window, g(-10, 10));
+    click_at(&mut window, empty);
+    assert_eq!(values(&window), ["22k", "R", "22k"]);
+    let editor = window.state().editor().unwrap();
+    assert!(editor.selection().is_empty());
+}
+
 #[test]
 fn closing_with_unsaved_changes_asks_first() {
     let dir = TempDir::new();
@@ -748,6 +829,13 @@ fn pictures_of_the_window() {
         .add_label("GND", nova_core::LabelKind::Ground, g(-2, 11))
         .unwrap();
     let first = *editor.project().schematic.symbols.keys().next().unwrap();
+    editor.select([first]);
+    window.run();
+    look_for(&mut window, "r");
+    button(&mut window, "Select all");
+    write(&mut window, "find.png");
+    press(&mut window, Key::Escape);
+    let editor = window.state_mut().editor_mut().unwrap();
     editor.select([first]);
     window.run();
     button(&mut window, "Check");

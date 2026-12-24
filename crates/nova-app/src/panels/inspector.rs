@@ -9,6 +9,7 @@ use eframe::egui::{
     self, Align, Button, Key, Popup, RichText, Role, ScrollArea, Sense, Shape, Vec2, WidgetInfo,
 };
 use nova_core::{Id, LabelKind};
+use nova_schematic::Editor;
 
 use crate::app::{Action, NovaApp};
 
@@ -34,12 +35,20 @@ impl NovaApp {
         let mut selected = editor.selection().iter();
         let (first, more) = (selected.next().copied(), selected.next().is_some());
         let Some(id) = first.filter(|_| !more) else {
-            self.commit_fields();
+            let is_other = |editor: &Editor, ids: &[Id]| {
+                let is_there = |id: &Id| editor.selection().contains(id);
+                !ids.iter().all(is_there)
+            };
+            let typed = self.fields.many.as_ref();
+            if self.fields.typed || typed.is_some_and(|(ids, _)| is_other(editor, ids)) {
+                self.commit_fields();
+            }
             let count = self.editor().map_or(0, |e| e.selection().len());
             ui.weak(match count {
                 0 => texts.nothing.clone(),
                 count => texts.many.replace("{count}", &count.to_string()),
             });
+            self.value_of_many(ui);
             self.footprint_button(ui, actions);
             return;
         };
@@ -116,6 +125,44 @@ impl NovaApp {
                     actions.push(Action::OpenLink(lib.clone(), target));
                 }
             }
+        }
+    }
+
+    /// The value of the selected symbols, to give all of them the same one.
+    fn value_of_many(&mut self, ui: &mut egui::Ui) {
+        let texts = Rc::clone(&self.texts);
+        let Some(editor) = self.editor() else {
+            return;
+        };
+        let symbols = &editor.project().schematic.symbols;
+        let selected = editor.selection().iter();
+        let selected = selected.filter_map(|id| Some((*id, &symbols.get(id)?.value)));
+        let (ids, values): (Vec<Id>, Vec<&String>) = selected.unzip();
+        let Some(first) = values.first().filter(|_| ids.len() > 1) else {
+            return;
+        };
+        let is_same = values.iter().all(|value| value == first);
+        let common = if is_same { first.as_str() } else { "" };
+        let typed = (self.fields.many.as_ref()).map(|(_, value)| value.clone());
+        let mut text = typed.unwrap_or_else(|| common.to_string());
+        let hint = if is_same {
+            ""
+        } else {
+            &texts.properties.different
+        };
+        let grid = egui::Grid::new("properties of many").num_columns(2);
+        let edited = grid.show(ui, |ui| {
+            let of = ("many", ids.first().copied());
+            text_field(ui, of, &texts.properties.value, &mut text, hint)
+        });
+        let edited = edited.inner;
+        if edited.typed {
+            self.fields.many = Some((ids, text));
+        }
+        if edited.given_up {
+            self.fields.many = None;
+        } else if edited.done {
+            self.commit_fields();
         }
     }
 

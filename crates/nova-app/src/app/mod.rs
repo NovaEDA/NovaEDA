@@ -20,6 +20,7 @@ use crate::board::{BoardPage, Fabricating, Setup, Updating};
 use crate::canvas::{Gesture, View};
 use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
+use crate::find::Finder;
 use crate::panels::{Repeat, Target};
 use crate::plots::PlotPage;
 use crate::symbol::PinTable;
@@ -72,6 +73,8 @@ pub(crate) struct Fields {
     pub kind: LabelKind,
     /// Whether the user typed something that is not yet in the design.
     pub typed: bool,
+    /// The value typed for several symbols, and which they are.
+    pub many: Option<(Vec<Id>, String)>,
 }
 
 impl Default for Fields {
@@ -84,6 +87,7 @@ impl Default for Fields {
             name: String::new(),
             kind: LabelKind::Signal,
             typed: false,
+            many: None,
         }
     }
 }
@@ -129,6 +133,8 @@ pub struct NovaApp {
     linked: Picked,
     /// The pin that was clicked last.
     pub(crate) picked_pin: Option<NetPin>,
+    /// What is looked for, while the window for that is open.
+    pub(crate) finder: Option<Finder>,
 }
 
 impl NovaApp {
@@ -160,6 +166,7 @@ impl NovaApp {
             is_split: false,
             linked: Picked::default(),
             picked_pin: None,
+            finder: None,
         }
     }
 
@@ -228,6 +235,9 @@ impl NovaApp {
     /// Puts what was typed in the properties panel into the design.
     pub(crate) fn commit_fields(&mut self) {
         self.commit_board();
+        if let Some((ids, value)) = self.fields.many.take() {
+            self.edit(|editor| editor.set_values(ids, &value));
+        }
         if !std::mem::take(&mut self.fields.typed) {
             return;
         }
@@ -336,6 +346,7 @@ impl eframe::App for NovaApp {
         for action in actions {
             self.request(action, &ctx);
         }
+        self.find(&ctx);
         self.link_sides();
         self.dialogs(&ctx);
         self.keep_copy(&ctx);

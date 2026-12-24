@@ -57,7 +57,7 @@ texts! {
     }
     buttons: Buttons { save, save_as, discard, cancel, close, ok, place, create, edit, choose }
     properties: Properties {
-        title, nothing, many, reference, value, footprint, name, kind, signal, power, ground, wire,
+        title, nothing, many, reference, value, different, footprint, name, kind, signal, power, ground, wire,
         no_connect, open_data_sheet,
     }
     problems: Problems { title, none, one, many, all }
@@ -67,6 +67,7 @@ texts! {
         new_project, untitled, open_project, project, import, importable, export, opened, saved,
         wrote, save_changes, left_out, no_project, over_design, not_written, copied,
     }
+    find: FindTexts { ask, title, what, hint, found, select_all, net }
     lost: LostTexts {
         title, closed, one_change, changes, kept, moment, minutes, hours, days, recover,
     }
