@@ -138,6 +138,8 @@ pub struct NovaApp {
     pub(crate) finder: Option<Finder>,
     /// What the pointer measures with, instead of what it does else.
     pub(crate) ruler: Option<Ruler>,
+    /// Where the menu of what is on a drawing was opened.
+    pub(crate) menu_at: Option<Point>,
 }
 
 impl NovaApp {
@@ -171,6 +173,7 @@ impl NovaApp {
             picked_pin: None,
             finder: None,
             ruler: None,
+            menu_at: None,
         }
     }
 

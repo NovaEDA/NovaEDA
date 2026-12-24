@@ -33,7 +33,7 @@ impl NovaApp {
                     self.history_list(ui, actions);
                 });
             });
-        egui::CentralPanel::no_frame().show(ui, |ui| self.drawings(ui));
+        egui::CentralPanel::no_frame().show(ui, |ui| self.drawings(ui, actions));
     }
 
     /// The values of what is selected.

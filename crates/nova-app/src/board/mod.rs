@@ -223,6 +223,11 @@ impl NovaApp {
             }
             Action::Lock => self.change_board(|board, project| board.toggle_lock(project)),
             Action::SelectAll => page.editor.select_all(),
+            Action::SelectAlike(how) => {
+                if let Some(document) = &self.document {
+                    page.editor.select_alike(document.editor.project(), *how);
+                }
+            }
             Action::Cancel => {
                 // What is being dragged is put back first.
                 if std::mem::take(&mut self.gesture) == Gesture::None {
@@ -254,6 +259,7 @@ impl NovaApp {
             | Action::Tool(_)
             | Action::ChooseSymbol
             | Action::Annotate
+            | Action::Details(_)
             | Action::Show(_) => {}
             _ => return false,
         }

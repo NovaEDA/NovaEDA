@@ -6,17 +6,18 @@ use eframe::egui::{self, Color32, Rect, Stroke};
 use nova_core::{Pen, Point, snap};
 use nova_schematic::{FINE_GRID, GRID, SymbolEditor, SymbolTool};
 
-use crate::app::{NovaApp, Page};
+use crate::app::{Action, NovaApp, Page};
 use crate::canvas::{
     Drawn, Gesture, SELECTED, color_of, follow_pointer, paint_area, paint_grid, paint_item,
     shift_of, surface,
 };
+use crate::panels::menu_point;
 
 use super::SymbolPage;
 
 impl NovaApp {
     /// Draws the symbol and lets the pointer act on it.
-    pub(crate) fn symbol_canvas(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn symbol_canvas(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let Some(Page::Symbol(SymbolPage { editor, view, .. })) = &mut self.page else {
             return;
         };
@@ -32,10 +33,12 @@ impl NovaApp {
             self.cursor = cursor;
             return;
         }
+        let menu_at = menu_point(&response, view, editor);
         if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.gesture) {
             self.message = error;
         }
         self.paint_symbol(ui, response.rect);
+        self.context_menu(&response, menu_at, actions);
     }
 
     fn paint_symbol(&self, ui: &egui::Ui, rect: Rect) {

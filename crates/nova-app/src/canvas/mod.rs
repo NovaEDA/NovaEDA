@@ -20,8 +20,8 @@ use eframe::egui::{
 use nova_core::{Area, Id, Point, slabs};
 use nova_schematic::{Anchor, Drawing, Editor, Figure, GRID, Item, Tool, snap};
 
-use crate::app::{Dialog, NovaApp};
-use crate::details::Details;
+use crate::app::{Action, NovaApp};
+use crate::panels::menu_point;
 
 /// Points of the screen for one grid step, as a new window shows it.
 const GRID_STEP: f64 = 10.0;
@@ -219,7 +219,7 @@ pub(crate) fn surface(
 
 impl NovaApp {
     /// Draws the sheet and lets the pointer act on it.
-    pub(crate) fn canvas(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn canvas(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         // The board is worked on while both are shown.
         let is_beside = self.board_page().is_some();
         let Some(document) = &mut self.document else {
@@ -241,6 +241,7 @@ impl NovaApp {
             self.paint_ruler(ui, &response, &self.view, cursor);
             return;
         }
+        let menu_at = menu_point(&response, view, editor);
         if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.gesture) {
             self.message = error;
         }
@@ -249,10 +250,9 @@ impl NovaApp {
         if editor.is_selecting()
             && is_double_click(&response)
             && let Some(id) = pointer.and_then(|at| editor.hit(at, view.reach()))
-            && let Some(details) = Details::of(editor.project(), id, &self.texts)
+            && editor.project().schematic.symbols.contains_key(&id)
         {
-            editor.select([id]);
-            self.dialog = Some(Dialog::Symbol(Box::new(details)));
+            actions.push(Action::Details(id));
         }
 
         if response.clicked()
@@ -262,6 +262,7 @@ impl NovaApp {
             self.pick_pin(at, reach);
         }
         self.paint(ui, response.rect, self.cursor);
+        self.context_menu(&response, menu_at, actions);
     }
 
     fn paint(&self, ui: &egui::Ui, rect: Rect, cursor: Option<Point>) {

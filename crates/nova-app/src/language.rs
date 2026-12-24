@@ -61,7 +61,7 @@ texts! {
         no_connect, open_data_sheet,
     }
     problems: Problems { title, none, one, many, all }
-    net: NetTexts { title, no_pins }
+    net: NetTexts { title, no_pins, highlight }
     history: History { title, opened }
     files: Files {
         new_project, untitled, open_project, project, import, importable, export, opened, saved,
@@ -69,6 +69,7 @@ texts! {
     }
     ruler: RulerTexts { measure, result }
     arrange: ArrangeTexts { title, left, center, right, top, middle, bottom, across, down }
+    alike: AlikeTexts { title, value, footprint, net }
     find: FindTexts { ask, title, what, hint, found, select_all, net }
     lost: LostTexts {
         title, closed, one_change, changes, kept, moment, minutes, hours, days, recover,
@@ -116,7 +117,7 @@ texts! {
     }
     symbols: Symbols { title, search, nothing, footprint }
     details: DetailTexts {
-        position, rotation, mirrored, yes, no, library_symbol, no_library_symbol,
+        ask, position, rotation, mirrored, yes, no, library_symbol, no_library_symbol,
         library_footprint, description, keywords, order, data_sheet, note, pins, no_pins, number,
         name, kind = "type", net, not_connected, marked,
     }

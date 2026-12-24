@@ -1,6 +1,6 @@
 //! Driving the window without a screen.
 
-use eframe::egui::{Key, Modifiers, Pos2, Role, Vec2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Role, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use nova_app::NovaApp;
@@ -47,6 +47,20 @@ pub fn click_at(window: &mut Window, at: Pos2) {
     window.hover_at(at);
     window.drag_at(at);
     window.drop_at(at);
+    window.run();
+}
+
+/// Opens the menu of what is at a point of the screen.
+pub fn right_click_at(window: &mut Window, at: Pos2) {
+    window.hover_at(at);
+    for pressed in [true, false] {
+        window.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
     window.run();
 }
 

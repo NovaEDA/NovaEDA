@@ -56,8 +56,8 @@ impl NovaApp {
                 });
             });
         egui::CentralPanel::no_frame().show(ui, |ui| match is_symbol {
-            true => self.symbol_canvas(ui),
-            false => self.footprint_canvas(ui),
+            true => self.symbol_canvas(ui, actions),
+            false => self.footprint_canvas(ui, actions),
         });
     }
 

@@ -3,8 +3,8 @@
 mod common;
 
 use common::window::{
-    Window, button, click_at, command, drag, g, is_dialog_open, press, project, retype, screen,
-    shows, window,
+    Window, button, click_at, command, drag, g, is_dialog_open, press, project, retype,
+    right_click_at, screen, shows, window,
 };
 use common::{KICAD_SHEET, TempDir};
 use std::path::PathBuf;
@@ -477,6 +477,82 @@ fn parts_and_nets_are_found_and_gone_to() {
     press(&mut window, Key::Escape);
     assert!(window.query_by_label("Look for").is_none());
     assert_eq!(highlighted(&window), Some("R2_IN"));
+}
+
+#[test]
+fn the_right_button_opens_a_menu_of_what_is_there() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let ids = [g(0, 0), g(12, 0), g(24, 0)].map(|at| place(&mut window, at));
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.set_values(vec![ids[0], ids[2]], "10k").unwrap();
+    editor.select([ids[1]]);
+    window.run();
+    let selected = |window: &Window| -> Vec<Id> {
+        let editor = window.state().editor().unwrap();
+        editor.selection().iter().copied().collect()
+    };
+    let at = screen(&window, g(0, 0));
+    right_click_at(&mut window, at);
+    // It is about what is under the pointer, and not what was selected.
+    assert_eq!(selected(&window), [ids[0]]);
+    window
+        .get_by_role_and_label(Role::Button, "Select alike")
+        .click();
+    window.run();
+    window.get_by_label("Same value").click();
+    window.run();
+    assert_eq!(selected(&window).len(), 2);
+    assert!(!selected(&window).contains(&ids[1]));
+
+    // One of several that are selected stays with the others.
+    right_click_at(&mut window, at);
+    assert_eq!(selected(&window).len(), 2);
+    window.get_by_label_contains("Delete").click();
+    window.run();
+    assert_eq!(symbols(&window), 1);
+
+    right_click_at(&mut window, at);
+    assert!(selected(&window).is_empty());
+    window.get_by_label_contains("Select all").click();
+    window.run();
+    assert_eq!(selected(&window), [ids[1]]);
+
+    let at = screen(&window, g(12, 0));
+    right_click_at(&mut window, at);
+    window.get_by_label("Properties…").click();
+    window.run();
+    assert!(is_dialog_open(&window));
+}
+
+#[test]
+fn the_right_button_puts_a_tool_away_without_a_menu() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    press(&mut window, Key::W);
+    let at = screen(&window, g(0, 0));
+    right_click_at(&mut window, at);
+    assert_eq!(tool(&window), Tool::Select);
+    // The buttons beside the sheet are the only ones.
+    assert_eq!(window.query_all_by_label_contains("Select all").count(), 0);
+}
+
+#[test]
+fn what_was_copied_is_put_where_the_menu_was_opened() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let id = place(&mut window, g(0, 0));
+    let at = screen(&window, g(0, 0));
+    right_click_at(&mut window, at);
+    window.get_by_label_contains("Copy").click();
+    window.run();
+    let at = screen(&window, g(9, 6));
+    right_click_at(&mut window, at);
+    window.get_by_label_contains("Paste").click();
+    window.run();
+    let symbols = &window.state().editor().unwrap().project().schematic.symbols;
+    let copy = symbols.iter().find(|(other, _)| **other != id).unwrap().1;
+    assert_eq!(copy.at, g(9, 6));
 }
 
 #[test]

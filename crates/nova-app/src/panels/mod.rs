@@ -1,5 +1,6 @@
 //! The menus, buttons and panels around the sheet.
 
+mod context;
 mod dialogs;
 mod form;
 mod inspector;
@@ -7,6 +8,7 @@ mod page;
 mod repeat;
 mod target;
 
+pub(crate) use context::menu_point;
 pub(crate) use form::{Reader, Rows, Values, choose_grid};
 pub(crate) use inspector::{Edited, arrow_button, text_field};
 pub(crate) use page::{ToolButton, numbered_list};
@@ -51,17 +53,17 @@ impl NovaApp {
             .default_size(260.0)
             .resizable(true)
             .show(ui, |ui| self.inspector(ui, actions));
-        egui::CentralPanel::no_frame().show(ui, |ui| self.drawings(ui));
+        egui::CentralPanel::no_frame().show(ui, |ui| self.drawings(ui, actions));
     }
 
     /// The sheet or the board, or both of them with a line above the one that
     /// is worked on.
-    pub(crate) fn drawings(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn drawings(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let is_on_board = self.board_page().is_some();
         if !self.is_split {
             return match is_on_board {
-                true => self.board_canvas(ui),
-                false => self.canvas(ui),
+                true => self.board_canvas(ui, actions),
+                false => self.canvas(ui, actions),
             };
         }
         let whole = ui.available_rect_before_wrap();
@@ -71,8 +73,8 @@ impl NovaApp {
         let mut show = |area, is_board| {
             let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
             match is_board {
-                true => self.board_canvas(&mut ui),
-                false => self.canvas(&mut ui),
+                true => self.board_canvas(&mut ui, actions),
+                false => self.canvas(&mut ui, actions),
             }
             if is_board == is_on_board {
                 let line = egui::Stroke::new(2.0, ui.visuals().selection.bg_fill);

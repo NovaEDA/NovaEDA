@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use eframe::egui::{self, Event, Key, KeyboardShortcut, Modifiers, Popup, ViewportCommand};
-use nova_core::{Arrangement, Id, LabelKind, Layer, Point};
+use nova_core::{Alike, Arrangement, Id, LabelKind, Layer, Point};
 use nova_layout::{DrawnAs, Film, FootprintTool, PieceId};
 use nova_schematic::{Editor, SymbolTool, Tool};
 
@@ -45,6 +45,8 @@ pub(crate) enum Action {
     Duplicate,
     Delete,
     SelectAll,
+    /// Selects everything that is like what is selected.
+    SelectAlike(Alike),
     /// Looks for parts and nets by what is written on them.
     Find,
     Rotate,
@@ -69,12 +71,16 @@ pub(crate) enum Action {
     Highlight,
     /// Selects and shows what a finding is about.
     Show(Vec<Id>),
+    /// Shows everything about a symbol.
+    Details(Id),
     /// Opens a link of a library symbol: the symbol and the target.
     OpenLink(String, String),
     NewSymbol,
     /// Opens a library symbol to draw it.
     EditSymbol(String),
     NewFootprint,
+    /// Opens a footprint to draw it.
+    EditFootprint(String),
     /// Asks which footprint of a library to draw.
     ChooseFootprint,
     /// Saves what is drawn in the place of the sheet under another name.
@@ -271,6 +277,12 @@ impl NovaApp {
                     editor.select_all();
                 }
             }
+            Action::SelectAlike(how) => {
+                if let Some(editor) = self.editor_mut() {
+                    editor.select_alike(how);
+                }
+            }
+            Action::Details(id) => self.show_details(id),
             Action::Cancel => {
                 // What is being dragged is put back first.
                 if std::mem::take(&mut self.gesture) == Gesture::None
@@ -345,6 +357,7 @@ impl NovaApp {
             Action::NewSymbol => self.ask_for_new_symbol(),
             Action::EditSymbol(lib) => self.edit_symbol(&lib),
             Action::NewFootprint => self.ask_for_new_footprint(),
+            Action::EditFootprint(name) => self.edit_footprint(&name),
             Action::ChooseFootprint => self.choose_footprint(),
             Action::PickFootprint => self.pick_footprint(),
             // About a symbol, a footprint or the board, which is not open.

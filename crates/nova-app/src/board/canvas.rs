@@ -6,24 +6,26 @@ use std::sync::Arc;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Stroke, Vec2};
 use nova_core::{Area, Id, Pen, Point, Project};
 use nova_layout::{
-    BoardEditor, BoardItem, BoardMark, BoardTool, Figure, Film, Island, Mark, Owner,
+    BoardEditor, BoardItem, BoardMark, BoardTool, Figure, Film, Island, Mark, Owner, Trails,
+    track_mark,
 };
 use nova_schematic::Editor;
 
 use super::BoardPage;
-use crate::app::{NovaApp, parts_of};
+use crate::app::{Action, NovaApp, parts_of};
 use crate::canvas::{
     Areas, BOARD, Drawn, Gesture, SELECTED, View, follow_pointer, mark_color, paint_area,
     paint_dark_grid, paint_figure, paint_ring, shift_of, surface,
 };
 use crate::language::Texts;
+use crate::panels::menu_point;
 
 /// What cannot be where the pointer is.
 const CLASH: Color32 = Color32::from_rgb(0xff, 0x6a, 0xf0);
 
 impl NovaApp {
     /// Draws the board and lets the pointer act on it.
-    pub(crate) fn board_canvas(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn board_canvas(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let is_beside = self.board_page().is_none();
         let (Some(document), Some(page)) = (&mut self.document, &mut self.board) else {
             return;
@@ -38,7 +40,7 @@ impl NovaApp {
         };
         if is_beside {
             // The sheet is worked on while both are shown.
-            page.paint(&painter, Gesture::None);
+            page.paint(&painter, document.editor.project(), Gesture::None);
             if let Some(pad) = pad(&page.editor, document.editor.project()) {
                 paint_ring(&painter, &page.view, pad);
             }
@@ -52,7 +54,7 @@ impl NovaApp {
             let project = document.editor.project();
             let spot = |at| page.editor.spot(project, at, view.reach());
             let cursor = ruler.follow(ui, &response, &view, spot);
-            page.paint(&painter, Gesture::None);
+            page.paint(&painter, project, Gesture::None);
             self.paint_ruler(ui, &response, &view, cursor);
             return;
         }
@@ -61,10 +63,11 @@ impl NovaApp {
             page,
             texts: &self.texts,
         };
+        let menu_at = menu_point(&response, &view, &laid);
         if let Err(error) = follow_pointer(ui, &response, &view, &mut laid, &mut self.gesture) {
             self.message = error;
         }
-        page.paint(&painter, self.gesture);
+        page.paint(&painter, document.editor.project(), self.gesture);
         if let Some(pad) = pad(&page.editor, document.editor.project()) {
             paint_ring(&painter, &page.view, pad);
         }
@@ -88,6 +91,7 @@ impl NovaApp {
         {
             self.pick_pin(view.to_sheet(at), view.reach());
         }
+        self.context_menu(&response, menu_at, actions);
     }
 }
 
@@ -148,7 +152,7 @@ impl Drawn for Laid<'_> {
 }
 
 impl BoardPage {
-    fn paint(&mut self, painter: &egui::Painter, gesture: Gesture) {
+    fn paint(&mut self, painter: &egui::Painter, project: &Project, gesture: Gesture) {
         let (editor, view) = (&self.editor, &self.view);
         let rect = painter.clip_rect();
         painter.rect_filled(rect, 0.0, BOARD);
@@ -166,6 +170,11 @@ impl BoardPage {
             }
             item => editor.is_held(item),
         };
+        // The tracks that go along, as they will be.
+        let trails = match shift == Point::default() {
+            true => Trails::new(),
+            false => editor.trails(project, shift),
+        };
         let mut above = Vec::new();
         let net = editor.highlighted();
         // How strong the colors are of what is not of the net.
@@ -181,6 +190,8 @@ impl BoardPage {
             for mark in scene.on(film) {
                 if goes_with(mark.item, selection) {
                     above.push(mark);
+                } else if mark.item.id().is_some_and(|id| trails.contains_key(&id)) {
+                    // Shown below where it will be.
                 } else if meet(mark.area, seen) {
                     paint_figure(painter, view, &mark.mark, Point::default(), color);
                 }
@@ -226,6 +237,11 @@ impl BoardPage {
                 let ends = [end(air.from, air.from_owner), end(air.to, air.to_owner)];
                 painter.line_segment(ends, stroke);
             }
+        }
+        for track in trails.values().flatten() {
+            let mark = track_mark(track);
+            let color = mark_color(mark.film, true);
+            paint_figure(painter, view, &mark, Point::default(), color);
         }
         for BoardMark { item, mark, .. } in above {
             let by = if is_held(*item) {

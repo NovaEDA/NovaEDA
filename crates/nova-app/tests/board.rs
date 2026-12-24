@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 use common::TempDir;
 use common::window::{
-    Window, button, click_at, command, drag, is_dialog_open, press, retype, screen, shows, window,
+    Window, button, click_at, command, drag, is_dialog_open, press, retype, right_click_at, screen,
+    shows, window,
 };
 use eframe::egui::{Key, Modifiers, Role, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -1105,6 +1106,45 @@ fn a_locked_part_cannot_be_dragged_away() {
     assert!(!part(&window, ONE).locked);
     drag(&mut window, from, to);
     assert_ne!(part(&window, ONE).at, mm(10, 10));
+}
+
+#[test]
+fn the_right_button_opens_a_menu_on_the_board() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let at = screen(&window, mm(10, 10));
+    right_click_at(&mut window, at);
+    assert_eq!(selected(&window), [item(ONE)]);
+    window
+        .get_by_role_and_label(Role::Button, "Select alike")
+        .click();
+    window.run();
+    window.get_by_label("Same footprint").click();
+    window.run();
+    assert_eq!(selected(&window), [item(ONE), item(TWO)]);
+    right_click_at(&mut window, at);
+    window.get_by_label_contains("Lock or unlock").click();
+    window.run();
+    assert_eq!(last_step(&window), Some("Lock 2 parts"));
+    // The net under the pointer is known, though that is on the menu.
+    click(&mut window, mm(10, 10));
+    let at = screen(&window, mm(12, 10));
+    right_click_at(&mut window, at);
+    window.get_by_label_contains("Highlight net").click();
+    window.run();
+    assert_eq!(editor(&window).highlight(), Some("OUT"));
+
+    right_click_at(&mut window, at);
+    window.get_by_label("Edit footprint…").click();
+    window.run();
+    let page = window.state().footprint_editor().expect("a footprint");
+    assert_eq!(page.footprint().name, "CHIP");
+    let at = screen(&window, mm(2, 0));
+    right_click_at(&mut window, at);
+    window.get_by_label_contains("Duplicate").click();
+    window.run();
+    let page = window.state().footprint_editor().unwrap();
+    assert_eq!(page.footprint().lands.len(), 3);
 }
 
 #[test]

@@ -123,6 +123,7 @@ problems:
 net:
   title: "Net {name}"
   no_pins: It joins no pins
+  highlight: Highlight net
 
 history:
   title: History
@@ -166,6 +167,13 @@ arrange:
   bottom: Bottom edges
   across: Spread horizontally
   down: Spread vertically
+
+# Selecting all that is like what is selected.
+alike:
+  title: Select alike
+  value: Same value
+  footprint: Same footprint
+  net: Same net
 
 # The window in which parts and nets are looked for.
 find:
@@ -348,6 +356,7 @@ symbols:
 
 # The popup with everything about one symbol.
 details:
+  ask: Properties…
   position: Position
   rotation: Rotation
   mirrored: Mirrored

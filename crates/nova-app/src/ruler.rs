@@ -150,6 +150,7 @@ impl NovaApp {
             | Action::SymbolTool(_)
             | Action::FootprintTool(_)
             | Action::EditSymbol(_)
+            | Action::EditFootprint(_)
             | Action::ClosePage
             | Action::ToggleBoard => self.ruler = None,
             _ => {}

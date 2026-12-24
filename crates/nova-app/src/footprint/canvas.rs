@@ -6,17 +6,18 @@ use eframe::egui::{self, Color32, Rect, Stroke};
 use nova_core::{Pen, Point};
 use nova_layout::{Film, FootprintEditor, FootprintTool, PieceId};
 
-use crate::app::{NovaApp, Page};
+use crate::app::{Action, NovaApp, Page};
 use crate::canvas::{
     BOARD, Drawn, Gesture, SELECTED, follow_pointer, mark_color, paint_area, paint_dark_grid,
     paint_mark, shift_of, surface,
 };
+use crate::panels::menu_point;
 
 use super::FootprintPage;
 
 impl NovaApp {
     /// Draws the footprint and lets the pointer act on it.
-    pub(crate) fn footprint_canvas(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn footprint_canvas(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let Some(Page::Footprint(FootprintPage { editor, view, .. })) = &mut self.page else {
             return;
         };
@@ -33,10 +34,12 @@ impl NovaApp {
             self.cursor = cursor;
             return;
         }
+        let menu_at = menu_point(&response, view, editor);
         if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.gesture) {
             self.message = error;
         }
         self.paint_footprint(ui, response.rect);
+        self.context_menu(&response, menu_at, actions);
     }
 
     fn paint_footprint(&self, ui: &egui::Ui, rect: Rect) {
