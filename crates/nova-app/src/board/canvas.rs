@@ -280,10 +280,13 @@ impl BoardPage {
         colors: &Colors,
     ) {
         let (editor, view) = (&self.editor, &self.view);
-        if let BoardTool::Draw { pen, .. } = editor.tool() {
-            for point in pen.begun() {
-                painter.circle_filled(view.to_screen(*point), 3.0, SELECTED);
-            }
+        let begun = match editor.tool() {
+            BoardTool::Draw { pen, .. } => pen.begun(),
+            BoardTool::Measure { points, .. } => points,
+            _ => &[],
+        };
+        for point in begun {
+            painter.circle_filled(view.to_screen(*point), 3.0, SELECTED);
         }
         let Some(cursor) = cursor else {
             return;

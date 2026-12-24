@@ -3,17 +3,21 @@
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Barred, Board, Caption, Command, Drawing, Hole, Joint, Keepout, Layer, Object, Part, Plane,
-    Project, Side, Size, Track, Via, Zone,
+    Barred, Board, Caption, Command, Dimension, Drawing, Hole, Joint, Keepout, Layer, Measure,
+    Object, Part, Plane, Project, Side, Size, Track, Via, Zone,
 };
 use nova_layout::{BoardEditor, BoardItem, Step, caption_of};
 use nova_parser::parser::pcb_parser::serialize_pcb;
 
+use super::tools::measure_name;
 use crate::footprint::{read_ink, rows_of_ink, shape_name};
 use crate::language::{BoardTexts, Texts};
 use crate::panels::{Reader, Rows, Values};
 
 const SIDES: [Side; 2] = [Side::Top, Side::Bottom];
+
+/// Where a dimension can be.
+const PRINTED: [Plane; 3] = [Plane::Ink(Side::Top), Plane::Ink(Side::Bottom), Plane::Note];
 
 /// The bridges that lead to a pad if nothing else is said.
 const SPOKE: i64 = 250_000;
@@ -77,6 +81,7 @@ pub(super) fn title(project: &Project, item: BoardItem, texts: &Texts) -> String
         Some(Object::Hole(_)) => texts.footprint.hole.clone(),
         Some(Object::Cut(_)) => words.cut.clone(),
         Some(Object::Drawing(drawing)) => shape_name(&drawing.ink.shape, texts).to_string(),
+        Some(Object::Dimension(_)) => words.dimension.clone(),
         _ => String::new(),
     }
 }
@@ -142,24 +147,39 @@ pub(super) fn rows_of(project: &Project, item: BoardItem, texts: &Texts) -> Rows
         }
         Some(Object::Cut(contour)) => rows.corners(&contour),
         Some(Object::Drawing(drawing)) => {
-            let planes = planes(board);
-            let names: Vec<String> = planes
-                .iter()
-                .map(|plane| plane_name(*plane, words))
-                .collect();
-            let name = |plane: &Plane| {
-                let place = planes.iter().position(|known| known == plane);
-                place.map_or("", |place| names[place].as_str())
-            };
-            rows.choice(&words.layer, &drawing.plane, &planes, name);
+            plane_row(&mut rows, drawing.plane, &planes(board), words);
             if let Plane::Copper(_) = drawing.plane {
                 net_row(&mut rows, &drawing.net, texts);
             }
             rows_of_ink(&mut rows, &drawing.ink, texts);
         }
+        Some(Object::Dimension(dimension)) => {
+            plane_row(&mut rows, dimension.plane, &PRINTED, words);
+            let measure = &dimension.measure;
+            rows.choice(&words.measures, measure, &Measure::ALL, |measure| {
+                measure_name(*measure, words)
+            });
+            rows.point("X1", "Y1", dimension.from);
+            rows.point("X2", "Y2", dimension.to);
+            rows.length(&words.away, dimension.away);
+            rows.length(&words.letters, dimension.size);
+            rows.length(&texts.footprint.line_width, dimension.width);
+        }
         _ => {}
     }
     rows
+}
+
+fn plane_row(rows: &mut Rows, plane: Plane, planes: &[Plane], words: &BoardTexts) {
+    let names: Vec<String> = planes
+        .iter()
+        .map(|plane| plane_name(*plane, words))
+        .collect();
+    let name = |plane: &Plane| {
+        let place = planes.iter().position(|known| known == plane);
+        place.map_or("", |place| names[place].as_str())
+    };
+    rows.choice(&words.layer, &plane, planes, name);
 }
 
 fn net_row(rows: &mut Rows, net: &Option<String>, texts: &Texts) {
@@ -259,6 +279,7 @@ fn check(command: &Command, project: &Project) -> Result<(), String> {
             Object::Hole(hole) => drop(board.holes.insert(id, hole)),
             Object::Cut(contour) => drop(board.cuts.insert(id, contour)),
             Object::Drawing(drawing) => drop(board.drawings.insert(id, drawing)),
+            Object::Dimension(dimension) => drop(board.dimensions.insert(id, dimension)),
             _ => {}
         },
         _ => {}
@@ -352,6 +373,15 @@ fn read(
                 ink: read_ink(form, drawing.ink)?,
             })
         }
+        Some(Object::Dimension(_)) => Object::Dimension(Dimension {
+            plane: form.choice(&PRINTED),
+            measure: form.choice(&Measure::ALL),
+            from: form.point()?,
+            to: form.point()?,
+            away: form.length()?,
+            size: form.size()?,
+            width: form.size()?,
+        }),
         _ => return Ok(None),
     };
     Ok(Some(Command::Replace(id, object)))

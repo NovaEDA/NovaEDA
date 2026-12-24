@@ -102,14 +102,15 @@ pub fn is_dialog_open(window: &Window) -> bool {
 
 /// Puts `text` into the field called `label`, in the place of what is there.
 pub fn retype(window: &mut Window, label: &str, text: &str) {
-    let field = |window: &Window| {
-        let field = window.get_by_role_and_label(Role::TextInput, label);
-        field.focus();
+    let of_lines = window.query_by_role_and_label(Role::MultilineTextInput, label);
+    let role = match of_lines.is_some() {
+        true => Role::MultilineTextInput,
+        false => Role::TextInput,
     };
-    field(window);
+    window.get_by_role_and_label(role, label).focus();
     window.run();
     command(window, Key::A);
     press(window, Key::Backspace);
-    (window.get_by_role_and_label(Role::TextInput, label)).type_text(text);
+    window.get_by_role_and_label(role, label).type_text(text);
     window.run();
 }

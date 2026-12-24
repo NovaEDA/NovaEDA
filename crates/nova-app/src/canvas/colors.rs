@@ -168,6 +168,7 @@ mod tests {
             id: None,
             pin: None,
             layer: nova_schematic::Layer::Label,
+            width: 0,
             figure: nova_schematic::Figure::Line {
                 from: ends,
                 to: ends,

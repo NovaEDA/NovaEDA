@@ -24,7 +24,7 @@ use nova_core::{Arrangement, LabelKind};
 use nova_schematic::Tool;
 
 use crate::app::{Action, Export, NovaApp, Page};
-use crate::keys::Deed;
+use crate::keys::{Deed, SHEET_PENS};
 
 impl NovaApp {
     pub(crate) fn panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -400,6 +400,16 @@ impl NovaApp {
                 }
             }
             self.measure_button(ui, actions);
+            ui.separator();
+            for (deed, kind) in SHEET_PENS {
+                let is_present = matches!(tool, Tool::Draw(pen) if pen.kind() == kind);
+                let is_present = is_present && !self.is_measuring();
+                let button = ui.selectable_label(is_present, self.texts.shapes.of(kind));
+                let keys = self.settings.keys.text(ui.ctx(), deed);
+                if on_hover(button, &keys).clicked() {
+                    actions.push(Action::Draw(kind));
+                }
+            }
         });
     }
 

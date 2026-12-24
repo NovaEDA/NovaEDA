@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use eframe::egui::{self, Event, Popup, ViewportCommand};
-use nova_core::{Alike, Arrangement, Id, LabelKind, Layer, Point};
+use nova_core::{Alike, Arrangement, Id, LabelKind, Layer, Measure, PenKind, Point};
 use nova_layout::{DrawnAs, Film, FootprintTool, PieceId};
 use nova_schematic::{Editor, SymbolTool, Tool};
 
@@ -117,8 +117,12 @@ pub(crate) enum Action {
     WorkOn(Layer),
     /// Takes a tool for laying out the board in hand.
     BoardTool(ToolKind),
+    /// Takes a pen for texts and figures of the sheet in hand.
+    Draw(PenKind),
     /// Draws something else on the board.
     DrawAs(DrawnAs),
+    /// Writes such sizes on the board, printed or not.
+    MeasureAs(Measure, bool),
     /// Makes new tracks this wide, or as the rules say.
     SetWidth(Option<i64>),
     /// Lets a track bend at the other end of its way.
@@ -318,6 +322,11 @@ impl NovaApp {
                     editor.set_tool(tool);
                 }
             }
+            Action::Draw(kind) => {
+                if let Some(editor) = self.editor_mut() {
+                    editor.set_tool(editor.pen_tool(kind));
+                }
+            }
             Action::ChooseSymbol => {
                 self.commit_fields();
                 let catalog = self.symbol_catalog();
@@ -388,6 +397,7 @@ impl NovaApp {
             | Action::WorkOn(_)
             | Action::BoardTool(_)
             | Action::DrawAs(_)
+            | Action::MeasureAs(..)
             | Action::SetWidth(_)
             | Action::Bend
             | Action::Finish

@@ -148,18 +148,18 @@ fn a_key_can_be_changed() {
     let mut window = project(&dir);
     press(&mut window, Key::F1);
     search(&mut window, "wire");
-    give(&mut window, "Wire: W", Key::G);
-    window.get_by_label("Wire: G");
+    give(&mut window, "Wire: W", Key::H);
+    window.get_by_label("Wire: H");
     button(&mut window, "OK");
     press(&mut window, Key::W);
     assert_eq!(tool(&window), Tool::Select);
-    press(&mut window, Key::G);
+    press(&mut window, Key::H);
     assert_eq!(tool(&window), Tool::Wire { from: None });
-    assert!(kept(&dir).contains("wire:\n  - G"), "{}", kept(&dir));
+    assert!(kept(&dir).contains("wire:\n  - H"), "{}", kept(&dir));
     drop(window);
 
     let mut window = project(&dir);
-    press(&mut window, Key::G);
+    press(&mut window, Key::H);
     assert_eq!(tool(&window), Tool::Wire { from: None });
     press(&mut window, Key::Escape);
     press(&mut window, Key::F1);

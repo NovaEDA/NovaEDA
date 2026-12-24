@@ -15,7 +15,7 @@ use crate::keys::Deed;
 use crate::language::Texts;
 use crate::panels::{Target, ToolButton, Values};
 
-pub(crate) use fields::{read_ink, rows_of_ink, shape_name};
+pub(crate) use fields::{read_ink, read_sketch, rows_of_ink, shape_name};
 pub(crate) use make::{Made, Making};
 
 /// What says how large footprints are shown at first, `0.1mm`.

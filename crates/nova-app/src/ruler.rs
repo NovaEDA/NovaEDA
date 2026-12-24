@@ -146,7 +146,9 @@ impl NovaApp {
             Action::Tool(_)
             | Action::ChooseSymbol
             | Action::BoardTool(_)
+            | Action::Draw(_)
             | Action::DrawAs(_)
+            | Action::MeasureAs(..)
             | Action::SymbolTool(_)
             | Action::FootprintTool(_)
             | Action::EditSymbol(_)

@@ -3,7 +3,7 @@
 use std::fmt::Debug;
 use std::hash::Hash;
 
-use eframe::egui::{self, ComboBox, Grid, ScrollArea};
+use eframe::egui::{self, ComboBox, Grid, Key, KeyboardShortcut, Modifiers, ScrollArea};
 use nova_core::units::{format_deg, format_mm, parse_deg, parse_length, parse_mm};
 use nova_core::{Align, Contour, Point, Text};
 
@@ -25,6 +25,12 @@ const MOST_CORNERS: usize = 32;
 enum Value {
     Text {
         text: String,
+        hint: String,
+    },
+    /// A text that can have several lines.
+    Written {
+        text: String,
+        /// How a line is begun.
         hint: String,
     },
     /// Several texts, one in each line.
@@ -110,7 +116,11 @@ impl Rows {
     /// Everything about a text.
     pub(crate) fn written(&mut self, text: &Text, texts: &Texts) {
         let words = &texts.values;
-        self.text(&words.text, &*text.text);
+        let written = Value::Written {
+            text: text.text.clone(),
+            hint: words.new_line.clone(),
+        };
+        self.0.push((words.text.clone(), written));
         self.point("X", "Y", text.at);
         self.length(&words.size, text.size);
         self.choice(&words.align, &text.align, &ALIGNS, |align| match align {
@@ -133,6 +143,7 @@ impl Rows {
             for (title, value) in &mut self.0 {
                 edited.add(match value {
                     Value::Text { text, hint } => text_field(ui, of, title, text, hint),
+                    Value::Written { text, hint } => text_area(ui, of, title, text, hint),
                     Value::Lines { text, hint } => text_lines(ui, of, title, text, hint),
                     Value::Choice { names, chosen } => choose(ui, title, names, chosen),
                     Value::Flag(flag) => {
@@ -154,6 +165,36 @@ impl Rows {
             rows: self.0.iter(),
             texts,
         }
+    }
+}
+
+/// A named text that can have several lines. The key that leaves any other
+/// field leaves this one too; `hint` says which one begins a line.
+fn text_area(
+    ui: &mut egui::Ui,
+    of: impl Hash + Debug,
+    title: &str,
+    text: &mut String,
+    hint: &str,
+) -> Edited {
+    let title = ui.label(title).id;
+    let field = egui::TextEdit::multiline(text)
+        .id_salt((of, title))
+        .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
+        .desired_rows(1)
+        .desired_width(f32::INFINITY);
+    let field = ui.add(field).labelled_by(title).on_hover_text(hint);
+    ui.end_row();
+    let is_pressed = |key| ui.input(|input| input.key_pressed(key) && !input.modifiers.shift);
+    let is_entered = field.has_focus() && is_pressed(Key::Enter);
+    if is_entered {
+        field.surrender_focus();
+    }
+    let done = is_entered || field.lost_focus();
+    Edited {
+        typed: field.changed(),
+        done,
+        given_up: done && is_pressed(Key::Escape),
     }
 }
 
@@ -289,7 +330,7 @@ impl Reader<'_> {
     /// The text without the space around it.
     pub(crate) fn text(&mut self) -> &str {
         match self.rows.next() {
-            Some((_, Value::Text { text, .. })) => text.trim(),
+            Some((_, Value::Text { text, .. } | Value::Written { text, .. })) => text.trim(),
             _ => "",
         }
     }

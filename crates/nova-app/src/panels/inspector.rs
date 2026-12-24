@@ -8,10 +8,13 @@ use std::rc::Rc;
 use eframe::egui::{
     self, Align, Button, Key, Popup, RichText, Role, ScrollArea, Sense, Shape, Vec2, WidgetInfo,
 };
-use nova_core::{Id, LabelKind};
+use nova_core::{Id, Ink, LabelKind, Schematic, Sketch};
+use nova_parser::parser::sch_parser::serialize_sch;
 use nova_schematic::Editor;
 
+use super::form::Rows;
 use crate::app::{Action, NovaApp};
+use crate::footprint::{read_sketch, rows_of_ink, shape_name};
 
 impl NovaApp {
     pub(super) fn inspector(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -43,6 +46,7 @@ impl NovaApp {
             if self.fields.typed || typed.is_some_and(|(ids, _)| is_other(editor, ids)) {
                 self.commit_fields();
             }
+            self.commit_drawn();
             let count = self.editor().map_or(0, |e| e.selection().len());
             ui.weak(match count {
                 0 => texts.nothing.clone(),
@@ -54,6 +58,13 @@ impl NovaApp {
         };
         if self.fields.of.is_some_and(|(of, _)| of != id) {
             self.commit_fields();
+            self.fields.of = None;
+        }
+        if !self.fields.drawn.is_of(Some(id)) {
+            self.commit_drawn();
+        }
+        if self.drawn_values(ui, id) {
+            return;
         }
         if self.fields.of != Some((id, revision)) {
             self.read_fields(id);
@@ -125,6 +136,49 @@ impl NovaApp {
                     actions.push(Action::OpenLink(lib.clone(), target));
                 }
             }
+        }
+    }
+
+    /// The values of a text or a figure. Returns `false` if this is none.
+    fn drawn_values(&mut self, ui: &mut egui::Ui, id: Id) -> bool {
+        let Some(document) = &self.document else {
+            return false;
+        };
+        let editor = &document.editor;
+        let Some(sketch) = editor.project().schematic.sketches.get(&id) else {
+            return false;
+        };
+        ui.label(shape_name(&sketch.ink.shape, &self.texts));
+        let read = || {
+            let mut rows = Rows::default();
+            rows_of_ink(&mut rows, &sketch.ink, &self.texts);
+            rows
+        };
+        if (self.fields.drawn).show(ui, editor.revision(), Some(id), read) {
+            self.commit_drawn();
+        }
+        true
+    }
+
+    /// Puts what was typed about a text or a figure into the design.
+    pub(crate) fn commit_drawn(&mut self) {
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        let editor = &mut document.editor;
+        let Some((Some(id), rows)) = self.fields.drawn.take(editor.revision()) else {
+            return;
+        };
+        let Some(sketch) = editor.project().schematic.sketches.get(&id) else {
+            return;
+        };
+        let ink = read_sketch(&mut rows.read(&self.texts), sketch.ink.clone());
+        let done = ink.and_then(|ink| {
+            check(id, &ink)?;
+            (editor.set_sketch(id, ink)).map_err(|error| error.to_string())
+        });
+        if let Err(error) = done {
+            self.message = error;
         }
     }
 
@@ -305,6 +359,17 @@ impl NovaApp {
                 line.scroll_to_me(Some(Align::Center));
             }
         }
+    }
+}
+
+/// What a file cannot hold is said now, and not when the sheet is saved.
+fn check(id: Id, ink: &Ink) -> Result<(), String> {
+    let mut schematic = Schematic::default();
+    let ink = ink.clone();
+    schematic.sketches.insert(id, Sketch { ink });
+    match serialize_sch(&schematic) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error.to_string()),
     }
 }
 

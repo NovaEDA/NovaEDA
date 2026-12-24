@@ -19,8 +19,8 @@ use eframe::egui::{
     self, Color32, FontId, Mesh, PointerButton, Pos2, Rect, Role, Sense, Shape, Stroke, StrokeKind,
     Vec2, WidgetInfo,
 };
-use nova_core::{Area, Id, Point, slabs};
-use nova_schematic::{Anchor, Drawing, Editor, Figure, GRID, Item, Tool, snap};
+use nova_core::{Area, Id, Pen, Point, slabs};
+use nova_schematic::{Anchor, Drawing, Editor, FINE_GRID, Figure, GRID, Item, Tool, snap};
 
 use crate::app::{Action, NovaApp};
 use crate::panels::menu_point;
@@ -296,8 +296,13 @@ impl NovaApp {
                 paint_item(&painter, view, &item, Point::default(), color, false);
             }
         }
-        if let Tool::Wire { from: Some(from) } = editor.tool() {
-            painter.circle_filled(view.to_screen(*from), 3.0, SELECTED);
+        let begun = match editor.tool() {
+            Tool::Wire { from } => from.as_slice(),
+            Tool::Draw(pen) => pen.begun(),
+            _ => &[],
+        };
+        for point in begun {
+            painter.circle_filled(view.to_screen(*point), 3.0, SELECTED);
         }
         if let Some(end) = self.picked_pin().and_then(|pin| editor.pin_end(pin)) {
             paint_ring(&painter, view, Area { from: end, to: end });
@@ -325,6 +330,13 @@ impl Drawn for Editor {
 
     fn click(&mut self, at: Point, reach: i64, add: bool) -> Result<(), String> {
         (self.click(at, reach, add)).map_err(|error| error.to_string())
+    }
+
+    fn pen(&self) -> Option<(&Pen, i64)> {
+        match self.tool() {
+            Tool::Draw(pen) => Some((pen, FINE_GRID)),
+            _ => None,
+        }
     }
 
     fn hit(&self, at: Point, reach: i64) -> Option<Id> {
@@ -453,8 +465,10 @@ pub(crate) fn paint_item(
             y: point.y.saturating_add(by.y),
         })
     };
-    // Lines are 0.15mm wide on the sheet, and visible however far away.
-    let width = (150_000.0 * view.scale).max(1.0) as f32;
+    // Most lines are 0.15mm wide on the sheet. All are visible however far
+    // away.
+    let width = if item.width > 0 { item.width } else { 150_000 };
+    let width = (width as f64 * view.scale).max(1.0) as f32;
     let stroke = Stroke::new(if heavy { width + 1.0 } else { width }, color);
     let (low, high) = item.figure.bounds();
     // What is outside the canvas is not drawn.

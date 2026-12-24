@@ -78,7 +78,7 @@ texts! {
     shapes: ShapeTexts { line, r#box = "box", arc, circle, polygon, text }
     values: Values {
         text, size, align, left, middle, right, turn, radius, filled, no_length, no_size, no_gap,
-        no_angle, no_text,
+        no_angle, no_text, new_line,
     }
     repeat: RepeatTexts { title, columns, rows, column_pitch, row_pitch, no_count }
     symbol: SymbolTexts {
@@ -103,7 +103,8 @@ texts! {
         part, track, via, zone, keepout, cut, many, side, layer, on_layer, from_layer, to_layer,
         print_reference, clearance, least_width, pads, solid, thermal, apart, gap, spoke, rank,
         no_tracks, no_vias, no_pads, no_fill, no_parts, no_layer, same_layer, wide_hole, no_rank,
-        lock, locked, held, all_held, route, add_via, add_hole, draw_as, print, a_note, track_width, by_rules, route_keys,
+        lock, locked, held, all_held, route, add_via, add_hole, dimension, measure_as, measures, level, upright,
+        direct, radius, diameter, printed, away, letters, draw_as, print, a_note, track_width, by_rules, route_keys,
         bend, finish, front_layer, back_layer, next_layer, layer_before,
     }
     update: UpdateTexts {

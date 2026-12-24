@@ -2,21 +2,22 @@
 
 use eframe::egui::{self, Button, ComboBox};
 use nova_core::units::format_mm;
-use nova_core::{Layer, PenKind, Project};
+use nova_core::{Layer, Measure, PenKind, Project};
 use nova_layout::{BoardEditor, BoardTool, DrawnAs};
 
 use crate::app::{Action, NovaApp};
 use crate::keys::Deed;
-use crate::language::Texts;
+use crate::language::{BoardTexts, Texts};
 use crate::panels::on_hover;
 
 /// The tools with their keys, in the order they are listed.
-const TOOLS: [(Deed, ToolKind); 11] = [
+const TOOLS: [(Deed, ToolKind); 12] = [
     (Deed::Cancel, ToolKind::Select),
     (Deed::Route, ToolKind::Route),
     (Deed::Via, ToolKind::Via),
     (Deed::Hole, ToolKind::Hole),
     (Deed::Highlight, ToolKind::Highlight),
+    (Deed::Dimension, ToolKind::Dimension),
     (Deed::Line, ToolKind::Pen(PenKind::Line)),
     (Deed::Arc, ToolKind::Pen(PenKind::Arc)),
     (Deed::Circle, ToolKind::Pen(PenKind::Circle)),
@@ -40,6 +41,27 @@ const WIDTHS: [i64; 13] = [
     1_500_000, 2_000_000, 3_000_000,
 ];
 
+/// What the tools did last, which they do again.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Last {
+    /// What became of figures that were drawn.
+    pub drawn_as: DrawnAs,
+    /// What dimensions measured.
+    pub measure: Measure,
+    /// Whether they were printed.
+    pub is_ink: bool,
+}
+
+impl Default for Last {
+    fn default() -> Self {
+        Last {
+            drawn_as: DrawnAs::Ink,
+            measure: Measure::default(),
+            is_ink: false,
+        }
+    }
+}
+
 /// What a tool is for, whatever is in it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum ToolKind {
@@ -48,6 +70,7 @@ pub(crate) enum ToolKind {
     Via,
     Hole,
     Highlight,
+    Dimension,
     Pen(PenKind),
 }
 
@@ -59,19 +82,21 @@ impl ToolKind {
             BoardTool::Via => ToolKind::Via,
             BoardTool::Hole => ToolKind::Hole,
             BoardTool::Highlight => ToolKind::Highlight,
+            BoardTool::Measure { .. } => ToolKind::Dimension,
             BoardTool::Draw { pen, .. } => ToolKind::Pen(pen.kind()),
         }
     }
 
-    /// Such a tool.
-    pub(super) fn tool(self, editor: &BoardEditor, project: &Project, what: DrawnAs) -> BoardTool {
+    /// Such a tool, which does what was done with it last.
+    pub(super) fn tool(self, editor: &BoardEditor, project: &Project, last: Last) -> BoardTool {
         match self {
             ToolKind::Select => BoardTool::Select,
             ToolKind::Route => BoardTool::Route(None),
             ToolKind::Via => BoardTool::Via,
             ToolKind::Hole => BoardTool::Hole,
             ToolKind::Highlight => BoardTool::Highlight,
-            ToolKind::Pen(kind) => editor.pen_tool(project, kind, what),
+            ToolKind::Dimension => editor.measure_tool(last.measure, last.is_ink),
+            ToolKind::Pen(kind) => editor.pen_tool(project, kind, last.drawn_as),
         }
     }
 
@@ -107,6 +132,7 @@ impl ToolKind {
             ToolKind::Via => &words.add_via,
             ToolKind::Hole => &words.add_hole,
             ToolKind::Highlight => &texts.tools.highlight,
+            ToolKind::Dimension => &words.dimension,
             ToolKind::Pen(kind) => texts.shapes.of(kind),
         }
     }
@@ -120,6 +146,17 @@ fn drawn_name(what: DrawnAs, texts: &Texts) -> &str {
         DrawnAs::Edge => &words.edge,
         DrawnAs::Zone => &words.zone,
         DrawnAs::Keepout => &words.keepout,
+    }
+}
+
+/// What the panel says that a dimension measures.
+pub(super) fn measure_name(measure: Measure, words: &BoardTexts) -> &str {
+    match measure {
+        Measure::Level => &words.level,
+        Measure::Upright => &words.upright,
+        Measure::Direct => &words.direct,
+        Measure::Radius => &words.radius,
+        Measure::Diameter => &words.diameter,
     }
 }
 
@@ -147,11 +184,14 @@ impl NovaApp {
                     let title = ui.label(&texts.board.draw_as).id;
                     ComboBox::from_id_salt("drawn")
                         .width(ui.available_width())
-                        .selected_text(drawn_name(page.drawn_as, texts))
+                        .selected_text(drawn_name(page.last.drawn_as, texts))
                         .show_ui(ui, |ui| {
                             for what in DRAWN {
                                 let name = drawn_name(what, texts);
-                                if ui.selectable_label(what == page.drawn_as, name).clicked() {
+                                if ui
+                                    .selectable_label(what == page.last.drawn_as, name)
+                                    .clicked()
+                                {
                                     actions.push(Action::DrawAs(what));
                                 }
                             }
@@ -160,13 +200,47 @@ impl NovaApp {
                         .labelled_by(title);
                 }
                 let button = Button::selectable(Some(kind) == present, kind.name(texts));
-                let button = ui.add_enabled(kind.can_draw(page.drawn_as), button);
+                let button = ui.add_enabled(kind.can_draw(page.last.drawn_as), button);
                 let keys = self.settings.keys.text(ui.ctx(), deed);
                 if on_hover(button, &keys).clicked() {
                     actions.push(Action::BoardTool(kind));
                 }
+                if Some(kind) == present && kind == ToolKind::Dimension {
+                    self.choose_measure(ui, actions);
+                }
             }
         });
+    }
+
+    /// What the dimensions that are written measure, and whether they are
+    /// printed. It is in the column of the tools, as the board would move if
+    /// the row above it became longer.
+    fn choose_measure(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let Some(BoardTool::Measure {
+            measure, is_ink, ..
+        }) = self.board_editor().map(BoardEditor::tool)
+        else {
+            return;
+        };
+        let texts = &self.texts.board;
+        let title = ui.label(&texts.measure_as).id;
+        ComboBox::from_id_salt("measures")
+            .width(ui.available_width())
+            .selected_text(measure_name(*measure, texts))
+            .show_ui(ui, |ui| {
+                for other in Measure::ALL {
+                    let name = measure_name(other, texts);
+                    if ui.selectable_label(other == *measure, name).clicked() {
+                        actions.push(Action::MeasureAs(other, *is_ink));
+                    }
+                }
+            })
+            .response
+            .labelled_by(title);
+        let mut is_ink = *is_ink;
+        if ui.checkbox(&mut is_ink, &texts.printed).changed() {
+            actions.push(Action::MeasureAs(*measure, is_ink));
+        }
     }
 
     /// A list of widths for new tracks.

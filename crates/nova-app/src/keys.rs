@@ -32,6 +32,7 @@ const EVERYWHERE: &[Place] = &[
 ];
 const DESIGN: &[Place] = &[Place::Sheet, Place::Board];
 const DRAWN: &[Place] = &[Place::Board, Place::Symbol, Place::Footprint];
+const ALL_DRAWN: &[Place] = &[Place::Sheet, Place::Board, Place::Symbol, Place::Footprint];
 
 /// What keys are listed under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,6 +149,8 @@ deeds! {
     Ground: Sheet, &[Place::Sheet], [];
     NoConnect: Sheet, &[Place::Sheet], ["Q"];
     Number: Sheet, &[Place::Sheet], [];
+    SheetLine: Sheet, &[Place::Sheet], ["I"];
+    SheetText: Sheet, &[Place::Sheet], ["T"];
 
     Route: Board, &[Place::Board], ["X"];
     Via: Board, &[Place::Board], ["V"];
@@ -159,12 +162,13 @@ deeds! {
     LayerBefore: Board, &[Place::Board], ["Minus"];
     Lock: Board, &[Place::Board], ["K"];
     BoardText: Board, &[Place::Board], ["T"];
+    Dimension: Board, &[Place::Board], ["D"];
 
     Line: Draw, DRAWN, ["L"];
-    Arc: Draw, DRAWN, ["A"];
-    Circle: Draw, DRAWN, ["C"];
-    Box: Draw, DRAWN, ["B"];
-    Polygon: Draw, DRAWN, ["G"];
+    Arc: Draw, ALL_DRAWN, ["A"];
+    Circle: Draw, ALL_DRAWN, ["C"];
+    Box: Draw, ALL_DRAWN, ["B"];
+    Polygon: Draw, ALL_DRAWN, ["G"];
     Text: Draw, &[Place::Symbol, Place::Footprint], ["X"];
     Hole: Draw, &[Place::Board, Place::Footprint], ["H"];
     Pin: Draw, &[Place::Symbol], ["P"];
@@ -172,6 +176,16 @@ deeds! {
     ThroughPad: Draw, &[Place::Footprint], ["T"];
     Courtyard: Draw, &[Place::Footprint], ["K"];
 }
+
+/// What draws figures on the sheet, in the order it is listed.
+pub(crate) const SHEET_PENS: [(Deed, PenKind); 6] = [
+    (Deed::SheetLine, PenKind::Line),
+    (Deed::Arc, PenKind::Arc),
+    (Deed::Circle, PenKind::Circle),
+    (Deed::Box, PenKind::Box),
+    (Deed::Polygon, PenKind::Polygon),
+    (Deed::SheetText, PenKind::Text),
+];
 
 impl Deed {
     /// What an action is called here, if it can have a key.
@@ -258,8 +272,9 @@ impl Deed {
             Deed::NextLayer => &board.next_layer,
             Deed::LayerBefore => &board.layer_before,
             Deed::Lock => &board.lock,
-            Deed::BoardText | Deed::Text => texts.shapes.of(PenKind::Text),
-            Deed::Line => texts.shapes.of(PenKind::Line),
+            Deed::Dimension => &board.dimension,
+            Deed::SheetText | Deed::BoardText | Deed::Text => texts.shapes.of(PenKind::Text),
+            Deed::SheetLine | Deed::Line => texts.shapes.of(PenKind::Line),
             Deed::Arc => texts.shapes.of(PenKind::Arc),
             Deed::Circle => texts.shapes.of(PenKind::Circle),
             Deed::Box => texts.shapes.of(PenKind::Box),
@@ -569,6 +584,10 @@ impl NovaApp {
     }
 
     fn tool_action(&self, deed: Deed) -> Option<Action> {
+        if self.place() == Some(Place::Sheet) {
+            let kind = SHEET_PENS.iter().find(|(own, _)| *own == deed)?.1;
+            return Some(Action::Draw(kind));
+        }
         if let Some(what) = self.drawn_as() {
             let kind = ToolKind::with_key(deed)?;
             return kind.can_draw(what).then_some(Action::BoardTool(kind));
@@ -620,9 +639,9 @@ mod tests {
     fn a_key_goes_from_one_thing_to_another() {
         let mut keymap = Keymap::default();
         let keys = |text: &str| read(text).unwrap();
-        // The tools of a symbol are never there together with those of the
+        // The tools of a footprint are never there together with those of the
         // sheet.
-        assert_eq!(keymap.give(Deed::Wire, keys("G")), Ok(None));
+        assert_eq!(keymap.give(Deed::Wire, keys("H")), Ok(None));
         assert_eq!(keymap.give(Deed::Route, keys("L")), Ok(Some(Deed::Line)));
         assert!(keymap.of(Deed::Line).is_empty());
         assert_eq!(keymap.give(Deed::Route, keys("Escape")), Err(Deed::Cancel));

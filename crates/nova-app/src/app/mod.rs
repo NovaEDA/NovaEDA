@@ -23,7 +23,7 @@ use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
 use crate::find::Finder;
 use crate::footprint::Making;
-use crate::panels::{Changing, Part, Repeat, Target};
+use crate::panels::{Changing, Part, Repeat, Target, Values};
 use crate::plots::PlotPage;
 use crate::ruler::Ruler;
 use crate::settings::Settings;
@@ -84,6 +84,8 @@ pub(crate) struct Fields {
     pub typed: bool,
     /// The value typed for several symbols, and which they are.
     pub many: Option<(Vec<Id>, String)>,
+    /// The values of a text or a figure of the sheet.
+    pub drawn: Values<Id>,
 }
 
 impl Default for Fields {
@@ -97,6 +99,7 @@ impl Default for Fields {
             kind: LabelKind::Signal,
             typed: false,
             many: None,
+            drawn: Values::default(),
         }
     }
 }
@@ -287,6 +290,7 @@ impl NovaApp {
         if let Some((ids, value)) = self.fields.many.take() {
             self.edit(|editor| editor.set_values(ids, &value));
         }
+        self.commit_drawn();
         if !std::mem::take(&mut self.fields.typed) {
             return;
         }

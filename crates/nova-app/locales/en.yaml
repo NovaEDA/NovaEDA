@@ -226,6 +226,7 @@ values:
   no_gap: It must not be less than zero
   no_angle: "{text}: not an angle from 0 to 360 degrees"
   no_text: The text is empty
+  new_line: Shift+Enter begins a new line
 
 # The popup that asks how often to repeat what is selected.
 repeat:
@@ -496,6 +497,19 @@ board:
   route: Route
   add_via: Add via
   add_hole: Add hole
+  dimension: Dimension
+  # What a dimension measures, for the next ones and for one that is there.
+  measure_as: Measure as
+  measures: Measures
+  level: Horizontal
+  upright: Vertical
+  direct: Direct
+  radius: Radius
+  diameter: Diameter
+  printed: Printed
+  # How far its line is from what is measured, and how high its letters are.
+  away: Distance
+  letters: Letter size
   # What becomes of a figure that is drawn.
   draw_as: Draw as
   print: Print

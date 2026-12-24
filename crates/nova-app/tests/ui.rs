@@ -13,7 +13,7 @@ use std::time::Duration;
 use eframe::egui::{self, Key, Modifiers, Pos2, Role};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nova_app::{Export, NovaApp};
-use nova_core::{Id, LabelKind, Point};
+use nova_core::{Contour, Id, Ink, InkShape, LabelKind, Point};
 use nova_schematic::Tool;
 
 const R: &str = "std/Passive/R";
@@ -195,6 +195,146 @@ fn wires_are_drawn_by_clicking() {
     click_at(&mut window, to);
     let editor = window.state().editor().unwrap();
     assert_eq!(editor.project().schematic.wires.len(), 2);
+}
+
+/// What is drawn on the sheet, in the order of its IDs.
+fn sketches(window: &Window) -> Vec<Ink> {
+    let editor = window.state().editor().unwrap();
+    let sketches = editor.project().schematic.sketches.values();
+    sketches.map(|sketch| sketch.ink.clone()).collect()
+}
+
+#[test]
+fn figures_are_drawn_on_the_sheet() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    for (key, name) in [
+        (Key::I, "line"),
+        (Key::A, "arc"),
+        (Key::C, "circle"),
+        (Key::B, "polygon"),
+        (Key::G, "polygon"),
+        (Key::T, "text"),
+    ] {
+        press(&mut window, key);
+        let corners = [g(0, 0), g(4, 0), g(4, 4), g(0, 0)];
+        for corner in corners {
+            let at = screen(&window, corner);
+            click_at(&mut window, at);
+            if !sketches(&window).is_empty() {
+                break;
+            }
+        }
+        let known: Vec<&str> = sketches(&window)
+            .iter()
+            .map(|ink| ink.shape.name())
+            .collect();
+        assert_eq!(known, [name], "{key:?}");
+        press(&mut window, Key::Escape);
+        press(&mut window, Key::Escape);
+        command(&mut window, Key::Z);
+        assert!(sketches(&window).is_empty());
+    }
+    // One button for each, and a box can be dragged.
+    button(&mut window, "Box");
+    let (from, to) = (screen(&window, g(-6, -6)), screen(&window, g(-2, -4)));
+    drag(&mut window, from, to);
+    let around = Contour::rectangle(g(-6, -6), g(-2, -4));
+    let shape = InkShape::Polygon {
+        contour: around,
+        filled: false,
+    };
+    assert_eq!(sketches(&window), [Ink { shape, width: 0 }]);
+}
+
+#[test]
+fn a_text_on_the_sheet_is_typed_in_the_panel() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    press(&mut window, Key::T);
+    let at = screen(&window, g(4, 4));
+    click_at(&mut window, at);
+    press(&mut window, Key::Escape);
+    // It is selected, so that it can be typed at once.
+    retype(&mut window, "Text", "Charger");
+    window.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+    window.run();
+    window.event(egui::Event::Text("5 V".into()));
+    window.run();
+    press(&mut window, Key::Enter);
+    retype(&mut window, "Size", "2");
+    press(&mut window, Key::Enter);
+    let inks = sketches(&window);
+    let [
+        Ink {
+            shape: InkShape::Text(text),
+            ..
+        },
+    ] = &inks[..]
+    else {
+        panic!("{inks:?}");
+    };
+    assert_eq!(
+        (&*text.text, text.size, text.at),
+        ("Charger\n5 V", 2_000_000, g(4, 4))
+    );
+    let editor = window.state().editor().unwrap();
+    assert_eq!(editor.history().undo_names().next(), Some("Change text"));
+
+    // A text that says nothing is not taken.
+    retype(&mut window, "Text", " ");
+    press(&mut window, Key::Enter);
+    assert!(shows(&window, "The text is empty"));
+    assert_eq!(sketches(&window), inks);
+    // What is typed is there also if something else is selected next.
+    retype(&mut window, "Rotation", "90");
+    let away = screen(&window, g(-8, -8));
+    click_at(&mut window, away);
+    let inks = sketches(&window);
+    assert!(matches!(&inks[0].shape, InkShape::Text(text) if text.turn == 90_000));
+}
+
+#[test]
+fn a_new_text_is_typed_with_the_pen_still_in_hand() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    // What was selected before does not take part.
+    let symbol = place(&mut window, g(-8, 0));
+    window.state_mut().editor_mut().unwrap().select([symbol]);
+    window.run();
+    press(&mut window, Key::T);
+    for (at, text) in [(g(4, 4), "Lamp"), (g(4, 8), "Fan")] {
+        let at = screen(&window, at);
+        click_at(&mut window, at);
+        retype(&mut window, "Text", text);
+        press(&mut window, Key::Enter);
+    }
+    let mut written: Vec<String> = (sketches(&window).into_iter())
+        .filter_map(|ink| match ink.shape {
+            InkShape::Text(text) => Some(text.text),
+            _ => None,
+        })
+        .collect();
+    written.sort();
+    assert_eq!(written, ["Fan", "Lamp"]);
+}
+
+#[test]
+fn a_line_on_the_sheet_can_be_as_wide_as_others() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    press(&mut window, Key::I);
+    let (from, to) = (screen(&window, g(0, 0)), screen(&window, g(6, 0)));
+    drag(&mut window, from, to);
+    press(&mut window, Key::Escape);
+    let middle = screen(&window, g(3, 0));
+    click_at(&mut window, middle);
+    retype(&mut window, "Line width", "0.5");
+    press(&mut window, Key::Enter);
+    assert_eq!(sketches(&window)[0].width, 500_000);
+    retype(&mut window, "Line width", "0");
+    press(&mut window, Key::Enter);
+    assert_eq!(sketches(&window)[0].width, 0);
 }
 
 #[test]
@@ -410,7 +550,7 @@ fn importing_opens_the_design_and_says_what_was_left_out() {
     window.run();
     assert_eq!(symbols(&window), 1);
     assert!(is_dialog_open(&window));
-    assert!(shows(&window, "left out 1 text"));
+    assert!(shows(&window, "left out 1 picture"));
     button(&mut window, "Close");
     assert!(!is_dialog_open(&window));
 
@@ -992,6 +1132,21 @@ fn pictures_of_the_window() {
     double_click(&mut window, g(8, -4));
     write(&mut window, "details.png");
     button(&mut window, "Cancel");
+    press(&mut window, Key::Home);
+    press(&mut window, Key::B);
+    for corner in [g(4, -10), g(14, 14)] {
+        let at = screen(&window, corner);
+        click_at(&mut window, at);
+    }
+    press(&mut window, Key::T);
+    let at = screen(&window, g(5, -8));
+    click_at(&mut window, at);
+    retype(&mut window, "Text", "Lamp");
+    window.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+    window.run();
+    window.event(egui::Event::Text("2 V, 20 mA".into()));
+    window.run();
+    write(&mut window, "drawn.png");
     press(&mut window, Key::P);
     press(&mut window, Key::ArrowDown);
     write(&mut window, "choose.png");

@@ -14,9 +14,9 @@ use eframe::egui::{Key, Modifiers, Role, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nova_app::NovaApp;
 use nova_core::{
-    Command, Contour, Drawing, Footprint, Id, Ink, InkShape, Joint, LabelKind, Land, Layer, Making,
-    NetClass, Object, Part, PlacedSymbol, Plane, Point, Project, Rules, Side, Size, Sizes, Text,
-    Track, Via, Zone,
+    Command, Contour, Dimension, Drawing, Footprint, Id, Ink, InkShape, Joint, LabelKind, Land,
+    Layer, Making, Measure, NetClass, Object, Part, PlacedSymbol, Plane, Point, Project, Rules,
+    Side, Size, Sizes, Text, Track, Via, Zone,
 };
 use nova_layout::{BoardEditor, BoardItem, BoardTool, Film};
 use nova_parser::parser::fp_parser::save_fp;
@@ -575,6 +575,22 @@ fn pictures_of_the_board() {
     button(&mut window, "New class");
     retype(&mut window, "Name", "Power");
     write(&mut window, "board-setup.png");
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    press(&mut window, Key::D);
+    for point in [mm(0, 0), mm(40, 0), mm(20, 4)] {
+        click(&mut window, point);
+    }
+    choose(&mut window, "Measure as", "Vertical");
+    for point in [mm(0, 0), mm(0, 40)] {
+        click(&mut window, point);
+    }
+    point_at(&mut window, mm(6, 20));
+    write(&mut window, "board-dimension.png");
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::Escape);
+    click(&mut window, mm(8, 4));
+    write(&mut window, "board-dimension-values.png");
 }
 
 /// Points at a place without a click.
@@ -718,6 +734,85 @@ fn a_figure_is_drawn_by_dragging() {
     let drawings = &project(&window).board.drawings;
     let drawing = drawings.values().next().expect("the line");
     assert_eq!(drawing.plane, Plane::Ink(Side::Top));
+}
+
+/// The only dimension on the board.
+fn dimension(window: &Window) -> &Dimension {
+    let dimensions = &project(window).board.dimensions;
+    assert_eq!(dimensions.len(), 1);
+    dimensions.values().next().unwrap()
+}
+
+/// Chooses one of the entries of a list of the panel.
+fn choose(window: &mut Window, field: &str, choice: &str) {
+    (window.get_by_role_and_label(Role::ComboBox, field)).click();
+    window.run();
+    // The list of layers has the same names, which are no buttons.
+    let choices = window.get_all_by_role_and_label(Role::Button, choice);
+    choices.last().unwrap().click();
+    window.run();
+}
+
+#[test]
+fn the_size_of_the_board_is_written_on_it() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    press(&mut window, Key::D);
+    for point in [mm(0, 0), mm(40, 0), mm(20, 4)] {
+        click(&mut window, point);
+    }
+    assert_eq!(last_step(&window), Some("Add dimension"));
+    let own = dimension(&window);
+    assert_eq!(
+        (own.measure, own.plane, own.away),
+        (Measure::Level, Plane::Note, 4 * MM)
+    );
+    assert_eq!(own.text(), "40");
+
+    // Its line is what is clicked, and the panel has its values.
+    press(&mut window, Key::Escape);
+    click(&mut window, mm(8, 4));
+    assert!(shows(&window, "Dimension"));
+    retype(&mut window, "Letter size", "2");
+    press(&mut window, Key::Enter);
+    choose(&mut window, "Layer", "Print, top");
+    let own = dimension(&window);
+    assert_eq!((own.size, own.plane), (2 * MM, Plane::Ink(Side::Top)));
+    choose(&mut window, "Measures", "Direct");
+    assert_eq!(dimension(&window).measure, Measure::Direct);
+}
+
+#[test]
+fn it_is_chosen_what_a_dimension_measures() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    assert!(window.query_by_label("Measure as").is_none());
+    button(&mut window, "Dimension");
+    choose(&mut window, "Measure as", "Vertical");
+    button(&mut window, "Printed");
+    for point in [mm(0, 0), mm(40, 40), mm(-4, 20)] {
+        click(&mut window, point);
+    }
+    let own = dimension(&window);
+    assert_eq!(
+        (own.measure, own.plane),
+        (Measure::Upright, Plane::Ink(Side::Top))
+    );
+    // The next ones are like it.
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::D);
+    let tool = editor(&window).tool();
+    assert!(
+        matches!(
+            tool,
+            BoardTool::Measure {
+                measure: Measure::Upright,
+                is_ink: true,
+                ..
+            }
+        ),
+        "{tool:?}"
+    );
 }
 
 /// Puts a track that is too narrow on the back.

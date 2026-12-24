@@ -20,6 +20,7 @@ use crate::panels::Values;
 
 use canvas::Pictures;
 use check::Faults;
+use tools::Last;
 
 pub(crate) use fabricate::{Fabricated, Fabricating, sheet_name};
 pub(crate) use panels::film_name;
@@ -35,8 +36,7 @@ pub(crate) struct BoardPage {
     pub(crate) view: View,
     pictures: Pictures,
     values: Values<BoardItem>,
-    /// What becomes of figures that are drawn.
-    drawn_as: DrawnAs,
+    last: Last,
     /// What is wrong with the board, once that was asked for.
     faults: Option<Faults>,
 }
@@ -71,7 +71,7 @@ impl NovaApp {
                 view,
                 pictures: Pictures::default(),
                 values: Values::default(),
-                drawn_as: DrawnAs::Ink,
+                last: Last::default(),
                 faults: None,
             });
         }
@@ -198,19 +198,25 @@ impl NovaApp {
             }
             Action::BoardTool(ToolKind::Via) if is_routing => self.work_on(tools::beyond(layer)),
             Action::BoardTool(kind) => {
-                let what = page.drawn_as;
+                let last = page.last;
                 self.change_board(|board, project| {
-                    board.set_tool(kind.tool(board, project, what));
+                    board.set_tool(kind.tool(board, project, last));
                     None
                 });
             }
             Action::DrawAs(what) => {
-                page.drawn_as = *what;
+                page.last.drawn_as = *what;
+                let last = page.last;
                 self.change_board(|board, project| {
                     let kind = ToolKind::for_drawing(board.tool(), *what);
-                    board.set_tool(kind.tool(board, project, *what));
+                    board.set_tool(kind.tool(board, project, last));
                     None
                 });
+            }
+            Action::MeasureAs(measure, is_ink) => {
+                (page.last.measure, page.last.is_ink) = (*measure, *is_ink);
+                let tool = page.editor.measure_tool(*measure, *is_ink);
+                page.editor.set_tool(tool);
             }
             Action::SetWidth(width) => page.editor.set_width(*width),
             Action::Bend => page.editor.bend_otherwise(),
@@ -260,6 +266,7 @@ impl NovaApp {
             | Action::Paste
             | Action::Duplicate
             | Action::Tool(_)
+            | Action::Draw(_)
             | Action::ChooseSymbol
             | Action::Annotate
             | Action::Details(_)
@@ -273,7 +280,7 @@ impl NovaApp {
 impl BoardPage {
     /// What figures that are drawn become.
     pub(crate) fn drawn_as(&self) -> DrawnAs {
-        self.drawn_as
+        self.last.drawn_as
     }
 
     /// Whether it is worked on, if nothing covers it.
