@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use nova_core::{
     Align, Barred, Caption, Contour, InkShape, Joint, LabelKind, LandKind, LandShape, Layer,
     Limits, Net, NetClass, Part, Plane, Point, Shape, Side, Size, Sizes, Text, Via, check_design,
-    erc, nets,
+    erc, is_inside, nets,
 };
 use nova_parser::import::{ImportedDesign, import_design, save_design};
 use nova_parser::parser::project::open_project;
@@ -603,6 +603,9 @@ fn takes_over_the_copper_of_a_board() {
     let apart = zone(0, 100_000);
     assert_eq!((apart.joint, &apart.net), (Joint::Apart, &None));
     assert_eq!(apart.layers.len(), 4);
+    // It has a hole.
+    let around = apart.contour.points();
+    assert!(is_inside(mm(0.9, 0.5), &around) && !is_inside(mm(0.57, 0.12), &around));
 
     let keepout = board.keepouts.values().next().unwrap();
     assert_eq!(keepout.barred, [Barred::Vias, Barred::Fill].into());
@@ -610,13 +613,9 @@ fn takes_over_the_copper_of_a_board() {
     let expected = [mm(8.0, 8.0), mm(9.0, 8.0), mm(9.0, 9.0)];
     assert_eq!(corners(&keepout.contour), expected);
 
-    for note in ["1 drawing: on the solder mask", "zones had a hole"] {
-        assert!(
-            design.notes.iter().any(|said| said.contains(note)),
-            "{note}: {:?}",
-            design.notes
-        );
-    }
+    let note = "1 drawing: on the solder mask";
+    let mut notes = design.notes.iter();
+    assert!(notes.any(|said| said.contains(note)), "{:?}", design.notes);
 }
 
 #[test]

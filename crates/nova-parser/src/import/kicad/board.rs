@@ -246,15 +246,13 @@ impl Reader<'_> {
             let contour = curve(node, "poly", items)?.and_then(|curve| curve.contour());
             contours.extend(contour);
         }
-        let has_hole = contours.len() > 1;
-        let contour = contours.into_iter().next().filter(|_| !layers.is_empty());
-        let Some(contour) = contour else {
+        // The others are holes in the first one.
+        let mut contours = contours.into_iter().filter(|_| !layers.is_empty());
+        let Some(mut contour) = contours.next() else {
             self.notes.left_out(EMPTY_ZONE);
             return Ok(());
         };
-        if has_hole {
-            self.notes.say("some zones had a hole, which is filled now");
-        }
+        contours.for_each(|hole| contour.cut_out(&hole));
         let id = id_of(items);
         if let Some(keepout) = find(items, "keepout") {
             let barred = [
