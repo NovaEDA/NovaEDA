@@ -59,7 +59,7 @@ texts! {
         title, nothing, many, reference, value, footprint, name, kind, signal, power, ground, wire,
         no_connect, open_data_sheet,
     }
-    problems: Problems { title, none, one, many }
+    problems: Problems { title, none, one, many, all }
     net: NetTexts { title, no_pins }
     history: History { title, opened }
     files: Files {
@@ -108,6 +108,17 @@ texts! {
 impl Default for Texts {
     fn default() -> Self {
         serde_yaml_ng::from_str(ENGLISH).expect("the built-in language is complete")
+    }
+}
+
+impl Problems {
+    /// How many there are.
+    pub(crate) fn found(&self, count: usize) -> String {
+        match count {
+            0 => self.none.clone(),
+            1 => self.one.clone(),
+            count => self.many.replace("{count}", &count.to_string()),
+        }
     }
 }
 

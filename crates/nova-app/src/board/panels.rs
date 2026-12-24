@@ -9,7 +9,7 @@ use nova_layout::Film;
 use super::fields::{layer_name, rows_of, title};
 use crate::app::{Action, NovaApp};
 use crate::canvas::mark_color;
-use crate::panels::{choose_grid, shortcut_text};
+use crate::panels::{action_button, choose_grid};
 
 impl NovaApp {
     pub(crate) fn board_panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -30,6 +30,7 @@ impl NovaApp {
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     self.board_values(ui);
                     ui.separator();
+                    self.fault_list(ui, actions);
                     ui.heading(&self.texts.board.layers);
                     self.layer_list(ui, actions);
                     ui.separator();
@@ -79,20 +80,17 @@ impl NovaApp {
             self.board_button(ui, actions);
             ui.separator();
             self.undo_buttons(ui, actions);
-            let update = ui.button(&self.texts.update.ask).on_hover_text("F8");
-            if update.clicked() {
-                actions.push(Action::UpdateBoard);
-            }
+            let update = &self.texts.update.ask;
+            action_button(ui, actions, update, "F8", Action::UpdateBoard);
             ui.separator();
             let texts = &self.texts.actions;
             for (name, key, action) in [
                 (&texts.rotate, "R", Action::Rotate),
                 (&texts.flip, "F", Action::Flip),
+                (&texts.check, "", Action::Check),
                 (&texts.fit, "Home", Action::ZoomToFit),
             ] {
-                if ui.button(name).on_hover_text(key).clicked() {
-                    actions.push(action);
-                }
+                action_button(ui, actions, name, key, action);
             }
             ui.separator();
             if let Some(grid) = choose_grid(ui, &self.texts.footprint.grid, editor.grid()) {
@@ -104,10 +102,13 @@ impl NovaApp {
 
     /// What goes from the sheet to the board and back.
     pub(crate) fn board_button(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let key = shortcut_text(ui.ctx(), "Ctrl+B");
-        if ui.button(self.other_side()).on_hover_text(key).clicked() {
-            actions.push(Action::ToggleBoard);
-        }
+        action_button(
+            ui,
+            actions,
+            self.other_side(),
+            "Ctrl+B",
+            Action::ToggleBoard,
+        );
     }
 
     /// What going from the sheet to the board and back is called.

@@ -108,6 +108,13 @@ impl View {
         self.center = (point.x as f64, point.y as f64);
     }
 
+    /// Goes to a point, and near enough to see at most so much around it.
+    pub(crate) fn look_at(&mut self, point: Point, around: i64) {
+        self.center_on(point);
+        let seen = f64::from(self.rect.size().max_elem()) / self.scale;
+        self.zoom((seen / around as f64).max(1.0));
+    }
+
     /// Shows the sheet larger or smaller around the middle.
     pub(crate) fn zoom(&mut self, factor: f64) {
         let most = 200.0 / self.unit as f64;

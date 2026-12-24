@@ -87,6 +87,9 @@ pub(crate) enum Action {
     Bend,
     /// Ends a track where it is.
     Finish,
+    /// Selects and shows what a problem of the board is about, which has
+    /// this place in the list.
+    ShowFault(usize),
     /// Shows or hides what is on a film of the board.
     ShowFilm(Film, bool),
     /// Asks how often to repeat what is selected of the footprint.
@@ -251,11 +254,7 @@ impl NovaApp {
                 let checked = (self.editor())
                     .map(|editor| (editor.revision(), nova_core::erc(editor.project())));
                 if let Some((_, found)) = &checked {
-                    self.message = match found.len() {
-                        0 => texts.problems.none.clone(),
-                        1 => texts.problems.one.clone(),
-                        count => texts.problems.many.replace("{count}", &count.to_string()),
-                    };
+                    self.message = texts.problems.found(found.len());
                     self.findings = checked;
                 }
             }
@@ -311,6 +310,7 @@ impl NovaApp {
             | Action::Bend
             | Action::Finish
             | Action::ShowFilm(..)
+            | Action::ShowFault(_)
             | Action::Repeat => {}
         }
     }

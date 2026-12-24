@@ -9,7 +9,7 @@ use nova_schematic::SymbolTool;
 
 use crate::app::{Action, NovaApp, Page};
 use crate::details::type_name;
-use crate::panels::shortcut_text;
+use crate::panels::action_button;
 
 use super::SymbolPage;
 use super::fields::rows_of;
@@ -75,13 +75,7 @@ impl NovaApp {
             self.undo_buttons(ui, actions);
             let texts = &self.texts.actions;
             let mut button = |ui: &mut egui::Ui, name: &str, key: &str, action| {
-                let mut button = ui.button(name);
-                if !key.is_empty() {
-                    button = button.on_hover_text(shortcut_text(ui.ctx(), key));
-                }
-                if button.clicked() {
-                    actions.push(action);
-                }
+                action_button(ui, actions, name, key, action);
             };
             button(ui, &texts.rotate, "R", Action::Rotate);
             button(ui, &texts.flip, "F", Action::Flip);

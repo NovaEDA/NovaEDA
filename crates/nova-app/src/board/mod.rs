@@ -1,6 +1,7 @@
 //! The board of the design, which is shown in the place of the sheet.
 
 mod canvas;
+mod check;
 mod fields;
 mod panels;
 mod tools;
@@ -15,6 +16,7 @@ use crate::language::Texts;
 use crate::panels::Values;
 
 use canvas::Pictures;
+use check::Faults;
 
 pub(crate) use tools::ToolKind;
 pub(crate) use update::{Updated, Updating};
@@ -29,6 +31,8 @@ pub(crate) struct BoardPage {
     values: Values<BoardItem>,
     /// What becomes of figures that are drawn.
     drawn_as: DrawnAs,
+    /// What is wrong with the board, once that was asked for.
+    faults: Option<Faults>,
 }
 
 impl NovaApp {
@@ -60,6 +64,7 @@ impl NovaApp {
                 pictures: Pictures::default(),
                 values: Values::default(),
                 drawn_as: DrawnAs::Ink,
+                faults: None,
             });
         }
         self.commit_fields();
@@ -177,6 +182,8 @@ impl NovaApp {
             Action::SetGrid(grid) => page.editor.set_grid(*grid),
             Action::WorkOn(layer) => self.work_on(*layer),
             Action::ShowFilm(film, is_shown) => page.editor.show(*film, *is_shown),
+            Action::Check => self.check_the_board(),
+            Action::ShowFault(number) => page.go_to_fault(*number),
             // These are about the sheet, which is out of sight.
             Action::Cut
             | Action::Copy
@@ -185,7 +192,6 @@ impl NovaApp {
             | Action::Tool(_)
             | Action::ChooseSymbol
             | Action::Annotate
-            | Action::Check
             | Action::Highlight
             | Action::Show(_) => {}
             _ => return false,

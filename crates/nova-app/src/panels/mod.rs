@@ -135,6 +135,11 @@ impl NovaApp {
                     entry(ui, actions, update, "F8", Action::UpdateBoard);
                 }
             });
+            if on_board {
+                ui.menu_button(&texts.design, |ui| {
+                    entry(ui, actions, &texts.check, "", Action::Check);
+                });
+            }
             if !on_sheet {
                 return;
             }
@@ -304,13 +309,7 @@ impl NovaApp {
                 (&texts.check, "", Action::Check),
                 (&texts.fit, "Home", Action::ZoomToFit),
             ] {
-                let mut button = ui.button(name);
-                if !key.is_empty() {
-                    button = button.on_hover_text(key);
-                }
-                if button.clicked() {
-                    actions.push(action);
-                }
+                action_button(ui, actions, name, key, action);
             }
             if let Tool::Label { name, kind } = &tool {
                 ui.separator();
@@ -362,6 +361,23 @@ fn is_same_tool(a: &Tool, b: &Tool) -> bool {
     }
 }
 
+/// A button of the row above a drawing, with the keys that do the same.
+pub(crate) fn action_button(
+    ui: &mut egui::Ui,
+    actions: &mut Vec<Action>,
+    name: &str,
+    keys: &str,
+    action: Action,
+) {
+    let mut button = ui.button(name);
+    if !keys.is_empty() {
+        button = button.on_hover_text(shortcut_text(ui.ctx(), keys));
+    }
+    if button.clicked() {
+        actions.push(action);
+    }
+}
+
 /// One line of a menu. The keys are shown as this system writes them.
 fn entry(ui: &mut egui::Ui, actions: &mut Vec<Action>, name: &str, keys: &str, action: Action) {
     let mut button = Button::new(name);
@@ -374,7 +390,7 @@ fn entry(ui: &mut egui::Ui, actions: &mut Vec<Action>, name: &str, keys: &str, a
 }
 
 /// `Ctrl+S` as `⌘S` on a Mac.
-pub(crate) fn shortcut_text(ctx: &egui::Context, keys: &str) -> String {
+fn shortcut_text(ctx: &egui::Context, keys: &str) -> String {
     let Some(rest) = keys.strip_prefix("Ctrl+") else {
         return keys.to_string();
     };

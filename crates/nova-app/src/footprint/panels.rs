@@ -8,7 +8,7 @@ use nova_core::reference::natural_cmp;
 use nova_layout::{Piece, PieceId};
 
 use crate::app::{Action, NovaApp, Page};
-use crate::panels::{choose_grid, shortcut_text};
+use crate::panels::{action_button, choose_grid};
 
 use super::fields::{kind_name, rows_of, shape_name};
 use super::{FootprintPage, TOOLS, ToolKind};
@@ -75,13 +75,7 @@ impl NovaApp {
             let (texts, buttons) = (&self.texts.actions, &self.texts.buttons);
             let repeat = format!("{}…", self.texts.footprint.repeat);
             let mut button = |ui: &mut egui::Ui, name: &str, key: &str, action| {
-                let mut button = ui.button(name);
-                if !key.is_empty() {
-                    button = button.on_hover_text(shortcut_text(ui.ctx(), key));
-                }
-                if button.clicked() {
-                    actions.push(action);
-                }
+                action_button(ui, actions, name, key, action);
             };
             button(ui, &texts.rotate, "R", Action::Rotate);
             button(ui, &texts.flip, "F", Action::Flip);

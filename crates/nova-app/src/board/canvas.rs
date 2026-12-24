@@ -39,6 +39,9 @@ impl NovaApp {
         }
         let painter = ui.painter_at(response.rect);
         page.paint(&painter, self.gesture);
+        if let Some(faults) = &page.faults {
+            faults.paint(&painter, &page.view, self.cursor);
+        }
         page.paint_plan(&painter, document.editor.project(), self.cursor);
         if page.editor.is_routing() {
             let at = response.rect.left_bottom() + Vec2::new(8.0, -8.0);
@@ -204,7 +207,7 @@ impl BoardPage {
 }
 
 /// Writes on the drawing, right of and above a place.
-fn say(painter: &egui::Painter, at: Pos2, text: &str, color: Color32) {
+pub(super) fn say(painter: &egui::Painter, at: Pos2, text: &str, color: Color32) {
     let font = FontId::proportional(13.0);
     let text = painter.layout_no_wrap(text.to_string(), font, color);
     let area = Align2::LEFT_BOTTOM.anchor_size(at, text.size());

@@ -524,6 +524,13 @@ fn pictures_of_the_board() {
     write(&mut window, "board-route.png");
     point_at(&mut window, mm(24, 32));
     write(&mut window, "board-clash.png");
+    press(&mut window, Key::Escape);
+    put_narrow_track(&mut window);
+    button(&mut window, "Check");
+    write(&mut window, "board-check.png");
+    button(&mut window, NARROW);
+    point_at(&mut window, mm(5, 20));
+    write(&mut window, "board-problem.png");
 }
 
 /// Points at a place without a click.
@@ -667,4 +674,87 @@ fn a_figure_is_drawn_by_dragging() {
     let drawings = &project(&window).board.drawings;
     let drawing = drawings.values().next().expect("the line");
     assert_eq!(drawing.plane, Plane::Ink(Side::Top));
+}
+
+/// Puts a track that is too narrow on the back.
+fn put_narrow_track(window: &mut Window) {
+    let track = Track {
+        from: mm(5, 20),
+        to: mm(8, 20),
+        width: MM / 20,
+        layer: Layer::Bottom,
+        net: Some("OUT".into()),
+    };
+    let command = Command::Add(id(9), Object::Track(track));
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.execute("Narrow", vec![command]).unwrap();
+    window.run();
+}
+
+const NARROW: &str = "Too narrow: track (OUT), 0.05mm of 0.15mm";
+const OPEN: &str = "Not connected: R1.1 (IN) and R2.1 (IN)";
+
+#[test]
+fn the_check_of_the_board_lists_problems_and_goes_there() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    put_narrow_track(&mut window);
+    assert!(!shows(&window, "Problems"));
+    button(&mut window, "Check");
+    assert!(shows(&window, OPEN));
+    button(&mut window, NARROW);
+    assert_eq!(selected(&window), [item(9)]);
+    assert_eq!(editor(&window).layer(), Layer::Bottom);
+    // It is in the middle, and large enough to be seen.
+    let ends = [mm(5, 20), mm(8, 20)].map(|end| screen(&window, end));
+    assert!(ends[1].x - ends[0].x > 50.0, "{ends:?}");
+    let canvas = window.get_by_label("Board drawing").rect();
+    let middle = ends[0] + (ends[1] - ends[0]) / 2.0;
+    assert!((middle - canvas.center()).length() < 2.0, "{middle:?}");
+}
+
+#[test]
+fn the_problems_follow_the_board() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Check");
+    assert!(!shows(&window, NARROW));
+    put_narrow_track(&mut window);
+    assert!(shows(&window, NARROW));
+    command(&mut window, Key::Z);
+    assert!(!shows(&window, NARROW));
+    // Those of the sheet are others.
+    button(&mut window, "Show schematic");
+    assert!(!shows(&window, "Problems"));
+}
+
+#[test]
+fn problems_of_one_kind_are_listed() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    put_narrow_track(&mut window);
+    button(&mut window, "Check");
+    (window.get_by_role_and_label(Role::ComboBox, "Kind")).click();
+    window.run();
+    button(&mut window, "Width (1)");
+    assert!(shows(&window, NARROW));
+    assert!(!shows(&window, OPEN));
+    // Without any of that kind all of them are listed again.
+    command(&mut window, Key::Z);
+    assert!(shows(&window, OPEN));
+}
+
+#[test]
+fn a_problem_ends_a_route_that_is_begun() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    put_narrow_track(&mut window);
+    button(&mut window, "Check");
+    press(&mut window, Key::X);
+    click(&mut window, mm(12, 10));
+    assert!(editor(&window).is_routing());
+    button(&mut window, NARROW);
+    assert!(!editor(&window).is_routing());
+    assert_eq!(last_step(&window), Some("Narrow"));
+    assert_eq!(selected(&window), [item(9)]);
 }

@@ -113,6 +113,8 @@ problems:
   none: No problems found
   one: 1 problem found
   many: "{count} problems found"
+  # In the list of kinds, for those of every kind.
+  all: All
 
 # The highlighted net.
 net:
