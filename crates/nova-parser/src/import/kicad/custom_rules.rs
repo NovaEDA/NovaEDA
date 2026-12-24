@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use nova_core::{CustomRule, Kind, LandKind, Layer, Project, Quantity, Span, Which};
+use nova_core::{CustomRule, Footprint, Kind, LandKind, Layer, Project, Quantity, Span, Which};
 
 use super::conditions::{self, AREAS, Asked, CLASSES, Case, NETS, Names, PAD_TYPES, PADS, Work};
 use super::{children, find, list, word};
@@ -42,8 +42,10 @@ pub(super) fn read(
     let text = format!("(rules {}\n)", lines.collect::<Vec<_>>().join("\n"));
     let root = sexpr::parse(&text)?;
     let items = list(&root).map_or(&[][..], |(_, items)| items);
+    let footprints = project.libraries.footprints.iter();
     let mut reader = Reader {
         project,
+        footprints: footprints.map(|own| (&*own.name, own)).collect(),
         kinds,
         layers: project.board.copper().collect(),
         room,
@@ -70,6 +72,7 @@ const MOST_NAMES: usize = 10_000;
 
 struct Reader<'p> {
     project: &'p Project,
+    footprints: HashMap<&'p str, &'p Footprint>,
     kinds: &'p HashMap<&'p str, &'p str>,
     layers: Vec<Layer>,
     /// What the names of all rules can take, as a few words can stand for very
@@ -291,7 +294,7 @@ impl Reader<'_> {
         let all = self.project.board.parts.values();
         for part in all.filter(|part| parts.has(&part.reference)) {
             let footprint = part.footprint.as_deref();
-            let footprint = footprint.and_then(|name| self.project.libraries.footprint(name));
+            let footprint = footprint.and_then(|name| self.footprints.get(name));
             // Whether there are some that are wanted and some that are not.
             let mut numbers: BTreeMap<&str, [bool; 2]> = BTreeMap::new();
             let lands = footprint.map_or(&[][..], |footprint| &footprint.lands);
