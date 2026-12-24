@@ -1,5 +1,6 @@
 //! Figures that symbols, footprints and boards are drawn with.
 
+use crate::text::text_width;
 use crate::units::Point;
 
 /// How far the straight pieces of a curve may be from it, in nanometers.
@@ -268,6 +269,37 @@ fn pieces(radius: f64, sweep: f64) -> usize {
     (quarters * (quarter / step).ceil().clamp(1.0, 64.0)) as usize
 }
 
+/// The point that is so far right of and below another one, if both are turned
+/// counter-clockwise about that one by an angle in millidegrees.
+///
+/// # Examples
+///
+/// ```
+/// use nova_core::{Point, beside};
+///
+/// let at = Point { x: 10, y: 10 };
+/// // What was right of it is above it after a quarter turn.
+/// assert_eq!(beside(at, 90_000, 5, 0), Point { x: 10, y: 5 });
+/// ```
+pub fn beside(point: Point, turn: u32, x: i64, y: i64) -> Point {
+    let (right, down) = match turn {
+        0 => (x, y),
+        90_000 => (y, x.saturating_neg()),
+        180_000 => (x.saturating_neg(), y.saturating_neg()),
+        270_000 => (y.saturating_neg(), x),
+        _ => {
+            let (sin, cos) = (f64::from(turn) / 1000.0).to_radians().sin_cos();
+            let (x, y) = (x as f64, y as f64);
+            let (right, down) = (x * cos + y * sin, y * cos - x * sin);
+            (right.round() as i64, down.round() as i64)
+        }
+    };
+    Point {
+        x: point.x.saturating_add(right),
+        y: point.y.saturating_add(down),
+    }
+}
+
 /// Which point of a text its position is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Align {
@@ -297,6 +329,34 @@ pub struct Text {
 }
 
 impl Text {
+    /// The size that a font must have for the capital letters to be as high
+    /// as they are to be.
+    pub fn line_size(&self) -> i64 {
+        // Those of most fonts are seven tenths of their size.
+        (self.size as f64 / 0.7) as i64
+    }
+
+    /// The corners around the text: around what is drawn if it says something.
+    /// They are about right for any font.
+    pub fn corners(&self) -> [Point; 4] {
+        let line = self.line_size();
+        let width = text_width(&self.text, line);
+        let left = match self.align {
+            Align::Left => 0,
+            Align::Middle => -width / 2,
+            Align::Right => -width,
+        };
+        // Some letters go below the line that the others stand on.
+        let (top, bottom) = (-self.size / 2, self.size / 2 + line / 5);
+        [
+            (left, top),
+            (left + width, top),
+            (left + width, bottom),
+            (left, bottom),
+        ]
+        .map(|(x, y)| beside(self.at, self.turn, x, y))
+    }
+
     /// The text after what it is a part of was mirrored left to right, if
     /// `flip`, and then turned. It is never upside down and its letters are
     /// not mirrored, so that it can be read.

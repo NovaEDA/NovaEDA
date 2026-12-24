@@ -7,7 +7,7 @@
 //! |---|---|
 //! | `model` | The project, its schematic and its board |
 //! | `library` | Symbols, footprints and modules |
-//! | `edit` | Commands that change a design, with undo and redo |
+//! | `edit` | Commands that change a design, with undo and redo, and a pen |
 //!
 //! [`units`] and [`reference`](mod@reference) are helpers that all of them use.
 //! [`check_design`] finds mistakes in a design, [`nets()`] says what the
@@ -27,6 +27,7 @@ mod model;
 mod nets;
 pub mod reference;
 mod slabs;
+mod text;
 pub mod units;
 
 pub use annotate::{annotate, annotation_commands};
@@ -36,9 +37,11 @@ pub use compare::{
     merge_boards, merge_schematics,
 };
 pub use connect::{Groups, PointIndex};
-pub use edit::{Command, CommandError, History, Object};
+pub use edit::{Command, CommandError, History, Object, Pen, PenKind, Steps};
 pub use erc::{erc, netlist_errors};
-pub use geometry::{Align, Arc, Area, Contour, Corner, Ink, InkShape, Size, Text, arc_points};
+pub use geometry::{
+    Align, Arc, Area, Contour, Corner, Ink, InkShape, Size, Text, arc_points, beside,
+};
 pub use library::{
     Direction, Entry, Field, Footprint, Group, Hole, Land, LandKind, LandShape, Link, LinkKind,
     Module, ModuleLibrary, Order, Pin, PinKind, PlaceError, Shape, SymbolInfo, SymbolLibrary,
@@ -49,6 +52,7 @@ pub use model::{
 };
 pub use nets::{Net, NetPin, nets};
 pub use slabs::slabs;
+pub use text::text_width;
 pub use units::Point;
 
 /// The identifier of an object in a design. It stays the same when the object
