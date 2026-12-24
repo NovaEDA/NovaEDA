@@ -401,6 +401,11 @@ setup:
   used: "Something is still on {name}"
   no_name: A class needs a name
   taken: "There is a class {name} already"
+  making: Making
+  thickness: Thickness of the board
+  # How much smaller than a pad the opening for the solder paste is, on each side.
+  paste: Paste inside of pads
+  open_vias: No mask on vias
 
 # The popup that shows what the board lacks of the schematic.
 update:

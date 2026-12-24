@@ -98,7 +98,7 @@ texts! {
     setup: SetupTexts {
         ask, title, board, layers, limits, clearance, width, via, drill, ring, hole_gap,
         hole_clearance, edge_clearance, mask, defaults, add, remove, unnamed, name, nets,
-        nets_hint, no_layers, used, no_name, taken,
+        nets_hint, no_layers, used, no_name, taken, making, thickness, paste, open_vias,
     }
     symbols: Symbols { title, search, nothing, footprint }
     details: DetailTexts {

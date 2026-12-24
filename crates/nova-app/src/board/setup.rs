@@ -1,7 +1,7 @@
 //! The popup with the layers and the rules of the board.
 
 use eframe::egui::{self, Key, ScrollArea};
-use nova_core::{Board, Command, Layer, Limits, NetClass, Rules, Sizes};
+use nova_core::{Board, Command, Layer, Limits, Making, NetClass, Rules, Sizes};
 use nova_layout::Step;
 
 use super::fields::layer_name;
@@ -26,6 +26,8 @@ pub(crate) struct Setup {
 enum Page {
     /// The layers, and what nothing goes below.
     Board,
+    /// How the board is made.
+    Making,
     /// Nets that no class has.
     Defaults,
     /// The class with this place in the list.
@@ -160,6 +162,7 @@ impl Setup {
             }
         };
         line(ui, Page::Board, &words.board);
+        line(ui, Page::Making, &words.making);
         line(ui, Page::Defaults, &words.defaults);
         ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
             for (number, class) in self.rules.classes.iter().enumerate() {
@@ -187,6 +190,12 @@ impl Setup {
                     for (title, limit) in limit_rows(&mut rules.limits.clone(), words) {
                         rows.length(title, *limit);
                     }
+                }
+                Page::Making => {
+                    let making = &rules.making;
+                    rows.length(&words.thickness, making.thickness);
+                    rows.length(&words.paste, making.paste);
+                    rows.flag(&words.open_vias, making.open_vias);
                 }
                 Page::Defaults => put_sizes(&mut rows, &rules.defaults, words),
                 Page::Class(number) => {
@@ -226,6 +235,13 @@ impl Setup {
                     *limit = form.gap()?;
                 }
                 self.rules.limits = limits;
+            }
+            Page::Making => {
+                self.rules.making = Making {
+                    thickness: form.size()?,
+                    paste: form.gap()?,
+                    open_vias: form.flag(),
+                };
             }
             Page::Defaults => self.rules.defaults = read_sizes(&mut form, texts)?,
             Page::Class(number) => {

@@ -13,8 +13,9 @@ use eframe::egui::{Key, Role};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nova_app::NovaApp;
 use nova_core::{
-    Command, Contour, Drawing, Footprint, Id, Ink, InkShape, Joint, Land, Layer, NetClass, Object,
-    Part, PlacedSymbol, Plane, Point, Project, Rules, Side, Size, Sizes, Text, Track, Via, Zone,
+    Command, Contour, Drawing, Footprint, Id, Ink, InkShape, Joint, Land, Layer, Making, NetClass,
+    Object, Part, PlacedSymbol, Plane, Point, Project, Rules, Side, Size, Sizes, Text, Track, Via,
+    Zone,
 };
 use nova_layout::{BoardEditor, BoardItem, BoardTool, Film};
 use nova_parser::parser::fp_parser::save_fp;
@@ -818,6 +819,28 @@ fn the_board_is_set_up() {
     command(&mut window, Key::Z);
     assert_eq!(project(&window).board.layers, 2);
     assert_eq!(project(&window).board.rules, Rules::default());
+}
+
+#[test]
+fn it_is_said_how_the_board_is_made() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Board setup…");
+    button(&mut window, "Making");
+    retype(&mut window, "Thickness of the board", "0");
+    button(&mut window, "OK");
+    assert!(is_dialog_open(&window));
+    retype(&mut window, "Thickness of the board", "0.8");
+    retype(&mut window, "Paste inside of pads", "0.05");
+    button(&mut window, "No mask on vias");
+    button(&mut window, "OK");
+    assert!(!is_dialog_open(&window));
+    let making = Making {
+        thickness: 800_000,
+        paste: 50_000,
+        open_vias: true,
+    };
+    assert_eq!(project(&window).board.rules.making, making);
 }
 
 #[test]
