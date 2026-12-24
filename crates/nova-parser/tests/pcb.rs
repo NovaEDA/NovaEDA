@@ -1,7 +1,7 @@
 use std::fs;
 
 use nova_core::{
-    Barred, Board, Caption, InkShape, Joint, Layer, Plane, Point, Side, Size, Sizes, Via,
+    Barred, Board, Caption, InkShape, Joint, Layer, Making, Plane, Point, Side, Size, Sizes, Via,
 };
 use nova_parser::parser::pcb_parser::{parse_pcb, parse_pcb_str, save_pcb, serialize_pcb};
 use nova_parser::parser::sexpr::FileError;
@@ -33,6 +33,7 @@ fn full() -> String {
         "(limits :clearance 0.1mm :width 0.1mm :via 0.4mm :drill 0.2mm :ring 0.1mm \
          :hole-gap 0.25mm :hole-clearance 0.2mm :edge-clearance 0.25mm :mask 0.05mm)"
             .into(),
+        "(making :thickness 1mm :paste 0.03mm :vias open)".into(),
         "(outline :points 0mm 0mm 40mm 0mm over 45mm 10mm 40mm 20mm 0mm 20mm)".into(),
         format!("(cut \"{}\" :from 5mm 5mm :to 6mm 6mm)", id(1)),
         format!(
@@ -114,6 +115,12 @@ fn everything_on_a_board_is_read_and_written_as_it_was() {
     };
     assert_eq!(power, expected);
     assert_eq!(board.rules.limits.edge_clearance, 250_000);
+    let making = Making {
+        thickness: 1_000_000,
+        paste: 30_000,
+        open_vias: true,
+    };
+    assert_eq!(board.rules.making, making);
     let outline = board.outline.as_ref().unwrap();
     assert!(outline.corners[1].over.is_some() && board.cuts.len() == 1);
 
@@ -219,6 +226,8 @@ fn rejects_mistakes() {
         ("(layers 33)".into(), "2 to 32"),
         ("(layers 4) (layers 4)".into(), "only once"),
         ("(limits :clearance -1mm)".into(), "negative"),
+        ("(making :thickness 0mm)".into(), "more than zero"),
+        ("(making :vias shut)".into(), "covered, open"),
         ("(defaults :width 0mm)".into(), "more than zero"),
         ("(class \"a\" :width 1mm)".into(), "needs `:nets`"),
         (
@@ -250,7 +259,9 @@ fn rejects_mistakes() {
             "`:side` and `:layer`",
         ),
         (
-            format!("(drawing \"{ID1}\" :side top :net \"A\" :from 0mm 0mm :to 1mm 1mm :width 1mm)"),
+            format!(
+                "(drawing \"{ID1}\" :side top :net \"A\" :from 0mm 0mm :to 1mm 1mm :width 1mm)"
+            ),
             "unexpected `:net`",
         ),
         ("(rail)".into(), "unknown"),
@@ -268,9 +279,14 @@ fn rejects_mistakes() {
 
 #[test]
 fn a_rule_that_is_not_there_is_the_usual_one() {
-    let text = board("(limits :width 0.2mm) (defaults :via 0.7mm)");
+    let text = board("(limits :width 0.2mm) (defaults :via 0.7mm) (making :paste 0.1mm)");
     let rules = parse_pcb_str(&text).unwrap().rules;
     let usual = Board::default().rules;
+    assert_eq!(
+        (rules.making.paste, rules.making.thickness),
+        (100_000, 1_600_000)
+    );
+    assert!(!rules.making.open_vias);
     assert_eq!((rules.limits.width, rules.defaults.via), (200_000, 700_000));
     assert_eq!(rules.limits.clearance, usual.limits.clearance);
     assert_eq!(rules.defaults.drill, usual.defaults.drill);

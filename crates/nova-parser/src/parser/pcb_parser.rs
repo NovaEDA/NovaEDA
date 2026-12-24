@@ -16,6 +16,7 @@
 //! | `defaults` | The sizes of tracks and vias, and the clearance around them |
 //! | `class` | Other sizes for the nets whose names are in `:nets` |
 //! | `limits` | What nothing may go below |
+//! | `making` | How thick it is, and what the solder mask and the paste leave out |
 //! | `outline` | The line the board is cut along: two corners or `:points` |
 //! | `cut` | What is cut out inside of it, or another board beside it |
 //! | `part` | A part, with the nets of its lands and the place of its reference |
@@ -36,8 +37,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
 use nova_core::{
-    Barred, Caption, Contour, Drawing, Hole, Joint, Keepout, Layer, Limits, NetClass, Plane, Rules,
-    Sizes, Via, Zone,
+    Barred, Caption, Contour, Drawing, Hole, Joint, Keepout, Layer, Limits, Making, NetClass,
+    Plane, Rules, Sizes, Via, Zone,
 };
 use uuid::Uuid;
 
@@ -65,6 +66,20 @@ keywords! {
         Lands => "lands",
         Fill => "fill",
         Parts => "parts",
+    }
+}
+
+/// What the solder mask does with vias.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum OnVias {
+    Covered,
+    Open,
+}
+
+keywords! {
+    OnVias {
+        Covered => "covered",
+        Open => "open",
     }
 }
 
@@ -101,7 +116,7 @@ pub fn parse_pcb_str(text: &str) -> Result<Board, FileError> {
     form.end()?;
 
     let mut board = Board::default();
-    let (mut layers, mut defaults, mut limits) = (None, None, None);
+    let (mut layers, mut defaults, mut limits, mut making) = (None, None, None, None);
     let mut ids = Ids::default();
     for node in lists {
         let mut item = Form::new(node)?;
@@ -110,6 +125,7 @@ pub fn parse_pcb_str(text: &str) -> Result<Board, FileError> {
             "layers" => set_once(&mut layers, layer_count(form)?, node)?,
             "defaults" => set_once(&mut defaults, default_sizes(form)?, node)?,
             "limits" => set_once(&mut limits, read_limits(form)?, node)?,
+            "making" => set_once(&mut making, read_making(form)?, node)?,
             "class" => board.rules.classes.push(class(form)?),
             "outline" => set_once(&mut board.outline, contour(form)?, node)?,
             "cut" => {
@@ -143,6 +159,7 @@ pub fn parse_pcb_str(text: &str) -> Result<Board, FileError> {
     board.layers = layers.unwrap_or(board.layers);
     board.rules.defaults = defaults.unwrap_or_default();
     board.rules.limits = limits.unwrap_or_default();
+    board.rules.making = making.unwrap_or_default();
     Ok(board)
 }
 
@@ -300,6 +317,36 @@ fn limits_node(mut limits: Limits) -> Node<'static> {
     let limits = labelled(&mut limits);
     let parts = limits.map(|(label, limit)| [Node::atom(label), Node::length(*limit)]);
     Node::list("limits", parts.into_iter().flatten())
+}
+
+fn read_making(form: &mut Form) -> Result<Making, ParseError> {
+    let mut making = Making::default();
+    if form.has(":thickness") {
+        making.thickness = positive(form, ":thickness")?;
+    }
+    if form.has(":paste") {
+        making.paste = length(form, ":paste")?;
+    }
+    if form.has(":vias") {
+        making.open_vias = form.word::<OnVias>(":vias")? == OnVias::Open;
+    }
+    Ok(making)
+}
+
+fn making_node(making: &Making) -> Node<'static> {
+    let vias = match making.open_vias {
+        true => OnVias::Open,
+        false => OnVias::Covered,
+    };
+    let parts = [
+        Node::atom(":thickness"),
+        Node::length(making.thickness),
+        Node::atom(":paste"),
+        Node::length(making.paste),
+        Node::atom(":vias"),
+        Node::atom(vias.as_str()),
+    ];
+    Node::list("making", parts)
 }
 
 fn part(form: &mut Form) -> Result<Part, ParseError> {
@@ -590,6 +637,7 @@ pub fn serialize_pcb(board: &Board) -> Result<String, FileError> {
         defaults,
         classes,
         limits,
+        making,
     } = &board.rules;
     if board.layers != Board::LEAST_LAYERS {
         let count = Node::atom(board.layers.to_string());
@@ -603,6 +651,9 @@ pub fn serialize_pcb(board: &Board) -> Result<String, FileError> {
     }
     if *limits != Limits::default() {
         sexpr::write_line(&limits_node(*limits), &mut text);
+    }
+    if *making != Making::default() {
+        sexpr::write_line(&making_node(making), &mut text);
     }
     if let Some(outline) = &board.outline {
         sexpr::write_line(&Node::list("outline", contour_parts(outline)), &mut text);

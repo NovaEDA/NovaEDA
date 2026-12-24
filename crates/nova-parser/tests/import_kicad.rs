@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use nova_core::{
     Align, Barred, Caption, Contour, InkShape, Joint, LabelKind, LandKind, LandShape, Layer,
-    Limits, Net, NetClass, Part, Plane, Point, Shape, Side, Size, Sizes, Text, Via, check_design,
-    erc, is_inside, nets,
+    Limits, Making, Net, NetClass, Part, Plane, Point, Shape, Side, Size, Sizes, Text, Via,
+    check_design, erc, is_inside, nets,
 };
 use nova_parser::import::{ImportedDesign, import_design, save_design};
 use nova_parser::parser::project::open_project;
@@ -481,7 +481,8 @@ fn takes_over_a_board() {
 
 const COPPER: &str = r#"(kicad_pcb (version 20240108)
   (layers (0 "F.Cu" signal) (1 "In1.Cu" signal) (2 "In2.Cu" power) (31 "B.Cu" signal) (36 "B.SilkS" user))
-  (setup (pad_to_mask_clearance 0.07))
+  (general (thickness 0.8))
+  (setup (pad_to_mask_clearance 0.07) (pad_to_paste_clearance -0.02) (tenting none))
   (net 0 "") (net 1 "GND") (net 2 "/A")
   (footprint "Mine:U" (layer "F.Cu") (at 10 10 90)
     (property "Reference" "U1" (at 0 -2 90) (layer "F.SilkS") (effects (font (size 0.9 0.8) (thickness 0.1))))
@@ -546,6 +547,12 @@ fn takes_over_the_copper_of_a_board() {
     let net = |name: &str| Some(name.to_string());
 
     assert_eq!((board.layers, board.rules.limits.mask), (4, 70_000));
+    let making = Making {
+        thickness: 800_000,
+        paste: 20_000,
+        open_vias: true,
+    };
+    assert_eq!(board.rules.making, making);
     let part = |reference: &str| {
         let mut parts = board.parts.values();
         parts.find(|part| part.reference == reference).unwrap()

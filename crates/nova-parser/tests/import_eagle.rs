@@ -505,7 +505,7 @@ const COPPER: &str = r#"<plain>
   <param name="msDrill" value="0.25mm"/><param name="rvViaOuter" value="0.25"/>
   <param name="rlMinViaOuter" value="0.2mm"/><param name="rlMaxViaOuter" value="20mil"/>
   <param name="mdCopperDimension" value="0.5mm"/><param name="mdDrill" value="0.3mm"/>
-  <param name="mlMinStopFrame" value="0.06mm"/><param name="slThermalIsolate" value="0.25mm"/>
+  <param name="mlMinStopFrame" value="0.06mm"/><param name="mlMinCreamFrame" value="0.01mm"/><param name="slThermalIsolate" value="0.25mm"/>
 </designrules>
 <elements>
   <element name="R1" library="my" package="R0603" value="10k" x="10" y="5" rot="R90"/>
@@ -669,6 +669,7 @@ fn takes_over_the_rules_of_a_board() {
         ..Limits::default()
     };
     assert_eq!(rules.limits, limits);
+    assert_eq!(rules.making.paste, 10_000);
     let defaults = Sizes {
         clearance: 152_400,
         via: 700_000,

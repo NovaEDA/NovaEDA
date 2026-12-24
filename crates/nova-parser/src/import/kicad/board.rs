@@ -9,7 +9,7 @@ use nova_core::{
 
 use super::footprints::{Seen, angle, footprint, layer, pen, short_name};
 use super::names::board_net_name;
-use super::{children, curve, effects, find, is_filled, list, number, pair, rules, word};
+use super::{children, curve, effects, find, is_filled, is_yes, list, number, pair, rules, word};
 use crate::import::build::board::{Footprints, add_tracks, caption, cut};
 use crate::import::build::{
     EMPTY_ZONE, Ids, MASK_DRAWING, Notes, ODD_DRAWING, clean, clean_number, length, point,
@@ -115,6 +115,15 @@ impl Reader<'_> {
         if let Some(setup) = find(items, "setup") {
             let mask = measure(setup, "pad_to_mask_clearance")?;
             self.board.rules.limits.mask = mask.unwrap_or_default().max(0);
+            let paste = measure(setup, "pad_to_paste_clearance")?;
+            let making = &mut self.board.rules.making;
+            making.paste = paste.map_or(0, |wider| wider.saturating_neg().max(0));
+            making.open_vias = leaves_vias_open(setup);
+        }
+        if let Some(general) = find(items, "general") {
+            let thickness = measure(general, "thickness")?;
+            let making = &mut self.board.rules.making;
+            making.thickness = thickness.filter(|own| *own > 0).unwrap_or(making.thickness);
         }
         let classes = children(items, "net_class");
         rules::add_classes(classes.map(|(_, items)| items), &mut self.board.rules)
@@ -431,4 +440,17 @@ impl Reader<'_> {
         self.board.parts.insert(id, part);
         Ok(())
     }
+}
+
+/// Whether the solder mask leaves out the vias on both sides. Newer files say
+/// which sides cover them, and older ones how they are plotted.
+fn leaves_vias_open(setup: &[Node]) -> bool {
+    if let Some(sides) = find(setup, "tenting") {
+        return !["front", "back"]
+            .iter()
+            .any(|side| sides.iter().any(|node| word(node) == Some(side)) || is_yes(sides, side));
+    }
+    let plot = find(setup, "pcbplotparams").and_then(|plot| find(plot, "viasonmask"));
+    let is_open = plot.and_then(|plot| word(plot.first()?));
+    matches!(is_open, Some("yes" | "true"))
 }
