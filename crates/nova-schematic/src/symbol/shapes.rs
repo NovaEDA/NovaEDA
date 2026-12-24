@@ -1,19 +1,6 @@
 //! What is done to a single shape of a symbol.
 
-use nova_core::{Direction, Point, Shape};
-
-/// The shape with its points moved.
-pub(super) fn map_shape(shape: &Shape, point: &dyn Fn(Point) -> Point) -> Shape {
-    let mut shape = shape.clone();
-    match &mut shape {
-        Shape::Box { from, to } | Shape::Stroke { from, to } => {
-            *from = point(*from);
-            *to = point(*to);
-        }
-        Shape::Pin(pin) => pin.at = point(pin.at),
-    }
-    shape
-}
+use nova_core::{Direction, Shape};
 
 /// The direction after a quarter turn counter-clockwise.
 pub(super) fn turned(toward: Direction) -> Direction {
@@ -39,6 +26,10 @@ pub(super) fn name_of(shape: &Shape) -> String {
     match shape {
         Shape::Box { .. } => "box".to_string(),
         Shape::Stroke { .. } => "line".to_string(),
+        Shape::Arc { .. } => "arc".to_string(),
+        Shape::Circle { .. } => "circle".to_string(),
+        Shape::Polygon { .. } => "polygon".to_string(),
+        Shape::Text(_) => "text".to_string(),
         Shape::Pin(pin) => format!("pin {}", pin.number),
     }
 }

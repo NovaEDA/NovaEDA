@@ -8,10 +8,10 @@ use std::collections::BTreeSet;
 use nova_core::{PlacedSymbol, Point, Shape, SymbolInfo};
 
 use crate::draw::{around, shape_items, title_items};
-use crate::pick::distance;
+use crate::pick::{distance, is_inside};
 use crate::{Drawing, GRID, Layer, snap};
 
-use shapes::{is_number, map_shape, mirrored, name_of, turned};
+use shapes::{is_number, mirrored, name_of, turned};
 
 pub use tool::SymbolTool;
 
@@ -195,7 +195,7 @@ impl SymbolEditor {
     pub fn move_selection(&mut self, by: Point) {
         let by = snap(by, self.step());
         self.change_selected("Move", |shape| {
-            map_shape(shape, &|point| Point {
+            shape.map(|point| Point {
                 x: point.x.saturating_add(by.x),
                 y: point.y.saturating_add(by.y),
             })
@@ -211,12 +211,14 @@ impl SymbolEditor {
         }
         let pivot = self.pivot();
         self.change_selected("Rotate", |shape| {
-            let mut shape = map_shape(shape, &|point| Point {
+            let mut shape = shape.map(|point| Point {
                 x: pivot.x.saturating_add(point.y.saturating_sub(pivot.y)),
                 y: pivot.y.saturating_sub(point.x.saturating_sub(pivot.x)),
             });
-            if let Shape::Pin(pin) = &mut shape {
-                pin.toward = turned(pin.toward);
+            match &mut shape {
+                Shape::Pin(pin) => pin.toward = turned(pin.toward),
+                Shape::Text(text) => *text = text.turned(90_000, false),
+                _ => {}
             }
             shape
         });
@@ -231,12 +233,14 @@ impl SymbolEditor {
         }
         let pivot = self.pivot();
         self.change_selected("Flip", |shape| {
-            let mut shape = map_shape(shape, &|point| Point {
+            let mut shape = shape.map(|point| Point {
                 x: pivot.x.saturating_sub(point.x.saturating_sub(pivot.x)),
                 y: point.y,
             });
-            if let Shape::Pin(pin) = &mut shape {
-                pin.toward = mirrored(pin.toward);
+            match &mut shape {
+                Shape::Pin(pin) => pin.toward = mirrored(pin.toward),
+                Shape::Text(text) => *text = text.turned(0, true),
+                _ => {}
             }
             shape
         });
@@ -281,6 +285,8 @@ impl SymbolEditor {
                     Shape::Pin(_) if near <= tolerance => 0,
                     _ if near <= tolerance => 1,
                     Shape::Box { from, to } if is_within(point, *from, *to) => 2,
+                    Shape::Circle { at, radius, .. } if is_near(point, *at, *radius) => 2,
+                    Shape::Polygon { contour, .. } if is_inside(point, &contour.points()) => 2,
                     _ => return None,
                 };
                 Some(((rank, near), index))
@@ -482,6 +488,12 @@ impl SymbolEditor {
             flip: false,
         }
     }
+}
+
+/// Whether a point is no further than `radius` from another one.
+fn is_near(point: Point, at: Point, radius: i64) -> bool {
+    let (x, y) = (point.x.abs_diff(at.x), point.y.abs_diff(at.y));
+    (x as f64).hypot(y as f64) <= radius as f64
 }
 
 fn is_within(point: Point, a: Point, b: Point) -> bool {

@@ -105,11 +105,29 @@ fn content(drawing: &Drawing) -> String {
                 circle(&mut content, place(*center), length(*radius));
                 content.push_str(if *filled { "b\n" } else { "s\n" });
             }
+            Figure::Path {
+                points,
+                closed,
+                filled,
+            } => {
+                for (index, point) in points.iter().enumerate() {
+                    let (x, y) = place(*point);
+                    let (space, operator) = if index == 0 { ("", "m") } else { (" ", "l") };
+                    let _ = write!(content, "{space}{x:.2} {y:.2} {operator}");
+                }
+                content.push_str(match (points.is_empty(), closed, filled) {
+                    (true, _, _) => "",
+                    (_, _, true) => " b\n",
+                    (_, true, false) => " s\n",
+                    (_, false, false) => " S\n",
+                });
+            }
             Figure::Text {
                 at,
                 text,
                 size,
                 anchor,
+                turn,
             } => {
                 let text = readable(text);
                 let wide = text::width(&text, *size);
@@ -119,13 +137,27 @@ fn content(drawing: &Drawing) -> String {
                     Anchor::End => wide,
                 };
                 let (x, y) = place(*at);
-                let x = x - length(shift);
-                let size = length(*size);
+                let (shift, size) = (length(shift), length(*size));
                 let text = encode(&text);
-                let _ = writeln!(
-                    content,
-                    "BT /F1 {size:.2} Tf {x:.2} {y:.2} Td ({text}) Tj ET"
-                );
+                let _ = match turn {
+                    0 => {
+                        let x = x - shift;
+                        writeln!(
+                            content,
+                            "BT /F1 {size:.2} Tf {x:.2} {y:.2} Td ({text}) Tj ET"
+                        )
+                    }
+                    _ => {
+                        let (sin, cos) = (f64::from(*turn) / 1000.0).to_radians().sin_cos();
+                        let (x, y) = (x - shift * cos, y - shift * sin);
+                        writeln!(
+                            content,
+                            "BT /F1 {size:.2} Tf {cos:.4} {sin:.4} {:.4} {cos:.4} {x:.2} {y:.2} \
+                             Tm ({text}) Tj ET",
+                            -sin
+                        )
+                    }
+                };
             }
         }
     }

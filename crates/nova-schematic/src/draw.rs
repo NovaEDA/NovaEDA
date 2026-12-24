@@ -4,7 +4,8 @@ use std::collections::HashMap;
 
 use nova_core::reference::natural_cmp;
 use nova_core::{
-    Direction, Id, Label, LabelKind, PlacedSymbol, Point, PointIndex, Project, Shape, SymbolInfo,
+    Align, Area, Direction, Id, Label, LabelKind, PlacedSymbol, Point, PointIndex, Project, Shape,
+    SymbolInfo, arc_points,
 };
 
 use crate::text;
@@ -90,7 +91,16 @@ pub enum Figure {
         /// Whether the inside is filled.
         filled: bool,
     },
-    /// A line of level text.
+    /// Straight lines from point to point.
+    Path {
+        /// The points.
+        points: Vec<Point>,
+        /// Whether the last one leads back to the first.
+        closed: bool,
+        /// Whether the inside is filled.
+        filled: bool,
+    },
+    /// A line of text.
     Text {
         /// A point on the line the letters stand on.
         at: Point,
@@ -100,6 +110,8 @@ pub enum Figure {
         size: i64,
         /// Which point of the text `at` is.
         anchor: Anchor,
+        /// Rotation about `at` in millidegrees, counter-clockwise.
+        turn: u32,
     },
 }
 
@@ -121,11 +133,16 @@ impl Figure {
                 offset(*center, -radius, -radius),
                 offset(*center, *radius, *radius),
             ),
+            Figure::Path { points, .. } => {
+                let area = Area::around(points.iter().copied());
+                area.map_or_else(Default::default, |area| (area.from, area.to))
+            }
             Figure::Text {
                 at,
                 text,
                 size,
                 anchor,
+                turn,
             } => {
                 let width = text::width(text, *size);
                 let left = match anchor {
@@ -133,10 +150,14 @@ impl Figure {
                     Anchor::Middle => width / 2,
                     Anchor::End => width,
                 };
-                (
-                    offset(*at, -left, -size),
-                    offset(*at, width - left, size / 4),
-                )
+                let (right, top, bottom) = (width - left, -size, size / 4);
+                if *turn == 0 {
+                    return (offset(*at, -left, top), offset(*at, right, bottom));
+                }
+                let corners = [(-left, top), (right, top), (right, bottom), (-left, bottom)];
+                let corners = corners.map(|(x, y)| beside(*at, *turn, x, y));
+                let area = Area::around(corners).expect("there are four corners");
+                (area.from, area.to)
             }
         }
     }
@@ -196,6 +217,15 @@ fn offset(point: Point, x: i64, y: i64) -> Point {
         x: point.x.saturating_add(x),
         y: point.y.saturating_add(y),
     }
+}
+
+/// The point that is so far right of and below another one, if both are turned
+/// counter-clockwise about that one.
+fn beside(point: Point, turn: u32, x: i64, y: i64) -> Point {
+    let (sin, cos) = (f64::from(turn) / 1000.0).to_radians().sin_cos();
+    let (x, y) = (x as f64, y as f64);
+    let (right, down) = (x * cos + y * sin, y * cos - x * sin);
+    offset(point, right.round() as i64, down.round() as i64)
 }
 
 /// Draws the whole schematic: wires, symbols, dots, labels and marks.
@@ -310,15 +340,11 @@ fn junctions(project: &Project, pin_ends: &[Point]) -> Vec<Point> {
 /// quarter turns, but a symbol at another angle is still drawn there.
 fn shown(symbol: &PlacedSymbol, point: Point) -> Point {
     symbol.place(point).unwrap_or_else(|| {
-        let angle = (f64::from(symbol.turn) / 1000.0).to_radians();
-        let (sin, cos) = angle.sin_cos();
-        let x = if symbol.flip { -point.x } else { point.x } as f64;
-        let y = point.y as f64;
-        offset(
-            symbol.at,
-            (x * cos + y * sin).round() as i64,
-            (y * cos - x * sin).round() as i64,
-        )
+        let x = match symbol.flip {
+            true => point.x.saturating_neg(),
+            false => point.x,
+        };
+        beside(symbol.at, symbol.turn, x, point.y)
     })
 }
 
@@ -381,6 +407,49 @@ pub(crate) fn shape_items(
             let figure = Figure::Line {
                 from: shown(symbol, *from),
                 to: shown(symbol, *to),
+            };
+            push(items, id, Layer::Symbol, figure);
+        }
+        Shape::Arc { from, over, to } => {
+            let [from, over, to] = [from, over, to].map(|point| shown(symbol, *point));
+            let figure = Figure::Path {
+                points: arc_points(from, over, to),
+                closed: false,
+                filled: false,
+            };
+            push(items, id, Layer::Symbol, figure);
+        }
+        Shape::Circle { at, radius, filled } => {
+            let figure = Figure::Circle {
+                center: shown(symbol, *at),
+                radius: *radius,
+                filled: *filled,
+            };
+            push(items, id, Layer::Symbol, figure);
+        }
+        Shape::Polygon { contour, filled } => {
+            let figure = Figure::Path {
+                points: contour.map(|point| shown(symbol, point)).points(),
+                closed: true,
+                filled: *filled,
+            };
+            push(items, id, Layer::Symbol, figure);
+        }
+        Shape::Text(text) => {
+            let at = shown(symbol, text.at);
+            let text = text.turned(symbol.turn, symbol.flip);
+            let figure = Figure::Text {
+                // Its middle is at the point, and it stands half its height
+                // below that.
+                at: beside(at, text.turn, 0, text.size / 2),
+                text: text.text,
+                size: text.size,
+                anchor: match text.align {
+                    Align::Left => Anchor::Start,
+                    Align::Middle => Anchor::Middle,
+                    Align::Right => Anchor::End,
+                },
+                turn: text.turn,
             };
             push(items, id, Layer::Symbol, figure);
         }
@@ -476,6 +545,7 @@ fn text_figure(at: Point, text: String, size: i64, anchor: Anchor) -> Figure {
         text,
         size,
         anchor,
+        turn: 0,
     }
 }
 

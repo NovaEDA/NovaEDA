@@ -88,13 +88,40 @@ pub fn to_svg(drawing: &Drawing) -> String {
                     "<circle cx=\"{x}\" cy=\"{y}\" r=\"{r}\" stroke=\"{color}\" fill=\"{fill}\"/>"
                 )
             }
+            Figure::Path {
+                points,
+                closed,
+                filled,
+            } => {
+                let points: Vec<String> = (points.iter())
+                    .map(|point| {
+                        let (x, y) = at(*point);
+                        format!("{x},{y}")
+                    })
+                    .collect();
+                let name = if *closed { "polygon" } else { "polyline" };
+                let fill = if *filled { color.as_str() } else { "none" };
+                let points = points.join(" ");
+                writeln!(
+                    svg,
+                    "<{name} points=\"{points}\" stroke=\"{color}\" fill=\"{fill}\"/>"
+                )
+            }
             Figure::Text {
                 at: position,
                 text,
                 size,
                 anchor,
+                turn,
             } => {
                 let (x, y) = at(*position);
+                let turned = match turn {
+                    0 => String::new(),
+                    _ => {
+                        let degrees = f64::from(*turn) / 1000.0;
+                        format!(" transform=\"rotate(-{degrees} {x} {y})\"")
+                    }
+                };
                 let size = mm(*size);
                 let anchor = match anchor {
                     Anchor::Start => "start",
@@ -105,7 +132,7 @@ pub fn to_svg(drawing: &Drawing) -> String {
                 writeln!(
                     svg,
                     "<text x=\"{x}\" y=\"{y}\" font-size=\"{size}\" fill=\"{color}\" \
-                     text-anchor=\"{anchor}\">{text}</text>"
+                     text-anchor=\"{anchor}\"{turned}>{text}</text>"
                 )
             }
         };
