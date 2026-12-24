@@ -6,6 +6,7 @@ mod gerber;
 mod pack;
 mod picture;
 mod read;
+mod tables;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -18,6 +19,7 @@ use crate::{Bore, Island, Owner, fill};
 pub use pack::{PackError, pack, unpack};
 pub use picture::{Form, Picture, Piece, Role, Sheet};
 pub use read::{Plot, PlotKind, Plotted, ReadError, read_plot};
+pub use tables::{bom_csv, positions_csv};
 
 /// Holes that are drilled at once.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +34,19 @@ pub struct Drilling {
     pub bores: Vec<Bore>,
 }
 
+/// What a file for the factory is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Content {
+    /// A picture of the board.
+    Sheet(Sheet),
+    /// The holes, in as many files as there are kinds of them.
+    Holes,
+    /// The bill of materials.
+    Bom,
+    /// Where the parts go.
+    Positions,
+}
+
 /// All that a board is made from.
 #[derive(Debug, Clone)]
 pub struct Fabrication<'p> {
@@ -44,6 +59,7 @@ pub struct Fabrication<'p> {
     pub nets: Vec<String>,
     /// What is missing or cannot be made as it is shown.
     pub notes: Vec<String>,
+    project: &'p Project,
     /// How many layers of copper there are.
     layers: usize,
     /// The reference and the footprint of each part.
@@ -125,6 +141,7 @@ impl<'p> Fabrication<'p> {
             pictures: picture::pictures(project, &metal, &fills, &parts),
             nets: metal.nets,
             notes,
+            project,
             layers,
             parts,
         }
@@ -149,18 +166,56 @@ impl<'p> Fabrication<'p> {
         drill::drill(self, drilling)
     }
 
-    /// The names and the content of all files, one for each picture and then
-    /// one for each kind of hole. `name` is what their names begin with.
-    pub fn files(&self, name: &str) -> Vec<(String, String)> {
-        let pictures = self.pictures.iter().map(|picture| {
-            let end = gerber::file_end(picture.sheet, self.layers);
-            (format!("{name}-{end}"), self.gerber(picture))
-        });
-        let drillings = self.drillings.iter().map(|drilling| {
-            let end = drill::file_end(drilling, self.layers);
-            (format!("{name}-{end}"), self.drill(drilling))
-        });
-        pictures.chain(drillings).collect()
+    /// What there can be files about, in the order in which they are made.
+    pub fn contents(&self) -> Vec<Content> {
+        let sheets = self.pictures.iter().map(|picture| picture.sheet);
+        let lists = [Content::Holes, Content::Bom, Content::Positions];
+        sheets.map(Content::Sheet).chain(lists).collect()
+    }
+
+    /// The names of the files and what is in them, of all that are wanted.
+    /// `name` is what the names begin with.
+    pub fn files(&self, name: &str, is_wanted: impl Fn(Content) -> bool) -> Vec<(String, String)> {
+        let name = file_start(name);
+        let mut files = Vec::new();
+        for content in self.contents().into_iter().filter(|own| is_wanted(*own)) {
+            match content {
+                Content::Sheet(sheet) => {
+                    let pictures = self.pictures.iter().filter(|own| own.sheet == sheet);
+                    files.extend(pictures.map(|picture| {
+                        let end = gerber::file_end(sheet, self.layers);
+                        (format!("{name}-{end}"), self.gerber(picture))
+                    }));
+                }
+                Content::Holes => files.extend(self.drillings.iter().map(|drilling| {
+                    let end = drill::file_end(drilling, self.layers);
+                    (format!("{name}-{end}"), self.drill(drilling))
+                })),
+                Content::Bom => files.push((format!("{name}-bom.csv"), bom_csv(self.project))),
+                Content::Positions => {
+                    files.push((format!("{name}-positions.csv"), positions_csv(self.project)));
+                }
+            }
+        }
+        files
+    }
+}
+
+/// What the names of files begin with. The name of a project can have anything
+/// in it, also what leads to another folder.
+fn file_start(name: &str) -> String {
+    let name = name.trim();
+    let is_dots = name.chars().all(|letter| letter == '.');
+    let known = |letter: char| {
+        letter.is_alphanumeric()
+            || matches!(letter, '-' | '_' | ' ')
+            || (letter == '.' && !is_dots && !name.contains(".."))
+    };
+    match name.is_empty() {
+        true => "board".to_string(),
+        false => (name.chars())
+            .map(|letter| if known(letter) { letter } else { '_' })
+            .collect(),
     }
 }
 

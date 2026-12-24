@@ -7,7 +7,9 @@ use nova_core::{
     Align, Area, Caption, Contour, Corner, Drawing, Footprint, Hole, Id, Ink, InkShape, Land,
     LandKind, LandShape, Layer, Part, Plane, Point, Project, Side, Size, Text, Track, Via, Zone,
 };
-use nova_layout::fab::{Fabrication, Form, Plot, PlotKind, Sheet, pack, read_plot, unpack};
+use nova_layout::fab::{
+    Content, Fabrication, Form, Plot, PlotKind, Sheet, pack, read_plot, unpack,
+};
 
 const MM: i64 = 1_000_000;
 
@@ -224,6 +226,11 @@ fn is_near_edge(plot: &[(bool, &Form)], point: Point) -> bool {
     })
 }
 
+/// Whether a file is a picture or about holes, and not a list.
+fn is_drawn(content: Content) -> bool {
+    matches!(content, Content::Sheet(_) | Content::Holes)
+}
+
 #[test]
 fn what_is_read_from_the_files_is_what_was_drawn() {
     let project = project();
@@ -236,7 +243,7 @@ fn what_is_read_from_the_files_is_what_was_drawn() {
     }
     wanted.push(Sheet::Edge);
     assert_eq!(sheets, wanted);
-    let files = fab.files("demo");
+    let files = fab.files("demo", is_drawn);
     for (picture, (name, text)) in fab.pictures.iter().zip(&files) {
         let plot = read_plot(name, text).unwrap();
         assert_eq!(plot.kind, PlotKind::Sheet(picture.sheet), "{name}");
@@ -319,7 +326,7 @@ fn pads_are_open_and_have_paste_on_their_side() {
 
 #[test]
 fn a_gerber_file_says_what_is_on_it() {
-    let files = Fabrication::new(&project()).files("demo");
+    let files = Fabrication::new(&project()).files("demo", is_drawn);
     let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
     let wanted = [
         "demo-copper-top.gtl",
@@ -381,12 +388,12 @@ fn a_gerber_file_says_what_is_on_it() {
     // The upper side leads over a point above it, to the right.
     assert!(edge.contains("G75*\n") && edge.contains("G02*\nX30000000Y0I15000000J-"));
     // Nothing changes from one time to the next.
-    assert_eq!(files, Fabrication::new(&project()).files("demo"));
+    assert_eq!(files, Fabrication::new(&project()).files("demo", is_drawn));
 }
 
 #[test]
 fn a_drill_file_lists_its_tools_and_places() {
-    let files = Fabrication::new(&project()).files("demo");
+    let files = Fabrication::new(&project()).files("demo", is_drawn);
     let plated = file(&files, "-plated.drl");
     for part in [
         "M48\n",
@@ -454,7 +461,7 @@ fn what_cannot_be_made_is_said() {
         assert!(notes.contains(note), "{notes}");
     }
     assert!(
-        fab.files("a")
+        fab.files("a", is_drawn)
             .iter()
             .all(|(name, _)| !name.contains("outline"))
     );
@@ -463,7 +470,7 @@ fn what_cannot_be_made_is_said() {
     let empty = Fabrication::new(&project);
     assert!(
         empty
-            .files("a")
+            .files("a", is_drawn)
             .iter()
             .all(|(_, text)| text.ends_with("M02*\n"))
     );
@@ -641,7 +648,7 @@ fn corners_are_kept_round() {
     );
     outline.corners[2].at = t(110, 10);
     project.board.outline = Some(outline);
-    let files = Fabrication::new(&project).files("a");
+    let files = Fabrication::new(&project).files("a", is_drawn);
     assert_eq!(file(&files, ".gko").matches("G02*").count(), 1);
 }
 
@@ -677,9 +684,77 @@ fn a_small_file_cannot_ask_for_too_much() {
     let error = read_plot("a.gtl", &(text + "M02*\n")).unwrap_err();
     assert!(error.what.contains("too much"), "{error}");
 
+    // None of something, but very often.
+    for count in ["X4000000000Y0", "X0Y4000000000"] {
+        let own = format!("%SR{count}I0J0*%\nX0Y0D03*\n%SR*%\nM02*\n");
+        let error = read_plot("a.gtl", &format!("{head}{own}")).unwrap_err();
+        assert!(error.what.contains(count), "{error}");
+    }
+
+    // A form with holes that is made again and again.
+    let mut text = format!("{head}%AMRINGS*");
+    for number in 0..400 {
+        text += &format!("1,1,1.0,{number},0*1,0,0.5,{number},0*");
+    }
+    text += "%\n";
+    for tool in 11..2000 {
+        text += &format!("%ADD{tool}RINGS*%\n");
+    }
+    let error = read_plot("a.gtl", &(text + "M02*\n")).unwrap_err();
+    assert!(error.what.contains("too much"), "{error}");
+
+    // One line without an end, of which every way is a whole turn.
+    let mut text = format!("{head}G75*\nG02*\nX0Y0D02*\n");
+    text += &"X0Y0I900000000J0D01*\n".repeat(200_000);
+    let error = read_plot("a.gtl", &(text + "M02*\n")).unwrap_err();
+    assert!(error.what.contains("too much"), "{error}");
+
     for count in ["9223372036854775807", "4611686018427387904", "1e300"] {
         let own = format!("%AMBOX*4,1,{count},0,0,1,0,1,1,0,0,0*%\n%ADD11BOX*%\nM02*\n");
         let error = read_plot("a.gtl", &format!("{head}{own}")).unwrap_err();
         assert!(error.what.contains("BOX"), "{error}");
+    }
+}
+
+#[test]
+fn the_files_that_are_wanted_are_made() {
+    let project = project();
+    let fab = Fabrication::new(&project);
+    let names = |is_wanted: &dyn Fn(Content) -> bool| -> Vec<String> {
+        let files = fab.files("demo", is_wanted).into_iter();
+        files.map(|(name, _)| name).collect()
+    };
+    let top = Content::Sheet(Sheet::Copper(Layer::Top));
+    assert_eq!(names(&|content| content == top), ["demo-copper-top.gtl"]);
+    let lists = names(&|content| !is_drawn(content));
+    assert_eq!(lists, ["demo-bom.csv", "demo-positions.csv"]);
+    assert_eq!(names(&|_| true).len(), names(&is_drawn).len() + 2);
+    assert_eq!(fab.contents().first(), Some(&top));
+
+    // As in the Gerber files `y` grows upward.
+    let files = fab.files("demo", |content| content == Content::Positions);
+    let line = files[0].1.lines().find(|line| line.starts_with("U1"));
+    let at = project
+        .board
+        .parts
+        .values()
+        .find(|part| part.reference == "U1");
+    let up = at.unwrap().at.y / -1_000_000;
+    assert!(line.unwrap().contains(&format!(",{up},")), "{line:?}");
+}
+
+#[test]
+fn the_name_of_a_project_does_not_lead_to_another_folder() {
+    let project = project();
+    let fab = Fabrication::new(&project);
+    for (name, start) in [
+        ("../../etc/x", "______etc_x-"),
+        ("a b\\c:d", "a b_c_d-"),
+        ("", "board-"),
+        ("..", "__-"),
+    ] {
+        for (file, _) in fab.files(name, |_| true) {
+            assert!(file.starts_with(start), "{file}");
+        }
     }
 }

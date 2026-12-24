@@ -34,10 +34,11 @@ pub enum PackError {
 }
 
 /// Puts files, by their names, into a zip file.
-pub fn pack(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+pub fn pack<C: AsRef<[u8]>>(files: &[(String, C)]) -> Vec<u8> {
     let mut packed: Vec<u8> = Vec::new();
     let mut list: Vec<u8> = Vec::new();
     for (name, content) in files {
+        let content = content.as_ref();
         let mut encoder = DeflateEncoder::new(Vec::new(), Compression::best());
         // Writing into memory does not fail.
         let small = (encoder.write_all(content)).and_then(|()| encoder.finish());
