@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crate::reference::natural_cmp;
-use crate::{Point, Project, Side};
+use crate::{Point, Project, Side, whole};
 
 /// A part to buy, with all symbols that need it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -23,9 +23,11 @@ pub struct BomLine {
 }
 
 /// The bill of materials: one line for each part to buy, in the order of their
-/// first references.
+/// first references. Symbols of a sheet that is used several times count each
+/// time.
 pub fn bom(project: &Project) -> Vec<BomLine> {
-    let mut symbols: Vec<_> = project.schematic.symbols.iter().collect();
+    let whole = whole(&project.schematic);
+    let mut symbols: Vec<_> = whole.schematic.symbols.iter().collect();
     symbols.sort_by(|(_, a), (_, b)| natural_cmp(&a.reference, &b.reference));
 
     // What is on the board is what gets assembled.
@@ -88,10 +90,9 @@ pub struct Position {
 pub fn positions(project: &Project) -> Vec<Position> {
     let mut parts: Vec<_> = project.board.parts.values().collect();
     parts.sort_by(|a, b| natural_cmp(&a.reference, &b.reference));
+    let whole = whole(&project.schematic);
     let value = |part: &crate::Part| {
-        let symbol = part
-            .symbol
-            .and_then(|id| project.schematic.symbols.get(&id));
+        let symbol = part.symbol.and_then(|id| whole.schematic.symbols.get(&id));
         symbol.map_or(String::new(), |symbol| symbol.value.clone())
     };
     let positions = parts.into_iter().map(|part| Position {

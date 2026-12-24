@@ -28,6 +28,12 @@ impl Groups {
         }
     }
 
+    /// Adds a thing in a group of its own and returns its number.
+    pub fn add(&mut self) -> usize {
+        self.parents.push(self.parents.len());
+        self.parents.len() - 1
+    }
+
     /// The thing that stands for the group of `item`. It is the same for all
     /// of the group until something else is joined to it.
     pub fn of(&mut self, mut item: usize) -> usize {

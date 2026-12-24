@@ -3,11 +3,13 @@
 use std::collections::HashMap;
 
 use crate::reference::FreeReferences;
-use crate::{Command, Id, Object, Part, PlacedSymbol, Project};
+use crate::{Command, Id, Object, Part, PlacedSymbol, Project, Renaming, whole};
 
 /// The references to give to the symbols that have no number yet, such as
 /// `R?`, or with `all` to every symbol. Only the ones that change are
-/// returned; the project is not changed.
+/// returned; the project is not changed. The IDs are those of the [whole
+/// design](whole()), as a symbol has a reference for each time its sheet is
+/// used.
 ///
 /// Symbols are numbered sheet by sheet in reading order, top to bottom and then
 /// left to right, each with the lowest number free for its prefix. The prefix is that
@@ -24,13 +26,14 @@ pub fn annotate(project: &Project, all: bool) -> Vec<(Id, String)> {
     let unnumbered = |symbol: &PlacedSymbol| {
         all || symbol.reference.is_empty() || symbol.reference.ends_with('?')
     };
-    let symbols = &project.schematic.symbols;
+    let whole = whole(&project.schematic);
+    let symbols = &whole.schematic.symbols;
     let numbered = symbols.values().filter(|symbol| !unnumbered(symbol));
     let mut free = FreeReferences::new(numbered.map(|symbol| symbol.reference.as_str()));
     let mut waiting: Vec<_> = (symbols.iter())
         .filter(|(_, symbol)| unnumbered(symbol))
         .collect();
-    let sheets = project.schematic.sheets.iter().enumerate();
+    let sheets = whole.schematic.sheets.iter().enumerate();
     let places: HashMap<Id, usize> = sheets.map(|(place, sheet)| (sheet.id, place)).collect();
     waiting.sort_by_key(|(id, symbol)| {
         let place = places.get(&symbol.sheet).copied().unwrap_or(usize::MAX);
@@ -72,21 +75,19 @@ pub fn annotation_commands(project: &Project, all: bool) -> Vec<Command> {
             parts_of.entry(symbol).or_default().push((*part_id, part));
         }
     }
+    let mut renaming = Renaming::new(&project.schematic);
     let mut commands = Vec::new();
     for (id, reference) in annotate(project, all) {
-        let Some(symbol) = project.schematic.symbols.get(&id) else {
-            continue;
-        };
-        let mut renamed = symbol.clone();
-        renamed.reference.clone_from(&reference);
-        commands.push(Command::Replace(id, Object::Symbol(renamed)));
+        renaming.set(id, &reference);
         for (part_id, part) in parts_of.remove(&id).unwrap_or_default() {
             let mut renamed = part.clone();
             renamed.reference.clone_from(&reference);
             commands.push(Command::Replace(part_id, Object::Part(renamed)));
         }
     }
-    commands
+    let mut all = renaming.commands();
+    all.append(&mut commands);
+    all
 }
 
 /// The letters a reference starts with, or `U` if there are none.

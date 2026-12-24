@@ -50,6 +50,7 @@ pub fn merge_schematics(
         sheets: whole(sheets, "sheets: they are", found),
         symbols: merge_maps(&base.symbols, &ours.symbols, &theirs.symbols, found),
         wires: merge_maps(&base.wires, &ours.wires, &theirs.wires, found),
+        buses: merge_maps(&base.buses, &ours.buses, &theirs.buses, found),
         labels: merge_maps(&base.labels, &ours.labels, &theirs.labels, found),
         no_connects: merge_maps(
             &base.no_connects,
@@ -57,6 +58,7 @@ pub fn merge_schematics(
             &theirs.no_connects,
             found,
         ),
+        blocks: merge_maps(&base.blocks, &ours.blocks, &theirs.blocks, found),
         sketches: merge_maps(&base.sketches, &ours.sketches, &theirs.sketches, found),
     };
     shared_references(ours, theirs, &design, &mut conflicts);

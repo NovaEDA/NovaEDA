@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use super::objects::{Compared, Outline, Property, Setup};
+use super::objects::{Bus, Compared, Outline, Property, Setup};
 use crate::reference::natural_cmp;
 use crate::{Board, Id, Schematic, Sheet};
 
@@ -70,7 +70,7 @@ impl fmt::Display for Change {
 }
 
 /// Finds what differs between two schematics: sheets first, then symbols,
-/// wires, labels, no-connect marks and drawings, each by name.
+/// wires, buses, labels, no-connect marks, blocks and drawings, each by name.
 pub fn diff_schematics(old: &Schematic, new: &Schematic) -> Vec<Change> {
     let sheets = |schematic: &Schematic| -> BTreeMap<Id, Sheet> {
         let sheets = schematic.sheets.iter();
@@ -80,8 +80,11 @@ pub fn diff_schematics(old: &Schematic, new: &Schematic) -> Vec<Change> {
     diff_maps(&sheets(old), &sheets(new), &mut changes);
     diff_maps(&old.symbols, &new.symbols, &mut changes);
     diff_maps(&old.wires, &new.wires, &mut changes);
+    let buses = |all: &Schematic| all.buses.iter().map(|(id, bus)| (*id, Bus(*bus))).collect();
+    diff_maps(&buses(old), &buses(new), &mut changes);
     diff_maps(&old.labels, &new.labels, &mut changes);
     diff_maps(&old.no_connects, &new.no_connects, &mut changes);
+    diff_maps(&old.blocks, &new.blocks, &mut changes);
     diff_maps(&old.sketches, &new.sketches, &mut changes);
     changes
 }

@@ -3,8 +3,8 @@
 use std::mem;
 
 use crate::{
-    Contour, Dimension, Drawing, Hole, Id, Keepout, Label, NoConnect, Part, PlacedSymbol, Project,
-    Rules, Sheet, Sketch, Track, Via, Wire, Zone,
+    Block, Contour, Dimension, Drawing, Hole, Id, Keepout, Label, NoConnect, Part, PlacedSymbol,
+    Project, Rules, Sheet, Sketch, Track, Via, Wire, Zone,
 };
 
 /// Makes [`Object`] of the kinds of things a design has, and the functions that
@@ -93,10 +93,14 @@ objects! {
     Symbol(PlacedSymbol) in schematic.symbols;
     /// A wire on the schematic.
     Wire(Wire) in schematic.wires;
+    /// A line that stands for several nets.
+    Bus(Wire) in schematic.buses;
     /// A label on the schematic.
     Label(Label) in schematic.labels;
     /// A no-connect mark on the schematic.
     NoConnect(NoConnect) in schematic.no_connects;
+    /// A sheet that is a part of another one.
+    Block(Block) in schematic.blocks;
     /// A text or a figure on the schematic.
     Sketch(Sketch) in schematic.sketches;
     /// A part on the board.
@@ -124,7 +128,8 @@ impl Object {
     pub fn sheet(&self) -> Option<Id> {
         match self {
             Object::Symbol(symbol) => Some(symbol.sheet),
-            Object::Wire(wire) => Some(wire.sheet),
+            Object::Wire(wire) | Object::Bus(wire) => Some(wire.sheet),
+            Object::Block(block) => Some(block.sheet),
             Object::Label(label) => Some(label.sheet),
             Object::NoConnect(mark) => Some(mark.sheet),
             Object::Sketch(sketch) => Some(sketch.sheet),
@@ -136,7 +141,8 @@ impl Object {
     pub fn set_sheet(&mut self, sheet: Id) {
         match self {
             Object::Symbol(symbol) => symbol.sheet = sheet,
-            Object::Wire(wire) => wire.sheet = sheet,
+            Object::Wire(wire) | Object::Bus(wire) => wire.sheet = sheet,
+            Object::Block(block) => block.sheet = sheet,
             Object::Label(label) => label.sheet = sheet,
             Object::NoConnect(mark) => mark.sheet = sheet,
             Object::Sketch(sketch) => sketch.sheet = sheet,
@@ -300,6 +306,8 @@ fn label(object: &Object) -> String {
     let (kind, reference) = match object {
         Object::Symbol(symbol) => ("symbol", symbol.reference.as_str()),
         Object::Wire(_) => ("wire", ""),
+        Object::Bus(_) => ("bus", ""),
+        Object::Block(block) => ("block", block.name.as_str()),
         Object::Label(label) => ("label", label.name.as_str()),
         Object::NoConnect(_) => ("no-connect mark", ""),
         Object::Part(part) => ("part", part.reference.as_str()),
@@ -411,6 +419,14 @@ fn change_name(old: &Object, new: &Object) -> String {
             }
         }
         (Object::Wire(_), Object::Wire(_)) => "Move wire".into(),
+        (Object::Bus(_), Object::Bus(_)) => "Move bus".into(),
+        (Object::Block(a), Object::Block(b)) => {
+            if a.clone().moved_to(b.at) == *b {
+                format!("Move {}", label(old))
+            } else {
+                edit()
+            }
+        }
         (Object::Label(a), Object::Label(b)) => {
             if a.name == b.name && a.kind == b.kind {
                 format!("Move {}", label(old))

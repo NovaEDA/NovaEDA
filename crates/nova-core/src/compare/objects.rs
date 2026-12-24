@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 
 use crate::units::{Point, format_deg, format_mm};
 use crate::{
-    Barred, Board, Caption, Contour, Dimension, Drawing, Hole, Ink, InkShape, Joint, Keepout,
-    Label, LabelKind, NoConnect, Part, PlacedSymbol, Plane, Rules, Sheet, Side, Size, Sketch,
-    Track, Via, Wire, Zone,
+    Barred, Block, BlockPin, Board, Caption, Contour, Dimension, Drawing, Hole, Ink, InkShape,
+    Joint, Keepout, Label, LabelKind, NoConnect, Part, PlacedSymbol, Plane, Rules, Sheet, Side,
+    Size, Sketch, Track, Via, Wire, Zone,
 };
 
 /// The name of a property and its value, if it has one.
@@ -102,6 +102,7 @@ fn kind_text(kind: LabelKind) -> &'static str {
         LabelKind::Global => "global",
         LabelKind::Power => "power",
         LabelKind::Ground => "ground",
+        LabelKind::Port => "port",
     }
 }
 
@@ -207,6 +208,112 @@ impl Compared for Wire {
             ("from", Some(point_text(self.from))),
             ("to", Some(point_text(self.to))),
         ]
+    }
+}
+
+/// A line that stands for several nets.
+#[derive(Clone, PartialEq)]
+pub(super) struct Bus(pub(super) Wire);
+
+impl Compared for Bus {
+    fn name(&self) -> String {
+        "bus".to_string()
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        self.0.properties()
+    }
+}
+
+impl Compared for Block {
+    const NAMED_BY: Option<&'static str> = Some("name");
+
+    fn name(&self) -> String {
+        format!("block {}", self.name)
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        let size = format!(
+            "{} {}",
+            format_mm(self.size.width),
+            format_mm(self.size.height)
+        );
+        let references: Vec<&str> = self.references.values().map(String::as_str).collect();
+        let given = Some(references.join(" ")).filter(|text| !text.is_empty());
+        vec![
+            ("name", Some(self.name.clone())),
+            ("sheet", Some(self.file.clone())),
+            ("at", Some(point_text(self.at))),
+            ("size", Some(size)),
+            ("pins", Some(pins_text(&self.pins))),
+            ("references", given),
+        ]
+    }
+
+    fn merge(&self, base: Option<&Self>, theirs: &Self, messages: &mut Vec<String>) -> Self {
+        let name = merge_property(
+            "name",
+            base.map(|base| &base.name),
+            &self.name,
+            &theirs.name,
+            String::clone,
+            messages,
+        );
+        let file = merge_property(
+            "sheet",
+            base.map(|base| &base.file),
+            &self.file,
+            &theirs.file,
+            String::clone,
+            messages,
+        );
+        // The pins are where the block is.
+        let frame = |block: &Self| (block.at, block.size, block.pins.clone());
+        let base_frame = base.map(frame);
+        let (ours_frame, theirs_frame) = (frame(self), frame(theirs));
+        let picked = match &base_frame {
+            Some(base) => pick(base, &ours_frame, &theirs_frame),
+            None => (ours_frame == theirs_frame).then_some(&ours_frame),
+        };
+        if picked.is_none() {
+            messages.push("it is drawn differently in ours and theirs".to_string());
+        }
+        let (at, size, pins) = picked.unwrap_or(&ours_frame).clone();
+        let mut references = std::collections::BTreeMap::new();
+        let keys: std::collections::BTreeSet<_> = (self.references.keys())
+            .chain(theirs.references.keys())
+            .collect();
+        for key in keys {
+            let (ours, theirs) = (self.references.get(key), theirs.references.get(key));
+            let old = base.map(|base| base.references.get(key));
+            let reference = merge_property(
+                "reference",
+                old.as_ref(),
+                &ours,
+                &theirs,
+                |reference| reference.cloned().unwrap_or("none".to_string()),
+                messages,
+            );
+            references.extend(reference.map(|reference| (key.clone(), reference.clone())));
+        }
+        Block {
+            sheet: self.sheet,
+            file,
+            name,
+            at,
+            size,
+            pins,
+            references,
+        }
+    }
+}
+
+fn pins_text(pins: &[BlockPin]) -> String {
+    let pins = pins.iter();
+    let pins = pins.map(|pin| format!("{} at {}", pin.name, point_text(pin.at)));
+    match pins.collect::<Vec<_>>().join(", ") {
+        text if text.is_empty() => "none".to_string(),
+        text => text,
     }
 }
 

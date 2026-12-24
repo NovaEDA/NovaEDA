@@ -12,6 +12,8 @@ pub use board::{
 pub use dimension::{Dimension, Measure};
 pub use project::{Libraries, Project};
 pub use rules::{Limits, Making, NetClass, Rules, Sizes};
+pub(crate) use schematic::hashed_id;
 pub use schematic::{
-    FIRST_SHEET, Label, LabelKind, NoConnect, PlacedSymbol, Schematic, Sheet, Sketch, Wire,
+    Block, BlockPin, FIRST_SHEET, Label, LabelKind, NoConnect, PlacedSymbol, Schematic, Sheet,
+    Sketch, Wire,
 };
