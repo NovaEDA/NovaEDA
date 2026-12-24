@@ -117,7 +117,7 @@ impl Default for Making {
 impl Rules {
     /// The class that has a net of this name, if one has.
     pub fn class_of(&self, net: &str) -> Option<&NetClass> {
-        (self.classes.iter()).find(|class| class.nets.iter().any(|name| is_match(name, net)))
+        (self.classes.iter()).find(|class| class.nets.iter().any(|name| is_name_like(name, net)))
     }
 
     /// How the copper of a net is drawn.
@@ -128,7 +128,14 @@ impl Rules {
 
 /// Whether a name is like the pattern, in which `*` stands for any letters and
 /// `?` for one.
-pub(super) fn is_match(pattern: &str, name: &str) -> bool {
+///
+/// # Examples
+///
+/// ```
+/// assert!(nova_core::is_name_like("GND*", "GNDA"));
+/// assert!(!nova_core::is_name_like("GND?", "GND"));
+/// ```
+pub fn is_name_like(pattern: &str, name: &str) -> bool {
     let (mut pattern, mut name) = (pattern.chars(), name.chars());
     // Where to go on if what follows the last `*` is not like the name.
     let mut last_star = None;
@@ -179,11 +186,11 @@ mod tests {
             ("*a*b", "xaxbxa", false),
             ("**x", "x", true),
         ] {
-            assert_eq!(is_match(pattern, name), expected, "{pattern} {name}");
+            assert_eq!(is_name_like(pattern, name), expected, "{pattern} {name}");
         }
         // Many stars do not make it slow.
         let stars = "*a".repeat(200) + "b";
-        assert!(!is_match(&stars, &"a".repeat(2_000)));
+        assert!(!is_name_like(&stars, &"a".repeat(2_000)));
     }
 
     #[test]

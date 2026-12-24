@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::Layer;
-use super::rules::is_match;
+use super::rules::is_name_like;
 
 /// A rule for some of the copper and the holes of a board. It counts instead
 /// of what the classes and the limits say.
@@ -241,7 +241,7 @@ impl Which {
 
 /// Whether one of the names is wanted, and none of them is not.
 fn is_called(wanted: &[String], names: &[&str]) -> bool {
-    let is_like = |pattern: &str| names.iter().any(|name| is_match(pattern, name));
+    let is_like = |pattern: &str| names.iter().any(|name| is_name_like(pattern, name));
     let (mut is_one, mut is_any) = (false, true);
     for pattern in wanted {
         match pattern.strip_prefix('!') {
