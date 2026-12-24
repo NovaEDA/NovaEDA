@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use nova_core::{
-    Area, Board, Id, Kind, Layer, NetClass, Quantity, Rules, Sizes, Span, Thing, is_inside,
+    Area, Board, Id, Kind, Layer, NetClass, Project, Quantity, Rules, Sizes, Span, Thing, Which,
+    is_inside,
 };
 
 use super::{Layers, Owner};
@@ -86,6 +87,8 @@ pub(crate) struct Demands {
     areas: Vec<Named>,
     /// The custom rules that say something about a quantity.
     about: BTreeMap<Quantity, Vec<usize>>,
+    /// Whether some of them are only for single pads.
+    is_about_pads: bool,
 }
 
 impl Demands {
@@ -109,7 +112,12 @@ impl Demands {
                 blob,
             }
         });
+        let mut which = rules
+            .custom
+            .iter()
+            .flat_map(|rule| [&rule.one, &rule.other]);
         Demands {
+            is_about_pads: which.any(Which::is_about_pads),
             areas: areas.collect(),
             rules: rules.clone(),
             layers: board.copper().collect(),
@@ -178,6 +186,7 @@ impl Demands {
             net,
             class: class.map(|class| &*class.name),
             part: None,
+            pad: None,
             areas: self.names(&areas),
         };
         self.case(&thing, class)
@@ -350,7 +359,7 @@ fn with_span(usual: Demand, span: Span) -> Demand {
 /// rules share one.
 pub(super) struct Cases<'p> {
     demands: &'p Demands,
-    board: &'p Board,
+    project: &'p Project,
     nets: &'p [&'p str],
     /// The class of each net.
     classes: Vec<Option<&'p NetClass>>,
@@ -362,14 +371,15 @@ pub(super) struct Cases<'p> {
 #[derive(PartialEq, Eq, Hash)]
 struct Alike {
     net: Option<u32>,
-    about: Option<(Kind, Option<Id>, Vec<usize>)>,
+    about: Option<(Kind, Option<Id>, Option<usize>, Vec<usize>)>,
 }
 
 impl<'p> Cases<'p> {
-    pub(super) fn new(demands: &'p Demands, board: &'p Board, nets: &'p [&'p str]) -> Self {
+    pub(super) fn new(demands: &'p Demands, project: &'p Project, nets: &'p [&'p str]) -> Self {
+        let board = &project.board;
         Cases {
             demands,
-            board,
+            project,
             nets,
             classes: nets.iter().map(|net| board.rules.class_of(net)).collect(),
             known: HashMap::new(),
@@ -400,23 +410,31 @@ impl<'p> Cases<'p> {
                 Kind::Zone => self.demands.areas_around(blob, layers),
                 _ => self.demands.areas_at(blob, layers),
             };
-            (kind, part, areas)
+            let pad = match owner {
+                Owner::Land(_, number) if self.demands.is_about_pads => Some(number),
+                _ => None,
+            };
+            (kind, part, pad, areas)
         });
         let alike = Alike { net, about };
         if let Some(number) = self.known.get(&alike) {
             return *number;
         }
         let class = net.and_then(|net| self.classes[net as usize]);
-        let (kind, part, areas) = match &alike.about {
-            Some((kind, part, areas)) => (*kind, *part, self.demands.names(areas)),
-            None => (Kind::Track, None, Vec::new()),
+        let (kind, part, pad, areas) = match &alike.about {
+            Some((kind, part, pad, areas)) => (*kind, *part, *pad, self.demands.names(areas)),
+            None => (Kind::Track, None, None, Vec::new()),
         };
-        let part = part.and_then(|part| self.board.parts.get(&part));
+        let part = part.and_then(|part| self.project.board.parts.get(&part));
+        let footprint = part.and_then(|part| part.footprint.as_deref());
+        let footprint = footprint.and_then(|name| self.project.libraries.footprint(name));
+        let pad = pad.and_then(|pad| footprint?.lands.get(pad));
         let thing = Thing {
             kind,
             net: net.map(|net| self.nets[net as usize]),
             class: class.map(|class| &*class.name),
             part: part.map(|part| &*part.reference),
+            pad: pad.map(|pad| &*pad.number),
             areas,
         };
         let number = self.all.len() as u32;

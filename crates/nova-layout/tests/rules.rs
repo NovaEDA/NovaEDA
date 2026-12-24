@@ -230,6 +230,32 @@ fn a_rule_is_for_the_pads_of_a_part() {
 }
 
 #[test]
+fn a_rule_is_for_one_pad_of_a_part() {
+    let mut project = design();
+    let footprint = &mut project.libraries.footprints[0];
+    let mut second = footprint.lands[0].clone();
+    (second.number, second.at) = ("2".into(), at(0, 150));
+    footprint.lands.push(second);
+    let ring = |parts: &str| {
+        let which = Which {
+            parts: vec![parts.into()],
+            ..Which::default()
+        };
+        rule("near", which, Quantity::Clearance, least(100))
+    };
+    let near = |project: &Project| told(project, Rule::Clearance);
+    project.board.rules.custom = vec![ring("U1.2")];
+    let of_two = "Too near: U1.1 (A) and U1.2, 0.5mm of 1mm (rule near)";
+    assert_eq!(near(&project), [of_two]);
+    assert_eq!(told(&project, Rule::UnknownName), [""; 0]);
+    // The other pad has to stay away from no more than before.
+    project.board.rules.custom = vec![ring("U1.3")];
+    assert_eq!(near(&project), [""; 0]);
+    let message = "The rule near is about the part U1.3, which is not there";
+    assert_eq!(told(&project, Rule::UnknownName), [message]);
+}
+
+#[test]
 fn a_rule_says_how_wide_tracks_are() {
     let mut project = design();
     let span = |least, most| Span {

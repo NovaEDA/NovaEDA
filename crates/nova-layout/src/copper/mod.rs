@@ -332,7 +332,7 @@ impl Metal {
             .collect();
 
         let demands = Demands::new(board);
-        let mut cases = Cases::new(&demands, board, &nets.names);
+        let mut cases = Cases::new(&demands, project, &nets.names);
         let copper_cases = copper.iter().map(|copper: &Copper| {
             let Copper {
                 owner,

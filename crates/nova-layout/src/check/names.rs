@@ -33,7 +33,8 @@ pub(super) fn unknown(check: &Check) -> Vec<Fault> {
             ] {
                 for name in wanted {
                     let name = name.strip_prefix('!').unwrap_or(name);
-                    let is_known = known.iter().any(|known| is_name_like(name, known));
+                    let is_known = known.iter().any(|known| is_name_like(name, known))
+                        || (what == "part" && name.contains('.') && has_pad(check, name));
                     if name == "*" || is_known {
                         continue;
                     }
@@ -46,4 +47,18 @@ pub(super) fn unknown(check: &Check) -> Vec<Fault> {
         }
     }
     faults
+}
+
+/// Whether there is a pad such as `U1.3`.
+fn has_pad(check: &Check, name: &str) -> bool {
+    let project = check.project;
+    project.board.parts.values().any(|part| {
+        let footprint = part.footprint.as_deref();
+        let footprint = footprint.and_then(|name| project.libraries.footprint(name));
+        let mut lands = footprint.into_iter().flat_map(|footprint| &footprint.lands);
+        lands.any(|land| {
+            let pad = format!("{}.{}", part.reference, land.number);
+            is_name_like(name, &pad)
+        })
+    })
 }
