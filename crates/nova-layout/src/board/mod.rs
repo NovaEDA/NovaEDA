@@ -86,6 +86,8 @@ pub struct BoardEditor {
     highlight: Option<String>,
     /// What was shown of a route last, as it can take a while to find a way.
     shown: RefCell<Option<(Asked, Preview)>>,
+    /// The same of what was dragged last.
+    last_drag: RefCell<Option<(drag::Asked, Dragged)>>,
 }
 
 /// What the scene was made of.
@@ -150,6 +152,7 @@ impl BoardEditor {
             pivot: None,
             highlight: None,
             shown: RefCell::default(),
+            last_drag: RefCell::default(),
         }
     }
 
@@ -165,6 +168,7 @@ impl BoardEditor {
         self.seen = Seen::new(project);
         self.scene = Scene::new(project, &mut self.filler);
         self.shown.take();
+        self.last_drag.take();
         self.layers = project.board.copper().collect();
         if !self.layers.contains(&self.layer) {
             self.layer = Layer::Top;

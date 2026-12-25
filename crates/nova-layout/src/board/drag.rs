@@ -42,6 +42,16 @@ impl Dragged {
     }
 }
 
+/// All that what is dragged depends on, besides the board.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Asked {
+    by: Point,
+    selection: BTreeSet<BoardItem>,
+    is_trailing: bool,
+    straight_first: bool,
+    mode: RouteMode,
+}
+
 /// One end of a track that is dragged.
 struct End {
     /// Where what leads to the track begins.
@@ -61,8 +71,28 @@ impl BoardEditor {
         if by == Point::default() {
             return Dragged::default();
         }
+        let asked = Asked {
+            by,
+            selection: self.selection.clone(),
+            is_trailing: self.trailing,
+            straight_first: self.straight_first,
+            mode: self.mode,
+        };
+        let mut last = self.last_drag.borrow_mut();
+        if let Some((_, dragged)) = last.as_ref().filter(|(known, _)| *known == asked) {
+            return dragged.clone();
+        }
+        let dragged = self.dragged_by(project, by);
+        *last = Some((asked, dragged.clone()));
+        dragged
+    }
+
+    fn dragged_by(&self, project: &Project, by: Point) -> Dragged {
         let own = match self.dragged_alone().filter(|_| self.trailing) {
-            Some(id) if project.board.tracks.contains_key(&id) => self.slid(project, id, by),
+            Some(id) if project.board.tracks.contains_key(&id) => {
+                let slid = self.slid(project, id, by);
+                slid.map(|slid| slid.or_else(|| self.carried(project, id, by)))
+            }
             Some(id) => Ok(project.board.vias.get(&id).map(|via| {
                 let at = shifted(via.at, by);
                 Shoved {
@@ -124,6 +154,20 @@ impl BoardEditor {
             (Some(BoardItem::Object(id)), None) => Some(id),
             _ => None,
         }
+    }
+
+    /// A track that is moved as it is.
+    fn carried(&self, project: &Project, id: Id, by: Point) -> Option<Shoved> {
+        let track = project.board.tracks.get(&id)?;
+        let track = Track {
+            from: shifted(track.from, by),
+            to: shifted(track.to, by),
+            ..track.clone()
+        };
+        Some(Shoved {
+            tracks: Trails::from([(id, vec![track])]),
+            ..Shoved::default()
+        })
     }
 
     /// A track that goes sideways, and what is connected to it. There is

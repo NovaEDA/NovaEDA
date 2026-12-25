@@ -189,6 +189,43 @@ fn a_dragged_track_pushes_others_aside() {
 }
 
 #[test]
+fn a_track_that_is_free_pushes_others_aside_too() {
+    let mut bench = holding(
+        vec![
+            track("D", mm(15, 25), mm(45, 25)),
+            track("E", mm(3, 27), mm(57, 27)),
+        ],
+        100,
+    );
+    bench.editor.set_mode(RouteMode::Push);
+    drag(&mut bench, mm(0, 2)).unwrap();
+    bench.check();
+    assert_eq!(ends(&bench, "D"), vec![(mm(15, 27), mm(45, 27))]);
+    assert!(is_led(&bench, "E", mm(3, 27), mm(57, 27)));
+    // The pads of `R2` stay.
+    assert!(drag(&mut bench, mm(0, -7)).is_err());
+}
+
+#[test]
+fn what_is_shown_of_a_drag_goes_by_what_is_set() {
+    let mut bench = holding(
+        vec![
+            track("D", mm(15, 25), mm(45, 25)),
+            track("E", mm(3, 27), mm(57, 27)),
+        ],
+        100,
+    );
+    let shown = |bench: &Bench| bench.editor.dragged(&bench.project, mm(0, 2));
+    let alone = shown(&bench);
+    assert_eq!(alone.tracks.len(), 1);
+    assert_eq!(shown(&bench), alone);
+    bench.editor.set_mode(RouteMode::Push);
+    assert!(shown(&bench).has(id(101)));
+    bench.editor.select([BoardItem::Object(id(101))]);
+    assert_eq!(shown(&bench).tracks[&id(101)][0].from.y, 29 * MM);
+}
+
+#[test]
 fn a_dragged_track_does_not_push_parts() {
     // `R2` has pads at 28, 20 and 32, 20.
     let objects = vec![
