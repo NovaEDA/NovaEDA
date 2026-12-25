@@ -2186,6 +2186,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova-sim"
+version = "0.1.0"
+dependencies = [
+ "nova-core",
+]
+
+[[package]]
 name = "nova-vision"
 version = "0.1.0"
 dependencies = [
