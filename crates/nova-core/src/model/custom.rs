@@ -33,6 +33,9 @@ pub struct Which {
     pub kinds: BTreeSet<Kind>,
     /// The names of their nets.
     pub nets: Vec<String>,
+    /// The names of the signals that their nets carry together with another
+    /// one, such as `USB_D` for `USB_D+` and `USB_D-`.
+    pub pairs: Vec<String>,
     /// The names of the classes of their nets.
     pub classes: Vec<String>,
     /// The references of the parts they belong to. With a dot and a number
@@ -102,11 +105,22 @@ pub enum Quantity {
     HoleClearance,
     /// From copper to the edge of the board.
     EdgeClearance,
+    /// Between the tracks of two nets that carry a signal together.
+    PairGap,
+    /// How long the tracks of such nets are where they are not side by side.
+    Uncoupled,
+    /// How long all tracks and vias of a net are.
+    Length,
+    /// How much longer one of two such nets is than the other one.
+    Skew,
+    /// How much longer the longest of all nets that a rule is for is than the
+    /// shortest one.
+    Spread,
 }
 
 impl Quantity {
     /// All of them.
-    pub const ALL: [Quantity; 8] = [
+    pub const ALL: [Quantity; 13] = [
         Quantity::Clearance,
         Quantity::Width,
         Quantity::Via,
@@ -115,6 +129,11 @@ impl Quantity {
         Quantity::HoleGap,
         Quantity::HoleClearance,
         Quantity::EdgeClearance,
+        Quantity::PairGap,
+        Quantity::Uncoupled,
+        Quantity::Length,
+        Quantity::Skew,
+        Quantity::Spread,
     ];
 
     /// What it is called in files, such as `hole-gap`.
@@ -128,13 +147,26 @@ impl Quantity {
             Quantity::HoleGap => "hole-gap",
             Quantity::HoleClearance => "hole-clearance",
             Quantity::EdgeClearance => "edge-clearance",
+            Quantity::PairGap => "pair-gap",
+            Quantity::Uncoupled => "uncoupled",
+            Quantity::Length => "length",
+            Quantity::Skew => "skew",
+            Quantity::Spread => "spread",
         }
     }
 
-    /// Whether it is chosen when something is drawn, so that there is a usual
-    /// one and a most. Of the others there is only a least.
-    pub fn is_chosen(self) -> bool {
-        matches!(self, Quantity::Width | Quantity::Via | Quantity::Drill)
+    /// Whether there is a least, a usual one and a most of it. What is chosen
+    /// when something is drawn has all of them.
+    pub fn has(self) -> [bool; 3] {
+        match self {
+            Quantity::Width
+            | Quantity::Via
+            | Quantity::Drill
+            | Quantity::PairGap
+            | Quantity::Length => [true; 3],
+            Quantity::Uncoupled | Quantity::Skew | Quantity::Spread => [false, false, true],
+            _ => [true, false, false],
+        }
     }
 
     /// Whether it is from one thing to another one.
@@ -195,6 +227,8 @@ pub struct Thing<'t> {
     pub kind: Kind,
     /// Its net.
     pub net: Option<&'t str>,
+    /// The signal that its net carries together with another one.
+    pub pair: Option<&'t str>,
     /// The class of its net.
     pub class: Option<&'t str>,
     /// The reference of the part it belongs to.
@@ -221,6 +255,7 @@ impl Which {
     /// let track = |net| Thing {
     ///     kind: Kind::Track,
     ///     net: Some(net),
+    ///     pair: None,
     ///     class: None,
     ///     part: None,
     ///     pad: None,
@@ -237,6 +272,7 @@ impl Which {
     pub fn has(&self, thing: &Thing) -> bool {
         (self.kinds.is_empty() || self.kinds.contains(&thing.kind))
             && is_called(&self.nets, thing.net.as_slice())
+            && is_called(&self.pairs, thing.pair.as_slice())
             && is_called(&self.classes, thing.class.as_slice())
             && self.has_part(thing)
             && is_called(&self.areas, &thing.areas)
@@ -296,6 +332,7 @@ mod tests {
         Thing {
             kind: Kind::Pad,
             net: Some("VBUS"),
+            pair: Some("USB"),
             class: Some("power"),
             part: Some("U3"),
             pad: Some("17"),
@@ -313,6 +350,7 @@ mod tests {
         let mut which = Which {
             kinds: [Kind::Pad, Kind::Via].into(),
             nets: names(&["GND", "V*"]),
+            pairs: names(&["*"]),
             classes: names(&["power"]),
             parts: names(&["U?"]),
             areas: names(&["BGA"]),
@@ -321,6 +359,7 @@ mod tests {
         for change in [
             |which: &mut Which| which.kinds = [Kind::Track].into(),
             |which: &mut Which| which.nets = names(&["GND"]),
+            |which: &mut Which| which.pairs = names(&["!USB"]),
             |which: &mut Which| which.classes = names(&["signal"]),
             |which: &mut Which| which.parts = names(&["R*"]),
             |which: &mut Which| which.areas = names(&["right"]),

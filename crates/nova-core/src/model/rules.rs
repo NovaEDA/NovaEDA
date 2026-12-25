@@ -29,6 +29,12 @@ pub struct Sizes {
     pub via: i64,
     /// The diameter of the holes in its vias.
     pub drill: i64,
+    /// The width of its tracks where two nets carry a signal together, if that
+    /// is another one.
+    pub pair_width: Option<i64>,
+    /// How far the tracks of two such nets are apart, if it is not as far as
+    /// from others.
+    pub pair_gap: Option<i64>,
 }
 
 impl Default for Sizes {
@@ -38,7 +44,21 @@ impl Default for Sizes {
             width: 250_000,
             via: 600_000,
             drill: 300_000,
+            pair_width: None,
+            pair_gap: None,
         }
+    }
+}
+
+impl Sizes {
+    /// The width of the tracks of two nets that carry a signal together.
+    pub fn width_in_pair(&self) -> i64 {
+        self.pair_width.unwrap_or(self.width)
+    }
+
+    /// How far such tracks are apart.
+    pub fn gap_in_pair(&self) -> i64 {
+        self.pair_gap.unwrap_or(self.clearance)
     }
 }
 

@@ -32,6 +32,7 @@ mod lists;
 mod measure;
 mod model;
 mod nets;
+mod pairs;
 pub mod parallel;
 pub mod reference;
 mod slabs;
@@ -67,6 +68,7 @@ pub use model::{
     Sketch, Span, Thing, Track, Via, Which, Wire, Zone, is_name_like,
 };
 pub use nets::{Net, NetPin, nets, nets_of};
+pub use pairs::{pair_of, pairs};
 pub use slabs::{slabs, slabs_while};
 pub use text::{free_file_name, text_width};
 pub use units::Point;
