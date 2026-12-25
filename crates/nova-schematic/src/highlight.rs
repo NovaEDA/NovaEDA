@@ -72,7 +72,7 @@ impl Editor {
     /// nothing of it is on the shown sheet, a sheet with something is shown.
     pub fn show_net(&mut self, name: &str) -> bool {
         self.highlight_net(name);
-        let Some(net) = self.highlight().map(|shown| shown.net()) else {
+        let Some(net) = self.highlight().map(Highlight::net) else {
             return false;
         };
         let ids = net.pins.iter().map(|pin| &pin.symbol);
