@@ -85,6 +85,7 @@ impl<'a> DesignRules<'a> {
             width: usual.width.max(limits.width),
             via: drill + 2 * length(self.ring(drill as f64 / 1e6)),
             drill,
+            ..usual
         };
     }
 }

@@ -7,13 +7,14 @@ use nova_core::{CustomRule, Kind, Quantity, Span, Which};
 use super::pcb_parser::{from_zero, layer, layer_parts};
 use super::sexpr::{Form, Node, ParseError};
 
-/// The labels of the kinds, nets, classes, parts and areas that a rule is for,
+/// The labels of the kinds, nets, pairs, classes, parts and areas that a rule is for,
 /// and of those that a distance is measured to.
-const LABELS: [[&str; 5]; 2] = [
-    [":kinds", ":nets", ":classes", ":parts", ":areas"],
+const LABELS: [[&str; 6]; 2] = [
+    [":kinds", ":nets", ":pairs", ":classes", ":parts", ":areas"],
     [
         ":to-kinds",
         ":to-nets",
+        ":to-pairs",
         ":to-classes",
         ":to-parts",
         ":to-areas",
@@ -49,7 +50,7 @@ fn label(quantity: Quantity) -> String {
     format!(":{}", quantity.name())
 }
 
-fn which(form: &mut Form, labels: [&str; 5]) -> Result<Which, ParseError> {
+fn which(form: &mut Form, labels: [&str; 6]) -> Result<Which, ParseError> {
     let [kinds, others @ ..] = labels;
     let kinds = form.values(kinds).map_or(&[][..], |(_, nodes)| nodes);
     let kinds = kinds.iter().map(|node| {
@@ -65,15 +66,19 @@ fn which(form: &mut Form, labels: [&str; 5]) -> Result<Which, ParseError> {
         let nodes = form.values(label).map_or(&[][..], |(_, nodes)| nodes);
         nodes.iter().map(Node::as_string).collect()
     };
-    let [nets, classes, parts, areas] = others.map(&mut names);
+    let [nets, pairs, classes, parts, areas] = others.map(&mut names);
     Ok(Which {
         kinds,
         nets: nets?,
+        pairs: pairs?,
         classes: classes?,
         parts: parts?,
         areas: areas?,
     })
 }
+
+/// What comes before the least, the usual and the most.
+const WORDS: [&str; 3] = ["min", "usual", "max"];
 
 /// Reads such as `min 0.1mm usual 0.2mm max 0.5mm`.
 fn span(node: &Node, label: &str, values: &[Node], quantity: Quantity) -> Result<Span, ParseError> {
@@ -89,8 +94,11 @@ fn span(node: &Node, label: &str, values: &[Node], quantity: Quantity) -> Result
                 return Err(pair[0].error(message));
             }
         };
-        if word != "min" && !quantity.is_chosen() {
-            return Err(pair[0].error(format!("only `min` goes with `{label}`")));
+        let known = WORDS.into_iter().zip(quantity.has());
+        let known: Vec<&str> = known.filter(|(_, is)| *is).map(|(word, _)| word).collect();
+        if !known.contains(&word) {
+            let known = known.join("`, `");
+            return Err(pair[0].error(format!("only `{known}` goes with `{label}`")));
         }
         let Some(length) = pair.get(1) else {
             return Err(pair[0].error(format!("`{word}` needs a length after it")));
@@ -121,7 +129,13 @@ pub(super) fn node(rule: &CustomRule) -> Node<'_> {
             parts.push(Node::atom(kinds));
             parts.extend(which.kinds.iter().map(|kind| Node::atom(kind.name())));
         }
-        let names = [&which.nets, &which.classes, &which.parts, &which.areas];
+        let names = [
+            &which.nets,
+            &which.pairs,
+            &which.classes,
+            &which.parts,
+            &which.areas,
+        ];
         for (label, names) in others.into_iter().zip(names) {
             if !names.is_empty() {
                 parts.push(Node::atom(label));

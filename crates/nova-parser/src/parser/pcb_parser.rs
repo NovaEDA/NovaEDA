@@ -270,11 +270,28 @@ fn default_sizes(form: &mut Form) -> Result<Sizes, ParseError> {
             *size = positive(form, label)?;
         }
     }
+    pair_sizes(form, &mut sizes)?;
     Ok(sizes)
 }
 
-fn size_parts(sizes: &Sizes) -> [Node<'static>; 8] {
-    [
+/// Takes what is said about nets that carry a signal together.
+fn pair_sizes(form: &mut Form, sizes: &mut Sizes) -> Result<(), ParseError> {
+    for (label, size) in [
+        (PAIR_WIDTH, &mut sizes.pair_width),
+        (PAIR_GAP, &mut sizes.pair_gap),
+    ] {
+        if form.has(label) {
+            *size = Some(positive(form, label)?);
+        }
+    }
+    Ok(())
+}
+
+const PAIR_WIDTH: &str = ":pair-width";
+const PAIR_GAP: &str = ":pair-gap";
+
+fn size_parts(sizes: &Sizes) -> Vec<Node<'static>> {
+    let mut parts = vec![
         Node::atom(":clearance"),
         Node::length(sizes.clearance),
         Node::atom(":width"),
@@ -283,7 +300,13 @@ fn size_parts(sizes: &Sizes) -> [Node<'static>; 8] {
         Node::length(sizes.via),
         Node::atom(":drill"),
         Node::length(sizes.drill),
-    ]
+    ];
+    for (label, size) in [(PAIR_WIDTH, sizes.pair_width), (PAIR_GAP, sizes.pair_gap)] {
+        if let Some(size) = size {
+            parts.extend([Node::atom(label), Node::length(size)]);
+        }
+    }
+    parts
 }
 
 fn class(form: &mut Form) -> Result<NetClass, ParseError> {
@@ -291,16 +314,16 @@ fn class(form: &mut Form) -> Result<NetClass, ParseError> {
     let Some((_, nets)) = form.values(":nets") else {
         return Err(form.error("`class` needs `:nets`"));
     };
-    Ok(NetClass {
-        name,
-        nets: nets.iter().map(Node::as_string).collect::<Result<_, _>>()?,
-        sizes: Sizes {
-            clearance: length(form, ":clearance")?,
-            width: positive(form, ":width")?,
-            via: positive(form, ":via")?,
-            drill: positive(form, ":drill")?,
-        },
-    })
+    let nets = nets.iter().map(Node::as_string).collect::<Result<_, _>>()?;
+    let mut sizes = Sizes {
+        clearance: length(form, ":clearance")?,
+        width: positive(form, ":width")?,
+        via: positive(form, ":via")?,
+        drill: positive(form, ":drill")?,
+        ..Sizes::default()
+    };
+    pair_sizes(form, &mut sizes)?;
+    Ok(NetClass { name, nets, sizes })
 }
 
 fn class_node(class: &NetClass) -> Node<'_> {

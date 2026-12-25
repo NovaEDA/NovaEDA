@@ -31,9 +31,15 @@ fn full() -> String {
         "(class \"Power\" :nets \"VCC\" \"GND*\" :clearance 0.2mm :width 0.5mm :via 0.8mm \
          :drill 0.4mm)"
             .into(),
+        "(class \"USB\" :nets \"D+\" \"D-\" :clearance 0.2mm :width 0.25mm :via 0.6mm :drill 0.3mm \
+         :pair-width 0.3mm :pair-gap 0.15mm)"
+            .into(),
         "(rule \"High voltage\" :kinds track pad :nets \"HV*\" :classes \"!Power\" :parts \"U1\" \
-         :areas \"BGA\" :to-kinds hole :to-nets \"GND\" :to-classes \"Power\" :to-parts \"R?\" \
+         :areas \"BGA\" :to-kinds hole :to-nets \"GND\" :to-pairs \"!*\" :to-classes \"Power\" :to-parts \"R?\" \
          :to-areas \"!BGA\" :layers top inner1 :clearance min 1.5mm :hole-clearance min 0mm)"
+            .into(),
+        "(rule \"pairs\" :pairs \"D\" :pair-gap min 0.1mm usual 0.15mm max 0.2mm :uncoupled max 5mm \
+         :length min 10mm usual 12mm max 13mm :skew max 0.1mm :spread max 1mm)"
             .into(),
         "(rule \"\" :width min 0.1mm usual 0.2mm max 0.3mm :via usual 0.5mm :drill max 0.4mm)"
             .into(),
@@ -123,10 +129,17 @@ fn everything_on_a_board_is_read_and_written_as_it_was() {
         width: 500_000,
         via: 800_000,
         drill: 400_000,
+        ..Sizes::default()
     };
     assert_eq!(power, expected);
     assert_eq!(board.rules.limits.edge_clearance, 250_000);
-    let [rule, sizes] = &board.rules.custom[..] else {
+    let usb = board.rules.sizes_of(Some("D-"));
+    assert_eq!((usb.width_in_pair(), usb.gap_in_pair()), (300_000, 150_000));
+    assert_eq!(
+        (power.width_in_pair(), power.gap_in_pair()),
+        (500_000, 200_000)
+    );
+    let [rule, pairs, sizes] = &board.rules.custom[..] else {
         panic!("{:?}", board.rules.custom);
     };
     assert_eq!(
@@ -137,6 +150,8 @@ fn everything_on_a_board_is_read_and_written_as_it_was() {
     assert_eq!(rule.other.areas, ["!BGA"]);
     assert_eq!(rule.layers, [Layer::Top, Layer::Inner(1)].into());
     assert_eq!(rule.values[&Quantity::Clearance], Span::from(1_500_000));
+    assert_eq!(pairs.values[&Quantity::Skew].most, Some(100_000));
+    assert_eq!(pairs.values[&Quantity::Length].usual, Some(12_000_000));
     let width = Span {
         least: Some(100_000),
         usual: Some(200_000),
@@ -271,6 +286,8 @@ fn rejects_mistakes() {
         ("(rule \"a\" :width min 1mm max 0.5mm)".into(), "in order"),
         ("(rule \"a\" :width usual 0mm)".into(), "more than zero"),
         ("(rule \"a\" :clearance max 1mm)".into(), "only `min`"),
+        ("(rule \"a\" :skew min 1mm)".into(), "only `max` goes with"),
+        ("(defaults :pair-gap 0mm)".into(), "more than zero"),
         ("(rule \"a\" :clearance min -1mm)".into(), "negative"),
         ("(rule \"a\" :wings min 1mm)".into(), "unexpected `:wings`"),
         (

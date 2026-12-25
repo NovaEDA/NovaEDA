@@ -5,13 +5,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use nova_core::{CustomRule, Footprint, Kind, LandKind, Layer, Project, Quantity, Span, Which};
 
-use super::conditions::{self, AREAS, Asked, CLASSES, Case, NETS, Names, PAD_TYPES, PADS, Work};
+use super::conditions::{
+    self, AREAS, Asked, CLASSES, Case, NETS, Names, PAD_TYPES, PADS, PAIRS, Work,
+};
 use super::{children, find, list, word};
 use crate::import::build::{Notes, Room, clean, length};
 use crate::parser::sexpr::{self, Node, ParseError};
 
 /// What KiCad calls the quantities that Nova has.
-const QUANTITIES: [(&str, Quantity); 9] = [
+const QUANTITIES: [(&str, Quantity); 13] = [
     ("clearance", Quantity::Clearance),
     ("track_width", Quantity::Width),
     ("via_diameter", Quantity::Via),
@@ -21,6 +23,10 @@ const QUANTITIES: [(&str, Quantity); 9] = [
     ("hole_to_hole", Quantity::HoleGap),
     ("hole_clearance", Quantity::HoleClearance),
     ("edge_clearance", Quantity::EdgeClearance),
+    ("diff_pair_gap", Quantity::PairGap),
+    ("diff_pair_uncoupled", Quantity::Uncoupled),
+    ("length", Quantity::Length),
+    ("skew", Quantity::Spread),
 ];
 
 /// Reads the text of a file for a project that has everything else already.
@@ -99,8 +105,17 @@ impl Reader<'_> {
         let mut unknown = Vec::new();
         for (_, rest) in children(items, "constraint") {
             let kind = rest.first().and_then(word).unwrap_or_default();
-            match QUANTITIES.into_iter().find(|(known, _)| *known == kind) {
+            // The nets of each pair, or all of them, are compared.
+            let is_of_pairs = items_have(rest, "within_diff_pairs");
+            let known = QUANTITIES.into_iter().find(|(known, _)| *known == kind);
+            let known = known.map(|(kind, quantity)| match quantity {
+                Quantity::Spread if is_of_pairs => (kind, Quantity::Skew),
+                quantity => (kind, quantity),
+            });
+            match known {
                 None => unknown.push(format!("Nova has none for `{kind}`")),
+                // It says nothing then about what has no least.
+                Some((_, quantity)) if is_off && !quantity.has()[0] => {}
                 Some((_, quantity)) if is_off => spans.push((quantity, Span::from(0))),
                 Some((_, quantity)) => match span(rest, quantity) {
                     Some(span) => spans.push((quantity, span)),
@@ -226,12 +241,13 @@ impl Reader<'_> {
             return Err(TOO_MANY.to_string());
         }
         let is_all = kinds.len() == Kind::ALL.len() - usize::from(!is_about_holes);
-        for names in [NETS, CLASSES, AREAS].map(|what| &asked.names[what]) {
+        for names in [NETS, PAIRS, CLASSES, AREAS].map(|what| &asked.names[what]) {
             self.take_texts(names.any.iter().chain(&names.not).map(String::as_str))?;
         }
         Ok(Some(Which {
             kinds: if is_all { BTreeSet::new() } else { kinds },
             nets: patterns(&asked.names[NETS]),
+            pairs: patterns(&asked.names[PAIRS]),
             classes: patterns(&asked.names[CLASSES]),
             parts: patterns(&parts),
             areas: patterns(&asked.names[AREAS]),
@@ -241,7 +257,7 @@ impl Reader<'_> {
     /// The parts that are asked for, or their pads. Kinds of footprints and
     /// pads are looked up on the board, as rules in Nova do not know them.
     fn parts(&mut self, asked: &Asked, quantity: Quantity) -> Result<Option<Names>, String> {
-        let [_, _, parts, pads, types, footprints, _] = &asked.names;
+        let [_, _, parts, pads, types, footprints, ..] = &asked.names;
         let mut parts = parts.clone();
         if !footprints.is_empty() {
             let count = self.project.board.parts.len();
@@ -373,16 +389,24 @@ fn patterns(names: &Names) -> Vec<String> {
     names.any.iter().cloned().chain(not).collect()
 }
 
+/// Whether there is a list or a word called so.
+fn items_have(items: &[Node], name: &'static str) -> bool {
+    find(items, name).is_some() || items.iter().any(|item| word(item) == Some(name))
+}
+
 /// Reads such as `(min 0.2mm) (opt 0.25mm) (max 1mm)`.
 fn span(items: &[Node], quantity: Quantity) -> Option<Span> {
     let given = |name| find(items, name).and_then(|rest| measure(word(rest.first()?)?));
+    let [has_least, has_usual, has_most] = quantity.has();
     let mut span = Span {
         // Some have less than nothing, for copper that may touch.
-        least: given("min").map(|least| least.max(0)),
+        least: given("min").filter(|_| has_least).map(|least| least.max(0)),
         ..Span::default()
     };
-    if quantity.is_chosen() {
+    if has_most {
         span.most = given("max").filter(|most| *most > 0);
+    }
+    if has_usual {
         span.usual = given("opt").filter(|usual| *usual > 0);
         if let (Some(least), Some(most)) = (span.least, span.most) {
             span.most = Some(most.max(least));

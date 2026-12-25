@@ -56,6 +56,12 @@ pub(super) fn read(text: &str, room: &mut Room) -> Result<Option<Rules>, &'stati
             let found = found.filter(|size| *size > 0 || name == "clearance");
             *slot = found.unwrap_or(*slot);
         }
+        for (name, slot) in [
+            ("diff_pair_width", &mut sizes.pair_width),
+            ("diff_pair_gap", &mut sizes.pair_gap),
+        ] {
+            *slot = size(&class[name]).filter(|size| *size > 0).or(*slot);
+        }
         if name(class) == DEFAULT {
             rules.defaults = sizes;
             continue;
@@ -132,6 +138,14 @@ pub(super) fn add_classes<'n>(
             if let Some([size, ..]) = find(items, label) {
                 let size = length(super::number(size)?);
                 *slot = size.max(if label == "clearance" { 0 } else { 1 });
+            }
+        }
+        for (label, slot) in [
+            ("diff_pair_width", &mut sizes.pair_width),
+            ("diff_pair_gap", &mut sizes.pair_gap),
+        ] {
+            if let Some([size, ..]) = find(items, label) {
+                *slot = Some(length(super::number(size)?).max(1));
             }
         }
         if name == DEFAULT {

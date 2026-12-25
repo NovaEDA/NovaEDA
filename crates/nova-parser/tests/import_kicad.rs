@@ -923,7 +923,7 @@ const RULES: &str = r#"{
     "min_copper_edge_clearance": 0.45}}},
   "net_settings": {
     "classes": [
-      {"name": "Default", "clearance": 0.2, "track_width": 0.22, "via_diameter": 0.65, "via_drill": 0.35},
+      {"name": "Default", "clearance": 0.2, "track_width": 0.22, "via_diameter": 0.65, "via_drill": 0.35, "diff_pair_width": 0.21, "diff_pair_gap": 0.18},
       {"name": "Slow", "track_width": 0.3, "priority": 5},
       {"name": "Power", "clearance": 0.25, "track_width": 0.8, "via_diameter": 0.9, "via_drill": 0.5, "priority": 1}],
     "netclass_patterns": [{"netclass": "Power", "pattern": "V*"}, {"netclass": "Gone", "pattern": "X"}],
@@ -1238,30 +1238,41 @@ fn takes_over_the_rules_of_a_project() {
         width,
         via,
         drill,
+        ..Sizes::default()
     };
-    assert_eq!(rules.defaults, sizes(200_000, 220_000, 650_000, 350_000));
+    let in_pairs = |clearance, width, via, drill| Sizes {
+        pair_width: Some(210_000),
+        pair_gap: Some(180_000),
+        ..sizes(clearance, width, via, drill)
+    };
+    assert_eq!(rules.defaults, in_pairs(200_000, 220_000, 650_000, 350_000));
     let classes = [
         NetClass {
             name: "Power".into(),
             nets: vec!["V*".into(), "GND".into()],
-            sizes: sizes(250_000, 800_000, 900_000, 500_000),
+            sizes: in_pairs(250_000, 800_000, 900_000, 500_000),
         },
         NetClass {
             name: "Slow".into(),
             nets: vec!["A".into()],
-            sizes: sizes(200_000, 300_000, 650_000, 350_000),
+            sizes: in_pairs(200_000, 300_000, 650_000, 350_000),
         },
     ];
     assert_eq!(rules.classes, classes);
 
     // Before KiCad 6 the classes were in the board.
     let old = r#"(kicad_pcb (version 20171130)
-      (net_class Default "" (clearance 0.15) (trace_width 0.2) (via_dia 0.7) (via_drill 0.3) (add_net "/A"))
+      (net_class Default "" (clearance 0.15) (trace_width 0.2) (via_dia 0.7) (via_drill 0.3) (diff_pair_gap 0.14) (add_net "/A"))
       (net_class Wide "" (clearance 0.3) (trace_width 1) (via_dia 0.8) (via_drill 0.4) (add_net "GND") (add_net "VCC")))"#;
     let dir = TempDir::new();
     let design = import_design(dir.write("a.kicad_pcb", old)).unwrap();
     let rules = design.project.board.rules;
-    assert_eq!(rules.defaults, sizes(150_000, 200_000, 700_000, 300_000));
+    let expected = Sizes {
+        pair_width: None,
+        pair_gap: Some(140_000),
+        ..sizes(150_000, 200_000, 700_000, 300_000)
+    };
+    assert_eq!(rules.defaults, expected);
     assert_eq!(rules.classes[0].nets, ["GND", "VCC"]);
     assert_eq!(rules.sizes_of(Some("GND")).width, 1_000_000);
 
@@ -1369,6 +1380,24 @@ fn takes_over_rules_for_some_of_the_copper() {
 }
 
 #[test]
+fn takes_over_rules_for_pairs_and_lengths() {
+    let (rules, notes) = custom_rules(
+        r#"(rule usb (condition "A.inDiffPair('/USB_D')")
+             (constraint diff_pair_gap (min 0.1mm) (opt 0.15mm) (max 0.2mm)) (constraint diff_pair_uncoupled (max 5mm)))
+           (rule all (condition "A.inDiffPair('*') && A.Type == 'Track'")
+             (constraint track_width (min 0.2mm)) (constraint skew (max 0.1mm) (within_diff_pairs)))
+           (rule bus (condition "A.NetName == '/DQ*'") (constraint length (min 20mm) (max 30mm)) (constraint skew (max 1mm)))"#,
+    );
+    let expected = [
+        r#"(rule "bus" :nets "DQ*" :length min 20mm max 30mm :spread max 1mm)"#,
+        r#"(rule "all" :kinds track :pairs "*" :width min 0.2mm :skew max 0.1mm)"#,
+        r#"(rule "usb" :pairs "USB_D" :pair-gap min 0.1mm usual 0.15mm max 0.2mm :uncoupled max 5mm)"#,
+    ];
+    assert_eq!(rules, expected, "{notes}");
+    assert_eq!(notes, "");
+}
+
+#[test]
 fn takes_over_rules_for_pads_and_areas() {
     let (rules, notes) = custom_rules(
         r#"(rule "one pad" (condition "A.Type == 'Pad' && A.Reference == 'U1' && A.memberOfFootprint('Mine:CHIP') && A.Pad_Number == '3' && A.Pad_Type == 'Through-hole'")
@@ -1404,10 +1433,10 @@ fn takes_over_rules_for_pads_and_areas() {
 #[test]
 fn says_which_rules_have_no_place_in_nova() {
     let (rules, notes) = custom_rules(
-        r#"(rule "long" (constraint length (max 100mm)))
+        r#"(rule "long" (constraint via_count (max 100)))
            (rule "thick" (condition "A.Thickness > 1mm") (constraint clearance (min 1mm)))
            (rule "mask" (layer "F.Mask") (constraint clearance (min 1mm)))
-           (rule "part" (constraint clearance (min 1mm)) (constraint skew (max 1mm)))
+           (rule "part" (constraint clearance (min 1mm)) (constraint text_height (max 1mm)))
            (rule "odd" (condition "A.NetName == '/x' &&") (constraint clearance (min 1mm)))
            (rule "mixed" (condition "A.Reference == 'U1' && A.Pad_Type == 'SMD'") (constraint clearance (min 1mm)))"#,
     );
@@ -1415,10 +1444,10 @@ fn says_which_rules_have_no_place_in_nova() {
     let expected = [
         "the rule \"mixed\" was left out: pad 3 of U1 has a hole only in some places",
         "the rule \"odd\" was left out: its condition ends too early",
-        "a part of the rule \"part\" was left out: Nova has none for `skew`",
+        "a part of the rule \"part\" was left out: Nova has none for `text_height`",
         "the rule \"mask\" was left out: it is for no layer of copper",
         "the rule \"thick\" was left out: Nova cannot ask for `A.Thickness`",
-        "the rule \"long\" was left out: Nova has none for `length`",
+        "the rule \"long\" was left out: Nova has none for `via_count`",
     ];
     let mut notes: Vec<&str> = notes.lines().collect();
     notes.reverse();

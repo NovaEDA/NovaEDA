@@ -19,6 +19,7 @@ pub(super) const PADS: usize = 3;
 pub(super) const PAD_TYPES: usize = 4;
 pub(super) const FOOTPRINTS: usize = 5;
 pub(super) const AREAS: usize = 6;
+pub(super) const PAIRS: usize = 7;
 
 /// How many names a condition can have for one thing.
 const MOST: usize = 1000;
@@ -66,7 +67,7 @@ pub(super) struct Names {
 pub(super) struct Asked {
     /// What it is, if that is asked.
     pub(super) kinds: Option<BTreeSet<Kind>>,
-    pub(super) names: [Names; 7],
+    pub(super) names: [Names; 8],
 }
 
 /// What is asked about both things and their layers.
@@ -662,6 +663,7 @@ fn call(name: &str, values: &[String], is: bool, layers: &[Layer]) -> Result<Vec
         "memberoffootprint" if value.contains(':') => named(is_first, FOOTPRINTS, value, is),
         "memberoffootprint" => named(is_first, PARTS, value, is),
         "existsonlayer" => on_layer(&value, is, layers),
+        "indiffpair" => named(is_first, PAIRS, board_net_name(&value), is),
         _ => return Err(unknown()),
     })
 }

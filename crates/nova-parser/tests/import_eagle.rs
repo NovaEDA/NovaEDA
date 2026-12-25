@@ -826,6 +826,7 @@ fn takes_over_the_rules_of_a_board() {
             width: 500_000,
             via: 800_000,
             drill: 400_000,
+            ..Sizes::default()
         },
     };
     assert_eq!(rules.classes, [power]);
