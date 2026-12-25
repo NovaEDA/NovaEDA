@@ -163,6 +163,17 @@ fn what_is_wrong_with_a_vrml_file_is_said() {
 }
 
 #[test]
+fn surfaces_that_are_not_shown_count_too() {
+    let face = "0 1 2 ".repeat(400);
+    let surface = format!(
+        "extra DEF A IndexedFaceSet {{ coord Coordinate {{ point [0 0 0, 1 0 0, 0 1 0] }}
+        coordIndex [{face}] }}\n"
+    );
+    let text = wrl(&format!("Shape {{ {} }}", surface.repeat(1700)));
+    assert_eq!(read("a.wrl", &text), Err(ModelError::TooLarge));
+}
+
+#[test]
 fn a_small_file_cannot_make_endlessly_many_triangles() {
     let mut text = format!("DEF N0 Shape {{ geometry {TRIANGLE} }}\n");
     for number in 1..60 {
