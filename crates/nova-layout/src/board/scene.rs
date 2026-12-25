@@ -125,6 +125,15 @@ impl Scene {
             sketch.line(item, Film::Edge, contour, 2 * THIN);
         }
 
+        let metal = Metal::new(project);
+        for drop in &metal.drops {
+            let track = board.tracks.get(&drop.owner.id());
+            if let Some(track) = track {
+                let item = BoardItem::Object(drop.owner.id());
+                sketch.blob(item, Film::Copper(track.layer), drop.blob.clone());
+            }
+        }
+
         let mut marks = sketch.marks;
         marks.sort_by_key(|mark| mark.mark.film);
         let mut films = BTreeMap::new();
@@ -139,7 +148,6 @@ impl Scene {
         }
         let areas: Vec<Area> = marks.iter().map(|mark| mark.area).collect();
         let body_areas: Vec<Area> = bodies.iter().map(|(_, body)| body.area()).collect();
-        let metal = Metal::new(project);
         let fills = filler.fill(project, &metal);
         let links = Links::new(&metal, &fills);
         let air = links.air(&metal);

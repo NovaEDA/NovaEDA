@@ -259,6 +259,19 @@ fn copper(
             is_clear: false,
         });
     }
+    let drops = metal.drops.iter().filter(|drop| drop.layers.has(number));
+    pieces.extend(drops.map(|drop| {
+        let form = Form::Area(Island {
+            outline: drop.blob.core.clone(),
+            holes: Vec::new(),
+        });
+        Piece {
+            role: Role::Track,
+            net: drop.net,
+            owner: Some(drop.owner),
+            ..plain(form)
+        }
+    }));
     let side = layer.side().unwrap_or_default();
     for (id, drawing) in &board.drawings {
         if drawing.plane == Plane::Copper(layer) {

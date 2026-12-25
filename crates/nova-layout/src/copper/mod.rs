@@ -3,6 +3,7 @@
 
 mod coast;
 mod demand;
+mod drops;
 mod fill;
 mod lengths;
 mod links;
@@ -197,6 +198,12 @@ pub struct Metal {
     pub copper: Vec<Copper>,
     /// The holes.
     pub bores: Vec<Bore>,
+    /// The teardrops, each with the track that it is a part of. They are where
+    /// everything else leaves room for them.
+    pub drops: Vec<Copper>,
+    /// The numbers of the copper of those tracks.
+    drop_tracks: Vec<u32>,
+    drop_tree: Tree,
     demands: Demands,
     /// What the rules ask, and which of that is for each piece of copper, each
     /// hole and each zone.
@@ -363,7 +370,7 @@ impl Metal {
         let areas = |blobs: &mut dyn Iterator<Item = &Blob>| -> Vec<Area> {
             blobs.map(Blob::area).collect()
         };
-        Metal {
+        let mut metal = Metal {
             cases,
             copper_cases,
             bore_cases,
@@ -376,7 +383,12 @@ impl Metal {
             bore_tree: Tree::new(&areas(&mut bores.iter().map(|bore| &bore.blob))),
             copper,
             bores,
-        }
+            drops: Vec::new(),
+            drop_tracks: Vec::new(),
+            drop_tree: Tree::default(),
+        };
+        metal.add_drops(board);
+        metal
     }
 
     /// The number of a net.

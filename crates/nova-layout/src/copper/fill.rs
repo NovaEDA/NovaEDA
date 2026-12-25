@@ -12,8 +12,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use nova_core::{
-    Area, Barred, Board, Id, Joint, LandShape, Layer, Point, Project, Quantity, Side, Zone,
-    distance, parallel,
+    Area, Barred, Board, Contour, Id, Joint, LandShape, Layer, Point, Project, Quantity, Side,
+    Zone, distance, parallel,
 };
 
 use super::{Case, Coast, Copper, Layers, Metal, Owner, edge_lines, is_same_net, joint_of};
@@ -321,12 +321,26 @@ impl Ground<'_> {
                             !other.layers.has(task.number)
                                 || is_same_net(*net, other.net)
                                 || spoke.gap(&other.blob).width >= clearance(number) as f64
+                        }) && self.metal.drops_by(spoke, most).into_iter().all(|number| {
+                            let drop = &self.metal.drops[number];
+                            let away = clearance(self.metal.track_of_drop(number));
+                            !drop.layers.has(task.number)
+                                || is_same_net(*net, drop.net)
+                                || spoke.gap(&drop.blob).width >= away as f64
                         })
                     }));
                     gap
                 }
             };
             cuts.push(copper.blob.inflated(away + half));
+        }
+        let around = Blob::polygon(Contour::rectangle(area.from, area.to).points());
+        for number in self.metal.drops_by(&around, most + half) {
+            let drop = &self.metal.drops[number];
+            if drop.layers.has(task.number) && !is_same_net(*net, drop.net) {
+                let away = clearance(self.metal.track_of_drop(number));
+                cuts.push(drop.blob.inflated(away + half));
+            }
         }
         let quantity = Quantity::HoleClearance;
         for number in self.metal.bores_near(area, demands.most(quantity) + half) {
