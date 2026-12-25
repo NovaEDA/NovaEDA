@@ -74,21 +74,39 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Export(ExportCommand::Svg {
             path,
             sheet,
+            variant,
             output,
-        }) => export::svg(path, sheet.as_deref(), output.as_deref()),
-        Command::Export(ExportCommand::Pdf { path, output }) => export::pdf(path, output),
+        }) => export::svg(
+            path,
+            sheet.as_deref(),
+            variant.as_deref(),
+            output.as_deref(),
+        ),
+        Command::Export(ExportCommand::Pdf {
+            path,
+            variant,
+            output,
+        }) => export::pdf(path, variant.as_deref(), output),
         Command::Export(ExportCommand::Netlist { path, output }) => {
             export::netlist(path, output.as_deref())
         }
-        Command::Export(ExportCommand::Bom { path, output }) => {
-            export::bom(path, output.as_deref())
-        }
-        Command::Export(ExportCommand::Pos { path, output }) => {
-            export::pos(path, output.as_deref())
-        }
+        Command::Export(ExportCommand::Bom {
+            path,
+            variant,
+            output,
+        }) => export::bom(path, variant.as_deref(), output.as_deref()),
+        Command::Export(ExportCommand::Pos {
+            path,
+            variant,
+            output,
+        }) => export::pos(path, variant.as_deref(), output.as_deref()),
         Command::Export(ExportCommand::Gerber { path, output }) => export::gerber(path, output),
         Command::Export(ExportCommand::Drill { path, output }) => export::drill(path, output),
-        Command::Export(ExportCommand::Fab { path, output }) => export::fab(path, output),
+        Command::Export(ExportCommand::Fab {
+            path,
+            variant,
+            output,
+        }) => export::fab(path, variant.as_deref(), output),
         Command::Lib(command) => lib_command(command),
     }
 }

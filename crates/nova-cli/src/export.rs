@@ -15,14 +15,39 @@ use crate::check::finding_json;
 use crate::pcb::side_name;
 use crate::{Outcome, count, open};
 
+/// Opens a design as it is built in a variant, whatever the case of its name,
+/// or without one as it is.
+fn open_in(path: &Path, variant: Option<&str>) -> Result<Project, String> {
+    let project = open(path)?;
+    let Some(wanted) = variant else {
+        return Ok(project);
+    };
+    let variants = &project.schematic.variants;
+    if variants.is_empty() {
+        return Err("the design has no variants".to_string());
+    }
+    let mut names = variants.iter().map(|variant| variant.name.as_str());
+    let same = names.clone().find(|name| *name == wanted);
+    let found = same.or_else(|| names.find(|name| name.to_lowercase() == wanted.to_lowercase()));
+    let Some(name) = found else {
+        let names: Vec<&str> = (variants.iter())
+            .map(|variant| variant.name.as_str())
+            .collect();
+        let names = names.join(", ");
+        return Err(format!("there is no variant {wanted:?}, only {names}"));
+    };
+    Ok(project.in_variant(Some(name)).into_owned())
+}
+
 /// Draws a sheet of the schematic as an SVG picture, the first one if there is
 /// no name. One that a block shows is called as the block.
 pub(crate) fn svg(
     path: &Path,
     name: Option<&str>,
+    variant: Option<&str>,
     output: Option<&Path>,
 ) -> Result<Outcome, String> {
-    let project = open(path)?;
+    let project = open_in(path, variant)?;
     let places = places(&project.schematic);
     let (place, title) = find_place(&project.schematic, &places, name)?;
     let text = to_svg(&draw(&project, place));
@@ -74,8 +99,8 @@ fn count_symbols(project: &Project) -> usize {
 }
 
 /// Draws the schematic, each sheet on a page for every time it is used.
-pub(crate) fn pdf(path: &Path, output: &Path) -> Result<Outcome, String> {
-    let project = open(path)?;
+pub(crate) fn pdf(path: &Path, variant: Option<&str>, output: &Path) -> Result<Outcome, String> {
+    let project = open_in(path, variant)?;
     let places = places(&project.schematic);
     let drawings = places.iter();
     let drawings = drawings.map(|(place, title)| (title, draw(&project, place)));
@@ -146,14 +171,15 @@ pub(crate) fn write_new_output(output: &Path, text: impl AsRef<[u8]>) -> Result<
 
 /// The bill of materials: one line for each part to buy, with the references of
 /// the symbols that need it.
-pub(crate) fn bom(path: &Path, output: Option<&Path>) -> Result<Outcome, String> {
-    let project = open(path)?;
+pub(crate) fn bom(
+    path: &Path,
+    variant: Option<&str>,
+    output: Option<&Path>,
+) -> Result<Outcome, String> {
+    let project = open_in(path, variant)?;
     let lines = nova_core::bom(&project);
-    let wrote = format!(
-        "{} in {}",
-        count(count_symbols(&project), "part"),
-        count(lines.len(), "line")
-    );
+    let parts = lines.iter().map(|line| line.references.len()).sum();
+    let wrote = format!("{} in {}", count(parts, "part"), count(lines.len(), "line"));
     let json = json!({
         "lines": lines.iter().map(|line| json!({
             "references": line.references,
@@ -170,8 +196,12 @@ pub(crate) fn bom(path: &Path, output: Option<&Path>) -> Result<Outcome, String>
 
 /// Where each part of the board is, for placing them. The positions fit the
 /// Gerber files, where `y` grows upward.
-pub(crate) fn pos(path: &Path, output: Option<&Path>) -> Result<Outcome, String> {
-    let project = open(path)?;
+pub(crate) fn pos(
+    path: &Path,
+    variant: Option<&str>,
+    output: Option<&Path>,
+) -> Result<Outcome, String> {
+    let project = open_in(path, variant)?;
     let parts = nova_core::positions(&project);
     let number = |text: String, unit: &str| text.trim_end_matches(unit).to_string();
     let json = json!({
@@ -252,8 +282,8 @@ fn into_folder(
 }
 
 /// Writes all that a factory needs into one ZIP file.
-pub(crate) fn fab(path: &Path, output: &Path) -> Result<Outcome, String> {
-    let project = open(path)?;
+pub(crate) fn fab(path: &Path, variant: Option<&str>, output: &Path) -> Result<Outcome, String> {
+    let project = open_in(path, variant)?;
     let fab = Fabrication::new(&project);
     let files = fab.files(&project.name, |_| true);
     let shown = output.display();

@@ -247,6 +247,9 @@ pub(crate) enum ExportCommand {
         /// The name of the sheet. It is the first one if left out.
         #[arg(long, value_name = "NAME")]
         sheet: Option<String>,
+        /// The variant that is built. It is the design itself if left out.
+        #[arg(long, value_name = "NAME")]
+        variant: Option<String>,
         /// The file to write. It is printed if left out.
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
@@ -257,6 +260,9 @@ pub(crate) enum ExportCommand {
         /// A project folder or project file.
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// The variant that is built. It is the design itself if left out.
+        #[arg(long, value_name = "NAME")]
+        variant: Option<String>,
         /// The file to write.
         #[arg(short, long, value_name = "FILE")]
         output: PathBuf,
@@ -277,6 +283,9 @@ pub(crate) enum ExportCommand {
         /// A project folder or project file.
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// The variant that is built. It is the design itself if left out.
+        #[arg(long, value_name = "NAME")]
+        variant: Option<String>,
         /// The file to write. It is printed if left out.
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
@@ -289,6 +298,9 @@ pub(crate) enum ExportCommand {
         /// A project folder or project file.
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// The variant that is built. It is the design itself if left out.
+        #[arg(long, value_name = "NAME")]
+        variant: Option<String>,
         /// The file to write. It is printed if left out.
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
@@ -329,6 +341,9 @@ pub(crate) enum ExportCommand {
         /// A project folder or project file.
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// The variant that is built. It is the design itself if left out.
+        #[arg(long, value_name = "NAME")]
+        variant: Option<String>,
         /// The file to write.
         #[arg(short, long, value_name = "FILE")]
         output: PathBuf,

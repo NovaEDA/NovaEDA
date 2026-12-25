@@ -6,7 +6,7 @@ use nova_core::{Board, Change, ChangeKind, Schematic, diff_boards, diff_schemati
 use nova_parser::parser::check_parse::FileKind;
 use nova_parser::parser::pcb_parser::parse_pcb_str;
 use nova_parser::parser::prj_parser::parse_prj_str;
-use nova_parser::parser::project::{join_sheets, project_file, sheet_files};
+use nova_parser::parser::project::{join_sheets, listed_variants, project_file, sheet_files};
 use nova_parser::parser::sch_parser::parse_sch_str;
 use serde_json::{Value, json};
 
@@ -184,7 +184,8 @@ fn design(
         }
     }
     if !pages.is_empty() {
-        let (schematic, wrong) = join_sheets(pages);
+        let (mut schematic, wrong) = join_sheets(pages);
+        schematic.variants = listed_variants(&project);
         if let Some((file, why)) = wrong.first() {
             return Err(format!("{file}: {why}"));
         }

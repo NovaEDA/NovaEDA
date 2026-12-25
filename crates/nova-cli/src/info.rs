@@ -25,6 +25,9 @@ pub(crate) fn run(path: &Path, verbose: bool) -> Result<Outcome, String> {
         .collect();
     let outline = board.outline.is_some();
 
+    let variants = project.schematic.variants.iter();
+    let variants: Vec<_> = variants.map(|variant| variant.name.as_str()).collect();
+
     let rows = [
         ("name", project.name.clone()),
         ("id", project.id.to_string()),
@@ -51,6 +54,9 @@ pub(crate) fn run(path: &Path, verbose: bool) -> Result<Outcome, String> {
         .iter()
         .map(|(label, value)| labeled(label, value))
         .collect();
+    if !variants.is_empty() {
+        lines.push(labeled("variants", &variants.join(", ")));
+    }
     if verbose {
         for (what, names) in [
             ("symbol library", &symbols),
@@ -76,6 +82,7 @@ pub(crate) fn run(path: &Path, verbose: bool) -> Result<Outcome, String> {
             "zones": board.zones.len(),
             "layers": board.layers,
             "outline": outline,
+            "variants": variants,
             "libraries": {
                 "symbols": symbols,
                 "footprints": footprints,
