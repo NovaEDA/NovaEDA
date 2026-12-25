@@ -66,6 +66,7 @@ fn project() -> Project {
             at: mm(x, 0),
             turn: 0,
             flip: false,
+            build: Default::default(),
         };
         schematic.symbols.insert(id(number), symbol);
         let label = Label {
@@ -94,6 +95,7 @@ fn project() -> Project {
             },
             pins: Vec::new(),
             references: BTreeMap::new(),
+            build: Default::default(),
         };
         schematic.blocks.insert(id(number), block);
     }

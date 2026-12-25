@@ -46,6 +46,7 @@ fn symbol(reference: &str, x: i64) -> PlacedSymbol {
         at: mm(x, 0),
         turn: 0,
         flip: false,
+        build: Default::default(),
     }
 }
 
@@ -484,6 +485,7 @@ fn twice() -> Project {
             },
             pins: Vec::new(),
             references: BTreeMap::new(),
+            build: Default::default(),
         };
         schematic.blocks.insert(id(number), block);
     }

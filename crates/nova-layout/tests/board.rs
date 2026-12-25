@@ -767,6 +767,7 @@ fn symbol() -> PlacedSymbol {
         at: Point::default(),
         turn: 0,
         flip: false,
+        build: Default::default(),
     }
 }
 

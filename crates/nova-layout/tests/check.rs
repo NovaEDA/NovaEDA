@@ -825,6 +825,7 @@ fn the_board_is_as_the_schematic_says() {
         at: Point::default(),
         turn: 0,
         flip: false,
+        build: Default::default(),
     };
     let symbols = [
         (id(21), symbol("R1", "PINS")),
