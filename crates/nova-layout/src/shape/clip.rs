@@ -6,9 +6,6 @@
 //! area is around the places beside every line.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
-use std::hash::{BuildHasherDefault, Hasher};
 use std::ops::Range;
 
 use nova_core::{Area, Point, parallel};
@@ -544,60 +541,53 @@ fn go_over(
     })
 }
 
-/// Tells points apart faster than the usual way, which also has to stand up to
-/// those who choose them to be slow.
-#[derive(Debug, Default)]
-struct PointHasher(u64);
-
-impl Hasher for PointHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        bytes
-            .iter()
-            .for_each(|byte| self.write_i64(i64::from(*byte)));
-    }
-
-    fn write_i64(&mut self, number: i64) {
-        let mixed = (self.0.rotate_left(26) ^ number as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        self.0 = mixed ^ (mixed >> 32);
-    }
+/// Which edges go on where another one ends.
+struct Next {
+    /// The numbers of all edges, in the order of where they begin.
+    edges: Vec<u32>,
+    /// Which of these begin at the end of each edge.
+    after: Vec<Range<u32>>,
 }
 
-/// The edges that begin at each point.
-struct Starts {
-    /// The last one at each point.
-    last: HashMap<Point, u32, BuildHasherDefault<PointHasher>>,
-    /// The one before each edge that begins at the same point.
-    before: Vec<Option<u32>>,
-}
-
-impl Starts {
+impl Next {
     fn new(edges: &[Edge]) -> Self {
-        let mut last = HashMap::with_capacity_and_hasher(edges.len(), Default::default());
-        let mut before = vec![None; edges.len()];
-        for (number, edge) in edges.iter().enumerate() {
-            match last.entry(edge.from) {
-                Entry::Vacant(entry) => {
-                    entry.insert(number as u32);
-                }
-                Entry::Occupied(mut entry) => before[number] = Some(entry.insert(number as u32)),
+        // Sorted, as those who make a file can choose its points so that
+        // looking them up in another way takes very long.
+        let sorted = |end: fn(&Edge) -> Point| {
+            let mut sorted: Vec<((i64, i64), u32)> = (edges.iter().zip(0..))
+                .map(|(edge, number)| (order(end(edge)), number))
+                .collect();
+            parallel::sort_by(&mut sorted, |a, b| a.cmp(b));
+            sorted
+        };
+        let (starts, ends) = (sorted(|edge| edge.from), sorted(|edge| edge.to));
+        let mut after = vec![0..0; edges.len()];
+        let mut range = 0..0;
+        for (at, number) in ends {
+            while starts.get(range.start).is_some_and(|start| start.0 < at) {
+                range.start += 1;
             }
+            range.end = range.end.max(range.start);
+            while starts.get(range.end).is_some_and(|start| start.0 == at) {
+                range.end += 1;
+            }
+            after[number as usize] = range.start as u32..range.end as u32;
         }
-        Starts { last, before }
+        Next {
+            edges: starts.into_iter().map(|(_, number)| number).collect(),
+            after,
+        }
     }
 
-    fn at(&self, point: Point) -> impl Iterator<Item = u32> {
-        let last = self.last.get(&point).copied();
-        std::iter::successors(last, |number| self.before[*number as usize])
+    fn after(&self, edge: usize) -> impl Iterator<Item = u32> {
+        let Range { start, end } = self.after[edge];
+        self.edges[start as usize..end as usize].iter().copied()
     }
 }
 
 /// Puts edges together to closed lines, and those to islands.
 fn islands(edges: &[Edge]) -> Vec<Island> {
-    let starts = Starts::new(edges);
+    let next = Next::new(edges);
     const NONE: u32 = u32::MAX;
     let mut line_of = vec![NONE; edges.len()];
     let mut lines: Vec<(Vec<Point>, u32)> = Vec::new();
@@ -612,7 +602,7 @@ fn islands(edges: &[Edge]) -> Vec<Island> {
             line_of[at] = number;
             points.push(edges[at].from);
             let end = edges[at].to;
-            let next = (starts.at(end))
+            let next = (next.after(at))
                 .filter(|next| line_of[*next as usize] == NONE || *next as usize == first)
                 .reduce(|a, b| {
                     let [to_a, to_b] = [a, b].map(|next| edges[next as usize].to);
