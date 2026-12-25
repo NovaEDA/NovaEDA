@@ -29,6 +29,8 @@ struct Limits {
     files: usize,
     bytes: u64,
     triangles: usize,
+    /// Those of a model count for each part that has it.
+    drawn: usize,
     /// How long the files are read. The ones that were begun are finished.
     time: Duration,
 }
@@ -38,6 +40,7 @@ const LIMITS: Limits = Limits {
     files: 1000,
     bytes: 1 << 28,
     triangles: 5_000_000,
+    drawn: 30_000_000,
     time: Duration::from_secs(20),
 };
 
@@ -48,6 +51,8 @@ struct Named {
     /// How the first footprint names it.
     solid: String,
     footprints: Vec<String>,
+    /// How many parts have it.
+    parts: usize,
 }
 
 /// The models of the parts on a board.
@@ -82,13 +87,15 @@ impl Models {
                 path,
                 solid: solid.clone(),
                 footprints: Vec::new(),
+                parts: 0,
             });
+            file.parts += 1;
             if !file.footprints.iter().any(|known| known == name) {
                 file.footprints.push(name.to_string());
             }
         }
         let files: Vec<_> = files.into_values().collect();
-        let paths: Vec<&Path> = files.iter().map(|file| &*file.path).collect();
+        let paths: Vec<_> = files.iter().map(|file| (&*file.path, file.parts)).collect();
         let read = read_all(&paths, LIMITS);
 
         let mut models = Models::default();
@@ -135,11 +142,12 @@ pub(super) fn number_of(
     numbers.get(footprint_of(project, bulk)?).copied()
 }
 
-/// Reads the models in some files, or says why one cannot be shown.
-fn read_all(paths: &[&Path], limits: Limits) -> Vec<Result<Model, String>> {
+/// Reads the models in some files, each of which so many parts have, or says
+/// why one cannot be shown.
+fn read_all(paths: &[(&Path, usize)], limits: Limits) -> Vec<Result<Model, String>> {
     // Which files are too much does not depend on which is read first.
     let mut left = limits.bytes;
-    let sizes = paths.iter().enumerate().map(|(number, path)| {
+    let sizes = paths.iter().enumerate().map(|(number, (path, _))| {
         let size = size_of(path)?;
         if number >= limits.files || size > left {
             return Err(TOO_MUCH.to_string());
@@ -150,14 +158,16 @@ fn read_all(paths: &[&Path], limits: Limits) -> Vec<Result<Model, String>> {
     let files: Vec<_> = paths.iter().zip(sizes).collect();
 
     let triangles = Allowance::new(limits.triangles);
+    let drawn = Allowance::new(limits.drawn);
     let end = Instant::now() + limits.time;
-    parallel::map(&files, AT_ONCE, |(path, size)| {
+    parallel::map(&files, AT_ONCE, |((path, parts), size)| {
         let size = size.clone()?;
         if Instant::now() >= end || !triangles.spend(0) {
             return Err(TOO_MUCH.to_string());
         }
         let model = read_model(path, size)?;
-        match triangles.spend(model.mesh.triangles.len()) {
+        let count = model.mesh.triangles.len();
+        match triangles.spend(count) && drawn.spend(count.saturating_mul(*parts)) {
             true => Ok(model),
             false => Err(TOO_MUCH.to_string()),
         }
@@ -206,7 +216,8 @@ facet normal 0 0 1 outer loop vertex 0 0 1 vertex 2 0 1 vertex 0 2 1 endloop end
 endsolid a
 ";
 
-    /// Reads four files with a triangle each, and returns which can be shown.
+    /// Reads four files with a triangle each, which two parts have, and returns
+    /// which can be shown.
     fn shown(name: &str, limits: Limits) -> Vec<bool> {
         let folder = format!("nova-models-{}-{name}", std::process::id());
         let folder = std::env::temp_dir().join(folder);
@@ -215,7 +226,7 @@ endsolid a
         for path in &paths {
             std::fs::write(path, TRIANGLE).unwrap();
         }
-        let read = read_all(&paths.each_ref().map(|path| &**path), limits);
+        let read = read_all(&paths.each_ref().map(|path| (&**path, 2)), limits);
         std::fs::remove_dir_all(&folder).unwrap();
         for error in read.iter().filter_map(|read| read.as_ref().err()) {
             assert_eq!(error, TOO_MUCH);
@@ -243,8 +254,11 @@ endsolid a
             triangles: 2,
             ..LIMITS
         };
-        let shown = shown("triangles", triangles);
-        assert_eq!(shown.iter().filter(|is_shown| **is_shown).count(), 2);
+        let drawn = Limits { drawn: 7, ..LIMITS };
+        for (name, limits, most) in [("triangles", triangles, 2), ("drawn", drawn, 3)] {
+            let shown = shown(name, limits);
+            assert_eq!(shown.iter().filter(|is_shown| **is_shown).count(), most);
+        }
     }
 
     #[test]
