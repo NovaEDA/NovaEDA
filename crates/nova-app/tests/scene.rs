@@ -233,6 +233,18 @@ fn models_are_read_from_beside_the_footprints() {
     }
 }
 
+#[test]
+fn a_model_with_the_name_of_the_footprint_is_shown() {
+    let dir = TempDir::new();
+    let mut app = design(&dir, &[None, None]);
+    assert!(app.save(), "{}", app.message());
+    dir.write("blink/lib/CHIP2.stl", PYRAMID);
+    app.open(&dir.path("blink"));
+    let mut window = window(app);
+    show(&mut window);
+    assert!(shows(&window, "shown as boxes: 1"));
+}
+
 /// Writes pictures of the window to look at, if `NOVA_PICTURES` names a
 /// folder. The project that `NOVA_BOARD` names is in some too.
 #[test]
