@@ -59,13 +59,14 @@ pub use library::{
     Module, ModuleLibrary, Order, Pin, PinKind, PlaceError, Shape, SymbolInfo, SymbolLibrary,
     is_pin_number, next_pin_number,
 };
-pub use lists::{BomLine, Position, bom, positions};
+pub use lists::{BomLine, Position, bom, left_out_parts, positions};
 pub use measure::{distance, distance_to_line, is_inside, snap};
 pub use model::{
-    Barred, Block, BlockPin, Board, Caption, CustomRule, Dimension, Drawing, FIRST_SHEET, Joint,
-    Keepout, Kind, Label, LabelKind, Layer, Libraries, Limits, Making, Measure, NetClass,
+    Barred, Block, BlockPin, Board, Build, Caption, CustomRule, Dimension, Drawing, FIRST_SHEET,
+    Joint, Keepout, Kind, Label, LabelKind, Layer, Libraries, Limits, Making, Measure, NetClass,
     NoConnect, Part, PlacedSymbol, Plane, Project, Quantity, Rules, Schematic, Sheet, Side, Sizes,
-    Sketch, Span, Teardrops, Thing, Track, Via, Which, Wire, Zone, is_name_like,
+    Sketch, Span, Teardrops, Thing, Track, Variant, Variation, Via, Which, Wire, Zone,
+    is_name_like, variant_commands,
 };
 pub use nets::{Net, NetPin, nets, nets_of};
 pub use pairs::{pair_of, pairs};

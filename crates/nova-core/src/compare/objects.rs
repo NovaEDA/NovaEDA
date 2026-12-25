@@ -1,13 +1,13 @@
 //! How the objects of a design are compared and merged, each kind by its
 //! properties.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::units::{Point, format_deg, format_mm};
 use crate::{
-    Barred, Block, BlockPin, Board, Caption, Contour, CustomRule, Dimension, Drawing, Hole, Ink,
-    InkShape, Joint, Keepout, Label, LabelKind, NoConnect, Part, PlacedSymbol, Plane, Rules, Sheet,
-    Side, Size, Sketch, Teardrops, Track, Via, Wire, Zone,
+    Barred, Block, BlockPin, Board, Build, Caption, Contour, CustomRule, Dimension, Drawing, Hole,
+    Ink, InkShape, Joint, Keepout, Label, LabelKind, NoConnect, Part, PlacedSymbol, Plane, Rules,
+    Sheet, Side, Size, Sketch, Teardrops, Track, Variation, Via, Wire, Zone,
 };
 
 /// The name of a property and its value, if it has one.
@@ -113,6 +113,73 @@ fn side_text(side: Side) -> &'static str {
     }
 }
 
+fn fitted_text(is_left_out: bool) -> &'static str {
+    match is_left_out {
+        true => "not fitted",
+        false => "fitted",
+    }
+}
+
+fn fitted_property(build: &Build) -> Property {
+    ("fitted", build.is_left_out.then(|| "no".to_string()))
+}
+
+/// What is different in a variant, such as `not fitted` or `value 10k`.
+fn variation_text(variation: Option<&Variation>) -> String {
+    let Some(variation) = variation else {
+        return "as in the design".to_string();
+    };
+    let is_fitted = variation.is_fitted;
+    let fitted = is_fitted.map(|is_fitted| fitted_text(!is_fitted).to_string());
+    let value = (variation.value.as_ref()).map(|value| format!("value {value}"));
+    let lib = (variation.lib.as_ref()).map(|lib| format!("library {lib}"));
+    let texts = [fitted, value, lib].into_iter().flatten();
+    texts.collect::<Vec<_>>().join(", ")
+}
+
+fn variants_property(build: &Build) -> Property {
+    let variants = build.variants.iter();
+    let texts =
+        variants.map(|(name, variation)| format!("{name}: {}", variation_text(Some(variation))));
+    let text = texts.collect::<Vec<_>>().join("; ");
+    ("variants", Some(text).filter(|text| !text.is_empty()))
+}
+
+/// Merges what is built. Each variant is a property of its own.
+fn merge_build(
+    base: Option<&Build>,
+    ours: &Build,
+    theirs: &Build,
+    messages: &mut Vec<String>,
+) -> Build {
+    let is_left_out = merge_property(
+        "it",
+        base.map(|base| &base.is_left_out),
+        &ours.is_left_out,
+        &theirs.is_left_out,
+        |is_left_out| fitted_text(*is_left_out).to_string(),
+        messages,
+    );
+    let mut variants = BTreeMap::new();
+    let names: BTreeSet<_> = ours.variants.keys().chain(theirs.variants.keys()).collect();
+    for name in names {
+        let old = base.map(|base| base.variants.get(name));
+        let variation = merge_property(
+            &format!("variant {name}"),
+            old.as_ref(),
+            &ours.variants.get(name),
+            &theirs.variants.get(name),
+            |variation| variation_text(*variation),
+            messages,
+        );
+        variants.extend(variation.map(|variation| (name.clone(), variation.clone())));
+    }
+    Build {
+        is_left_out,
+        variants,
+    }
+}
+
 impl Compared for Sheet {
     const NAMED_BY: Option<&'static str> = Some("name");
 
@@ -142,6 +209,8 @@ impl Compared for PlacedSymbol {
             ("at", Some(point_text(self.at))),
             ("turn", Some(format_deg(self.turn))),
             ("flip", self.flip.then(|| "yes".to_string())),
+            fitted_property(&self.build),
+            variants_property(&self.build),
         ]
     }
 
@@ -185,6 +254,12 @@ impl Compared for PlacedSymbol {
             placement(theirs),
             messages,
         );
+        let build = merge_build(
+            base.map(|base| &base.build),
+            &self.build,
+            &theirs.build,
+            messages,
+        );
         PlacedSymbol {
             sheet: self.sheet,
             lib,
@@ -194,6 +269,7 @@ impl Compared for PlacedSymbol {
             at,
             turn,
             flip,
+            build,
         }
     }
 }
@@ -247,6 +323,8 @@ impl Compared for Block {
             ("size", Some(size)),
             ("pins", Some(pins_text(&self.pins))),
             ("references", given),
+            fitted_property(&self.build),
+            variants_property(&self.build),
         ]
     }
 
@@ -279,8 +357,8 @@ impl Compared for Block {
             messages.push("it is drawn differently in ours and theirs".to_string());
         }
         let (at, size, pins) = picked.unwrap_or(&ours_frame).clone();
-        let mut references = std::collections::BTreeMap::new();
-        let keys: std::collections::BTreeSet<_> = (self.references.keys())
+        let mut references = BTreeMap::new();
+        let keys: BTreeSet<_> = (self.references.keys())
             .chain(theirs.references.keys())
             .collect();
         for key in keys {
@@ -296,6 +374,12 @@ impl Compared for Block {
             );
             references.extend(reference.map(|reference| (key.clone(), reference.clone())));
         }
+        let build = merge_build(
+            base.map(|base| &base.build),
+            &self.build,
+            &theirs.build,
+            messages,
+        );
         Block {
             sheet: self.sheet,
             file,
@@ -304,6 +388,7 @@ impl Compared for Block {
             size,
             pins,
             references,
+            build,
         }
     }
 }

@@ -26,6 +26,7 @@ fn symbol(reference: &str, value: &str, at: Point) -> PlacedSymbol {
         at,
         turn: 0,
         flip: false,
+        build: Default::default(),
     }
 }
 

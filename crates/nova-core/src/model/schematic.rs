@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use uuid::Uuid;
 
+use super::variant::{Build, Variant};
 use crate::units::Point;
 use crate::{Ink, Size, free_file_name};
 
@@ -20,6 +21,9 @@ pub struct Schematic {
     /// The sheets in their order. The first one is always there and has the ID
     /// [`FIRST_SHEET`].
     pub sheets: Vec<Sheet>,
+    /// The versions of the design that are built with other parts. As the list
+    /// of the sheets, they are kept in the project file.
+    pub variants: Vec<Variant>,
     /// The parts on the sheet.
     pub symbols: BTreeMap<Uuid, PlacedSymbol>,
     /// The connections between them.
@@ -45,6 +49,7 @@ impl Default for Schematic {
                 name: String::new(),
                 file: String::new(),
             }],
+            variants: Vec::new(),
             symbols: BTreeMap::new(),
             wires: BTreeMap::new(),
             buses: BTreeMap::new(),
@@ -181,6 +186,7 @@ impl Schematic {
     pub(crate) fn with_ids(self, new: impl Fn(Uuid) -> Uuid) -> Schematic {
         let mut all = Schematic {
             sheets: self.sheets,
+            variants: self.variants,
             ..Schematic::default()
         };
         macro_rules! put {
@@ -258,6 +264,9 @@ pub struct PlacedSymbol {
     pub turn: u32,
     /// Whether the drawing is mirrored left to right, before it is turned.
     pub flip: bool,
+    /// Whether the part is put on the board, and what is different in
+    /// [variants](Variant) of the design.
+    pub build: Build,
 }
 
 impl PlacedSymbol {
@@ -278,6 +287,7 @@ impl PlacedSymbol {
     ///     at: Point { x: 10, y: 10 },
     ///     turn: 90_000,
     ///     flip: false,
+    ///     build: Default::default(),
     /// };
     /// // A point to the right of the origin turns to above it.
     /// assert_eq!(symbol.place(Point { x: 2, y: 0 }), Some(Point { x: 10, y: 8 }));
@@ -406,6 +416,9 @@ pub struct Block {
     /// not those that the symbols name themselves. Each is found by the blocks
     /// inside of this one that lead to the symbol, and then the symbol.
     pub references: BTreeMap<Vec<Uuid>, String>,
+    /// Whether all in it is put on the board, in the design and its
+    /// [variants](Variant).
+    pub build: Build,
 }
 
 /// A pin of a [`Block`].

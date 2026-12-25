@@ -1,9 +1,9 @@
 //! Lists of the parts of a design: what to buy, and where to put it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::reference::natural_cmp;
-use crate::{Point, Project, Side, whole};
+use crate::{Id, Point, Project, Side, whole};
 
 /// A part to buy, with all symbols that need it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,10 +24,12 @@ pub struct BomLine {
 
 /// The bill of materials: one line for each part to buy, in the order of their
 /// first references. Symbols of a sheet that is used several times count each
-/// time.
+/// time, and those that are left out do not. For a variant of the design give
+/// it [as it is built there](Project::in_variant).
 pub fn bom(project: &Project) -> Vec<BomLine> {
     let whole = whole(&project.schematic);
-    let mut symbols: Vec<_> = whole.schematic.symbols.iter().collect();
+    let symbols = whole.schematic.symbols.iter();
+    let mut symbols: Vec<_> = (symbols.filter(|(_, symbol)| !symbol.build.is_left_out)).collect();
     symbols.sort_by(|(_, a), (_, b)| natural_cmp(&a.reference, &b.reference));
 
     // What is on the board is what gets assembled.
@@ -86,9 +88,28 @@ pub struct Position {
     pub side: Side,
 }
 
+/// The parts of the board that nothing is put on, as their symbols are left
+/// out.
+pub fn left_out_parts(project: &Project) -> BTreeSet<Id> {
+    let whole = whole(&project.schematic);
+    let is_left_out = |id: Id| {
+        let symbol = whole.schematic.symbols.get(&id);
+        symbol.is_some_and(|symbol| symbol.build.is_left_out)
+    };
+    let parts = project.board.parts.iter();
+    parts
+        .filter(|(_, part)| part.symbol.is_some_and(is_left_out))
+        .map(|(id, _)| *id)
+        .collect()
+}
+
 /// Where the parts of the board are, in the natural order of their references.
+/// Those that are left out are not there.
 pub fn positions(project: &Project) -> Vec<Position> {
-    let mut parts: Vec<_> = project.board.parts.values().collect();
+    let left_out = left_out_parts(project);
+    let parts = project.board.parts.iter();
+    let parts = parts.filter(|(id, _)| !left_out.contains(id));
+    let mut parts: Vec<_> = parts.map(|(_, part)| part).collect();
     parts.sort_by(|a, b| natural_cmp(&a.reference, &b.reference));
     let whole = whole(&project.schematic);
     let value = |part: &crate::Part| {

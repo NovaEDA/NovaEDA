@@ -79,6 +79,7 @@ impl Design {
             at: point(at),
             turn: 0,
             flip: false,
+            build: Default::default(),
         }))
     }
 
@@ -122,6 +123,7 @@ impl Design {
             },
             pins: pins.collect(),
             references: Default::default(),
+            build: Default::default(),
         };
         self.add(Object::Block(block))
     }

@@ -62,6 +62,7 @@ fn place(project: &mut Project, number: u128, lib: &str, reference: &str, (x, y)
         at: Point { x, y },
         turn: 0,
         flip: false,
+        build: Default::default(),
     };
     project
         .schematic

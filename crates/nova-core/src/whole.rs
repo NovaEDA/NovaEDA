@@ -251,6 +251,7 @@ pub fn whole(schematic: &Schematic) -> Whole<'_> {
     }
     let mut all = Schematic {
         sheets: Vec::with_capacity(places.len()),
+        variants: schematic.variants.clone(),
         ..Schematic::default()
     };
     let mut origins = HashMap::new();
@@ -282,7 +283,9 @@ pub fn whole(schematic: &Schematic) -> Whole<'_> {
         });
         let mut page = page.clone();
         if is_in_block {
+            let is_left_out = schematic.is_way_left_out(&place.path);
             for (id, symbol) in &mut page.symbols {
+                symbol.build.is_left_out |= is_left_out;
                 if let Some((_, reference)) = own_reference(schematic, &place.path, *id) {
                     symbol.reference.clone_from(reference);
                 }
@@ -330,15 +333,23 @@ fn bytes_of(page: &Schematic) -> usize {
 
 impl Schematic {
     /// What is on the sheet of a place, with the references that its symbols
-    /// have there.
+    /// have there. If a block that leads there is left out, they are too.
     pub fn page_at(&self, place: &Place) -> Schematic {
         let mut page = self.page(place.sheet);
+        let is_left_out = self.is_way_left_out(&place.path);
         for (id, symbol) in &mut page.symbols {
+            symbol.build.is_left_out |= is_left_out;
             if let Some((_, reference)) = own_reference(self, &place.path, *id) {
                 symbol.reference.clone_from(reference);
             }
         }
         page
+    }
+
+    /// Whether one of these blocks is left out.
+    fn is_way_left_out(&self, path: &[Id]) -> bool {
+        let mut blocks = path.iter().filter_map(|id| self.blocks.get(id));
+        blocks.any(|block| block.build.is_left_out)
     }
 }
 

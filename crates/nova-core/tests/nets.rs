@@ -42,6 +42,7 @@ fn turned(project: &mut Project, reference: &str, (x, y): (i64, i64), degrees: u
         turn: degrees * 1000,
         flip: false,
         footprint: None,
+        build: Default::default(),
     };
     project.schematic.symbols.insert(id, symbol);
 }

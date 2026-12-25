@@ -21,6 +21,7 @@ fn resistor(reference: &str) -> PlacedSymbol {
         value: "1k".into(),
         at: at(0, 0),
         turn: 0,
+        build: Default::default(),
     }
 }
 

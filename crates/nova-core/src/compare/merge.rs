@@ -37,7 +37,8 @@ pub struct Conflict {
 /// - deleted and changed an object. The design still has it, changed,
 /// - gave a reference such as `R5` to different symbols. The design has both.
 ///
-/// The names and the order of the sheets are one property.
+/// The names and the order of the sheets are one property, and so is the list
+/// of the variants.
 pub fn merge_schematics(
     base: &Schematic,
     ours: &Schematic,
@@ -46,8 +47,10 @@ pub fn merge_schematics(
     let mut conflicts = Vec::new();
     let found = &mut conflicts;
     let sheets = [&base.sheets, &ours.sheets, &theirs.sheets];
+    let variants = [&base.variants, &ours.variants, &theirs.variants];
     let design = Schematic {
         sheets: whole(sheets, "sheets: they are", found),
+        variants: whole(variants, "variants: they are", found),
         symbols: merge_maps(&base.symbols, &ours.symbols, &theirs.symbols, found),
         wires: merge_maps(&base.wires, &ours.wires, &theirs.wires, found),
         buses: merge_maps(&base.buses, &ours.buses, &theirs.buses, found),

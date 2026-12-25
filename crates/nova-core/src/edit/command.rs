@@ -4,7 +4,7 @@ use std::mem;
 
 use crate::{
     Block, Contour, Dimension, Drawing, Hole, Id, Keepout, Label, NoConnect, Part, PlacedSymbol,
-    Project, Rules, Sheet, Sketch, Track, Via, Wire, Zone,
+    Project, Rules, Sheet, Sketch, Track, Variant, Via, Wire, Zone,
 };
 
 /// Makes [`Object`] of the kinds of things a design has, and the functions that
@@ -167,6 +167,10 @@ pub enum Command {
     /// Sets which sheets the schematic has, and their order. What is on a sheet
     /// has to be removed with it by commands of its own.
     SetSheets(Vec<Sheet>),
+    /// Sets which variants the design has, and their order. What is different in
+    /// them is changed by commands of its own, see
+    /// [`variant_commands`](crate::variant_commands).
+    SetVariants(Vec<Variant>),
     /// Sets or removes the outline of the board.
     SetOutline(Option<Contour>),
     /// Sets how many layers of copper the board has.
@@ -206,6 +210,7 @@ impl Command {
         let mut commands = differences(from, to);
         commands.extend([
             Command::SetSheets(to.schematic.sheets.clone()),
+            Command::SetVariants(to.schematic.variants.clone()),
             Command::SetOutline(to.board.outline.clone()),
             Command::SetLayers(to.board.layers),
             Command::SetRules(to.board.rules.clone()),
@@ -245,6 +250,10 @@ impl Command {
                 let old = mem::replace(&mut project.schematic.sheets, sheets.clone());
                 Ok(Command::SetSheets(old))
             }
+            Command::SetVariants(variants) => {
+                let old = mem::replace(&mut project.schematic.variants, variants.clone());
+                Ok(Command::SetVariants(old))
+            }
             Command::SetOutline(outline) => {
                 let old = mem::replace(&mut project.board.outline, outline.clone());
                 Ok(Command::SetOutline(old))
@@ -266,6 +275,7 @@ impl Command {
         match self {
             Command::Replace(id, object) => !holds(project, *id, object),
             Command::SetSheets(sheets) => project.schematic.sheets != *sheets,
+            Command::SetVariants(variants) => project.schematic.variants != *variants,
             Command::SetOutline(outline) => project.board.outline != *outline,
             Command::SetLayers(layers) => project.board.layers != *layers,
             Command::SetRules(rules) => project.board.rules != *rules,
@@ -289,6 +299,7 @@ impl Command {
                 None => format!("Edit {}", label(new)),
             },
             Command::SetSheets(_) => "Change the sheets".into(),
+            Command::SetVariants(_) => "Change the variants".into(),
             Command::SetOutline(new) => match (&project.board.outline, new) {
                 (None, _) => "Add outline".into(),
                 (Some(_), None) => "Delete outline".into(),
