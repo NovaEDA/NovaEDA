@@ -1,14 +1,14 @@
-pub mod prj_parser;
-pub mod pcb_parser;
-pub mod sch_parser;
+pub mod check_parse;
 pub mod fp_parser;
-pub mod sym_parser;
 pub mod mod_parser;
 pub mod netlist;
-pub mod check_parse;
+pub mod pcb_parser;
+pub mod prj_parser;
 pub mod project;
-pub mod shelf;
+pub mod sch_parser;
 pub mod sexpr;
+pub mod shelf;
+pub mod sym_parser;
 
 mod custom_rules;
 mod figures;
