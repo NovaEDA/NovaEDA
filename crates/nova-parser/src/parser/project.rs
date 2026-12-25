@@ -551,6 +551,17 @@ pub(crate) fn library_folders(path: &Path) -> Result<LibraryFolders, OpenError> 
     })
 }
 
+/// The folder of a project, which is named as for [`open_project`], and every
+/// folder that it lists for anything of a library.
+pub(crate) fn all_library_folders(path: &Path) -> Result<(PathBuf, Vec<PathBuf>), OpenError> {
+    let file = read_project(path)?;
+    let lists = &file.manifest().libraries;
+    let folders = [&lists.symbols, &lists.footprints, &lists.models];
+    let folders = folders.into_iter().flatten();
+    let folders = folders.map(|folder| below(file.root(), folder)).collect();
+    Ok((file.root().to_path_buf(), folders))
+}
+
 /// The library files `path` stands for.
 fn find_libraries(
     path: &Path,
