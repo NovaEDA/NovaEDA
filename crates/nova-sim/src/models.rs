@@ -65,6 +65,12 @@ const COMMANDS: [&str; 12] = [
     ".endif", ".ic", ".nodeset",
 ];
 
+/// Words that let something load a program.
+const BANNED: [&str; 3] = ["simulation", "sim_args", "lib_args"];
+
+/// How deep circuits can be in one another.
+const MOST_LEVELS: usize = 100;
+
 /// How many lines the models of one simulation have at most, with those of a
 /// circuit as often as it is used. A few circuits that use one another can
 /// stand for more than any computer could hold.
@@ -136,7 +142,7 @@ impl Models {
                 if model.trouble.is_none() {
                     model.trouble = check(&line, true).err();
                 }
-                model.lines.push(line);
+                model.lines.push(plain(&line));
                 continue;
             }
             match command.as_str() {
@@ -215,7 +221,7 @@ impl Models {
     /// or if they are too large.
     pub(crate) fn lines<'a>(&'a self, wanted: &[&'a Model]) -> Result<Vec<&'a str>, String> {
         let mut sizes = BTreeMap::new();
-        let all = wanted.iter().map(|model| self.size(model, &mut sizes));
+        let all = wanted.iter().map(|model| self.size(model, &mut sizes, 0));
         if all.fold(0, usize::saturating_add) > MOST_LINES {
             return Err("the models are too large, or a circuit uses itself".to_string());
         }
@@ -246,11 +252,15 @@ impl Models {
     }
 
     /// How many lines a model stands for, with those of the circuits it uses.
-    /// One that uses itself is larger than anything.
-    fn size(&self, model: &Model, sizes: &mut BTreeMap<String, usize>) -> usize {
+    /// One that uses itself is larger than anything, and so is what is too many
+    /// levels down.
+    fn size(&self, model: &Model, sizes: &mut BTreeMap<String, usize>, level: usize) -> usize {
         let name = model.name.to_ascii_lowercase();
         if let Some(size) = sizes.get(&name) {
             return *size;
+        }
+        if level > MOST_LEVELS {
+            return usize::MAX;
         }
         sizes.insert(name.clone(), usize::MAX);
         let mut size = model.lines.len();
@@ -261,7 +271,7 @@ impl Models {
             for word in line.split_whitespace().skip(1) {
                 let used = self.by_name.get(&word.to_ascii_lowercase());
                 if let Some(at) = used.and_then(|used| used.first()) {
-                    size = size.saturating_add(self.size(&self.models[*at], sizes));
+                    size = size.saturating_add(self.size(&self.models[*at], sizes, level + 1));
                 }
             }
         }
@@ -302,36 +312,67 @@ fn word(line: &str, at: usize) -> &str {
 
 /// Reads a `.model` line.
 fn single(file: &str, line: String) -> Model {
-    let kind = model_kind(&line);
+    let parts = model_parts(&line);
+    let name = parts.as_ref().map_or(word(&line, 1), |(name, ..)| name);
+    let kind = parts.as_ref().map_or(Kind::Inner, |(_, _, kind, _)| *kind);
     let mut trouble = check(&line, false).err();
-    if kind == Some(Kind::Inner) && trouble.is_none() {
+    if kind == Kind::Inner && trouble.is_none() {
         trouble = Some("it is no part by itself".to_string());
     }
     Model {
-        name: model_name(&line).to_string(),
-        kind: kind.unwrap_or(Kind::Inner),
+        name: name.to_string(),
+        kind,
         file: file.to_string(),
         nodes: Vec::new(),
         trouble,
-        lines: vec![line],
+        lines: vec![plain(&line)],
     }
 }
 
-/// The name on a `.model` line. A `(` can follow it at once.
-fn model_name(line: &str) -> &str {
-    word(line, 1).split('(').next().unwrap_or_default()
-}
-
-/// What a `.model` line describes, if that is let through.
-fn model_kind(line: &str) -> Option<Kind> {
-    let after = line.split_once(char::is_whitespace)?.1.trim_start();
-    let after = after.strip_prefix(model_name(line))?;
-    let after = after.trim_start_matches(|letter: char| letter == '(' || letter.is_whitespace());
+/// The name, the kind as it is written and as it is known, and the parameters
+/// on a `.model` line, or why it is not let through.
+fn model_parts(line: &str) -> Result<(&str, &str, Kind, &str), String> {
+    let is_space = |letter: char| letter == '(' || letter.is_whitespace();
+    let after = line.split_once(char::is_whitespace).unwrap_or_default().1;
+    let after = after.trim_start();
+    let (name, after) = after.split_at(after.find(is_space).unwrap_or(after.len()));
+    if !is_name(name) {
+        return Err(format!("{name:?} is no name"));
+    }
+    let after = after.trim_start_matches(is_space);
     // `d_process` is not the diode `d`, but something that starts a program.
     let end = after.find(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_');
-    let kind = after[..end.unwrap_or(after.len())].to_ascii_lowercase();
-    let known = KINDS.iter().find(|(name, _)| *name == kind);
-    known.map(|(_, kind)| *kind)
+    let (written, parameters) = after.split_at(end.unwrap_or(after.len()));
+    let small = written.to_ascii_lowercase();
+    match KINDS.iter().find(|(known, _)| *known == small) {
+        Some((_, kind)) => Ok((name, written, *kind, parameters)),
+        None => Err(format!("a model of the kind {written:?} is not known")),
+    }
+}
+
+/// Whether ngspice takes a text for one name. It parts words at more signs than
+/// spaces, so that `x,d_process` would be a name and a kind.
+fn is_name(text: &str) -> bool {
+    let is_part =
+        |byte: u8| byte.is_ascii_alphanumeric() || b"_.+-/:#&%!<>[]~^*|@?".contains(&byte);
+    !text.is_empty() && text.bytes().all(is_part)
+}
+
+/// A line as it is passed on. That of a model is written anew, so that ngspice
+/// finds the name and the kind where they were found here.
+fn plain(line: &str) -> String {
+    let is_model = word(line, 0).eq_ignore_ascii_case(".model");
+    match model_parts(line) {
+        Ok((name, kind, _, parameters)) if is_model => {
+            // A `(` before the kind has its end behind the parameters.
+            let count = |sign: char| parameters.matches(sign).count();
+            let is_open = count(')') > count('(');
+            let end = parameters.rfind(')').filter(|_| is_open);
+            let parameters = &parameters[..end.unwrap_or(parameters.len())];
+            format!(".model {name} {kind} {}", parameters.trim())
+        }
+        _ => line.to_string(),
+    }
 }
 
 /// Reads the first line of a `.subckt` block.
@@ -348,13 +389,16 @@ fn circuit(file: &str, line: String) -> Model {
     if next.is_some_and(|word| word.starts_with('=')) {
         nodes.pop();
     }
-    let trouble = check(&line, true).err();
+    let mut trouble = check(&line, true).err();
+    if nodes.is_empty() {
+        trouble.get_or_insert_with(|| "it has no nodes".to_string());
+    }
     Model {
         name: word(&line, 1).to_string(),
         kind: Kind::Circuit,
         file: file.to_string(),
-        trouble: trouble.or_else(|| nodes.is_empty().then(|| "it has no nodes".to_string())),
         nodes,
+        trouble,
         lines: vec![line],
     }
 }
@@ -366,19 +410,31 @@ fn check(line: &str, is_in_circuit: bool) -> Result<(), String> {
     }) {
         return Err(format!("it has the letter {letter:?}"));
     }
+    // Some devices take the name of a file or of a program.
     let words = line.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_');
-    // Some devices take the name of a file.
-    if let Some(word) = { words }.find(|word| word.to_ascii_lowercase().contains("file")) {
-        return Err(format!("it has the word {word:?}"));
+    for word in words {
+        let small = word.to_ascii_lowercase();
+        if small.contains("file") || BANNED.contains(&small.as_str()) {
+            return Err(format!("it has the word {word:?}"));
+        }
     }
     let first = word(line, 0).to_ascii_lowercase();
     if first.starts_with('.') {
         if !COMMANDS.contains(&first.as_str()) {
             return Err(format!("`{first}` is not known"));
         }
-        if first == ".model" && model_kind(line).is_none() {
-            let kind = word(line, 2).split('(').next().unwrap_or_default();
-            return Err(format!("a model of the kind {kind:?} is not known"));
+        if first == ".model" {
+            model_parts(line)?;
+        }
+        if first == ".subckt" {
+            let end = line.find('=').unwrap_or(line.len());
+            if let Some(odd) = line[..end]
+                .split_whitespace()
+                .skip(1)
+                .find(|word| !is_name(word))
+            {
+                return Err(format!("{odd:?} is no name"));
+            }
         }
         return Ok(());
     }

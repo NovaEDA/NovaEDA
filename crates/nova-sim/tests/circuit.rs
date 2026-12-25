@@ -148,6 +148,52 @@ fn parts_are_what_they_say() {
 }
 
 #[test]
+fn models_are_written_so_that_nothing_is_taken_for_something_else() {
+    for (line, expected) in [
+        (".MODEL M D(IS={1n*(1+1)})", ".model M D (IS={1n*(1+1)})"),
+        (".model  M ( D (IS=1n) )", ".model M D (IS=1n)"),
+        (".model M(D IS=1n)", ".model M D IS=1n"),
+        (".model M D", ".model M D"),
+    ] {
+        let mut design = Design::new();
+        design.models.add("m.lib", line);
+        let circuit = format!(".subckt N a\nD1 a 0 M\n{line}\n.ends");
+        design.models.add("n.lib", &circuit);
+        design.part("V1", "5", "1=A 2=GND");
+        design.part("D1", "M", "1:A=A 2:K=GND");
+        design.part("U1", "N", "1:a=A");
+        let lines = design.lines();
+        let count = lines.iter().filter(|line| line.trim() == expected).count();
+        assert_eq!(count, 2, "{lines:#?}");
+    }
+}
+
+#[test]
+fn circuits_in_one_another_have_an_end() {
+    // Deeper than any stack, and more often than there is memory for.
+    let chain = |count: usize, uses: usize| {
+        let mut design = Design::new();
+        let mut text = String::from(".subckt N0 a\nR1 a 0 1k\n.ends\n");
+        for level in 1..=count {
+            text += &format!(".subckt N{level} a\n");
+            for place in 0..uses {
+                text += &format!("X{place} a N{}\n", level - 1);
+            }
+            text += ".ends\n";
+        }
+        design.models.add("n.lib", &text);
+        design.part("U1", &format!("N{count}"), "1:a=A");
+        design.part("V1", "5", "1=A 2=GND");
+        design
+    };
+    assert!(chain(50, 1).circuit().is_ok());
+    for design in [chain(20_000, 1), chain(40, 10)] {
+        let expected = "the models are too large, or a circuit uses itself";
+        assert_eq!(design.wrong(), [expected]);
+    }
+}
+
+#[test]
 fn everything_that_is_wrong_is_told() {
     let mut design = Design::new();
     design.models.add(

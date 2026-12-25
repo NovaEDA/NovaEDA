@@ -29,12 +29,11 @@ const PROGRAMS: &[&str] = match cfg!(windows) {
 /// Where it often is. A program that is started from the desktop does not know
 /// the folders that a terminal does.
 const FOLDERS: &[&str] = match cfg!(windows) {
+    // Not `C:\Spice64`, as every user of the computer can make such a folder and
+    // put another program there.
     true => &[
         r"C:\Program Files\Spice64\bin",
         r"C:\Program Files\ngspice\bin",
-        r"C:\Spice64\bin",
-        r"C:\msys64\ucrt64\bin",
-        r"C:\msys64\mingw64\bin",
     ],
     false => &[
         "/opt/homebrew/bin",

@@ -74,6 +74,14 @@ fn what_could_do_harm_makes_a_model_useless() {
         ".model y filesource(file=x)",
         ".model y d_cosim(simulation=x)",
         ".model y",
+        ".model y,d_cosim d(simulation=x)",
+        ".model y,d_process d(is=1)",
+        ".model y=d_process d(is=1)",
+        ".model y)d_process d(is=1)",
+        ".model y{d_process} d(is=1)",
+        ".model y'd_process' d(is=1)",
+        ".model y d(sim_args=1)",
+        ".subckt",
         "!ls",
         "R1 a b \u{7}",
         "R1 a b \u{202e}",
@@ -95,7 +103,8 @@ fn what_could_do_harm_makes_a_model_useless() {
 fn broken_files_are_told() {
     assert!(trouble(".subckt X a b\nR1 a b 1").contains("`.ends` is missing"));
     assert!(trouble(".subckt X\nR1 a b 1\n.ends").contains("no nodes"));
-    assert!(trouble(".model X").contains("is not known"));
+    assert!(trouble(".model X").contains("the kind \"\" is not known"));
+    assert!(trouble(".subckt X a,b\nR1 a b 1\n.ends").contains("no name"));
     assert!(trouble(".model X SW(VT=1)").contains("no part by itself"));
     assert!(trouble(".model X D(IS=1)\n.model X D(IS=2)").contains("x.lib has two models"));
     for odd in [
