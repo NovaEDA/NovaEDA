@@ -674,6 +674,13 @@ setup:
   # How much smaller than a pad the opening for the solder paste is, on each side.
   paste: Paste inside of pads
   open_vias: No mask on vias
+  # Copper that makes tracks wider where they come out of a pad or a via. Its
+  # size is in percent of how wide that is.
+  drops_at_pads: Teardrops at pads
+  drops_at_vias: Teardrops at vias
+  drop_length: Teardrop length (%)
+  drop_width: Teardrop width (%)
+  no_percent: "{title}: a number from {least} to {most}"
 
 # The rules for some of the copper, on their pages in the popup before and in
 # the panel beside the board.

@@ -124,6 +124,7 @@ texts! {
         ask, title, board, layers, limits, clearance, width, via, drill, ring, hole_gap,
         hole_clearance, edge_clearance, mask, defaults, add, remove, unnamed, name, nets,
         nets_hint, no_layers, used, no_name, taken, making, thickness, paste, open_vias,
+        drops_at_pads, drops_at_vias, drop_length, drop_width, no_percent,
         pair_width, pair_gap, as_others,
     }
     rules: RulesTexts {

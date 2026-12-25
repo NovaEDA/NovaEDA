@@ -1,8 +1,12 @@
 //! The popup with the layers and the rules of the board.
 
+use std::ops::RangeInclusive;
+
 use eframe::egui::{self, Button, Key, ScrollArea};
 use nova_core::units::format_mm;
-use nova_core::{Board, Command, CustomRule, Layer, Limits, Making, NetClass, Rules, Sizes};
+use nova_core::{
+    Board, Command, CustomRule, Layer, Limits, Making, NetClass, Rules, Sizes, Teardrops,
+};
 use nova_layout::Step;
 
 use super::fields::layer_name;
@@ -253,6 +257,11 @@ impl Setup {
                     rows.length(&words.thickness, making.thickness);
                     rows.length(&words.paste, making.paste);
                     rows.flag(&words.open_vias, making.open_vias);
+                    let teardrops = &making.teardrops;
+                    rows.flag(&words.drops_at_pads, teardrops.pads);
+                    rows.flag(&words.drops_at_vias, teardrops.vias);
+                    rows.text(&words.drop_length, teardrops.length.to_string());
+                    rows.text(&words.drop_width, teardrops.width.to_string());
                 }
                 Page::Defaults => put_sizes(&mut rows, &rules.defaults, words),
                 Page::Class(number) => {
@@ -333,6 +342,22 @@ impl Setup {
                     thickness: form.size()?,
                     paste: form.gap()?,
                     open_vias: form.flag(),
+                    teardrops: Teardrops {
+                        pads: form.flag(),
+                        vias: form.flag(),
+                        length: read_percent(
+                            &mut form,
+                            texts,
+                            &texts.setup.drop_length,
+                            Teardrops::LENGTHS,
+                        )?,
+                        width: read_percent(
+                            &mut form,
+                            texts,
+                            &texts.setup.drop_width,
+                            Teardrops::WIDTHS,
+                        )?,
+                    },
                 };
             }
             Page::Defaults => self.rules.defaults = read_sizes(&mut form, texts)?,
@@ -403,6 +428,25 @@ fn read_sizes(form: &mut Reader, texts: &Texts) -> Result<Sizes, String> {
         true => Ok(sizes),
         false => Err(texts.board.wide_hole.clone()),
     }
+}
+
+/// Reads a whole number of percent, which has to be one of those that there can
+/// be.
+fn read_percent(
+    form: &mut Reader,
+    texts: &Texts,
+    title: &str,
+    known: RangeInclusive<u32>,
+) -> Result<u32, String> {
+    let percent = form.text().trim_end_matches('%').trim().parse().ok();
+    percent
+        .filter(|percent| known.contains(percent))
+        .ok_or_else(|| {
+            let message = texts.setup.no_percent.replace("{title}", title);
+            message
+                .replace("{least}", &known.start().to_string())
+                .replace("{most}", &known.end().to_string())
+        })
 }
 
 /// How many layers there are to be, which are enough for what is there.

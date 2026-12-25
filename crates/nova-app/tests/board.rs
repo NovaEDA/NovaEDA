@@ -16,8 +16,8 @@ use nova_app::NovaApp;
 use nova_core::{
     Barred, Command, Contour, CustomRule, Dimension, Drawing, FIRST_SHEET, Footprint, Id, Ink,
     InkShape, Joint, Keepout, Kind, LabelKind, Land, Layer, Making, Measure, NetClass, Object,
-    Part, PlacedSymbol, Plane, Point, Project, Quantity, Rules, Side, Size, Sizes, Span, Text,
-    Track, Via, Which, Zone,
+    Part, PlacedSymbol, Plane, Point, Project, Quantity, Rules, Side, Size, Sizes, Span, Teardrops,
+    Text, Track, Via, Which, Zone,
 };
 use nova_layout::{BoardEditor, BoardItem, BoardTool, Film, RouteMode, Tuning};
 use nova_parser::parser::fp_parser::save_fp;
@@ -622,6 +622,46 @@ fn pictures_of_the_board() {
     click(&mut window, mm(7, 20));
     point_at(&mut window, mm(26, 20));
     write(&mut window, "board-lengths.png");
+    let rules = Rules {
+        making: Making {
+            teardrops: Teardrops {
+                pads: true,
+                vias: true,
+                ..Teardrops::default()
+            },
+            ..Making::default()
+        },
+        ..Rules::default()
+    };
+    execute(&mut window, Command::SetRules(rules));
+    press(&mut window, Key::Escape);
+    let lead = |from: Point, to: Point| {
+        Object::Track(Track {
+            from,
+            to,
+            width: MM / 4,
+            layer: Layer::Top,
+            net: Some("IN".into()),
+        })
+    };
+    let via = Object::Via(Via {
+        at: mm(20, 14),
+        size: 3 * MM / 2,
+        drill: MM / 2,
+        from: Layer::Top,
+        to: Layer::Bottom,
+        net: Some("IN".into()),
+    });
+    for (number, object) in [
+        (31, lead(mm(8, 10), mm(12, 14))),
+        (32, lead(mm(12, 14), mm(20, 14))),
+        (33, via),
+        (34, lead(mm(20, 14), mm(24, 14))),
+        (35, lead(mm(24, 14), mm(28, 10))),
+    ] {
+        add(&mut window, number, object);
+    }
+    write(&mut window, "board-teardrops.png");
     press(&mut window, Key::Escape);
     press(&mut window, Key::Escape);
     press(&mut window, Key::D);
@@ -1255,8 +1295,45 @@ fn it_is_said_how_the_board_is_made() {
         thickness: 800_000,
         paste: 50_000,
         open_vias: true,
+        ..Making::default()
     };
     assert_eq!(project(&window).board.rules.making, making);
+}
+
+#[test]
+fn tracks_can_get_wider_at_pads() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let track = Track {
+        from: mm(8, 10),
+        to: mm(8, 14),
+        width: MM / 4,
+        layer: Layer::Top,
+        net: Some("IN".into()),
+    };
+    add(&mut window, 30, Object::Track(track));
+    button(&mut window, "Board setup…");
+    button(&mut window, "Making");
+    button(&mut window, "Teardrops at pads");
+    button(&mut window, "Teardrops at vias");
+    retype(&mut window, "Teardrop length (%)", "0");
+    button(&mut window, "OK");
+    assert!(shows(
+        &window,
+        "Teardrop length (%): a number from 1 to 400"
+    ));
+    retype(&mut window, "Teardrop length (%)", "80");
+    retype(&mut window, "Teardrop width (%)", "75");
+    button(&mut window, "OK");
+    assert!(!is_dialog_open(&window));
+    let teardrops = Teardrops {
+        pads: true,
+        vias: true,
+        length: 80,
+        width: 75,
+    };
+    assert_eq!(project(&window).board.rules.making.teardrops, teardrops);
+    assert_eq!(editor(&window).scene().metal.drops.len(), 1);
 }
 
 #[test]
