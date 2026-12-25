@@ -24,8 +24,9 @@ fn prints_addresses_and_the_full_path_of_files() {
     let lines: Vec<_> = run.stdout.lines().collect();
     assert_eq!(lines.len(), 2, "{}", run.stdout);
     assert_eq!(lines[0], "https://example.com/r.pdf");
-    assert!(std::path::Path::new(lines[1]).is_absolute(), "{}", lines[1]);
-    assert!(lines[1].ends_with("lib/docs/r.pdf"), "{}", lines[1]);
+    let file = std::path::Path::new(lines[1]);
+    assert!(file.is_absolute(), "{}", lines[1]);
+    assert!(file.ends_with("lib/docs/r.pdf"), "{}", lines[1]);
 }
 
 #[test]

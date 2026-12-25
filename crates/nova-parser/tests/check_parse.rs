@@ -31,7 +31,10 @@ impl Drop for TempDir {
 }
 
 fn names(base: &Path, paths: &[PathBuf]) -> Vec<String> {
-    let relative = |p: &PathBuf| p.strip_prefix(base).unwrap().to_string_lossy().into_owned();
+    let relative = |p: &PathBuf| {
+        let path = p.strip_prefix(base).unwrap().to_string_lossy();
+        path.replace('\\', "/")
+    };
     paths.iter().map(relative).collect()
 }
 
