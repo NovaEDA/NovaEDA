@@ -6,8 +6,9 @@ use std::path::PathBuf;
 
 use common::TempDir;
 use common::window::{Window, button, is_dialog_open, press, project, shows, window};
+use eframe::egui::accesskit::Toggled;
 use eframe::egui::{Key, Role};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use nova_app::NovaApp;
 use nova_core::{
     Command, Contour, Drawing, Id, Ink, InkShape, Layer, Object, Plane, Point, Side, Text, Track,
@@ -124,6 +125,48 @@ fn the_files_that_are_ticked_are_written() {
 }
 
 #[test]
+fn all_of_the_board_can_be_written_into_one_file() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    for (format, name) in [("IPC-2581", "all.xml"), ("ODB++", "all.tgz")] {
+        ask(&mut window);
+        let is_chosen = |window: &Window, format: &str| {
+            let choice = window.get_by_role_and_label(Role::RadioButton, format);
+            choice.accesskit_node().toggled() == Some(Toggled::True)
+        };
+        assert!(is_chosen(&window, "Gerber and drill files"));
+        let place = |window: &Window| {
+            let choice = window.get_by_role_and_label(Role::RadioButton, format);
+            choice.rect().min
+        };
+        let before = place(&window);
+        window
+            .get_by_role_and_label(Role::RadioButton, format)
+            .click();
+        window.run();
+        assert!(is_chosen(&window, format));
+        // The popup stays as it is, so that the mouse is still on the choice.
+        assert!((place(&window) - before).length() < 1.0);
+        // There is nothing to choose from any more.
+        for gone in ["Copper, Top", "Save as ZIP", "Preview"] {
+            assert!(!shows(&window, gone), "{format}: {gone}");
+        }
+        assert!(shows(&window, "No errors against the rules"));
+        assert!(shows(&window, "Save as…"));
+        let path = dir.path(name);
+        window.state_mut().export_fabrication(&path, true);
+        window.run();
+        assert!(!is_dialog_open(&window));
+        assert!(shows(&window, "Wrote"), "{}", window.state().message());
+        assert!(window.state().message().ends_with(name));
+    }
+    let xml = std::fs::read_to_string(dir.path("all.xml")).unwrap();
+    assert!(xml.contains("<Step name=\"blink\""), "{xml}");
+    let packed = std::fs::read(dir.path("all.tgz")).unwrap();
+    assert_eq!(packed[..2], [0x1f, 0x8b]);
+}
+
+#[test]
 fn errors_of_the_board_are_said_before() {
     let dir = TempDir::new();
     let mut window = board(&dir);
@@ -228,6 +271,9 @@ fn pictures_of_the_files() {
         picture.save(folder.join(name)).unwrap();
     };
     save(&mut window, "fab-export.png");
+    button(&mut window, "ODB++");
+    save(&mut window, "fab-odb.png");
+    button(&mut window, "Gerber and drill files");
     button(&mut window, "Preview");
     save(&mut window, "fab-view.png");
     if let Some(files) = std::env::var_os("NOVA_PLOTS").map(PathBuf::from) {

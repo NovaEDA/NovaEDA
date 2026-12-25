@@ -2,11 +2,12 @@
 
 use std::borrow::Cow;
 use std::path::Path;
+use std::time::SystemTime;
 
 use eframe::egui::{self, Button, Key, ScrollArea};
 use nova_core::Project;
 use nova_layout::Level;
-use nova_layout::fab::{Content, Fabrication, Sheet, pack};
+use nova_layout::fab::{Content, Fabrication, Sheet, pack, pack_tar};
 use nova_parser::utils::fs::write_replacing;
 use nova_schematic::Editor;
 
@@ -14,10 +15,29 @@ use super::fields::layer_name;
 use crate::app::{Dialog, NovaApp, is_design_file};
 use crate::language::Texts;
 
+/// How high the list of the files can get.
+const HIGHEST: f32 = 420.0;
+
+/// How the board is told to the factory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Format {
+    /// In a file for each layer and each kind of holes, and in lists.
+    Gerber,
+    /// In one file, in the format IPC-2581.
+    Ipc2581,
+    /// In a packed folder, in the format ODB++.
+    Odb,
+}
+
 /// Which files are to be made.
 #[derive(Debug)]
 pub(crate) struct Fabricating {
+    format: Format,
+    /// The files that there can be, if there is more than one.
     contents: Vec<(Content, bool)>,
+    /// How high the list of them is. The popup keeps its size without it, so
+    /// that nothing moves away under the mouse.
+    height: f32,
     /// What is missing or cannot be made as it is shown.
     notes: Vec<String>,
     /// How many errors the board has against its rules.
@@ -39,6 +59,8 @@ pub(crate) enum Fabricated {
     Pack,
     /// They are to be written into a folder.
     Folder,
+    /// The one file with everything is to be written.
+    Whole,
 }
 
 impl Fabricating {
@@ -49,7 +71,9 @@ impl Fabricating {
         let errors = faults.iter().filter(|fault| fault.level() == Level::Error);
         let contents = fab.contents().into_iter();
         Fabricating {
+            format: Format::Gerber,
             contents: contents.map(|content| (content, true)).collect(),
+            height: 0.0,
             errors: errors.count(),
             notes: fab.notes,
             variant: editor.variant().map(str::to_string),
@@ -79,21 +103,47 @@ impl Fabricating {
                 ui.colored_label(warn, note);
             }
             ui.separator();
-            ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                for (content, is_wanted) in &mut self.contents {
-                    ui.checkbox(is_wanted, content_name(*content, texts));
+            ui.horizontal(|ui| {
+                for (format, name) in [
+                    (Format::Gerber, &words.gerber),
+                    (Format::Ipc2581, &words.ipc2581),
+                    (Format::Odb, &words.odb),
+                ] {
+                    ui.radio_value(&mut self.format, format, name);
                 }
             });
+            ui.add_space(4.0);
+            let about = match self.format {
+                Format::Gerber => None,
+                Format::Ipc2581 => Some(&words.whole_ipc2581),
+                Format::Odb => Some(&words.whole_odb),
+            };
+            match about {
+                None => self.choose(ui, texts),
+                Some(about) => {
+                    ui.vertical(|ui| {
+                        ui.set_min_height(self.height);
+                        ui.label(about);
+                        ui.weak(&words.whole_about);
+                    });
+                }
+            }
             ui.separator();
             let is_any = self.contents.iter().any(|(_, is_wanted)| *is_wanted);
+            let answers = match self.format {
+                Format::Gerber => vec![
+                    (&words.pack, Fabricated::Pack, is_any),
+                    (&words.folder, Fabricated::Folder, is_any),
+                    (&words.preview, Fabricated::Preview, is_any),
+                ],
+                Format::Ipc2581 | Format::Odb => {
+                    vec![(&texts.buttons.save_as, Fabricated::Whole, true)]
+                }
+            };
             ui.horizontal(|ui| {
                 let mut asked = Fabricated::Open;
-                for (name, answer) in [
-                    (&words.pack, Fabricated::Pack),
-                    (&words.folder, Fabricated::Folder),
-                    (&words.preview, Fabricated::Preview),
-                ] {
-                    if ui.add_enabled(is_any, Button::new(name)).clicked() {
+                for (name, answer, is_possible) in answers {
+                    if ui.add_enabled(is_possible, Button::new(name)).clicked() {
                         asked = answer;
                     }
                 }
@@ -110,10 +160,30 @@ impl Fabricating {
         }
     }
 
+    /// Shows which files there can be, to choose from them.
+    fn choose(&mut self, ui: &mut egui::Ui, texts: &Texts) {
+        let list = ScrollArea::vertical().max_height(HIGHEST).show(ui, |ui| {
+            for (content, is_wanted) in &mut self.contents {
+                ui.checkbox(is_wanted, content_name(*content, texts));
+            }
+        });
+        self.height = list.content_size.y.min(HIGHEST);
+    }
+
     /// The names and the content of the files that are wanted.
     fn files(&self, project: &Project) -> Vec<(String, String)> {
         let is_wanted = |content| self.contents.contains(&(content, true));
         Fabrication::new(project).files(&project.name, is_wanted)
+    }
+}
+
+/// The file that has all of the board in it, if the format has one.
+fn whole(project: &Project, format: Format) -> Option<Vec<u8>> {
+    let (fab, now) = (Fabrication::new(project), SystemTime::now());
+    match format {
+        Format::Gerber => None,
+        Format::Ipc2581 => Some(fab.ipc2581(&project.name, now).into_bytes()),
+        Format::Odb => Some(pack_tar(&fab.odb(&project.name, now), now)),
     }
 }
 
@@ -183,32 +253,52 @@ impl NovaApp {
                 dialog.set_file_name(name).save_file()
             }
             Fabricated::Folder => dialog.pick_folder(),
+            Fabricated::Whole => {
+                let end = match asking.format {
+                    Format::Gerber | Format::Ipc2581 => "xml",
+                    Format::Odb => "tgz",
+                };
+                let name = format!("{}.{end}", document.name());
+                dialog.set_file_name(name).save_file()
+            }
         };
         self.dialog = Some(Dialog::Fabrication(asking));
         if let Some(target) = target {
-            self.export_fabrication(&target, answer == Fabricated::Pack);
+            self.export_fabrication(&target, answer != Fabricated::Folder);
         }
     }
 
-    /// Writes the files for the factory into a folder, or all into one ZIP
+    /// Writes the files for the factory into a folder, or all into one packed
     /// file. If the popup for that is open, those are written that are chosen
-    /// in it, and it closes.
+    /// in it, in the format that is, and it closes.
     pub fn export_fabrication(&mut self, target: &Path, is_packed: bool) {
         let asking = self.dialog.take();
         let Some(editor) = self.editor() else {
             return;
         };
         let project = shown(editor);
-        let files = match &asking {
-            Some(Dialog::Fabrication(asking)) => asking.files(&project),
-            _ => Fabrication::new(&project).files(&project.name, |_| true),
+        let asking = match &asking {
+            Some(Dialog::Fabrication(asking)) => Some(asking),
+            _ => None,
         };
         let shown = target.display().to_string();
-        let written = match is_packed {
-            true if is_design_file(target) => {
-                let refusal = &self.texts.files.over_design;
-                Err(refusal.replace("{file}", &shown))
+        if is_packed && is_design_file(target) {
+            let refusal = self.texts.files.over_design.replace("{file}", &shown);
+            self.report(format!("{shown}: {refusal}"));
+            return;
+        }
+        if let Some(whole) = asking.and_then(|asking| whole(&project, asking.format)) {
+            match write_replacing(target, whole) {
+                Ok(()) => self.message = self.texts.files.wrote.replace("{file}", &shown),
+                Err(error) => self.report(format!("{shown}: {error}")),
             }
+            return;
+        }
+        let files = match asking {
+            Some(asking) => asking.files(&project),
+            None => Fabrication::new(&project).files(&project.name, |_| true),
+        };
+        let written = match is_packed {
             true => write_replacing(target, pack(&files)).map_err(|error| error.to_string()),
             false => write_all(target, &files),
         };

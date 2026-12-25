@@ -144,7 +144,8 @@ texts! {
     }
     fab: FabTexts {
         ask, title, copper, mask_top, mask_bottom, paste_top, paste_bottom, holes, bom, positions,
-        no_errors, one_error, errors, preview, pack, folder, wrote,
+        no_errors, one_error, errors, preview, pack, folder, wrote, gerber, ipc2581, odb,
+        whole_ipc2581, whole_odb, whole_about,
     }
     plots: PlotTexts {
         open, open_folder, close, title, all, none, only, plated, unplated, holes, other, nothing,

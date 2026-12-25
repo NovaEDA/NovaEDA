@@ -428,6 +428,12 @@ fab:
   pack: Save as ZIP…
   folder: Save in a folder…
   wrote: "Wrote {count} files to {file}"
+  gerber: Gerber and drill files
+  ipc2581: IPC-2581
+  odb: ODB++
+  whole_ipc2581: One XML file with all of the board
+  whole_odb: One packed file (.tgz) with all of the board
+  whole_about: "Its layers, holes, nets and parts are in it."
 
 # Looking at such files, also those of other programs.
 plots:
