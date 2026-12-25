@@ -21,6 +21,10 @@
 use std::collections::HashSet;
 use std::path::Path;
 
+use crate::parser::figures::{
+    arc_parts, circle_parts, contour, ends, filled, filled_polygon_parts, positive, text,
+    text_parts,
+};
 use crate::parser::sexpr::{
     self, FileError, Form, Keyword, Node, ParseError, check_written, keywords, set_once,
 };
@@ -216,6 +220,24 @@ fn definition(mut form: Form, is_group: bool) -> Result<Group, ParseError> {
                 from: item.point(":from")?,
                 to: item.point(":to")?,
             }),
+            "arc" => info.shapes.push(Shape::Arc {
+                from: item.point(":from")?,
+                over: item.point(":over")?,
+                to: item.point(":to")?,
+            }),
+            "circle" => info.shapes.push(Shape::Circle {
+                at: item.point(":at")?,
+                radius: positive(&mut item, ":radius")?,
+                filled: filled(&mut item)?,
+            }),
+            "polygon" => info.shapes.push(Shape::Polygon {
+                contour: contour(&mut item)?,
+                filled: filled(&mut item)?,
+            }),
+            "text" => {
+                let says = item.value("a text")?.as_string()?;
+                info.shapes.push(Shape::Text(text(&mut item, says)?));
+            }
             "pin" => {
                 let pin = pin(&mut item)?;
                 if !pins.insert(pin.number.clone()) {
@@ -323,13 +345,21 @@ fn definition_node<'a>(word: &'a str, info: &'a SymbolInfo, entries: &'a [Entry]
 }
 
 fn shape_node(shape: &Shape) -> Node<'_> {
-    let line = |word: &'static str, from, to| {
-        let ends = [Node::point(":from", from), Node::point(":to", to)];
-        Node::list(word, ends.into_iter().flatten())
-    };
     match shape {
-        Shape::Box { from, to } => line("box", *from, *to),
-        Shape::Stroke { from, to } => line("stroke", *from, *to),
+        Shape::Box { from, to } => Node::list("box", ends(*from, *to)),
+        Shape::Stroke { from, to } => Node::list("stroke", ends(*from, *to)),
+        Shape::Arc { from, over, to } => Node::list("arc", arc_parts(*from, *over, *to)),
+        Shape::Circle { at, radius, filled } => {
+            Node::list("circle", circle_parts(*at, *radius, *filled))
+        }
+        Shape::Polygon { contour, filled } => {
+            Node::list("polygon", filled_polygon_parts(contour, *filled))
+        }
+        Shape::Text(text) => {
+            let mut parts = vec![Node::string(&text.text)];
+            parts.extend(text_parts(text));
+            Node::list("text", parts)
+        }
         Shape::Pin(pin) => {
             let mut parts = vec![Node::atom(&pin.number), Node::atom(pin.kind.as_str())];
             if let Some(name) = &pin.name {

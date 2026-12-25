@@ -1,4 +1,4 @@
-use nova_core::{Id, LabelKind, Point, Project, Shape, SymbolLibrary, nets};
+use nova_core::{Command, Footprint, Id, LabelKind, Point, Project, Shape, SymbolLibrary, nets};
 use nova_parser::parser::sym_parser::parse_sym_str;
 use nova_schematic::{DEFAULT_SYMBOLS, Editor, GRID, Tool, snap};
 
@@ -54,6 +54,27 @@ fn last_step(editor: &Editor) -> String {
 }
 
 #[test]
+fn steps_on_the_board_are_in_the_same_history() {
+    let mut editor = editor();
+    let id = place(&mut editor, g(0, 0));
+    editor.mark_saved();
+    let revision = editor.revision();
+    editor
+        .execute("Set layers", vec![Command::SetLayers(4)])
+        .unwrap();
+    assert_eq!(editor.project().board.layers, 4);
+    assert_eq!(last_step(&editor), "Set layers");
+    assert!(editor.is_changed() && editor.revision() != revision);
+    // One that does not fit is no step.
+    let twice = vec![Command::Remove(id), Command::Remove(id)];
+    assert!(editor.execute("Remove", twice).is_err());
+    assert_eq!(last_step(&editor), "Set layers");
+    editor.undo();
+    assert_eq!(editor.project().board.layers, 2);
+    assert!(!editor.is_changed());
+}
+
+#[test]
 fn a_changed_library_shows_on_the_sheet_and_is_no_step() {
     let mut editor = editor();
     let id = place(&mut editor, g(0, 0));
@@ -84,6 +105,22 @@ fn a_changed_library_shows_on_the_sheet_and_is_no_step() {
     };
     editor.set_library(mine);
     assert_eq!(editor.project().libraries.symbols.len(), 2);
+}
+
+#[test]
+fn a_changed_footprint_takes_the_place_of_the_one_of_its_name() {
+    let mut editor = editor();
+    let footprint = |about: &str| Footprint {
+        name: "R_0603".into(),
+        about: Some(about.into()),
+        ..Footprint::default()
+    };
+    for about in ["first", "second"] {
+        editor.set_library_footprint(footprint(about));
+        let known = &editor.project().libraries.footprints;
+        assert_eq!(known[..], [footprint(about)]);
+    }
+    assert!(!editor.is_changed());
 }
 
 #[test]
@@ -301,6 +338,32 @@ fn several_properties_change_as_one_step_named_by_what_changed() {
     assert_eq!(editor.history().len(), steps, "nothing changed");
     assert!(editor.set_properties(id, " ", "1", None).is_err());
     assert_eq!(editor.project().schematic.symbols[&id].value, "470");
+}
+
+#[test]
+fn every_selected_symbol_gets_a_footprint_in_one_step() {
+    let mut editor = editor();
+    let ids = [0, 10, 20].map(|x| place(&mut editor, g(x, 0)));
+    let label = editor.add_label("A", LabelKind::Signal, g(9, 9)).unwrap();
+    let footprints = |editor: &Editor| {
+        let symbols = &editor.project().schematic.symbols;
+        ids.map(|id| symbols[&id].footprint.clone().unwrap_or_default())
+    };
+    editor.select([ids[0], ids[1], label]);
+    editor.set_footprints("R_0603").unwrap();
+    assert_eq!(footprints(&editor), ["R_0603", "R_0603", ""]);
+    assert_eq!(last_step(&editor), "Change footprint of 2 symbols");
+    editor.undo();
+    assert_eq!(footprints(&editor), ["", "", ""]);
+
+    editor.select([ids[2]]);
+    editor.set_footprints("R_0402").unwrap();
+    assert_eq!(last_step(&editor), "Change footprint of R3");
+    let steps = editor.history().len();
+    editor.set_footprints("R_0402").unwrap();
+    editor.select([label]);
+    editor.set_footprints("R_0402").unwrap();
+    assert_eq!(editor.history().len(), steps, "nothing changed");
 }
 
 #[test]

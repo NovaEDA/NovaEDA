@@ -3,20 +3,19 @@
 use std::collections::{HashMap, HashSet};
 
 use nova_core::{
-    Direction, Field, Footprint, Land, LandKind, LandShape, PinKind, Point, Shape, Size, SymbolInfo,
+    Direction, Field, Footprint, Hole, Ink, InkShape, Land, LandKind, LandShape, PinKind, Point,
+    Shape, Size, SymbolInfo,
 };
 
 use super::{
-    Rotation, Wrong, Xml, child, children, members, number, optional, outline, rotation, spot,
-    text, without_bars,
+    Rotation, Wrong, Xml, child, children, curve, drawn_text, is_filled, members, number, optional,
+    rotation, spot, text, without_bars,
 };
-use crate::import::build::board::{Footprints, add_ink, area_around, turned};
+use crate::import::build::board::{Footprints, area_of, turned};
 use crate::import::build::page::Place;
-use crate::import::build::schematic::{add_strokes, upward_point};
-use crate::import::build::{
-    HOLE, Notes, PADS_ON_BOTH_SIDES, Room, clean, clean_number, length, unused,
-};
-use crate::import::curves::Spot;
+use crate::import::build::schematic::upward_point;
+use crate::import::build::{Room, clean, clean_number, length, unused};
+use crate::import::curves::Curve;
 
 /// The libraries of a file.
 pub(super) struct Libraries<'a> {
@@ -102,10 +101,16 @@ impl<'a> Libraries<'a> {
 
     /// The library that a part or an element names.
     fn of(&self, node: Xml<'a>) -> Result<&Library<'a>, Wrong> {
+        Ok(self.known(node)?.1)
+    }
+
+    /// The library that a part or an element names, with the name and the
+    /// address that the file gives it.
+    fn known(&self, node: Xml<'a>) -> Result<(&(&'a str, &'a str), &Library<'a>), Wrong> {
         let name = text(node, "library")?;
         let urn = node.attribute("library_urn").unwrap_or_default();
-        (self.all.get(&(name, urn)))
-            .or_else(|| self.all.get(&(name, "")))
+        (self.all.get_key_value(&(name, urn)))
+            .or_else(|| self.all.get_key_value(&(name, "")))
             .ok_or_else(|| Wrong::new(node, format!("there is no library {name:?}")))
     }
 
@@ -116,18 +121,29 @@ impl<'a> Libraries<'a> {
         node: Xml<'a>,
         package: &str,
         footprints: &mut Footprints,
-        notes: &mut Notes,
     ) -> Result<String, Wrong> {
-        let library = self.of(node)?;
-        let urn = node.attribute("library_urn").unwrap_or_default();
-        let full_name = format!("{}:{urn}:{package}", text(node, "library")?);
+        let ((name, urn), library) = self.known(node)?;
+        let full_name = format!("{name}:{urn}:{package}");
         if let Some(name) = footprints.name_of(&full_name) {
             return Ok(name.to_string());
         }
         let found = library.packages.get(package);
         let found = found
             .ok_or_else(|| Wrong::new(node, format!("its library has no package {package:?}")))?;
-        Ok(footprints.add(&full_name, footprint(*found, notes)?))
+        Ok(footprints.add(&full_name, footprint(*found)?))
+    }
+
+    /// Where a package has the name of its part, if it is printed.
+    pub(super) fn name_text(&self, node: Xml<'a>, package: &str) -> Result<Option<Xml<'a>>, Wrong> {
+        let (_, library) = self.known(node)?;
+        let texts = library
+            .packages
+            .get(package)
+            .map(|package| children(*package, "text"));
+        let mut texts = texts.into_iter().flatten();
+        Ok(texts.find(|node| {
+            node.attribute("layer") == Some("25") && node.text().map(str::trim) == Some(">NAME")
+        }))
     }
 
     pub(super) fn device(&self, part: Xml<'a>, room: &mut Room) -> Result<Device<'a>, Wrong> {
@@ -164,8 +180,9 @@ impl<'a> Libraries<'a> {
             };
             for node in symbol.children() {
                 if node.has_tag_name("pin") {
-                    let (role, pin) = pin(node)?;
                     let name = text(node, "name")?;
+                    (room.take_texts([name])).map_err(|why| Wrong::new(part, why))?;
+                    let (role, pin) = pin(node)?;
                     let numbers = pads.remove(&(own.name, name));
                     // Without a pad the name has to do.
                     let numbers = numbers.filter(|numbers| !numbers.is_empty());
@@ -318,69 +335,73 @@ fn pin(node: Xml) -> Result<(Role, nova_core::Pin), Wrong> {
 }
 
 fn add_shape(node: Xml, shapes: &mut Vec<Shape>) -> Result<(), Wrong> {
-    let Some(spots) = outline(node)? else {
-        return Ok(());
-    };
-    let is_straight = node.has_tag_name("rectangle") && rotation(node)?.turn.is_multiple_of(90_000);
-    match spots[..] {
-        [from, _, to, ..] if is_straight => shapes.push(Shape::Box {
-            from: upward_point(from),
-            to: upward_point(to),
-        }),
-        _ => add_strokes(shapes, spots),
+    if node.has_tag_name("text") {
+        shapes.extend(drawn_text(node)?.map(Shape::Text));
+    } else if let Some(curve) = curve(node)? {
+        curve.downward().add_to_symbol(is_filled(node)?, shapes);
     }
     Ok(())
 }
 
-fn footprint(node: Xml, notes: &mut Notes) -> Result<Footprint, Wrong> {
+fn footprint(node: Xml) -> Result<Footprint, Wrong> {
     let mut footprint = Footprint {
         name: text(node, "name")?.to_string(),
         about: about(node),
-        lands: Vec::new(),
-        ink: Vec::new(),
-        keepout: None,
-        solid: None,
+        ..Footprint::default()
     };
-    let mut around: Vec<Spot> = Vec::new();
+    let mut around: Vec<Curve> = Vec::new();
     for node in node.children() {
+        let layer = node.attribute("layer");
         match node.tag_name().name() {
-            "smd" | "pad" => footprint.lands.push(land(node, notes)?),
-            "hole" => notes.left_out(HOLE),
+            "smd" | "pad" => footprint.lands.push(land(node)?),
+            "hole" => footprint.holes.push(hole(node)?),
+            "text" if layer == Some("21") => {
+                let ratio = optional(node, "ratio")?.unwrap_or(8.0) / 100.0;
+                footprint.ink.extend(drawn_text(node)?.map(|text| Ink {
+                    width: ((text.size as f64 * ratio) as i64).max(1),
+                    shape: InkShape::Text(text),
+                }));
+            }
+            _ if layer != Some("21") && layer != Some("39") => {}
             _ => {
-                let layer = node.attribute("layer");
-                if layer != Some("21") && layer != Some("39") {
-                    continue;
-                }
-                let Some(spots) = outline(node)? else {
+                let Some(curve) = curve(node)?.map(Curve::downward) else {
                     continue;
                 };
-                let spots = downward(spots);
                 if layer == Some("39") {
-                    around.extend(spots);
+                    around.push(curve);
                 } else {
-                    let width = optional(node, "width")?.unwrap_or_default();
-                    add_ink(&mut footprint.ink, &spots, length(width));
+                    let width = length(optional(node, "width")?.unwrap_or_default());
+                    curve.add_ink(width, is_filled(node)?, &mut footprint.ink);
                 }
             }
         }
     }
-    footprint.keepout = area_around(&around);
+    footprint.keepout = area_of(&around);
     Ok(footprint)
 }
 
-/// Spots of a file in Nova's directions.
-pub(super) fn downward(spots: Vec<Spot>) -> Vec<Spot> {
-    spots.into_iter().map(|(x, y)| (x, -y)).collect()
+/// Reads `<hole x="0" y="0" drill="3.2"/>`.
+pub(super) fn hole(node: Xml) -> Result<Hole, Wrong> {
+    let drill = length(number(node, "drill")?);
+    if drill <= 0 {
+        return Err(Wrong::new(node, "a hole must have a size"));
+    }
+    Ok(Hole {
+        at: upward_point(spot(node, "x", "y")?),
+        drill: Size {
+            width: drill,
+            height: drill,
+        },
+        turn: 0,
+    })
 }
 
-fn land(node: Xml, notes: &mut Notes) -> Result<Land, Wrong> {
+fn land(node: Xml) -> Result<Land, Wrong> {
     let turn = rotation(node)?.turn;
+    let mut roundness = 0.0;
     let (shape, size, drill) = if node.has_tag_name("smd") {
-        if node.attribute("layer") == Some("16") {
-            notes.say(PADS_ON_BOTH_SIDES);
-        }
         let size = spot(node, "dx", "dy")?;
-        let roundness = optional(node, "roundness")?.unwrap_or_default();
+        roundness = optional(node, "roundness")?.unwrap_or_default();
         let shape = match roundness {
             100.0 if size.0 == size.1 => LandShape::Circle,
             100.0 => LandShape::Oval,
@@ -405,19 +426,31 @@ fn land(node: Xml, notes: &mut Notes) -> Result<Land, Wrong> {
     if size.0 <= 0.0 || size.1 <= 0.0 || drill.is_some_and(|drill| drill <= 0) {
         return Err(Wrong::new(node, "a pad must have a size"));
     }
-    let size = turned(size, turn, notes);
+    let (size, turn) = turned(size, turn);
+    let size = Size {
+        width: length(size.0).max(1),
+        height: length(size.1).max(1),
+    };
+    let half = size.width.min(size.height) / 2;
     Ok(Land {
         number: clean_number(text(node, "name")?),
         kind: match drill {
             Some(_) => LandKind::Thru,
+            None if node.attribute("layer") == Some("16") => LandKind::Back,
             None => LandKind::Smd,
         },
         shape,
         at: upward_point(spot(node, "x", "y")?),
-        size: Size {
-            width: length(size.0).max(1),
-            height: length(size.1).max(1),
+        size,
+        corner: match shape {
+            LandShape::Rect => (half as f64 * roundness.clamp(0.0, 100.0) / 100.0) as i64,
+            _ => 0,
         },
-        drill,
+        turn,
+        drill: drill.map(|drill| Size {
+            width: drill,
+            height: drill,
+        }),
+        ..Land::default()
     })
 }

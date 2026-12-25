@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use nova_core::{Board, Footprint, Libraries, Module, Project, Schematic, SymbolLibrary};
+use nova_core::{Board, Footprint, Libraries, Module, Project, Schematic, SymbolLibrary, parallel};
 
 use crate::parser::check_parse::{
     FileKind, Problem, file_problems, mod_problems, prj_problems, walk,
@@ -19,7 +19,6 @@ use crate::parser::pcb_parser::parse_pcb;
 use crate::parser::prj_parser::{self, ProjectLibraries, parse_prj};
 use crate::parser::sch_parser::parse_sch;
 use crate::parser::sym_parser::parse_sym;
-use crate::utils::parallel;
 
 /// A project that was opened from disk.
 #[derive(Debug)]

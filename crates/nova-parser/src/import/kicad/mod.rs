@@ -5,18 +5,20 @@
 
 mod board;
 mod buses;
+mod footprints;
 mod names;
+mod rules;
 mod schematic;
 mod symbols;
 
 use std::collections::HashMap;
 use std::path::Path;
 
-use nova_core::Project;
+use nova_core::{Align, Project};
 
 use super::build::Notes;
 use super::build::board::{Footprints, link_by_reference};
-use super::curves::{self, Spot};
+use super::curves::{self, Curve, Spot};
 use super::{ImportError, ImportedDesign, read};
 use crate::parser::sexpr::{Node, ParseError, Value};
 
@@ -49,6 +51,14 @@ pub(super) fn import(file: &Path) -> Result<ImportedDesign, ImportError> {
     let mut footprints = Footprints::default();
     let mut parts = HashMap::new();
     if board.is_file() {
+        let settings = file.with_extension("kicad_pro");
+        if settings.is_file() {
+            let found = rules::read(&read(&settings)?, &mut footprints.room);
+            match found.map_err(|why| ImportError::new(&settings, why))? {
+                Some(rules) => project.board.rules = rules,
+                None => notes.say("the project file says nothing about the rules of the board"),
+            }
+        }
         let text = read(&board)?;
         parts = board::read(&text, &mut project.board, &mut footprints, &mut notes)
             .map_err(|error| ImportError::new(&board, error))?;
@@ -60,6 +70,7 @@ pub(super) fn import(file: &Path) -> Result<ImportedDesign, ImportError> {
             part.symbol = path.and_then(|path| symbols.get(path)).copied();
         }
         link_by_reference(&mut project);
+        footprints.follow_board(&mut project);
     }
     project.libraries.footprints = footprints.finish();
     Ok(ImportedDesign {
@@ -73,35 +84,84 @@ fn is_yes(items: &[Node], name: &'static str) -> bool {
     find(items, name).is_some_and(|rest| rest.first().is_none_or(|node| word(node) == Some("yes")))
 }
 
-/// The lines that a drawing on a board or footprint consists of. `kind` is the
+/// The line that a drawing on a board or footprint consists of. `kind` is the
 /// name of the drawing without what is in front of the `_`. `None` if it
-/// draws no lines, such as text.
-fn outlines(node: &Node, kind: &str, items: &[Node]) -> Result<Option<Vec<Spot>>, ParseError> {
+/// draws no line, such as text.
+fn curve(node: &Node, kind: &str, items: &[Node]) -> Result<Option<Curve>, ParseError> {
     let at = |name| pair(node, items, name);
     Ok(Some(match kind {
-        "line" => vec![at("start")?, at("end")?],
+        "line" => Curve::Open(vec![at("start")?, at("end")?]),
         "rect" => {
             let (a, b) = (at("start")?, at("end")?);
-            vec![a, (b.0, a.1), b, (a.0, b.1), a]
+            Curve::Closed(vec![a, (b.0, a.1), b, (a.0, b.1)])
         }
         "circle" => {
             let (center, edge) = (at("center")?, at("end")?);
-            curves::circle(center, (edge.0 - center.0).hypot(edge.1 - center.1))
+            let radius = (edge.0 - center.0).hypot(edge.1 - center.1);
+            Curve::Circle { center, radius }
         }
         // Before KiCad 6 an arc was written with its center and an angle.
         "arc" if find(items, "mid").is_none() => return Ok(None),
-        "arc" => curves::arc(at("start")?, at("mid")?, at("end")?),
-        "poly" => {
-            let mut spots = points(node, items)?;
-            spots.extend(spots.first().copied());
-            spots
-        }
+        "arc" => Curve::Arc([at("start")?, at("mid")?, at("end")?]),
+        "poly" => Curve::Closed(points(node, items)?),
         "curve" => match <[Spot; 4]>::try_from(points(node, items)?) {
             Ok(controls) => curves::bezier(controls),
             Err(_) => return Err(node.error("a curve needs four points")),
         },
         _ => return Ok(None),
     }))
+}
+
+/// Whether the inside of a drawing is filled with the color of its line.
+/// `kind` is as in [`curve`].
+fn is_filled(kind: &str, items: &[Node]) -> bool {
+    let Some(fill) = find(items, "fill") else {
+        // Before KiCad 6 every polygon was.
+        return kind == "poly";
+    };
+    // `(fill solid)` and since KiCad 9 `(fill yes)` on boards, `(fill (type
+    // outline))` in symbols.
+    let kind = match fill.first().and_then(list) {
+        Some(("type", rest)) => rest.first(),
+        _ => fill.first(),
+    };
+    matches!(kind.and_then(word), Some("solid" | "yes" | "outline"))
+}
+
+/// What `(effects …)` says about a text: the height of its letters, the width
+/// of their lines, and on which side of its position it is.
+struct Effects {
+    size: f64,
+    pen: f64,
+    align: Align,
+    is_hidden: bool,
+}
+
+fn effects(items: &[Node]) -> Result<Effects, ParseError> {
+    let effects = find(items, "effects").unwrap_or_default();
+    let font = find(effects, "font").unwrap_or_default();
+    let size = match find(font, "size") {
+        Some([height, ..]) => number(height)?,
+        _ => 1.0,
+    };
+    let pen = match find(font, "thickness") {
+        Some([pen, ..]) => number(pen)?,
+        _ => size * 0.15,
+    };
+    let justify = find(effects, "justify").unwrap_or_default();
+    let has = |side| justify.iter().any(|node| word(node) == Some(side));
+    Ok(Effects {
+        size,
+        pen,
+        align: match (has("left"), has("right")) {
+            (true, false) => Align::Left,
+            (false, true) => Align::Right,
+            _ => Align::Middle,
+        },
+        is_hidden: is_yes(items, "hide")
+            || is_yes(effects, "hide")
+            || (items.iter().chain(effects)).any(|node| word(node) == Some("hide")),
+    })
 }
 
 /// The first word of a list and what follows it.
@@ -164,7 +224,8 @@ fn points(node: &Node, items: &[Node]) -> Result<Vec<Spot>, ParseError> {
             Some(("arc", rest)) => {
                 let [start, middle, end] =
                     ["start", "mid", "end"].map(|name| pair(node, rest, name));
-                spots.extend(curves::arc(start?, middle?, end?));
+                let arc = Curve::Arc([start?, middle?, end?]).points();
+                spots.extend(arc.into_iter().map(curves::spot));
             }
             _ => {}
         }

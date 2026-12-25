@@ -2,6 +2,7 @@
 
 mod action;
 mod files;
+mod page;
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -12,14 +13,17 @@ use nova_parser::utils::open::{link_location, open_document};
 use nova_parser::utils::path::is_url;
 use nova_schematic::{EditError, Editor};
 
+use crate::board::{BoardPage, Setup, Updating};
 use crate::canvas::{Gesture, View};
 use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
-use crate::symbol::{SymbolPage, Target};
+use crate::panels::{Repeat, Target};
+use crate::symbol::PinTable;
 use crate::{Document, Recent, Texts};
 
 pub(crate) use action::Action;
 pub use files::Export;
+pub(crate) use page::Page;
 
 /// A question or message that is in the way until answered.
 #[derive(Debug)]
@@ -31,10 +35,18 @@ pub(crate) enum Dialog {
     Notes(String),
     /// Everything about one symbol.
     Symbol(Box<Details>),
-    /// Which symbol to place.
+    /// Which symbol to place, or which footprint to draw.
     Choose(Chooser),
-    /// Where a symbol that is drawn goes.
+    /// Where a symbol or a footprint that is drawn goes.
     Target(Target),
+    /// The pins of a symbol.
+    Pins(PinTable),
+    /// How often to repeat a part of a symbol or a footprint.
+    Repeat(Repeat),
+    /// What the board lacks of the schematic.
+    Update(Box<Updating>),
+    /// The layers and the rules of the board.
+    Setup(Box<Setup>),
 }
 
 /// The texts of the properties panel while they are being edited.
@@ -68,8 +80,10 @@ impl Default for Fields {
 /// The window of the editor.
 pub struct NovaApp {
     pub(crate) document: Option<Document>,
-    /// The symbol that is drawn, in the place of the sheet.
-    pub(crate) symbol: Option<SymbolPage>,
+    /// The board, once it was shown.
+    pub(crate) board: Option<BoardPage>,
+    /// What is drawn in the place of the sheet or the board.
+    pub(crate) page: Option<Page>,
     pub(crate) recent: Recent,
     /// What the window says, in its language.
     pub(crate) texts: Rc<Texts>,
@@ -80,7 +94,8 @@ pub struct NovaApp {
     pub(crate) dialog: Option<Dialog>,
     /// What the rules check found, and the state of the design then.
     pub(crate) findings: Option<(u64, Vec<Finding>)>,
-    pub(crate) catalog: Vec<Choice>,
+    /// The symbols that can be placed.
+    pub(crate) catalog: Rc<[Choice]>,
     /// The library symbol that was placed last.
     pub(crate) last_symbol: Option<String>,
     /// The name the label tool places.
@@ -99,7 +114,8 @@ impl NovaApp {
     pub fn new(config: Option<PathBuf>) -> Self {
         NovaApp {
             document: None,
-            symbol: None,
+            board: None,
+            page: None,
             recent: Recent::load(config.map(|folder| folder.join("recent"))),
             texts: Rc::default(),
             view: View::default(),
@@ -107,7 +123,7 @@ impl NovaApp {
             message: String::new(),
             dialog: None,
             findings: None,
-            catalog: Vec::new(),
+            catalog: Rc::default(),
             last_symbol: None,
             label_name: String::new(),
             focus_label: false,
@@ -143,10 +159,11 @@ impl NovaApp {
         &self.title
     }
 
-    /// Where a point of the sheet, or of the symbol that is open, is on the
+    /// Where a point of the sheet, or of what is open in its place, is on the
     /// screen.
     pub fn screen_position(&self, point: Point) -> egui::Pos2 {
-        let view = self.symbol.as_ref().map_or(&self.view, |page| &page.view);
+        let board = self.board_page().map_or(&self.view, |board| &board.view);
+        let view = self.page.as_ref().map_or(board, Page::view);
         view.to_screen(point)
     }
 
@@ -172,6 +189,7 @@ impl NovaApp {
 
     /// Puts what was typed in the properties panel into the design.
     pub(crate) fn commit_fields(&mut self) {
+        self.commit_board();
         if !std::mem::take(&mut self.fields.typed) {
             return;
         }
@@ -233,10 +251,10 @@ impl NovaApp {
     fn watch_window(&mut self, ctx: &egui::Context) {
         if ctx.input(|input| input.viewport().close_requested()) && !self.quitting {
             self.commit_fields();
-            if !self.commit_symbol() {
+            if !self.commit_page() {
                 // Why is said below; the value has to be looked at first.
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            } else if self.is_symbol_changed() || self.is_changed() {
+            } else if self.is_page_changed() || self.is_changed() {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.dialog = Some(Dialog::Unsaved(Action::Quit));
             }
@@ -252,9 +270,9 @@ impl NovaApp {
                     ""
                 };
                 let design = format!("{}{mark} - Nova", document.name());
-                match &self.symbol {
-                    Some(page) if self.is_symbol_changed() => format!("{}* - {design}", page.lib()),
-                    Some(page) => format!("{} - {design}", page.lib()),
+                match &self.page {
+                    Some(page) if page.is_changed() => format!("{}* - {design}", page.name()),
+                    Some(page) => format!("{} - {design}", page.name()),
                     None => design,
                 }
             }

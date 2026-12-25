@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use nova_core::{Id, Net, NetPin, Point, PointIndex, Project, Shape, nets};
 
-use crate::pick::distance;
+use crate::pick::distance_from;
 use crate::{Drawing, Editor, Figure, Layer};
 
 /// A net that is shown apart from the others: its wires, labels and dots, and
@@ -94,7 +94,7 @@ impl Editor {
                     Layer::Wire | Layer::Label | Layer::Power | Layer::Pin
                 )
             })
-            .map(|item| (item, distance(&item.figure, point)))
+            .map(|item| (item, distance_from(&item.figure, point)))
             .filter(|(_, distance)| *distance <= tolerance)
             .min_by_key(|(_, distance)| *distance)?;
         let id = item.id?;

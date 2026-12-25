@@ -2,23 +2,97 @@
 
 use std::mem;
 
-use crate::{Area, Id, Label, NoConnect, Part, PlacedSymbol, Project, Track, Wire};
+use crate::{
+    Contour, Drawing, Hole, Id, Keepout, Label, NoConnect, Part, PlacedSymbol, Project, Rules,
+    Track, Via, Wire, Zone,
+};
 
-/// Something on the schematic or the board that has an [`Id`].
-#[derive(Debug, Clone, PartialEq)]
-pub enum Object {
+/// Makes [`Object`] of the kinds of things a design has, and the functions that
+/// find them where they are kept.
+macro_rules! objects {
+    ($($(#[doc = $doc:literal])+ $kind:ident($of:ty) in $($place:ident).+;)+) => {
+        /// Something on the schematic or the board that has an [`Id`].
+        #[derive(Debug, Clone, PartialEq)]
+        pub enum Object {
+            $($(#[doc = $doc])+ $kind($of),)+
+        }
+
+        /// Whether something in the design has this id.
+        fn is_known(project: &Project, id: Id) -> bool {
+            $(project.$($place).+.contains_key(&id))||+
+        }
+
+        /// The object with `id`, copied.
+        fn find(project: &Project, id: Id) -> Option<Object> {
+            $(if let Some(object) = project.$($place).+.get(&id) {
+                return Some(Object::$kind(object.clone()));
+            })+
+            None
+        }
+
+        /// Whether the design has exactly `object` under `id`.
+        fn holds(project: &Project, id: Id, object: &Object) -> bool {
+            match object {
+                $(Object::$kind(object) => project.$($place).+.get(&id) == Some(object),)+
+            }
+        }
+
+        /// Puts `object` in place of the one with `id` and returns that one.
+        /// Returns `None`, and changes nothing, if there is no object of the
+        /// same kind.
+        fn exchange(project: &mut Project, id: Id, object: &Object) -> Option<Object> {
+            match object {
+                $(Object::$kind(new) => {
+                    let old = project.$($place).+.get_mut(&id)?;
+                    Some(Object::$kind(mem::replace(old, new.clone())))
+                })+
+            }
+        }
+
+        /// Removes the object with `id` and returns it.
+        fn take(project: &mut Project, id: Id) -> Option<Object> {
+            $(if let Some(object) = project.$($place).+.remove(&id) {
+                return Some(Object::$kind(object));
+            })+
+            None
+        }
+
+        /// Stores `object` under `id`, in place of an object of the same kind.
+        fn insert(project: &mut Project, id: Id, object: Object) {
+            match object {
+                $(Object::$kind(object) => {
+                    project.$($place).+.insert(id, object);
+                })+
+            }
+        }
+    };
+}
+
+objects! {
     /// A symbol on the schematic.
-    Symbol(PlacedSymbol),
+    Symbol(PlacedSymbol) in schematic.symbols;
     /// A wire on the schematic.
-    Wire(Wire),
+    Wire(Wire) in schematic.wires;
     /// A label on the schematic.
-    Label(Label),
+    Label(Label) in schematic.labels;
     /// A no-connect mark on the schematic.
-    NoConnect(NoConnect),
+    NoConnect(NoConnect) in schematic.no_connects;
     /// A part on the board.
-    Part(Part),
+    Part(Part) in board.parts;
     /// A track on the board.
-    Track(Track),
+    Track(Track) in board.tracks;
+    /// A via on the board.
+    Via(Via) in board.vias;
+    /// An area of copper on the board.
+    Zone(Zone) in board.zones;
+    /// An area of the board that something has to stay out of.
+    Keepout(Keepout) in board.keepouts;
+    /// A hole in the board.
+    Hole(Hole) in board.holes;
+    /// A line that the board is cut along, besides its outline.
+    Cut(Contour) in board.cuts;
+    /// Something drawn on the board.
+    Drawing(Drawing) in board.drawings;
 }
 
 /// One change to a design.
@@ -35,7 +109,11 @@ pub enum Command {
     /// turn or edit it.
     Replace(Id, Object),
     /// Sets or removes the outline of the board.
-    SetOutline(Option<Area>),
+    SetOutline(Option<Contour>),
+    /// Sets how many layers of copper the board has.
+    SetLayers(u8),
+    /// Sets what the copper of the board has to keep to.
+    SetRules(Rules),
 }
 
 /// Why a command cannot be applied.
@@ -65,7 +143,7 @@ impl Command {
     pub fn apply(&self, project: &mut Project) -> Result<Command, CommandError> {
         match self {
             Command::Add(id, object) => {
-                if find(project, *id).is_some() {
+                if is_known(project, *id) {
                     return Err(CommandError::DuplicateId(*id));
                 }
                 insert(project, *id, object.clone());
@@ -77,12 +155,20 @@ impl Command {
             }
             Command::Replace(id, object) => match exchange(project, *id, object) {
                 Some(old) => Ok(Command::Replace(*id, old)),
-                None if find(project, *id).is_some() => Err(CommandError::KindMismatch(*id)),
+                None if is_known(project, *id) => Err(CommandError::KindMismatch(*id)),
                 None => Err(CommandError::NotFound(*id)),
             },
             Command::SetOutline(outline) => {
-                let old = mem::replace(&mut project.board.outline, *outline);
+                let old = mem::replace(&mut project.board.outline, outline.clone());
                 Ok(Command::SetOutline(old))
+            }
+            Command::SetLayers(layers) => {
+                let old = mem::replace(&mut project.board.layers, *layers);
+                Ok(Command::SetLayers(old))
+            }
+            Command::SetRules(rules) => {
+                let old = mem::replace(&mut project.board.rules, rules.clone());
+                Ok(Command::SetRules(old))
             }
         }
     }
@@ -93,6 +179,8 @@ impl Command {
         match self {
             Command::Replace(id, object) => !holds(project, *id, object),
             Command::SetOutline(outline) => project.board.outline != *outline,
+            Command::SetLayers(layers) => project.board.layers != *layers,
+            Command::SetRules(rules) => project.board.rules != *rules,
             Command::Add(..) | Command::Remove(_) => true,
         }
     }
@@ -112,102 +200,13 @@ impl Command {
                 Some(old) => change_name(&old, new),
                 None => format!("Edit {}", label(new)),
             },
-            Command::SetOutline(new) => match (project.board.outline, new) {
+            Command::SetOutline(new) => match (&project.board.outline, new) {
                 (None, _) => "Add outline".into(),
                 (Some(_), None) => "Delete outline".into(),
                 (Some(_), Some(_)) => "Change outline".into(),
             },
-        }
-    }
-}
-
-/// The object with `id`, copied.
-fn find(project: &Project, id: Id) -> Option<Object> {
-    let (schematic, board) = (&project.schematic, &project.board);
-    (schematic.symbols.get(&id).cloned().map(Object::Symbol))
-        .or_else(|| schematic.wires.get(&id).copied().map(Object::Wire))
-        .or_else(|| schematic.labels.get(&id).cloned().map(Object::Label))
-        .or_else(|| {
-            schematic
-                .no_connects
-                .get(&id)
-                .copied()
-                .map(Object::NoConnect)
-        })
-        .or_else(|| board.parts.get(&id).cloned().map(Object::Part))
-        .or_else(|| board.tracks.get(&id).copied().map(Object::Track))
-}
-
-/// Whether the design has exactly `object` under `id`.
-fn holds(project: &Project, id: Id, object: &Object) -> bool {
-    let (schematic, board) = (&project.schematic, &project.board);
-    match object {
-        Object::Symbol(symbol) => schematic.symbols.get(&id) == Some(symbol),
-        Object::Wire(wire) => schematic.wires.get(&id) == Some(wire),
-        Object::Label(label) => schematic.labels.get(&id) == Some(label),
-        Object::NoConnect(mark) => schematic.no_connects.get(&id) == Some(mark),
-        Object::Part(part) => board.parts.get(&id) == Some(part),
-        Object::Track(track) => board.tracks.get(&id) == Some(track),
-    }
-}
-
-/// Puts `object` in place of the one with `id` and returns that one. Returns
-/// `None`, and changes nothing, if there is no object of the same kind.
-fn exchange(project: &mut Project, id: Id, object: &Object) -> Option<Object> {
-    let (schematic, board) = (&mut project.schematic, &mut project.board);
-    Some(match object {
-        Object::Symbol(new) => {
-            let old = schematic.symbols.get_mut(&id)?;
-            Object::Symbol(mem::replace(old, new.clone()))
-        }
-        Object::Wire(new) => Object::Wire(mem::replace(schematic.wires.get_mut(&id)?, *new)),
-        Object::Label(new) => {
-            let old = schematic.labels.get_mut(&id)?;
-            Object::Label(mem::replace(old, new.clone()))
-        }
-        Object::NoConnect(new) => {
-            let old = schematic.no_connects.get_mut(&id)?;
-            Object::NoConnect(mem::replace(old, *new))
-        }
-        Object::Part(new) => {
-            let old = board.parts.get_mut(&id)?;
-            Object::Part(mem::replace(old, new.clone()))
-        }
-        Object::Track(new) => Object::Track(mem::replace(board.tracks.get_mut(&id)?, *new)),
-    })
-}
-
-/// Removes the object with `id` and returns it.
-fn take(project: &mut Project, id: Id) -> Option<Object> {
-    let (schematic, board) = (&mut project.schematic, &mut project.board);
-    (schematic.symbols.remove(&id).map(Object::Symbol))
-        .or_else(|| schematic.wires.remove(&id).map(Object::Wire))
-        .or_else(|| schematic.labels.remove(&id).map(Object::Label))
-        .or_else(|| schematic.no_connects.remove(&id).map(Object::NoConnect))
-        .or_else(|| board.parts.remove(&id).map(Object::Part))
-        .or_else(|| board.tracks.remove(&id).map(Object::Track))
-}
-
-/// Stores `object` under `id`, in place of an object of the same kind.
-fn insert(project: &mut Project, id: Id, object: Object) {
-    match object {
-        Object::Symbol(symbol) => {
-            project.schematic.symbols.insert(id, symbol);
-        }
-        Object::Wire(wire) => {
-            project.schematic.wires.insert(id, wire);
-        }
-        Object::Label(label) => {
-            project.schematic.labels.insert(id, label);
-        }
-        Object::NoConnect(mark) => {
-            project.schematic.no_connects.insert(id, mark);
-        }
-        Object::Part(part) => {
-            project.board.parts.insert(id, part);
-        }
-        Object::Track(track) => {
-            project.board.tracks.insert(id, track);
+            Command::SetLayers(layers) => format!("Change the board to {layers} layers"),
+            Command::SetRules(_) => "Change the rules of the board".into(),
         }
     }
 }
@@ -222,6 +221,12 @@ fn label(object: &Object) -> String {
         Object::NoConnect(_) => ("no-connect mark", ""),
         Object::Part(part) => ("part", part.reference.as_str()),
         Object::Track(_) => ("track", ""),
+        Object::Via(_) => ("via", ""),
+        Object::Zone(_) => ("zone", ""),
+        Object::Keepout(_) => ("keepout", ""),
+        Object::Hole(_) => ("hole", ""),
+        Object::Cut(_) => ("cut", ""),
+        Object::Drawing(_) => ("drawing", ""),
     };
     match reference {
         "" => kind.to_string(),
@@ -335,14 +340,14 @@ fn change_name(old: &Object, new: &Object) -> String {
         (Object::Track(a), Object::Track(b)) => {
             if (Track {
                 width: b.width,
-                ..*a
+                ..a.clone()
             }) == *b
             {
                 "Change track width".into()
             } else if (Track {
                 from: b.from,
                 to: b.to,
-                ..*a
+                ..a.clone()
             }) == *b
             {
                 "Move track".into()
@@ -350,6 +355,15 @@ fn change_name(old: &Object, new: &Object) -> String {
                 edit()
             }
         }
+        (Object::Via(a), Object::Via(b))
+            if (Via {
+                at: b.at,
+                ..a.clone()
+            }) == *b =>
+        {
+            "Move via".into()
+        }
+        (Object::Hole(a), Object::Hole(b)) if (Hole { at: b.at, ..*a }) == *b => "Move hole".into(),
         _ => edit(),
     }
 }

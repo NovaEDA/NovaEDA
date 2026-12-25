@@ -40,6 +40,10 @@ menu:
   edit_symbol: Edit symbol…
   save_symbol_as: Save symbol as…
   close_symbol: Close symbol
+  new_footprint: New footprint…
+  edit_footprint: Edit footprint…
+  save_footprint_as: Save footprint as…
+  close_footprint: Close footprint
 
 # Shown while no project is open.
 welcome:
@@ -78,12 +82,15 @@ actions:
 
 buttons:
   save: Save
+  save_as: Save as…
   discard: Discard
   cancel: Cancel
   close: Close
   ok: OK
   place: Place
   create: Create
+  edit: Edit
+  choose: Choose
 
 # The panel on the right.
 properties:
@@ -107,6 +114,8 @@ problems:
   none: No problems found
   one: 1 problem found
   many: "{count} problems found"
+  # In the list of kinds, for those of every kind.
+  all: All
 
 # The highlighted net.
 net:
@@ -138,12 +147,46 @@ files:
   # What another program gets when it pastes objects of Nova.
   copied: "{count} objects copied in Nova"
 
+# What symbols, footprints and boards are drawn with.
+shapes:
+  line: Line
+  box: Box
+  arc: Arc
+  circle: Circle
+  polygon: Polygon
+  text: Text
+
+# The values of what is drawn.
+values:
+  text: Text
+  size: Size
+  # Which end of a text is at its position.
+  align: Align
+  left: Left
+  middle: Middle
+  right: Right
+  turn: Rotation
+  radius: Radius
+  filled: Filled
+  no_length: "{text}: not a length, such as 2.54, 2.54mm or 100mil"
+  no_size: It must be more than zero
+  no_gap: It must not be less than zero
+  no_angle: "{text}: not an angle from 0 to 360 degrees"
+  no_text: The text is empty
+
+# The popup that asks how often to repeat what is selected.
+repeat:
+  title: Repeat
+  columns: Columns
+  rows: Rows
+  column_pitch: Column pitch
+  row_pitch: Row pitch
+  no_count: "{text}: not a whole number of more than zero"
+
 # Drawing a symbol of a library.
 symbol:
   # What a screen reader calls the surface it is drawn on.
   canvas: Symbol drawing
-  line: Line
-  box: Box
   pin: Pin
   properties: Symbol
   many: "{count} shapes selected"
@@ -159,11 +202,18 @@ symbol:
   up: Up
   down: Down
   length: Length
-  no_length: "{text}: not a length, such as 2.54, 2.54mm or 100mil"
+  # The popup with all pins in a table.
+  edit_pins: Edit pins…
+  all_pins: Pins of the symbol
+  paste: "Lines of number, name, type and side can be pasted from another table."
+  side: Side
+  top: Top
+  bottom: Bottom
+  new_pin: New pin
+  remove: Remove
   # The popup that asks where a symbol goes.
   new: New symbol
   save_as: Save symbol as
-  save_as_button: Save as…
   library: Library
   libraries: Known libraries
   group: Group
@@ -171,6 +221,43 @@ symbol:
   name: Name
   taken: "there is a symbol {name} already"
   missing: "No library of the project has {name}"
+
+# Drawing a footprint.
+footprint:
+  # What a screen reader calls the surface it is drawn on.
+  canvas: Footprint drawing
+  properties: Footprint
+  many: "{count} pieces selected"
+  model: 3D model
+  pad: Pad
+  pads: "Pads ({count})"
+  no_pads: There are no pads yet
+  through_pad: Through pad
+  hole: Hole
+  # The area that the part takes.
+  courtyard: Courtyard
+  # How a pad is soldered.
+  surface: Surface
+  back: Surface, other side
+  through: Through hole
+  shape: Shape
+  rectangle: Rectangle
+  round: Round
+  oval: Oval
+  width: Width
+  height: Height
+  corner: Corner radius
+  hole_width: Hole width
+  hole_height: Hole height
+  line_width: Line width
+  grid: Grid
+  # The popups that ask for a footprint or its name.
+  pick: Choose footprint…
+  choose: Choose a footprint
+  new: New footprint
+  save_as: Save footprint as
+  taken: "there is a footprint {name} already"
+  missing: "No library of the project has a footprint {name}"
 
 # The popup in which a symbol is chosen.
 symbols:
@@ -213,3 +300,115 @@ pin_types:
   open_drain: Open drain
   tri_state: Tri-state
   unconnected: Unconnected
+
+# Laying out the board.
+board:
+  # What a screen reader calls the surface it is drawn on.
+  canvas: Board drawing
+  show_board: Show board
+  show_schematic: Show schematic
+  layers: Layers
+  # What a screen reader calls the box that shows or hides a layer.
+  shown: "Show {name}"
+  top: Top
+  inner: "Inner {number}"
+  bottom: Bottom
+  thru: Vias and through pads
+  drill: Holes
+  ink_top: Print, top
+  ink_bottom: Print, bottom
+  courtyard_top: Courtyards, top
+  courtyard_bottom: Courtyards, bottom
+  note: Notes
+  edge: Board edge
+  air: "Open connections ({count})"
+  # The headings of the panel for what is selected.
+  outline: Board outline
+  reference: "Reference of {name}"
+  part: "Part {name}"
+  track: Track
+  via: Via
+  zone: Zone
+  keepout: Keepout
+  cut: Cut-out
+  many: "{count} items selected"
+  side: Side
+  layer: Layer
+  on_layer: "Layer {name}"
+  from_layer: From layer
+  to_layer: To layer
+  print_reference: Print reference
+  clearance: Clearance
+  # How narrow the copper of a zone may get.
+  least_width: Smallest width
+  # How the copper of a zone goes to pads.
+  pads: Pads
+  solid: Covered
+  thermal: Thermal bridges
+  apart: Kept clear
+  gap: Gap around pads
+  spoke: Bridge width
+  # Which of two zones comes first where they overlap.
+  rank: Priority
+  no_tracks: No tracks
+  no_vias: No vias
+  no_pads: No pads
+  no_fill: No zones
+  no_parts: No parts
+  no_layer: It has to be on a layer
+  same_layer: A via goes from one layer to another
+  wide_hole: The hole has to be narrower than the copper around it
+  no_rank: "{text}: not a whole number"
+  # The tools.
+  route: Route
+  add_via: Add via
+  add_hole: Add hole
+  # What becomes of a figure that is drawn.
+  draw_as: Draw as
+  print: Print
+  a_note: Note
+  track_width: Track width
+  by_rules: By the rules
+  # The keys while a track is led.
+  route_keys: "V: via to the other side   /: bend   Backspace: back   Enter: end   Esc: give up"
+
+# The popup with the layers and the rules of the board.
+setup:
+  ask: Board setup…
+  title: Board setup
+  board: Layers and limits
+  layers: Copper layers
+  # What these are: the sizes that the maker of the board can do.
+  limits: Nothing may go below these, whatever a class says
+  clearance: Clearance
+  width: Track width
+  via: Via size
+  drill: Hole size
+  ring: Copper around holes
+  hole_gap: Between holes
+  hole_clearance: Hole to copper
+  edge_clearance: Copper to edge
+  # How much larger than a pad the opening in the solder mask is.
+  mask: Mask around pads
+  defaults: All other nets
+  add: New class
+  remove: Remove class
+  unnamed: "(no name)"
+  name: Name
+  nets: Nets
+  nets_hint: "One in each line, * is any letters"
+  no_layers: "{text}: a board has {least} to {most} layers of copper"
+  used: "Something is still on {name}"
+  no_name: A class needs a name
+  taken: "There is a class {name} already"
+
+# The popup that shows what the board lacks of the schematic.
+update:
+  ask: Update from schematic…
+  title: Update the board from the schematic
+  removes: Remove parts whose symbol is gone
+  keeps_footprints: Keep the footprints that the board has
+  nothing: The board is up to date
+  one: 1 change
+  many: "{count} changes"
+  update: Update

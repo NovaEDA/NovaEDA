@@ -19,7 +19,7 @@ pub struct Merged<T> {
 /// An object that both sides changed in ways that do not go together.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Conflict {
-    /// The object, or `None` for the outline of the board.
+    /// The object, or `None` for the outline and the set-up of the board.
     pub id: Option<Id>,
     /// What both sides did, for people.
     pub message: String,
@@ -59,20 +59,39 @@ pub fn merge_schematics(
 }
 
 /// Puts the changes that two sides made to `base` together, as
-/// [`merge_schematics`] does. The outline is one property.
+/// [`merge_schematics`] does. The outline is one property, and so are the
+/// number of layers and the rules.
 pub fn merge_boards(base: &Board, ours: &Board, theirs: &Board) -> Merged<Board> {
-    let mut conflicts = Vec::new();
-    let outline = pick(&base.outline, &ours.outline, &theirs.outline);
-    if outline.is_none() {
-        conflicts.push(Conflict {
-            id: None,
-            message: "outline: it is different in ours and theirs".to_string(),
-        });
+    /// The value with the changes of both sides, or a conflict.
+    fn whole<T: Clone + PartialEq>(
+        [base, ours, theirs]: [&T; 3],
+        message: &str,
+        conflicts: &mut Vec<Conflict>,
+    ) -> T {
+        let picked = pick(base, ours, theirs);
+        if picked.is_none() {
+            conflicts.push(Conflict {
+                id: None,
+                message: format!("{message} different in ours and theirs"),
+            });
+        }
+        picked.unwrap_or(ours).clone()
     }
+    let sides = [base, ours, theirs];
+    let mut conflicts = Vec::new();
+    let found = &mut conflicts;
     let design = Board {
-        outline: *outline.unwrap_or(&ours.outline),
-        parts: merge_maps(&base.parts, &ours.parts, &theirs.parts, &mut conflicts),
-        tracks: merge_maps(&base.tracks, &ours.tracks, &theirs.tracks, &mut conflicts),
+        layers: whole(sides.map(|board| &board.layers), "layers: they are", found),
+        rules: whole(sides.map(|board| &board.rules), "rules: they are", found),
+        outline: whole(sides.map(|board| &board.outline), "outline: it is", found),
+        cuts: merge_maps(&base.cuts, &ours.cuts, &theirs.cuts, found),
+        parts: merge_maps(&base.parts, &ours.parts, &theirs.parts, found),
+        tracks: merge_maps(&base.tracks, &ours.tracks, &theirs.tracks, found),
+        vias: merge_maps(&base.vias, &ours.vias, &theirs.vias, found),
+        zones: merge_maps(&base.zones, &ours.zones, &theirs.zones, found),
+        keepouts: merge_maps(&base.keepouts, &ours.keepouts, &theirs.keepouts, found),
+        holes: merge_maps(&base.holes, &ours.holes, &theirs.holes, found),
+        drawings: merge_maps(&base.drawings, &ours.drawings, &theirs.drawings, found),
     };
     Merged { design, conflicts }
 }

@@ -1,6 +1,7 @@
 //! The language of the window. Its texts are in YAML files, of which the
 //! English one is built in.
 
+use nova_core::PenKind;
 use serde::Deserialize;
 use serde_yaml_ng::Value;
 
@@ -45,7 +46,8 @@ texts! {
         file, new, open, import, recent, save, export_svg, export_pdf, export_netlist, close, quit,
         edit, undo, undo_step, redo, redo_step, cut, copy, paste, duplicate, delete, select_all,
         rotate, flip, view, zoom_in, zoom_out, zoom_to_fit, design, number, check, new_symbol,
-        edit_symbol, save_symbol_as, close_symbol,
+        edit_symbol, save_symbol_as, close_symbol, new_footprint, edit_footprint,
+        save_footprint_as, close_footprint,
     }
     welcome: Welcome { new, open, import, recent }
     tools: Tools { select, symbol, wire, label, power, ground, no_connect, highlight }
@@ -53,22 +55,50 @@ texts! {
     actions: Actions {
         undo, undo_history, redo, redo_history, rotate, flip, number, check, fit, net_name,
     }
-    buttons: Buttons { save, discard, cancel, close, ok, place, create }
+    buttons: Buttons { save, save_as, discard, cancel, close, ok, place, create, edit, choose }
     properties: Properties {
         title, nothing, many, reference, value, footprint, name, kind, signal, power, ground, wire,
         no_connect, open_data_sheet,
     }
-    problems: Problems { title, none, one, many }
+    problems: Problems { title, none, one, many, all }
     net: NetTexts { title, no_pins }
     history: History { title, opened }
     files: Files {
         new_project, untitled, open_project, project, import, importable, export, opened, saved,
         wrote, save_changes, left_out, no_project, over_design, not_written, copied,
     }
+    shapes: ShapeTexts { line, r#box = "box", arc, circle, polygon, text }
+    values: Values {
+        text, size, align, left, middle, right, turn, radius, filled, no_length, no_size, no_gap,
+        no_angle, no_text,
+    }
+    repeat: RepeatTexts { title, columns, rows, column_pitch, row_pitch, no_count }
     symbol: SymbolTexts {
-        canvas, line, r#box = "box", pin, properties, many, shared, no_pins, prefix, maker,
-        order_code, direction, right, left, up, down, length, no_length, new, save_as,
-        save_as_button, library, libraries, group, groups, name, taken, missing,
+        canvas, pin, properties, many, shared, no_pins, prefix, maker, order_code, direction,
+        right, left, up, down, length, edit_pins, all_pins, paste, side, top, bottom, new_pin,
+        remove, new, save_as, library, libraries, group,
+        groups, name, taken, missing,
+    }
+    footprint: FootprintTexts {
+        canvas, properties, many, model, pad, pads, no_pads, through_pad, hole, courtyard, surface,
+        back, through, shape, rectangle, round, oval, width, height, corner, hole_width,
+        hole_height, line_width, grid, pick, choose, new, save_as, taken, missing,
+    }
+    board: BoardTexts {
+        canvas, show_board, show_schematic, layers, shown, top, inner, bottom, thru, drill,
+        ink_top, ink_bottom, courtyard_top, courtyard_bottom, note, edge, air, outline, reference,
+        part, track, via, zone, keepout, cut, many, side, layer, on_layer, from_layer, to_layer,
+        print_reference, clearance, least_width, pads, solid, thermal, apart, gap, spoke, rank,
+        no_tracks, no_vias, no_pads, no_fill, no_parts, no_layer, same_layer, wide_hole, no_rank,
+        route, add_via, add_hole, draw_as, print, a_note, track_width, by_rules, route_keys,
+    }
+    update: UpdateTexts {
+        ask, title, removes, keeps_footprints, nothing, one, many, update,
+    }
+    setup: SetupTexts {
+        ask, title, board, layers, limits, clearance, width, via, drill, ring, hole_gap,
+        hole_clearance, edge_clearance, mask, defaults, add, remove, unnamed, name, nets,
+        nets_hint, no_layers, used, no_name, taken,
     }
     symbols: Symbols { title, search, nothing, footprint }
     details: DetailTexts {
@@ -85,6 +115,31 @@ texts! {
 impl Default for Texts {
     fn default() -> Self {
         serde_yaml_ng::from_str(ENGLISH).expect("the built-in language is complete")
+    }
+}
+
+impl ShapeTexts {
+    /// What a pen draws.
+    pub(crate) fn of(&self, kind: PenKind) -> &str {
+        match kind {
+            PenKind::Line => &self.line,
+            PenKind::Arc => &self.arc,
+            PenKind::Circle => &self.circle,
+            PenKind::Box => &self.r#box,
+            PenKind::Polygon => &self.polygon,
+            PenKind::Text => &self.text,
+        }
+    }
+}
+
+impl Problems {
+    /// How many there are.
+    pub(crate) fn found(&self, count: usize) -> String {
+        match count {
+            0 => self.none.clone(),
+            1 => self.one.clone(),
+            count => self.many.replace("{count}", &count.to_string()),
+        }
     }
 }
 

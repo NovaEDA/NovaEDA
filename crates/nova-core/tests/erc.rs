@@ -1,7 +1,7 @@
 use nova_core::{
     Direction, Entry, History, Id, Label, LabelKind, NoConnect, Part, Pin, PinKind, PlacedSymbol,
-    Point, Project, Shape, Side, SymbolInfo, SymbolLibrary, Wire, annotate, annotation_commands,
-    erc, netlist_errors,
+    Point, Project, Shape, SymbolInfo, SymbolLibrary, Wire, annotate, annotation_commands, erc,
+    netlist_errors,
 };
 
 fn symbol(name: &str, prefix: &str, pins: &[(&str, PinKind, i64, i64)]) -> Entry {
@@ -233,11 +233,8 @@ fn numbering_also_renames_the_parts_on_the_board() {
     place(&mut project, 1, "R", "R?", (0, 0));
     let part = Part {
         symbol: Some(Id::from_u128(1)),
-        footprint: None,
         reference: "R?".into(),
-        at: Point::default(),
-        turn: 0,
-        side: Side::Top,
+        ..Part::default()
     };
     project.board.parts.insert(Id::from_u128(2), part);
 

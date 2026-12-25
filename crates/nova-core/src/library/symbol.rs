@@ -4,6 +4,7 @@
 //! shared parts into every symbol. To get a symbol with what it takes over from
 //! its groups filled in, use [`SymbolLibrary::resolve`].
 
+use crate::geometry::{Contour, Text, arc_points};
 use crate::units::Point;
 
 /// The electrical type of a pin, written like `:passive`.
@@ -164,8 +165,77 @@ pub enum Shape {
         /// End of the line.
         to: Point,
     },
+    /// A part of a circle.
+    Arc {
+        /// One end.
+        from: Point,
+        /// A point between the ends.
+        over: Point,
+        /// The other end.
+        to: Point,
+    },
+    /// A circle.
+    Circle {
+        /// The middle.
+        at: Point,
+        /// The distance to the edge, more than zero.
+        radius: i64,
+        /// Whether the inside is filled.
+        filled: bool,
+    },
+    /// A closed line.
+    Polygon {
+        /// The line.
+        contour: Contour,
+        /// Whether the inside is filled.
+        filled: bool,
+    },
+    /// A text that is the same for every part.
+    Text(Text),
     /// A connection point.
     Pin(Pin),
+}
+
+impl Shape {
+    /// The shape with every point moved. A pin keeps its direction, and a text
+    /// its turn.
+    pub fn map(&self, point: impl Fn(Point) -> Point) -> Self {
+        let mut shape = self.clone();
+        match &mut shape {
+            Shape::Box { from, to } | Shape::Stroke { from, to } => {
+                *from = point(*from);
+                *to = point(*to);
+            }
+            Shape::Arc { from, over, to } => {
+                *from = point(*from);
+                *over = point(*over);
+                *to = point(*to);
+            }
+            Shape::Circle { at, .. } => *at = point(*at),
+            Shape::Polygon { contour, .. } => *contour = contour.map(point),
+            Shape::Text(text) => text.at = point(text.at),
+            Shape::Pin(pin) => pin.at = point(pin.at),
+        }
+        shape
+    }
+
+    /// Points that everything of the shape is between. Of a pin and a text it
+    /// is only where they are.
+    pub fn reach(&self) -> Vec<Point> {
+        match self {
+            Shape::Box { from, to } | Shape::Stroke { from, to } => vec![*from, *to],
+            Shape::Arc { from, over, to } => arc_points(*from, *over, *to),
+            Shape::Circle { at, radius, .. } => [-radius, *radius]
+                .map(|by| Point {
+                    x: at.x.saturating_add(by),
+                    y: at.y.saturating_add(by),
+                })
+                .to_vec(),
+            Shape::Polygon { contour, .. } => contour.points(),
+            Shape::Text(text) => vec![text.at],
+            Shape::Pin(pin) => vec![pin.at],
+        }
+    }
 }
 
 /// A pin of a symbol.

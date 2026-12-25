@@ -1,0 +1,349 @@
+//! The board of a design being laid out.
+
+mod item;
+mod room;
+mod route;
+mod scene;
+mod tool;
+
+use std::collections::BTreeSet;
+
+use nova_core::{Area, Command, Id, Layer, Point, Project, snap};
+
+use crate::footprint::is_in_box;
+use crate::{Filler, Film};
+
+use item::Change;
+
+pub use item::{BoardItem, object_of};
+pub use route::Route;
+pub use scene::{BoardMark, Scene, films_of};
+pub use tool::{BoardTool, DrawnAs, Preview};
+
+/// The grid that a new editor puts things on, `0.1mm`.
+const GRID: i64 = 100_000;
+
+/// A change to a design that is to be made as one step.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Step {
+    /// What it is listed as.
+    pub name: String,
+    /// What it does.
+    pub commands: Vec<Command>,
+}
+
+/// What laying out a board needs beside the design: what is shown of it, what
+/// is selected, and the layer and the grid that are worked on.
+///
+/// It does not change the design. What the user does gives a [`Step`], which
+/// is for the history of the design, and after that [`BoardEditor::follow`]
+/// looks at the board again.
+#[derive(Debug)]
+pub struct BoardEditor {
+    /// The state of the design that is shown.
+    revision: u64,
+    scene: Scene,
+    filler: Filler,
+    selection: BTreeSet<BoardItem>,
+    /// What was made last, which is selected once it is on the board.
+    fresh: Option<BoardItem>,
+    tool: BoardTool,
+    /// How wide new tracks are, if not as the rules say.
+    width: Option<i64>,
+    /// Whether tracks go along the grid before they bend, and not after.
+    straight_first: bool,
+    /// The zone that was drawn last.
+    last_zone: Option<Id>,
+    layer: Layer,
+    /// The layers of the board.
+    layers: Vec<Layer>,
+    grid: i64,
+    hidden: BTreeSet<Film>,
+    /// What the selection turns about, kept while it is turned again.
+    pivot: Option<Point>,
+}
+
+impl BoardEditor {
+    /// Looks at the board of a design. `revision` is the state that it is in.
+    pub fn new(project: &Project, revision: u64) -> Self {
+        let mut filler = Filler::default();
+        BoardEditor {
+            revision,
+            scene: Scene::new(project, &mut filler),
+            filler,
+            selection: BTreeSet::new(),
+            fresh: None,
+            tool: BoardTool::Select,
+            width: None,
+            straight_first: true,
+            last_zone: None,
+            layer: Layer::Top,
+            layers: project.board.copper().collect(),
+            grid: GRID,
+            hidden: BTreeSet::new(),
+            pivot: None,
+        }
+    }
+
+    /// Looks at the design again if it is in another state now.
+    pub fn follow(&mut self, project: &Project, revision: u64) {
+        if self.revision == revision {
+            return;
+        }
+        self.revision = revision;
+        self.scene = Scene::new(project, &mut self.filler);
+        self.layers = project.board.copper().collect();
+        if !self.layers.contains(&self.layer) {
+            self.layer = Layer::Top;
+        }
+        // What is not there any more cannot stay selected.
+        self.selection.retain(|item| self.scene.has(*item));
+        if let Some(item) = self.fresh.take() {
+            self.select([item]);
+        }
+        // Nor can a route go on from it.
+        self.take_route();
+    }
+
+    /// The state of the design that is shown.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// What is shown.
+    pub fn scene(&self) -> &Scene {
+        &self.scene
+    }
+
+    /// The layer of copper that is worked on.
+    pub fn layer(&self) -> Layer {
+        self.layer
+    }
+
+    /// Works on another layer, if the board has it, and shows it.
+    pub fn set_layer(&mut self, layer: Layer) {
+        if self.layers.contains(&layer) {
+            self.layer = layer;
+            self.hidden.remove(&Film::Copper(layer));
+        }
+    }
+
+    /// The layers of copper from the front to the back.
+    pub fn layers(&self) -> &[Layer] {
+        &self.layers
+    }
+
+    /// The films in the order in which they are drawn, without the hidden ones.
+    pub fn films(&self) -> impl Iterator<Item = Film> {
+        let films = films_of(self.layers.iter().copied(), self.layer);
+        films.into_iter().filter(|film| self.is_shown(*film))
+    }
+
+    /// Whether what is on a film is shown.
+    pub fn is_shown(&self, film: Film) -> bool {
+        !self.hidden.contains(&film.shown_with())
+    }
+
+    /// Shows or hides what is on a film.
+    pub fn show(&mut self, film: Film, is_shown: bool) {
+        match is_shown {
+            true => self.hidden.remove(&film.shown_with()),
+            false => self.hidden.insert(film.shown_with()),
+        };
+        self.selection.retain(|item| {
+            let mut marks = self.scene.marks_of(*item);
+            marks.any(|mark| !self.hidden.contains(&mark.mark.film.shown_with()))
+        });
+    }
+
+    /// The grid that things are put on, in nanometers.
+    pub fn grid(&self) -> i64 {
+        self.grid
+    }
+
+    /// Puts things on another grid from now on.
+    pub fn set_grid(&mut self, grid: i64) {
+        self.grid = grid.max(1);
+    }
+
+    /// What is selected.
+    pub fn selection(&self) -> &BTreeSet<BoardItem> {
+        &self.selection
+    }
+
+    /// Selects these items and no others.
+    pub fn select(&mut self, items: impl IntoIterator<Item = BoardItem>) {
+        let items = items.into_iter().filter(|item| self.scene.has(*item));
+        self.selection = items.collect();
+        self.pivot = None;
+    }
+
+    /// Selects everything that is shown.
+    pub fn select_all(&mut self) {
+        let items = self.scene.items().filter(|item| self.is_seen(*item));
+        self.selection = items.collect();
+        self.pivot = None;
+    }
+
+    /// Whether anything of an item is shown.
+    fn is_seen(&self, item: BoardItem) -> bool {
+        let mut marks = self.scene.marks_of(item);
+        marks.any(|mark| self.is_shown(mark.mark.film))
+    }
+
+    /// Selects what is at a point and nothing else, or with `add` puts it to
+    /// the selection or takes it from there.
+    fn pick(&mut self, at: Point, reach: i64, add: bool) {
+        let mut selection = match add {
+            true => self.selection.clone(),
+            false => BTreeSet::new(),
+        };
+        if let Some(item) = self.hit(at, reach)
+            && !selection.remove(&item)
+        {
+            selection.insert(item);
+        }
+        self.select(selection);
+    }
+
+    /// The item within `reach` of a point that is most likely meant: something
+    /// small before something large, copper on the layer that is worked on
+    /// before that of others, and lines around areas last.
+    pub fn hit(&self, point: Point, reach: i64) -> Option<BoardItem> {
+        let near = self.scene.near(point, reach).filter_map(|mark| {
+            let film = mark.mark.film;
+            if matches!(film, Film::Number(_)) || !self.is_shown(film) {
+                return None;
+            }
+            let away = mark.mark.distance(point);
+            let is_part = self.scene.is_part(mark.item);
+            let rank = match film {
+                _ if matches!(mark.item, BoardItem::Caption(_)) => 0,
+                Film::Courtyard(_) => return None,
+                Film::Copper(_) | Film::Thru | Film::Drill if is_part => 1,
+                Film::Thru | Film::Drill => 0,
+                Film::Copper(layer) if layer == self.layer => 2,
+                Film::Copper(_) => 3,
+                _ if is_part => 4,
+                Film::Ink(_) | Film::Note => 3,
+                _ => 6,
+            };
+            let size = size_of(mark.area);
+            (away <= reach as f64).then_some(((away > 0.0, rank, size), mark.item))
+        });
+        let bodies = self.scene.bodies_at(point).filter_map(|(item, body)| {
+            let is_seen = self.is_seen(*item);
+            is_seen.then_some(((false, 5, size_of(body.area())), *item))
+        });
+        near.chain(bodies).min().map(|(_, item)| item)
+    }
+
+    /// The items in the rectangle from `a` to `b`: those wholly inside, or,
+    /// if `b` is left of `a`, those the rectangle touches.
+    pub fn hit_box(&self, a: Point, b: Point) -> Vec<BoardItem> {
+        let items = self.scene.items().filter(|item| {
+            let area = self.scene.area_of(*item);
+            self.is_seen(*item) && area.is_some_and(|area| is_in_box(area, a, b))
+        });
+        items.collect()
+    }
+
+    /// Moves what is selected, by whole steps of the grid.
+    pub fn move_selection(&self, project: &Project, by: Point) -> Option<Step> {
+        let by = snap(by, self.grid);
+        if by == Point::default() {
+            return None;
+        }
+        self.change("Move", project, Change::Move(by))
+    }
+
+    /// Turns what is selected by a quarter counter-clockwise.
+    pub fn rotate(&mut self, project: &Project) -> Option<Step> {
+        let pivot = self.pivot(project);
+        self.pivot = Some(pivot);
+        self.change("Rotate", project, Change::Turn(pivot))
+    }
+
+    /// Brings what is selected to the other side of the board.
+    pub fn flip(&mut self, project: &Project) -> Option<Step> {
+        let pivot = self.pivot(project);
+        self.pivot = Some(pivot);
+        self.change("Flip", project, Change::Flip(pivot))
+    }
+
+    /// Takes away what is selected.
+    pub fn delete_selection(&self, project: &Project) -> Option<Step> {
+        let board = &project.board;
+        let commands = self
+            .changing()
+            .filter_map(|item| item::removed(board, item));
+        self.step("Delete", project, commands.collect())
+    }
+
+    /// Changes the values of an item, which `command` does.
+    pub fn set(&self, project: &Project, item: BoardItem, command: Command) -> Option<Step> {
+        let is_there = self.scene.has(item);
+        is_there.then(|| Step {
+            name: format!("Change {}", item::name(&project.board, item)),
+            commands: vec![command],
+        })
+    }
+
+    fn change(&self, verb: &str, project: &Project, change: Change) -> Option<Step> {
+        let board = &project.board;
+        let commands = (self.changing()).filter_map(|item| item::changed(board, item, change));
+        self.step(verb, project, commands.collect())
+    }
+
+    /// What is selected, without the references that go with their parts.
+    fn changing(&self) -> impl Iterator<Item = BoardItem> {
+        self.selection.iter().copied().filter(|item| match item {
+            BoardItem::Caption(id) => !self.selection.contains(&BoardItem::Object(*id)),
+            _ => true,
+        })
+    }
+
+    /// Such as `Move R1` or `Delete 3 items`.
+    fn step(&self, verb: &str, project: &Project, commands: Vec<Command>) -> Option<Step> {
+        if commands.is_empty() {
+            return None;
+        }
+        let mut items = self.changing();
+        let what = match (items.next(), items.next()) {
+            (Some(only), None) => item::name(&project.board, only),
+            _ => format!("{} items", commands.len()),
+        };
+        Some(Step {
+            name: format!("{verb} {what}"),
+            commands,
+        })
+    }
+
+    /// What the selection turns about: where a part alone is, or else the
+    /// middle, on the grid.
+    fn pivot(&self, project: &Project) -> Point {
+        if let Some(pivot) = self.pivot {
+            return pivot;
+        }
+        let mut items = self.changing();
+        if let (Some(BoardItem::Object(id)), None) = (items.next(), items.next())
+            && let Some(part) = project.board.parts.get(&id)
+        {
+            return part.at;
+        }
+        let areas = self.selection.iter();
+        let areas = areas.filter_map(|item| self.scene.area_of(*item));
+        let area = Area::around(areas.flat_map(|area| [area.from, area.to]));
+        let Area { from, to } = area.unwrap_or_default();
+        let middle = Point {
+            x: from.x / 2 + to.x / 2,
+            y: from.y / 2 + to.y / 2,
+        };
+        snap(middle, self.grid)
+    }
+}
+
+/// How large a rectangle looks.
+fn size_of(area: Area) -> i64 {
+    (area.to.x - area.from.x).saturating_add(area.to.y - area.from.y)
+}

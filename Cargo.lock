@@ -2118,6 +2118,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "nova-core",
+ "nova-layout",
  "nova-parser",
  "nova-schematic",
  "rfd",
@@ -2132,6 +2133,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "nova-core",
+ "nova-layout",
  "nova-parser",
  "nova-schematic",
  "serde_json",
@@ -2143,6 +2145,15 @@ version = "0.1.0"
 dependencies = [
  "thiserror 2.0.22",
  "uuid",
+]
+
+[[package]]
+name = "nova-layout"
+version = "0.1.0"
+dependencies = [
+ "nova-core",
+ "nova-parser",
+ "thiserror 2.0.22",
 ]
 
 [[package]]

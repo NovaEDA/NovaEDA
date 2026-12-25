@@ -1,139 +1,48 @@
-//! The values of a symbol, or of one of its shapes, as they are typed.
+//! What is typed in the panel beside the symbol.
 
-use nova_core::units::{format_mm, parse_length, parse_mm};
-use nova_core::{
-    Direction, Entry, Link, LinkKind, Order, Pin, PinKind, Point, Shape, SymbolInfo, SymbolLibrary,
-};
+use nova_core::{Direction, Entry, Link, LinkKind, Order, Pin, Shape, SymbolInfo, SymbolLibrary};
 use nova_parser::parser::sym_parser::serialize_sym;
 use nova_schematic::SymbolEditor;
 
+use crate::details::{PIN_KINDS, type_name};
 use crate::language::Texts;
+use crate::panels::{Reader, Rows, Values};
 
-/// The texts of the panel on the right while they are being edited.
-#[derive(Debug, Default)]
-pub(super) struct Fields {
-    /// The state of the symbol they were read from, and the shape they are of
-    /// if they are not of the symbol itself.
-    of: Option<(u64, Option<usize>)>,
-    pub form: Form,
-    /// Whether something was typed that is not yet in the symbol.
-    pub typed: bool,
-}
+pub(super) const DIRECTIONS: [Direction; 4] = [
+    Direction::Right,
+    Direction::Left,
+    Direction::Up,
+    Direction::Down,
+];
 
-/// The texts of one thing.
-#[derive(Debug, Clone)]
-pub(super) enum Form {
-    Symbol(SymbolForm),
-    Pin(PinForm),
-    /// The ends of a line or the corners of a box: `x` and `y` of each.
-    Ends([String; 4]),
-}
-
-#[derive(Debug, Clone, Default)]
-pub(super) struct SymbolForm {
-    pub prefix: String,
-    pub about: String,
-    pub footprint: String,
-    /// The words to search by, with commas between them.
-    pub tags: String,
-    pub data_sheet: String,
-    pub maker: String,
-    pub code: String,
-}
-
-#[derive(Debug, Clone)]
-pub(super) struct PinForm {
-    pub number: String,
-    pub name: String,
-    pub kind: PinKind,
-    pub toward: Direction,
-    pub x: String,
-    pub y: String,
-    pub length: String,
-}
-
-impl Default for Form {
-    fn default() -> Self {
-        Form::Symbol(SymbolForm::default())
+/// The values of a shape, or of the symbol.
+pub(super) fn rows_of(editor: &SymbolEditor, shape: Option<usize>, texts: &Texts) -> Rows {
+    match shape.and_then(|index| editor.shapes().get(index)) {
+        Some(shape) => rows_of_shape(shape, texts),
+        None => rows_of_symbol(editor.symbol(), editor.inherited(), texts),
     }
 }
 
-impl Fields {
-    /// Reads the values of a shape, or of the symbol, unless they are here
-    /// already.
-    pub(super) fn follow(&mut self, editor: &SymbolEditor, shape: Option<usize>) {
-        let of = Some((editor.revision(), shape));
-        if self.of == of {
-            return;
-        }
-        self.of = of;
-        self.typed = false;
-        self.form = match shape.and_then(|index| editor.shapes().get(index)) {
-            Some(Shape::Pin(pin)) => Form::Pin(PinForm::read(pin)),
-            Some(Shape::Box { from, to } | Shape::Stroke { from, to }) => {
-                Form::Ends([from.x, from.y, to.x, to.y].map(format_mm))
-            }
-            None => Form::Symbol(SymbolForm::read(editor.symbol())),
-        };
-    }
-
-    /// Whether they are of this shape, or with `None` of the symbol.
-    pub(super) fn is_of(&self, shape: Option<usize>) -> bool {
-        self.of.is_some_and(|(_, of)| of == shape)
-    }
-
-    /// Gives up what was typed.
-    pub(super) fn forget(&mut self) {
-        self.of = None;
-        self.typed = false;
-    }
-
-    /// Puts what was typed into the symbol.
-    pub(super) fn commit(
-        &mut self,
-        editor: &mut SymbolEditor,
-        texts: &Texts,
-    ) -> Result<(), String> {
-        if !std::mem::take(&mut self.typed) {
-            return Ok(());
-        }
-        // Read again after the change, and if it cannot be made too.
-        let Some((revision, shape)) = self.of.take() else {
-            return Ok(());
-        };
-        if revision != editor.revision() {
-            return Ok(());
-        }
-        let changed = match (&self.form, shape) {
-            (Form::Symbol(form), _) => return form.write(editor),
-            (_, None) => return Ok(()),
-            (Form::Pin(form), Some(index)) => (index, Shape::Pin(form.write(texts)?)),
-            (Form::Ends(ends), Some(index)) => {
-                let point = |x: &str, y: &str| -> Result<Point, String> {
-                    Ok(Point {
-                        x: length(x, texts)?,
-                        y: length(y, texts)?,
-                    })
-                };
-                let [x1, y1, x2, y2] = ends;
-                let (from, to) = (point(x1, y1)?, point(x2, y2)?);
-                let shape = match editor.shapes().get(index) {
-                    Some(Shape::Box { .. }) => Shape::Box { from, to },
-                    _ => Shape::Stroke { from, to },
-                };
-                (index, shape)
-            }
-        };
-        let (index, shape) = changed;
-        (editor.set_shape(index, shape)).map_err(|error| error.to_string())
-    }
-}
-
-/// Reads a length, which is in millimeters if it has no unit.
-fn length(text: &str, texts: &Texts) -> Result<i64, String> {
-    let text = text.trim();
-    let found = parse_length(text).or_else(|| parse_mm(&format!("{text}mm")));
-    found.ok_or_else(|| texts.symbol.no_length.replace("{text}", text))
+/// Puts what was typed into the symbol.
+pub(super) fn commit(
+    values: &mut Values<usize>,
+    editor: &mut SymbolEditor,
+    texts: &Texts,
+) -> Result<(), String> {
+    let Some((shape, rows)) = values.take(editor.revision()) else {
+        return Ok(());
+    };
+    let mut form = rows.read(texts);
+    let Some(index) = shape else {
+        let symbol = read_symbol(&mut form, editor.symbol())?;
+        editor.set_properties(symbol);
+        return Ok(());
+    };
+    let Some(known) = editor.shapes().get(index) else {
+        return Ok(());
+    };
+    let shape = read_shape(&mut form, known)?;
+    (editor.set_shape(index, shape)).map_err(|error| error.to_string())
 }
 
 /// The text without the space around it, if there is any.
@@ -143,89 +52,161 @@ fn given(text: &str) -> Option<String> {
 }
 
 /// The first data sheet of a symbol.
-pub(super) fn data_sheet(symbol: &SymbolInfo) -> Option<&Link> {
+fn data_sheet(symbol: &SymbolInfo) -> &str {
     let mut links = symbol.links.iter();
-    links.find(|link| link.kind == LinkKind::Datasheet)
+    let sheet = links.find(|link| link.kind == LinkKind::Datasheet);
+    sheet.map_or("", |link| &link.target)
 }
 
-impl SymbolForm {
-    fn read(symbol: &SymbolInfo) -> Self {
-        let text = |text: &Option<String>| text.clone().unwrap_or_default();
-        let order = symbol.order.as_ref();
-        SymbolForm {
-            prefix: text(&symbol.prefix),
-            about: text(&symbol.about),
-            footprint: text(&symbol.footprint),
-            tags: symbol.tags.join(", "),
-            data_sheet: data_sheet(symbol).map_or(String::new(), |link| link.target.clone()),
-            maker: order.map_or(String::new(), |order| order.maker.clone()),
-            code: order.map_or(String::new(), |order| order.code.clone()),
-        }
+/// What the symbol leaves out it takes over, which is shown as a hint.
+fn rows_of_symbol(symbol: &SymbolInfo, inherited: &SymbolInfo, texts: &Texts) -> Rows {
+    fn text(text: &Option<String>) -> &str {
+        text.as_deref().unwrap_or_default()
     }
+    let (words, titles) = (&texts.symbol, &texts.details);
+    let order = symbol.order.as_ref();
+    // What a part is called without a prefix.
+    let prefix = inherited.prefix.as_deref().unwrap_or("U");
+    let tags = |symbol: &SymbolInfo| symbol.tags.join(", ");
+    let mut rows = Rows::default();
+    rows.hinted(&words.prefix, text(&symbol.prefix), prefix);
+    rows.text(&titles.description, text(&symbol.about));
+    let title = &texts.properties.footprint;
+    rows.hinted(title, text(&symbol.footprint), text(&inherited.footprint));
+    rows.hinted(&titles.keywords, tags(symbol), &tags(inherited));
+    let title = &titles.data_sheet;
+    rows.hinted(title, data_sheet(symbol), data_sheet(inherited));
+    rows.text(&words.maker, order.map_or("", |order| &order.maker));
+    rows.text(&words.order_code, order.map_or("", |order| &order.code));
+    rows
+}
 
-    fn write(&self, editor: &mut SymbolEditor) -> Result<(), String> {
-        let mut symbol = editor.symbol().clone();
-        symbol.prefix = given(&self.prefix);
-        symbol.about = given(&self.about);
-        symbol.footprint = given(&self.footprint);
-        symbol.tags = self.tags.split(',').filter_map(given).collect();
-        // Other links, and what is said about this one, stay.
-        let known = (symbol.links.iter()).position(|link| link.kind == LinkKind::Datasheet);
-        match (given(&self.data_sheet), known) {
-            (Some(target), Some(at)) => symbol.links[at].target = target,
-            (Some(target), None) => symbol.links.insert(
-                0,
-                Link {
-                    kind: LinkKind::Datasheet,
-                    target,
-                    about: None,
+fn read_symbol(form: &mut Reader, known: &SymbolInfo) -> Result<SymbolInfo, String> {
+    let mut symbol = SymbolInfo {
+        prefix: form.given(),
+        about: form.given(),
+        footprint: form.given(),
+        tags: form.text().split(',').filter_map(given).collect(),
+        ..known.clone()
+    };
+    // Other links, and what is said about this one, stay.
+    let at = (symbol.links.iter()).position(|link| link.kind == LinkKind::Datasheet);
+    match (form.given(), at) {
+        (Some(target), Some(at)) => symbol.links[at].target = target,
+        (Some(target), None) => {
+            let sheet = Link {
+                kind: LinkKind::Datasheet,
+                target,
+                about: None,
+            };
+            symbol.links.insert(0, sheet);
+        }
+        (None, Some(at)) => {
+            symbol.links.remove(at);
+        }
+        (None, None) => {}
+    }
+    let (maker, code) = (form.given(), form.given());
+    symbol.order = (maker.is_some() || code.is_some()).then(|| Order {
+        maker: maker.unwrap_or_default(),
+        code: code.unwrap_or_default(),
+    });
+    // What a file cannot hold is said now, and not when it is saved.
+    let library = SymbolLibrary {
+        name: symbol.name.clone(),
+        entries: vec![Entry::Symbol(symbol.clone())],
+    };
+    serialize_sym(&library).map_err(|error| error.to_string())?;
+    Ok(symbol)
+}
+
+fn rows_of_shape(shape: &Shape, texts: &Texts) -> Rows {
+    let (words, titles) = (&texts.symbol, &texts.details);
+    let filled = &texts.values.filled;
+    let mut rows = Rows::default();
+    match shape {
+        Shape::Box { from, to } | Shape::Stroke { from, to } => {
+            rows.point("X1", "Y1", *from);
+            rows.point("X2", "Y2", *to);
+        }
+        Shape::Arc { from, over, to } => {
+            rows.point("X1", "Y1", *from);
+            rows.point("X2", "Y2", *over);
+            rows.point("X3", "Y3", *to);
+        }
+        Shape::Circle {
+            at,
+            radius,
+            filled: is_filled,
+        } => {
+            rows.point("X", "Y", *at);
+            rows.length(&texts.values.radius, *radius);
+            rows.flag(filled, *is_filled);
+        }
+        Shape::Polygon {
+            contour,
+            filled: is_filled,
+        } => {
+            rows.flag(filled, *is_filled);
+            rows.corners(contour);
+        }
+        Shape::Text(text) => rows.written(text, texts),
+        Shape::Pin(pin) => {
+            rows.text(&titles.number, &*pin.number);
+            rows.text(&titles.name, pin.name.as_deref().unwrap_or_default());
+            rows.choice(&titles.kind, &pin.kind, &PIN_KINDS, |kind| {
+                type_name(*kind, &texts.pin_types)
+            });
+            rows.choice(
+                &words.direction,
+                &pin.toward,
+                &DIRECTIONS,
+                |toward| match toward {
+                    Direction::Right => &words.right,
+                    Direction::Left => &words.left,
+                    Direction::Up => &words.up,
+                    Direction::Down => &words.down,
                 },
-            ),
-            (None, Some(at)) => {
-                symbol.links.remove(at);
-            }
-            (None, None) => {}
+            );
+            rows.point("X", "Y", pin.at);
+            rows.length(&words.length, pin.length);
         }
-        let (maker, code) = (given(&self.maker), given(&self.code));
-        symbol.order = (maker.is_some() || code.is_some()).then(|| Order {
-            maker: maker.unwrap_or_default(),
-            code: code.unwrap_or_default(),
-        });
-        // What a file cannot hold is said now, and not when it is saved.
-        let library = SymbolLibrary {
-            name: symbol.name.clone(),
-            entries: vec![Entry::Symbol(symbol.clone())],
-        };
-        serialize_sym(&library).map_err(|error| error.to_string())?;
-        editor.set_properties(symbol);
-        Ok(())
     }
+    rows
 }
 
-impl PinForm {
-    fn read(pin: &Pin) -> Self {
-        PinForm {
-            number: pin.number.clone(),
-            name: pin.name.clone().unwrap_or_default(),
-            kind: pin.kind,
-            toward: pin.toward,
-            x: format_mm(pin.at.x),
-            y: format_mm(pin.at.y),
-            length: format_mm(pin.length),
-        }
-    }
-
-    fn write(&self, texts: &Texts) -> Result<Pin, String> {
-        Ok(Pin {
-            number: self.number.trim().to_string(),
-            kind: self.kind,
-            name: given(&self.name),
-            at: Point {
-                x: length(&self.x, texts)?,
-                y: length(&self.y, texts)?,
-            },
-            length: length(&self.length, texts)?,
-            toward: self.toward,
-        })
-    }
+fn read_shape(form: &mut Reader, known: &Shape) -> Result<Shape, String> {
+    Ok(match known {
+        Shape::Box { .. } => Shape::Box {
+            from: form.point()?,
+            to: form.point()?,
+        },
+        Shape::Stroke { .. } => Shape::Stroke {
+            from: form.point()?,
+            to: form.point()?,
+        },
+        Shape::Arc { .. } => Shape::Arc {
+            from: form.point()?,
+            over: form.point()?,
+            to: form.point()?,
+        },
+        Shape::Circle { .. } => Shape::Circle {
+            at: form.point()?,
+            radius: form.size()?,
+            filled: form.flag(),
+        },
+        Shape::Polygon { contour, .. } => Shape::Polygon {
+            filled: form.flag(),
+            contour: form.corners(contour)?,
+        },
+        Shape::Text(_) => Shape::Text(form.written()?),
+        Shape::Pin(_) => Shape::Pin(Pin {
+            number: form.text().to_string(),
+            name: form.given(),
+            kind: form.choice(&PIN_KINDS),
+            toward: form.choice(&DIRECTIONS),
+            at: form.point()?,
+            length: form.length()?,
+        }),
+    })
 }

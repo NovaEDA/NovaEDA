@@ -1,25 +1,30 @@
-//! The popup in which a symbol is chosen: a search, the libraries and a
-//! picture of the symbol.
+//! The popup in which a symbol or a footprint is chosen: a search, the
+//! libraries and a picture.
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use eframe::egui::collapsing_header::paint_default_icon;
 use eframe::egui::{self, Align, Button, Color32, Key, Layout, RichText, ScrollArea, Sense, Vec2};
-use nova_core::{Libraries, PlacedSymbol, Point, SymbolInfo, SymbolLibrary};
-use nova_schematic::{Drawing, symbol_items};
+use nova_core::reference::natural_cmp;
+use nova_core::{Footprint, Libraries, PlacedSymbol, Point, SymbolInfo, SymbolLibrary};
+use nova_layout::{Place, area_of, footprint_marks};
+use nova_schematic::{Drawing, GRID, symbol_items};
 
-use crate::canvas::{View, is_double_click, paint_drawing};
+use crate::canvas::{BOARD, View, is_double_click, paint_drawing, paint_marks};
+use crate::footprint::UNIT;
 use crate::language::Texts;
 
 /// How much further in the contents of a group are.
 const INDENT: f32 = 14.0;
 
-/// A symbol that can be placed.
+/// A symbol or a footprint that can be chosen.
 #[derive(Debug)]
 pub(crate) struct Choice {
-    /// What a placed symbol calls it, such as `std/Passive/R`.
+    /// What a placed symbol calls it, such as `std/Passive/R` or `R_0603`.
     lib: String,
-    /// The library and the groups it is in, joined by `/`.
+    /// The library and the groups it is in, joined by `/`. A footprint is in
+    /// none.
     group: String,
     name: String,
     /// The name in lower case.
@@ -56,25 +61,56 @@ fn choices(library: &str, symbols: &SymbolLibrary) -> Vec<Choice> {
         .collect()
 }
 
+/// Every footprint of the libraries by its name.
+fn footprint_choices(libraries: &Libraries) -> Rc<[Choice]> {
+    let choice = |footprint: &Footprint| {
+        let name = &footprint.name;
+        let about = footprint.about.as_deref().unwrap_or_default();
+        Choice {
+            lib: name.clone(),
+            group: String::new(),
+            name: name.clone(),
+            lower_name: name.to_lowercase(),
+            search: format!("{name} {about}").to_lowercase(),
+        }
+    };
+    let mut choices: Vec<Choice> = libraries.all_footprints().map(choice).collect();
+    choices.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+    choices.into()
+}
+
 /// One line of the list.
 #[derive(Debug, Clone, PartialEq)]
 enum Row {
     /// A library or a group, by its whole name.
     Group(String),
-    /// A symbol, by its place in the catalog.
-    Symbol(usize),
+    /// What can be chosen, by its place in the catalog.
+    Choice(usize),
+}
+
+/// What is done with what is chosen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Purpose {
+    /// The symbol is placed.
+    Place,
+    /// The footprint is opened to draw it.
+    DrawFootprint,
+    /// The symbol that is drawn, or every selected part, gets the footprint.
+    TakeFootprint,
 }
 
 /// What the popup shows.
 #[derive(Debug)]
 pub(crate) struct Chooser {
+    catalog: Rc<[Choice]>,
+    purpose: Purpose,
     search: String,
     rows: Vec<Row>,
     folded: HashSet<String>,
     chosen: Option<String>,
     /// Whether to put the cursor into the search when it is there.
     focus: bool,
-    /// Whether to scroll to the chosen symbol.
+    /// Whether to scroll to what is chosen.
     reveal: bool,
 }
 
@@ -83,20 +119,39 @@ pub(crate) struct Chooser {
 pub(crate) enum Chosen {
     /// The popup stays.
     Open,
-    /// It was closed without a symbol.
+    /// It was closed without a choice.
     Nothing,
-    /// This symbol is to be placed.
-    Symbol(String),
-    /// This symbol is to be drawn.
+    /// This is what was looked for.
+    This(String),
+    /// This is to be drawn.
     Draw(String),
-    /// A new symbol is to be made.
+    /// A new one is to be made.
     New,
 }
 
 impl Chooser {
     /// Opens with every symbol listed, and `chosen` marked.
-    pub(crate) fn new(catalog: &[Choice], chosen: Option<String>) -> Self {
+    pub(crate) fn of_symbols(catalog: Rc<[Choice]>, chosen: Option<String>) -> Self {
+        Self::of(catalog, Purpose::Place, chosen)
+    }
+
+    /// Opens with every footprint listed, and `chosen` marked.
+    pub(crate) fn of_footprints(
+        libraries: &Libraries,
+        purpose: Purpose,
+        chosen: Option<String>,
+    ) -> Self {
+        Self::of(footprint_choices(libraries), purpose, chosen)
+    }
+
+    pub(crate) fn purpose(&self) -> Purpose {
+        self.purpose
+    }
+
+    fn of(catalog: Rc<[Choice]>, purpose: Purpose, chosen: Option<String>) -> Self {
         let mut chooser = Chooser {
+            catalog,
+            purpose,
             search: String::new(),
             rows: Vec::new(),
             folded: HashSet::new(),
@@ -104,13 +159,14 @@ impl Chooser {
             chosen,
             focus: true,
         };
-        chooser.list(catalog);
+        chooser.list();
         chooser
     }
 
-    /// Lists the symbols in their groups, or what the search finds with the
+    /// Lists all in their groups, or what the search finds with the
     /// best names first.
-    fn list(&mut self, catalog: &[Choice]) {
+    fn list(&mut self) {
+        let catalog = Rc::clone(&self.catalog);
         self.rows.clear();
         let wanted = self.search.to_lowercase();
         let words: Vec<&str> = wanted.split_whitespace().collect();
@@ -119,7 +175,7 @@ impl Chooser {
                 .filter(|&at| words.iter().all(|word| catalog[at].search.contains(word)))
                 .collect();
             found.sort_by_key(|&at| rank(&catalog[at].lower_name, &words));
-            self.rows.extend(found.into_iter().map(Row::Symbol));
+            self.rows.extend(found.into_iter().map(Row::Choice));
             return;
         }
         let mut last = "";
@@ -139,7 +195,7 @@ impl Chooser {
                 last = &choice.group;
             }
             if !self.folded.contains(&choice.group) && !self.is_inside_folded(&choice.group) {
-                self.rows.push(Row::Symbol(at));
+                self.rows.push(Row::Choice(at));
             }
         }
     }
@@ -149,24 +205,24 @@ impl Chooser {
         (group.match_indices('/')).any(|(end, _)| self.folded.contains(&group[..end]))
     }
 
-    /// Where the chosen symbol is in the list.
-    fn position(&self, catalog: &[Choice]) -> Option<usize> {
+    /// Where what is chosen is in the list.
+    fn position(&self) -> Option<usize> {
         let chosen = self.chosen.as_deref()?;
         (self.rows.iter())
-            .position(|row| matches!(row, Row::Symbol(at) if catalog[*at].lib == chosen))
+            .position(|row| matches!(row, Row::Choice(at) if self.catalog[*at].lib == chosen))
     }
 
-    /// Chooses the next symbol of the list, or the one before.
-    fn step(&mut self, catalog: &[Choice], back: bool) {
-        let symbol = |row: &Row| match row {
-            Row::Symbol(at) => Some(catalog[*at].lib.clone()),
+    /// Chooses the next one of the list, or the one before.
+    fn step(&mut self, back: bool) {
+        let choice = |row: &Row| match row {
+            Row::Choice(at) => Some(self.catalog[*at].lib.clone()),
             Row::Group(_) => None,
         };
-        let position = self.position(catalog);
+        let position = self.position();
         let next = match (back, position) {
-            (false, Some(at)) => self.rows[at + 1..].iter().find_map(symbol),
-            (true, Some(at)) => self.rows[..at].iter().rev().find_map(symbol),
-            (_, None) => self.rows.iter().find_map(symbol),
+            (false, Some(at)) => self.rows[at + 1..].iter().find_map(choice),
+            (true, Some(at)) => self.rows[..at].iter().rev().find_map(choice),
+            (_, None) => self.rows.iter().find_map(choice),
         };
         if next.is_some() {
             self.chosen = next;
@@ -178,9 +234,24 @@ impl Chooser {
         &mut self,
         ctx: &egui::Context,
         texts: &Texts,
-        catalog: &[Choice],
         libraries: &Libraries,
     ) -> Chosen {
+        let (title, take, edit, make) = match self.purpose {
+            Purpose::Place => (
+                &texts.symbols.title,
+                &texts.buttons.place,
+                Some(&texts.menu.edit_symbol),
+                Some(&texts.menu.new_symbol),
+            ),
+            Purpose::DrawFootprint => (
+                &texts.footprint.choose,
+                &texts.buttons.edit,
+                None,
+                Some(&texts.menu.new_footprint),
+            ),
+            // Drawing another one would leave what is being drawn.
+            Purpose::TakeFootprint => (&texts.footprint.choose, &texts.buttons.choose, None, None),
+        };
         let mut taken = false;
         let (mut draw, mut new) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("choose symbol"));
@@ -189,8 +260,8 @@ impl Chooser {
             let room = ui.ctx().content_rect().size() - Vec2::splat(80.0);
             let size = Vec2::new(room.x.min(720.0), room.y.min(480.0));
             ui.set_width(size.x);
-            ui.heading(&texts.symbols.title);
-            self.search_field(ui, texts, catalog);
+            ui.heading(title);
+            self.search_field(ui, texts);
             // Of a set size, with the line between the columns: a popup that
             // grew with what is in it would move from under the pointer.
             let height = size.y - 100.0;
@@ -201,7 +272,7 @@ impl Chooser {
                 ui.allocate_ui_with_layout(list, column, |ui| {
                     ui.set_min_size(list);
                     ui.set_max_size(list);
-                    taken = self.list_ui(ui, texts, catalog);
+                    taken = self.list_ui(ui, texts);
                 });
                 ui.separator();
                 let picture = Vec2::new(ui.available_width(), height);
@@ -213,13 +284,18 @@ impl Chooser {
             });
             ui.separator();
             ui.horizontal(|ui| {
-                let place = Button::new(&texts.buttons.place);
-                taken |= ui.add_enabled(self.chosen.is_some(), place).clicked();
+                let take = Button::new(take);
+                taken |= ui.add_enabled(self.chosen.is_some(), take).clicked();
                 let cancel = ui.button(&texts.buttons.cancel).clicked();
-                ui.separator();
-                let edit = Button::new(&texts.menu.edit_symbol);
-                draw = ui.add_enabled(self.chosen.is_some(), edit).clicked();
-                new = ui.button(&texts.menu.new_symbol).clicked();
+                if let Some(edit) = edit {
+                    ui.separator();
+                    let edit = Button::new(edit);
+                    draw = ui.add_enabled(self.chosen.is_some(), edit).clicked();
+                }
+                if let Some(make) = make {
+                    ui.separator();
+                    new = ui.button(make).clicked();
+                }
                 cancel
             })
             .inner
@@ -231,35 +307,35 @@ impl Chooser {
             _ if new => Chosen::New,
             Some(lib) if draw => Chosen::Draw(lib.clone()),
             Some(lib) if taken || ctx.input(|i| i.key_pressed(Key::Enter)) => {
-                Chosen::Symbol(lib.clone())
+                Chosen::This(lib.clone())
             }
             _ => Chosen::Open,
         }
     }
 
-    fn search_field(&mut self, ui: &mut egui::Ui, texts: &Texts, catalog: &[Choice]) {
+    fn search_field(&mut self, ui: &mut egui::Ui, texts: &Texts) {
         let field = egui::TextEdit::singleline(&mut self.search).hint_text(&texts.symbols.search);
         let field = ui.add(field.desired_width(f32::INFINITY));
         if std::mem::take(&mut self.focus) {
             field.request_focus();
         }
         if field.changed() {
-            self.list(catalog);
+            self.list();
             // The best that was found; without a search, what was chosen stays.
             if !self.search.trim().is_empty() {
                 self.chosen = None;
-                self.step(catalog, false);
+                self.step(false);
             }
             self.reveal = true;
         }
         let (up, down) = ui.input(|i| (i.key_pressed(Key::ArrowUp), i.key_pressed(Key::ArrowDown)));
         if up || down {
-            self.step(catalog, up);
+            self.step(up);
         }
     }
 
-    /// Returns whether a symbol was double-clicked.
-    fn list_ui(&mut self, ui: &mut egui::Ui, texts: &Texts, catalog: &[Choice]) -> bool {
+    /// Returns whether one was double-clicked.
+    fn list_ui(&mut self, ui: &mut egui::Ui, texts: &Texts) -> bool {
         if self.rows.is_empty() {
             ui.weak(&texts.symbols.nothing);
             return false;
@@ -267,12 +343,13 @@ impl Chooser {
         let height = ui.spacing().interact_size.y;
         let mut area = ScrollArea::vertical().id_salt("symbols").auto_shrink(false);
         if std::mem::take(&mut self.reveal)
-            && let Some(position) = self.position(catalog)
+            && let Some(position) = self.position()
         {
             let row = height + ui.spacing().item_spacing.y;
             let middle = position as f32 * row - (ui.available_height() - row) / 2.0;
             area = area.vertical_scroll_offset(middle.max(0.0));
         }
+        let catalog = Rc::clone(&self.catalog);
         let searching = !self.search.trim().is_empty();
         let mut clicked = None;
         let mut taken = false;
@@ -284,13 +361,13 @@ impl Chooser {
                 ui.push_id(at, |ui| {
                     ui.horizontal(|ui| {
                         ui.set_height(height);
-                        let (response, is_symbol) = match row {
+                        let (response, is_choice) = match row {
                             Row::Group(group) => {
                                 ui.add_space(INDENT * group.matches('/').count() as f32);
                                 let open = !self.folded.contains(group);
                                 (group_ui(ui, group, open), false)
                             }
-                            Row::Symbol(at) => {
+                            Row::Choice(at) => {
                                 let choice = &catalog[*at];
                                 if !searching {
                                     let depth = choice.group.matches('/').count() + 1;
@@ -308,38 +385,51 @@ impl Chooser {
                         if response.clicked() {
                             clicked = Some(row.clone());
                         }
-                        taken |= is_symbol && is_double_click(&response);
+                        taken |= is_choice && is_double_click(&response);
                     })
                 });
             }
         });
         match clicked {
-            Some(Row::Symbol(at)) => self.chosen = Some(catalog[at].lib.clone()),
+            Some(Row::Choice(at)) => self.chosen = Some(catalog[at].lib.clone()),
             Some(Row::Group(group)) => {
                 if !self.folded.remove(&group) {
                     self.folded.insert(group);
                 }
-                self.list(catalog);
+                self.list();
             }
             None => {}
         }
         taken
     }
 
-    /// What the chosen symbol looks like and is for.
+    /// What the chosen one looks like and is for.
     fn picture(&self, ui: &mut egui::Ui, texts: &Texts, libraries: &Libraries) {
         let size = Vec2::new(ui.available_width(), ui.available_height() - 96.0);
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 4.0, Color32::WHITE);
+        let of_footprints = self.purpose != Purpose::Place;
+        let paper = if of_footprints { BOARD } else { Color32::WHITE };
+        painter.rect_filled(rect, 4.0, paper);
         let Some(lib) = &self.chosen else {
             return;
         };
+        if of_footprints {
+            if let Some(footprint) = libraries.footprint(lib) {
+                let marks = footprint_marks(footprint, &Place::LIBRARY);
+                let bounds = area_of(&marks).map(|area| (area.from, area.to));
+                let view = View::fitting(rect, bounds, UNIT);
+                paint_marks(&painter, &view, &marks);
+                ui.strong(lib);
+                ui.label(footprint.about.as_deref().unwrap_or_default());
+            }
+            return;
+        }
         let Some(info) = libraries.symbol(lib) else {
             return;
         };
         let drawing = drawing_of(lib, &info);
-        let view = View::fitting(rect, drawing.bounds());
+        let view = View::fitting(rect, drawing.bounds(), GRID);
         paint_drawing(&painter, &view, &drawing);
         ui.strong(lib);
         let area = ScrollArea::vertical().id_salt("about").auto_shrink(false);

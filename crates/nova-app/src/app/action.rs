@@ -4,10 +4,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use eframe::egui::{self, Event, Key, KeyboardShortcut, Modifiers, Popup, ViewportCommand};
-use nova_core::{Direction, Id, LabelKind, Point};
+use nova_core::{Id, LabelKind, Layer, Point};
+use nova_layout::{DrawnAs, Film, FootprintTool, PieceId};
 use nova_schematic::{Editor, SymbolTool, Tool};
 
 use super::{Dialog, Export, NovaApp};
+use crate::board::ToolKind;
 use crate::canvas::Gesture;
 use crate::chooser::Chooser;
 
@@ -52,12 +54,53 @@ pub(crate) enum Action {
     NewSymbol,
     /// Opens a library symbol to draw it.
     EditSymbol(String),
-    SaveSymbolAs,
-    CloseSymbol,
+    NewFootprint,
+    /// Asks which footprint of a library to draw.
+    ChooseFootprint,
+    /// Saves what is drawn in the place of the sheet under another name.
+    SaveAs,
+    /// Goes back to the sheet.
+    ClosePage,
     /// Takes a tool for drawing a symbol in hand.
     SymbolTool(SymbolTool),
     /// Selects a shape of the symbol.
     SelectShape(usize),
+    /// Takes a tool for drawing a footprint in hand.
+    FootprintTool(FootprintTool),
+    /// Selects a piece of the footprint.
+    SelectPiece(PieceId),
+    /// Draws the footprint or the board on another grid.
+    SetGrid(i64),
+    /// Goes to the board, or back to the sheet.
+    ToggleBoard,
+    /// Asks whether to bring the board up to date with the schematic.
+    UpdateBoard,
+    /// Asks for the layers and the rules of the board.
+    SetUpBoard,
+    /// Works on another layer of the board.
+    WorkOn(Layer),
+    /// Takes a tool for laying out the board in hand.
+    BoardTool(ToolKind),
+    /// Draws something else on the board.
+    DrawAs(DrawnAs),
+    /// Makes new tracks this wide, or as the rules say.
+    SetWidth(Option<i64>),
+    /// Lets a track bend at the other end of its way.
+    Bend,
+    /// Ends a track where it is.
+    Finish,
+    /// Selects and shows what a problem of the board is about, which has
+    /// this place in the list.
+    ShowFault(usize),
+    /// Shows or hides what is on a film of the board.
+    ShowFilm(Film, bool),
+    /// Asks how often to repeat what is selected of the symbol or the
+    /// footprint.
+    Repeat,
+    /// Shows all pins of the symbol in a table.
+    EditPins,
+    /// Asks which footprint the symbol, or every selected part, has.
+    PickFootprint,
 }
 
 impl NovaApp {
@@ -72,12 +115,12 @@ impl NovaApp {
                 | Action::CloseProject
                 | Action::Quit
         );
-        if discards || action == Action::CloseSymbol {
+        if discards || action == Action::ClosePage {
             self.commit_fields();
-            if !self.commit_symbol() {
+            if !self.commit_page() {
                 return;
             }
-            if self.is_symbol_changed() || (discards && self.is_changed()) {
+            if self.is_page_changed() || (discards && self.is_changed()) {
                 self.dialog = Some(Dialog::Unsaved(action));
                 return;
             }
@@ -86,7 +129,7 @@ impl NovaApp {
     }
 
     pub(crate) fn perform(&mut self, action: Action, ctx: &egui::Context) {
-        if self.perform_on_symbol(&action) {
+        if self.perform_on_page(&action) || self.perform_on_board(&action) {
             return;
         }
         let texts = Rc::clone(&self.texts);
@@ -129,7 +172,8 @@ impl NovaApp {
                 self.save();
             }
             Action::CloseProject => {
-                self.leave_symbol();
+                self.leave_page();
+                self.board = None;
                 self.document = None;
                 self.message.clear();
             }
@@ -208,7 +252,8 @@ impl NovaApp {
             }
             Action::ChooseSymbol => {
                 self.commit_fields();
-                let chooser = Chooser::new(&self.catalog, self.last_symbol.clone());
+                let chooser =
+                    Chooser::of_symbols(Rc::clone(&self.catalog), self.last_symbol.clone());
                 self.dialog = Some(Dialog::Choose(chooser));
             }
             Action::Annotate => self.edit(|editor| editor.annotate(false)),
@@ -216,11 +261,7 @@ impl NovaApp {
                 let checked = (self.editor())
                     .map(|editor| (editor.revision(), nova_core::erc(editor.project())));
                 if let Some((_, found)) = &checked {
-                    self.message = match found.len() {
-                        0 => texts.problems.none.clone(),
-                        1 => texts.problems.one.clone(),
-                        count => texts.problems.many.replace("{count}", &count.to_string()),
-                    };
+                    self.message = texts.problems.found(found.len());
                     self.findings = checked;
                 }
             }
@@ -257,11 +298,30 @@ impl NovaApp {
             }
             Action::NewSymbol => self.ask_for_new_symbol(),
             Action::EditSymbol(lib) => self.edit_symbol(&lib),
-            // About a symbol, but none is open.
-            Action::SaveSymbolAs
-            | Action::CloseSymbol
+            Action::NewFootprint => self.ask_for_new_footprint(),
+            Action::ChooseFootprint => self.choose_footprint(),
+            Action::PickFootprint => self.pick_footprint(),
+            // About a symbol, a footprint or the board, which is not open.
+            Action::SaveAs
+            | Action::ClosePage
             | Action::SymbolTool(_)
-            | Action::SelectShape(_) => {}
+            | Action::SelectShape(_)
+            | Action::FootprintTool(_)
+            | Action::SelectPiece(_)
+            | Action::SetGrid(_)
+            | Action::ToggleBoard
+            | Action::UpdateBoard
+            | Action::SetUpBoard
+            | Action::WorkOn(_)
+            | Action::BoardTool(_)
+            | Action::DrawAs(_)
+            | Action::SetWidth(_)
+            | Action::Bend
+            | Action::Finish
+            | Action::ShowFilm(..)
+            | Action::ShowFault(_)
+            | Action::EditPins
+            | Action::Repeat => {}
         }
     }
 
@@ -306,6 +366,13 @@ impl NovaApp {
             }
         };
         take(ctx, &files);
+        if self.document.is_some() && self.page.is_none() {
+            let keys = [
+                (COMMAND, Key::B, Action::ToggleBoard),
+                (Modifiers::NONE, Key::F8, Action::UpdateBoard),
+            ];
+            take(ctx, &keys);
+        }
         let typing = ctx.text_edit_focused();
         let none = Modifiers::NONE;
         if !typing && self.document.is_some() {
@@ -327,17 +394,10 @@ impl NovaApp {
                 ],
             );
         }
-        if !typing && self.symbol.is_some() {
-            let toward = Direction::Right;
-            let tool = Action::SymbolTool;
-            take(
-                ctx,
-                &[
-                    (none, Key::L, tool(SymbolTool::Line { from: None })),
-                    (none, Key::B, tool(SymbolTool::Box { from: None })),
-                    (none, Key::P, tool(SymbolTool::Pin { toward })),
-                ],
-            );
+        if !typing && self.page.is_some() {
+            take(ctx, &self.page_keys());
+        } else if !typing && self.board_page().is_some() {
+            take(ctx, &self.board_keys());
         } else if !typing && self.document.is_some() {
             let label = |kind| {
                 Action::Tool(Tool::Label {

@@ -1,3 +1,4 @@
+use nova_core::{Align, Point, Text};
 use nova_parser::import::kicad::import_kicad_sym_str;
 use nova_parser::parser::sym_parser::{
     Direction, Entry, LinkKind, Pin, PinKind, Shape, SymbolInfo, serialize_sym,
@@ -35,7 +36,7 @@ const LIBRARY: &str = r##"(kicad_symbol_lib
 		(property "Reference" "U" (at 0 0 0))
 		(property "Datasheet" "~" (at 0 0 0))
 		(symbol "Dual_0_1"
-			(polyline (pts (xy -2.54 2.54) (xy 2.54 0) (xy -2.54 -2.54))))
+			(polyline (pts (xy -2.54 2.54) (xy 2.54 0) (xy -2.54 -2.54) (xy -2.54 2.54)) (fill (type outline))))
 		(symbol "Dual_1_1"
 			(pin input line (at -5.08 0 0) (length 2.54) (name "~{RESET}") (number "1"))
 			(pin open_collector line (at 5.08 0 180) (length 2.54) (name "OUT") (number "2")))
@@ -52,7 +53,9 @@ const LIBRARY: &str = r##"(kicad_symbol_lib
 			(circle (center 0 0) (radius 2.54))
 			(arc (start -2.54 0) (mid 0 2.54) (end 2.54 0))
 			(bezier (pts (xy 0 0) (xy 1 1) (xy 2 1) (xy 3 0)))
-			(text "hello" (at 0 0 0))
+			(circle (center 1 0) (radius 0.5) (fill (type outline)))
+			(polyline (pts (xy 0 0) (xy 1 1) (xy 2 0)))
+			(text "hello" (at 1 2 900) (effects (font (size 1.27 1.27)) (justify right)))
 			(pin passive line (at 0 0 0) (length 0) (name "A") (number "1"))))
 	(symbol "VCC"
 		(power)
@@ -151,32 +154,44 @@ fn puts_the_units_of_a_part_side_by_side() {
     for pin in &found {
         assert_eq!((pin.at.x % 1_270_000, pin.at.y % 1_270_000), (0, 0));
     }
-    // The shared drawing of two strokes is in each of the three units.
-    let strokes = (dual.shapes.iter())
-        .filter(|shape| matches!(shape, Shape::Stroke { .. }))
+    // The shared drawing is in each of the three units.
+    let triangles = (dual.shapes.iter())
+        .filter(|shape| matches!(shape, Shape::Polygon { filled: true, .. }))
         .count();
-    assert_eq!(strokes, 6);
+    assert_eq!(triangles, 3);
     assert!(dual.links.is_empty());
 }
 
 #[test]
-fn draws_curves_as_straight_pieces() {
+fn takes_over_curves_and_texts() {
     let imported = import_kicad_sym_str(LIBRARY, "kicad").unwrap();
     let curves = symbol(&imported.library.entries, "Curves");
-    let ends: Vec<_> = (curves.shapes.iter())
-        .filter_map(|shape| match *shape {
-            Shape::Stroke { from, to } => Some((from, to)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(ends.len(), 16 + 8 + 8);
-    // The circle closes.
-    assert_eq!(ends[0].0, ends[15].1);
-    // The arc goes through its middle point, which is above the center.
-    let arc = &ends[16..24];
-    assert_eq!((arc[0].0.x, arc[0].0.y), (-254 * MM / 100, 0));
-    assert_eq!((arc[3].1.x, arc[3].1.y), (0, -254 * MM / 100));
-    assert_eq!((arc[7].1.x, arc[7].1.y), (254 * MM / 100, 0));
+    let at = |x: i64, y: i64| Point { x, y };
+    let radius = 254 * MM / 100;
+    let (strokes, others): (Vec<_>, Vec<_>) =
+        (curves.shapes.iter()).partition(|shape| matches!(shape, Shape::Stroke { .. }));
+    // Only the curve with control points is in straight pieces.
+    assert_eq!(strokes.len(), 8 + 2);
+    let circle = |at, radius, filled| Shape::Circle { at, radius, filled };
+    let text = Text {
+        text: "hello".into(),
+        at: at(MM, -2 * MM),
+        align: Align::Right,
+        size: 127 * MM / 100,
+        turn: 90_000,
+    };
+    let expected = [
+        circle(at(0, 0), radius, false),
+        // Its middle point is above the center.
+        Shape::Arc {
+            from: at(-radius, 0),
+            over: at(0, -radius),
+            to: at(radius, 0),
+        },
+        circle(at(MM, 0), MM / 2, true),
+        Shape::Text(text),
+    ];
+    assert!(others.iter().copied().take(4).eq(&expected), "{others:?}");
 }
 
 #[test]

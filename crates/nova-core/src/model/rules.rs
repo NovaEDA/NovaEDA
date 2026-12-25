@@ -1,0 +1,180 @@
+//! What the copper and the holes of a board have to keep to.
+
+/// The rules of a board. Everything is in nanometers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Rules {
+    /// What nets are drawn with that no class has.
+    pub defaults: Sizes,
+    /// Nets that are drawn otherwise. The first class that has a net counts.
+    pub classes: Vec<NetClass>,
+    /// What nothing may go below, whatever a class says.
+    pub limits: Limits,
+}
+
+/// How the copper of a net is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sizes {
+    /// How far it stays from the copper of other nets.
+    pub clearance: i64,
+    /// The width of its tracks.
+    pub width: i64,
+    /// The diameter of its vias.
+    pub via: i64,
+    /// The diameter of the holes in its vias.
+    pub drill: i64,
+}
+
+impl Default for Sizes {
+    fn default() -> Self {
+        Sizes {
+            clearance: 200_000,
+            width: 250_000,
+            via: 600_000,
+            drill: 300_000,
+        }
+    }
+}
+
+/// Nets that are drawn alike.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NetClass {
+    /// What it is called.
+    pub name: String,
+    /// The names of its nets. A `*` in one stands for any letters and a `?`
+    /// for a single one.
+    pub nets: Vec<String>,
+    /// How they are drawn.
+    pub sizes: Sizes,
+}
+
+/// What a board can be made with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Between copper that is not connected.
+    pub clearance: i64,
+    /// The width of a track.
+    pub width: i64,
+    /// The diameter of a via.
+    pub via: i64,
+    /// The diameter of a hole.
+    pub drill: i64,
+    /// The copper around a hole.
+    pub ring: i64,
+    /// From one hole to the next.
+    pub hole_gap: i64,
+    /// From a hole to copper that does not belong to it.
+    pub hole_clearance: i64,
+    /// From copper to the edge of the board.
+    pub edge_clearance: i64,
+    /// How much further than a land the opening in the solder mask goes.
+    pub mask: i64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            clearance: 150_000,
+            width: 150_000,
+            via: 450_000,
+            drill: 200_000,
+            ring: 100_000,
+            hole_gap: 250_000,
+            hole_clearance: 200_000,
+            edge_clearance: 300_000,
+            mask: 50_000,
+        }
+    }
+}
+
+impl Rules {
+    /// The class that has a net of this name, if one has.
+    pub fn class_of(&self, net: &str) -> Option<&NetClass> {
+        (self.classes.iter()).find(|class| class.nets.iter().any(|name| is_match(name, net)))
+    }
+
+    /// How the copper of a net is drawn.
+    pub fn sizes_of(&self, net: Option<&str>) -> Sizes {
+        (net.and_then(|net| self.class_of(net))).map_or(self.defaults, |class| class.sizes)
+    }
+}
+
+/// Whether a name is like the pattern, in which `*` stands for any letters and
+/// `?` for one.
+fn is_match(pattern: &str, name: &str) -> bool {
+    let (mut pattern, mut name) = (pattern.chars(), name.chars());
+    // Where to go on if what follows the last `*` is not like the name.
+    let mut last_star = None;
+    loop {
+        let rest = name.clone();
+        match (pattern.next(), name.next()) {
+            (Some('*'), _) => {
+                last_star = Some((pattern.clone(), rest.clone()));
+                name = rest;
+            }
+            (None, None) => return true,
+            (Some('?'), Some(_)) => {}
+            (Some(wanted), Some(found)) if wanted == found => {}
+            _ => {
+                // The star takes one letter more.
+                let Some((after, from)) = &mut last_star else {
+                    return false;
+                };
+                if from.next().is_none() {
+                    return false;
+                }
+                (pattern, name) = (after.clone(), from.clone());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pattern_stands_for_many_names() {
+        for (pattern, name, expected) in [
+            ("GND", "GND", true),
+            ("GND", "GNDA", false),
+            ("GND*", "GNDA", true),
+            ("GND*", "GND", true),
+            ("*", "", true),
+            ("", "", true),
+            ("", "A", false),
+            ("?", "", false),
+            ("D?", "D1", true),
+            ("D?", "D10", false),
+            ("*_P", "USB_P_P", true),
+            ("*_P", "USB_N", false),
+            ("*a*b", "xaxbxab", true),
+            ("*a*b", "xaxbxa", false),
+            ("**x", "x", true),
+        ] {
+            assert_eq!(is_match(pattern, name), expected, "{pattern} {name}");
+        }
+        // Many stars do not make it slow.
+        let stars = "*a".repeat(200) + "b";
+        assert!(!is_match(&stars, &"a".repeat(2_000)));
+    }
+
+    #[test]
+    fn the_first_class_that_has_a_net_counts() {
+        let class = |name: &str, net: &str, width| NetClass {
+            name: name.into(),
+            nets: vec![net.into()],
+            sizes: Sizes {
+                width,
+                ..Sizes::default()
+            },
+        };
+        let rules = Rules {
+            classes: vec![class("power", "V*", 5), class("rest", "VBAT", 7)],
+            ..Rules::default()
+        };
+        assert_eq!(rules.sizes_of(Some("VBAT")).width, 5);
+        assert_eq!(rules.sizes_of(Some("GND")), Sizes::default());
+        assert_eq!(rules.sizes_of(None), Sizes::default());
+        assert_eq!(rules.class_of("VCC").unwrap().name, "power");
+    }
+}

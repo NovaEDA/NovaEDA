@@ -10,23 +10,34 @@
 //! The origin is the center of the part, `x` grows to the right and `y` grows
 //! downward.
 //!
+//! | Entry | What it is |
+//! |---|---|
+//! | `land` | Copper for a pin: `:rect`, `:circle`, `:oval` or `:polygon`, on the surface (`:smd`), on the other side (`:back`) or around a hole (`:thru`) |
+//! | `hole` | A hole without copper |
+//! | `ink` | Something printed: a line, or an `:arc`, `:circle`, `:polygon` or `:text` |
+//! | `keepout` | The area of the part |
+//!
 //! [`parse_fp`] reads a file and [`save_fp`] writes one. See
 //! [`sexpr`] for the text rules.
 
 use std::path::Path;
 
+use crate::parser::figures::{
+    contour, contour_parts, drill, drill_parts, ink, ink_parts, polygon, polygon_parts, turn,
+    turn_parts,
+};
 use crate::parser::sexpr::{
     self, FileError, Form, Keyword, Node, ParseError, check_written, keywords, set_once,
 };
 use crate::utils::fs::write_replacing;
 use crate::utils::path::check_stored_path;
-use crate::utils::units::Point;
 
-pub use nova_core::{Area, Footprint, Ink, Land, LandKind, LandShape, Size};
+pub use nova_core::{Area, Contour, Footprint, Hole, Ink, Land, LandKind, LandShape, Size};
 
 keywords! {
     LandKind {
         Smd => ":smd",
+        Back => ":back",
         Thru => ":thru",
     }
 }
@@ -36,6 +47,7 @@ keywords! {
         Rect => ":rect",
         Circle => ":circle",
         Oval => ":oval",
+        Polygon => ":polygon",
     }
 }
 
@@ -81,11 +93,7 @@ pub fn parse_fp_str(text: &str) -> Result<Footprint, FileError> {
 
     let mut footprint = Footprint {
         name,
-        about: None,
-        lands: Vec::new(),
-        ink: Vec::new(),
-        keepout: None,
-        solid: None,
+        ..Footprint::default()
     };
     for node in lists {
         let mut item = Form::new(node)?;
@@ -95,20 +103,9 @@ pub fn parse_fp_str(text: &str) -> Result<Footprint, FileError> {
                 set_once(&mut footprint.about, about, node)?;
             }
             "land" => footprint.lands.push(land(&mut item)?),
-            "ink" => {
-                let from = item.point(":from")?;
-                let to = item.point(":to")?;
-                let [width] = item.required(":width")?;
-                let width = width.as_positive_length()?;
-                footprint.ink.push(Ink { from, to, width });
-            }
-            "keepout" => {
-                let area = Area {
-                    from: item.point(":from")?,
-                    to: item.point(":to")?,
-                };
-                set_once(&mut footprint.keepout, area, node)?;
-            }
+            "hole" => footprint.holes.push(hole(&mut item)?),
+            "ink" => footprint.ink.push(ink(&mut item)?),
+            "keepout" => set_once(&mut footprint.keepout, contour(&mut item)?, node)?,
             "solid" => {
                 let path_node = item.value("a path")?;
                 let path = path_node.as_string()?;
@@ -123,7 +120,7 @@ pub fn parse_fp_str(text: &str) -> Result<Footprint, FileError> {
 }
 
 /// Writes a footprint as `.nva_fp` text, in the fixed order and layout: about,
-/// lands, ink, keepout, solid.
+/// lands, holes, ink, keepout, solid.
 ///
 /// # Errors
 ///
@@ -144,13 +141,12 @@ pub(crate) fn fp_text(footprint: &Footprint) -> String {
         items.push(Node::list("about", [Node::string(about)]));
     }
     items.extend(footprint.lands.iter().map(land_node));
-    for ink in &footprint.ink {
-        let mut parts = corners(ink.from, ink.to);
-        parts.extend([Node::atom(":width"), Node::length(ink.width)]);
-        items.push(Node::list("ink", parts));
+    for hole in &footprint.holes {
+        items.push(hole_node(hole));
     }
-    if let Some(area) = footprint.keepout {
-        items.push(Node::list("keepout", corners(area.from, area.to)));
+    items.extend((footprint.ink.iter()).map(|ink| Node::list("ink", ink_parts(ink))));
+    if let Some(keepout) = &footprint.keepout {
+        items.push(Node::list("keepout", contour_parts(keepout)));
     }
     if let Some(solid) = &footprint.solid {
         items.push(Node::list("solid", [Node::string(solid)]));
@@ -176,24 +172,52 @@ fn land(item: &mut Form) -> Result<Land, ParseError> {
     let kind = item.flag()?;
     let shape = item.flag()?;
     let at = item.point(":at")?;
-    let [width, height] = item.required(":size")?;
-    let size = Size {
-        width: width.as_positive_length()?,
-        height: height.as_positive_length()?,
+    let outline = polygon(item)?;
+    let size = match (shape, &outline) {
+        (LandShape::Polygon, None) => {
+            return Err(item.error("a `:polygon` land needs `:points`"));
+        }
+        (LandShape::Polygon, Some(_)) => Size::default(),
+        (_, Some(_)) => return Err(item.error("`:points` is only for `:polygon` lands")),
+        (_, None) => {
+            let [width, height] = item.required(":size")?;
+            Size {
+                width: width.as_positive_length()?,
+                height: height.as_positive_length()?,
+            }
+        }
     };
-    let drill = item
-        .optional::<1>(":drill")?
-        .map(|[node]| node.as_positive_length())
-        .transpose()?;
+    let corner = match item.optional::<1>(":corner")? {
+        None => 0,
+        Some([node]) => {
+            let corner = node.as_length()?;
+            if shape != LandShape::Rect {
+                return Err(node.error("`:corner` is only for `:rect` lands"));
+            }
+            if corner < 0 {
+                return Err(node.error("a corner must not be negative"));
+            }
+            if corner > size.width.min(size.height) / 2 {
+                return Err(node.error("a corner takes at most half of the land"));
+            }
+            corner
+        }
+    };
+    let drill = drill(item)?;
     match (kind, drill) {
         (LandKind::Thru, None) => Err(item.error("a `:thru` land needs `:drill`")),
-        (LandKind::Smd, Some(_)) => Err(item.error("`:drill` is only for `:thru` lands")),
+        (LandKind::Smd | LandKind::Back, Some(_)) => {
+            Err(item.error("`:drill` is only for `:thru` lands"))
+        }
         _ => Ok(Land {
             number,
             kind,
             shape,
             at,
             size,
+            corner,
+            outline: outline.unwrap_or_default(),
+            turn: turn(item)?,
             drill,
         }),
     }
@@ -206,18 +230,37 @@ fn land_node(land: &Land) -> Node<'_> {
         Node::atom(land.shape.as_str()),
     ];
     parts.extend(Node::point(":at", land.at));
-    parts.extend([
-        Node::atom(":size"),
-        Node::length(land.size.width),
-        Node::length(land.size.height),
-    ]);
+    if land.shape == LandShape::Polygon {
+        parts.extend(polygon_parts(&land.outline));
+    } else {
+        parts.extend([
+            Node::atom(":size"),
+            Node::length(land.size.width),
+            Node::length(land.size.height),
+        ]);
+    }
+    if land.corner != 0 {
+        parts.extend([Node::atom(":corner"), Node::length(land.corner)]);
+    }
+    parts.extend(turn_parts(land.turn));
     if let Some(drill) = land.drill {
-        parts.extend([Node::atom(":drill"), Node::length(drill)]);
+        parts.extend(drill_parts(drill));
     }
     Node::list("land", parts)
 }
 
-/// `:from x y :to x y`
-fn corners(from: Point, to: Point) -> Vec<Node<'static>> {
-    [Node::point(":from", from), Node::point(":to", to)].concat()
+fn hole(item: &mut Form) -> Result<Hole, ParseError> {
+    Ok(Hole {
+        at: item.point(":at")?,
+        turn: turn(item)?,
+        drill: drill(item)?.ok_or_else(|| item.error("`hole` needs `:drill`"))?,
+    })
+}
+
+fn hole_node(hole: &Hole) -> Node<'static> {
+    let at = Node::point(":at", hole.at).to_vec();
+    Node::list(
+        "hole",
+        [at, turn_parts(hole.turn), drill_parts(hole.drill)].concat(),
+    )
 }

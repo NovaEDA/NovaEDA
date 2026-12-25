@@ -3,34 +3,51 @@
 mod canvas;
 mod fields;
 mod panels;
-mod target;
+mod pins;
 
-use nova_core::{SymbolInfo, SymbolLibrary};
+use nova_core::{Direction, PenKind, SymbolInfo, SymbolLibrary};
 use nova_schematic::{SymbolEditor, SymbolTool};
 
-use crate::app::{Action, Dialog, NovaApp};
-use crate::canvas::{Gesture, View};
-use crate::chooser::catalog;
+use crate::app::{Action, Dialog, NovaApp, Page};
+use crate::canvas::View;
+use crate::chooser::{Chooser, Purpose, catalog};
+use crate::language::Texts;
+use crate::panels::{Target, ToolButton, Values};
 
-use fields::Fields;
-
-pub(crate) use target::{Target, Targeted};
+pub(crate) use pins::{PinTable, Typed};
 
 /// The symbol that is open, and where it is saved.
 #[derive(Debug)]
 pub(crate) struct SymbolPage {
     pub editor: SymbolEditor,
-    library: String,
+    pub library: String,
     /// The path of the groups it is in, empty for none.
-    group: String,
+    pub group: String,
     pub view: View,
-    fields: Fields,
+    values: Values<usize>,
 }
 
 impl SymbolPage {
     /// What a placed symbol calls it, such as `std/Passive/R`.
     pub(crate) fn lib(&self) -> String {
         lib_name(&self.library, &self.group, &self.editor.symbol().name)
+    }
+
+    /// Puts what was typed in the panel into the symbol.
+    pub(crate) fn commit(&mut self, texts: &Texts) -> Result<(), String> {
+        fields::commit(&mut self.values, &mut self.editor, texts)
+    }
+
+    /// The drawing tools, in the order they are listed.
+    pub(crate) fn tools<'t>(&self, texts: &'t Texts) -> Vec<ToolButton<'t>> {
+        let present = ToolKind::of(self.editor.tool());
+        let tools = TOOLS.iter().map(|(key, kind)| ToolButton {
+            key,
+            name: kind.name(texts),
+            is_present: *kind == present,
+            action: Action::SymbolTool(kind.tool(&self.editor)),
+        });
+        tools.collect()
     }
 }
 
@@ -54,12 +71,14 @@ fn split_lib(lib: &str) -> Option<(&str, &str)> {
 impl NovaApp {
     /// The symbol being drawn, if one is open.
     pub fn symbol_editor(&self) -> Option<&SymbolEditor> {
-        self.symbol.as_ref().map(|page| &page.editor)
+        self.symbol_page().map(|page| &page.editor)
     }
 
-    /// Whether a symbol with changes that are not saved is open.
-    pub(crate) fn is_symbol_changed(&self) -> bool {
-        self.symbol_editor().is_some_and(SymbolEditor::is_changed)
+    fn symbol_page(&self) -> Option<&SymbolPage> {
+        match &self.page {
+            Some(Page::Symbol(page)) => Some(page),
+            _ => None,
+        }
     }
 
     fn library(&self, name: &str) -> Option<&SymbolLibrary> {
@@ -88,32 +107,18 @@ impl NovaApp {
         symbol: SymbolInfo,
         inherited: SymbolInfo,
     ) {
-        self.commit_fields();
-        self.gesture = Gesture::None;
-        self.cursor = None;
-        self.message.clear();
-        let mut view = View::default();
-        view.fit_pending = true;
-        self.symbol = Some(SymbolPage {
+        self.show_page(Page::Symbol(SymbolPage {
             editor: SymbolEditor::new(symbol, inherited),
             library,
             group,
-            view,
-            fields: Fields::default(),
-        });
-    }
-
-    /// Goes back to the sheet.
-    pub(crate) fn leave_symbol(&mut self) {
-        if self.symbol.take().is_some() {
-            self.gesture = Gesture::None;
-            self.cursor = None;
-        }
+            view: View::default(),
+            values: Values::default(),
+        }));
     }
 
     /// Opens a new symbol at the place the user named, or saves the open one
     /// there.
-    pub(crate) fn go_to_target(&mut self, target: &Target) -> Result<(), String> {
+    pub(crate) fn go_to_symbol(&mut self, target: &Target) -> Result<(), String> {
         let (library, group) = (target.library.trim(), target.group.trim());
         let name = target.name.trim();
         let Some(document) = &self.document else {
@@ -139,21 +144,19 @@ impl NovaApp {
         let (library, group) = (library.to_string(), group.to_string());
         if !target.is_move {
             self.show_symbol(library, group, symbol, inherited);
-        } else if let Some(page) = &mut self.symbol {
+        } else if let Some(Page::Symbol(page)) = &mut self.page {
             page.editor.move_to(name, inherited);
             page.library = library;
             page.group = group;
-            self.save_symbol();
+            self.save_page();
         }
         Ok(())
     }
 
     /// Writes the open symbol into its library. Returns whether it is saved.
-    pub fn save_symbol(&mut self) -> bool {
-        if !self.commit_symbol() {
-            return false;
-        }
-        let (Some(document), Some(page)) = (&mut self.document, &mut self.symbol) else {
+    pub(crate) fn save_symbol(&mut self) -> bool {
+        let (Some(document), Some(Page::Symbol(page))) = (&mut self.document, &mut self.page)
+        else {
             return false;
         };
         let symbol = page.editor.symbol().clone();
@@ -164,59 +167,25 @@ impl NovaApp {
         page.editor.mark_saved();
         let lib = page.lib();
         self.message = self.texts.files.saved.replace("{name}", &lib);
-        self.catalog = catalog(&document.editor.project().libraries);
+        self.catalog = catalog(&document.editor.project().libraries).into();
         self.last_symbol = Some(lib);
         true
     }
 
     /// Does what was asked for to the open symbol. Returns `false` if there is
-    /// none, or if it is not about the symbol.
+    /// none, or if it is about something else.
     pub(crate) fn perform_on_symbol(&mut self, action: &Action) -> bool {
-        if self.symbol.is_none() {
-            return false;
-        }
-        if !matches!(action, Action::Cancel) && !self.commit_symbol() {
-            // Said why; doing more would hide it.
-            return true;
-        }
-        let Some(page) = &mut self.symbol else {
+        let Some(Page::Symbol(SymbolPage { editor, .. })) = &mut self.page else {
             return false;
         };
-        let editor = &mut page.editor;
         match action {
-            Action::Undo => {
-                editor.undo();
-            }
-            Action::Redo => {
-                editor.redo();
-            }
-            Action::GoTo(position) => editor.go_to(*position),
-            Action::Delete => editor.delete_selection(),
-            Action::SelectAll => editor.select_all(),
-            Action::Rotate => editor.rotate(),
-            Action::Flip => editor.flip(),
             Action::SymbolTool(tool) => editor.set_tool(tool.clone()),
             Action::SelectShape(index) => {
                 editor.set_tool(SymbolTool::Select);
                 editor.select([*index]);
             }
-            Action::Cancel => match std::mem::take(&mut self.gesture) {
-                Gesture::None | Gesture::Draw => editor.cancel(),
-                // What is being dragged is put back first.
-                Gesture::Move { .. } | Gesture::Box { .. } => {}
-            },
-            Action::ZoomIn => page.view.zoom(1.25),
-            Action::ZoomOut => page.view.zoom(0.8),
-            Action::ZoomToFit => page.view.fit_pending = true,
-            Action::Save => {
-                self.save_symbol();
-            }
-            Action::SaveSymbolAs => {
-                let name = editor.symbol().name.clone();
-                let target = Target::new(page.library.clone(), page.group.clone(), name, true);
-                self.dialog = Some(Dialog::Target(target));
-            }
-            Action::CloseSymbol => self.leave_symbol(),
+            Action::EditPins => self.ask_for_pins(),
+            Action::PickFootprint => self.pick_footprint(),
             _ => return false,
         }
         true
@@ -237,14 +206,91 @@ impl NovaApp {
                 (library.to_string(), String::new())
             }
         };
-        let target = Target::new(library, group, String::new(), false);
+        let target = Target::of_symbol(library, group, String::new(), false);
         self.dialog = Some(Dialog::Target(target));
+    }
+
+    /// Asks which footprint the symbol that is drawn, or else every selected
+    /// part, has.
+    pub(crate) fn pick_footprint(&mut self) {
+        self.commit_fields();
+        let Some(editor) = self.editor() else {
+            return;
+        };
+        let chosen = match self.symbol_editor() {
+            Some(drawn) => drawn.symbol().footprint.clone(),
+            None => (editor.selection().iter())
+                .filter_map(|id| editor.project().schematic.symbols.get(id))
+                .find_map(|part| part.footprint.clone()),
+        };
+        let libraries = &editor.project().libraries;
+        let chooser = Chooser::of_footprints(libraries, Purpose::TakeFootprint, chosen);
+        self.dialog = Some(Dialog::Choose(chooser));
+    }
+
+    /// Gives the footprint to what it was chosen for.
+    pub(crate) fn take_footprint(&mut self, name: &str) {
+        if let Some(Page::Symbol(page)) = &mut self.page {
+            let mut symbol = page.editor.symbol().clone();
+            symbol.footprint = Some(name.to_string());
+            page.editor.set_properties(symbol);
+        } else {
+            self.edit(|editor| editor.set_footprints(name));
+        }
     }
 
     /// Opens a symbol to draw it, or says why it cannot be.
     pub(crate) fn edit_symbol(&mut self, lib: &str) {
         if let Err(error) = self.open_symbol(lib) {
             self.report(error);
+        }
+    }
+}
+
+/// The drawing tools with their keys, in the order they are listed.
+const TOOLS: [(&str, ToolKind); 8] = [
+    ("Esc", ToolKind::Select),
+    ("P", ToolKind::Pin),
+    ("L", ToolKind::Pen(PenKind::Line)),
+    ("A", ToolKind::Pen(PenKind::Arc)),
+    ("C", ToolKind::Pen(PenKind::Circle)),
+    ("B", ToolKind::Pen(PenKind::Box)),
+    ("G", ToolKind::Pen(PenKind::Polygon)),
+    ("X", ToolKind::Pen(PenKind::Text)),
+];
+
+/// What a tool is for, whatever is in it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ToolKind {
+    Select,
+    Pin,
+    Pen(PenKind),
+}
+
+impl ToolKind {
+    fn of(tool: &SymbolTool) -> Self {
+        match tool {
+            SymbolTool::Select => ToolKind::Select,
+            SymbolTool::Pin { .. } => ToolKind::Pin,
+            SymbolTool::Draw(pen) => ToolKind::Pen(pen.kind()),
+        }
+    }
+
+    /// Such a tool, which goes on from what there is.
+    fn tool(self, editor: &SymbolEditor) -> SymbolTool {
+        let toward = Direction::Right;
+        match self {
+            ToolKind::Select => SymbolTool::Select,
+            ToolKind::Pin => SymbolTool::Pin { toward },
+            ToolKind::Pen(kind) => editor.pen_tool(kind),
+        }
+    }
+
+    fn name(self, texts: &Texts) -> &str {
+        match self {
+            ToolKind::Select => &texts.tools.select,
+            ToolKind::Pin => &texts.symbol.pin,
+            ToolKind::Pen(kind) => texts.shapes.of(kind),
         }
     }
 }

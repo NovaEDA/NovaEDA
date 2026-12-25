@@ -1,0 +1,429 @@
+//! What a click on the board does.
+
+use std::collections::BTreeSet;
+
+use nova_core::{
+    Barred, Command, Contour, Drawing, Hole, Id, Ink, InkShape, Joint, Keepout, Object, Pen,
+    PenKind, Plane, Point, Project, Size, Via, Zone, is_inside, snap,
+};
+
+use super::route::{Route, via_marks};
+use super::{BoardEditor, BoardItem, Step};
+use crate::draw::{THIN, hole_mark, ink_figure};
+use crate::{Blob, Film, Mark, Place};
+
+/// How wide new ink is, if there is none to go by.
+const INK: i64 = 150_000;
+
+/// How high new letters are, if there are none to go by.
+const LETTERS: i64 = 1_000_000;
+
+/// How wide a new hole is, if there is none to go by: a screw of three
+/// millimeters goes through it.
+const HOLE: i64 = 3_200_000;
+
+/// How narrow a new zone may get, and how it goes around lands.
+const ZONE: i64 = 250_000;
+
+/// The tool for laying out a board that is in hand.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum BoardTool {
+    /// Selects what is clicked.
+    #[default]
+    Select,
+    /// Leads tracks from place to place, with the one that is begun.
+    Route(Option<Route>),
+    /// Places vias.
+    Via,
+    /// Places holes without copper.
+    Hole,
+    /// Draws figures. See [`BoardEditor::pen_tool`].
+    Draw {
+        /// What draws them.
+        pen: Pen,
+        /// What becomes of them.
+        what: DrawnAs,
+    },
+}
+
+/// What becomes of a figure that is drawn on a board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrawnAs {
+    /// It is printed on the side of the layer that is worked on.
+    Ink,
+    /// It is only there for the reader.
+    Note,
+    /// The board ends there, or has a hole if it is inside of the board.
+    Edge,
+    /// It is filled with copper.
+    Zone,
+    /// Copper stays out of it.
+    Keepout,
+}
+
+impl DrawnAs {
+    /// Whether it has to be a closed line.
+    pub fn is_area(self) -> bool {
+        matches!(self, DrawnAs::Edge | DrawnAs::Zone | DrawnAs::Keepout)
+    }
+}
+
+/// What a click would put on the board.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Preview {
+    /// How it looks.
+    pub marks: Vec<Mark>,
+    /// Why it cannot be there, if it cannot.
+    pub clash: Option<String>,
+}
+
+impl BoardEditor {
+    /// The tool in hand.
+    pub fn tool(&self) -> &BoardTool {
+        &self.tool
+    }
+
+    /// Takes a tool in hand. What the one before has begun is given up.
+    pub fn set_tool(&mut self, tool: BoardTool) {
+        self.tool = tool;
+    }
+
+    /// The tool that draws figures. Letters are as high as those of a text
+    /// that is there.
+    pub fn pen_tool(&self, project: &Project, kind: PenKind, what: DrawnAs) -> BoardTool {
+        let drawings = project.board.drawings.values();
+        let mut sizes = drawings.filter_map(|drawing| match &drawing.ink.shape {
+            InkShape::Text(text) if drawing.plane == self.plane_of(what) => Some(text.size),
+            _ => None,
+        });
+        BoardTool::Draw {
+            pen: Pen::new(kind, sizes.next().unwrap_or(LETTERS)),
+            what,
+        }
+    }
+
+    /// The width of new tracks, if it is not that of the rules.
+    pub fn width(&self) -> Option<i64> {
+        self.width
+    }
+
+    /// Makes new tracks this wide, or as the rules say.
+    pub fn set_width(&mut self, width: Option<i64>) {
+        self.width = width.map(|width| width.max(1));
+    }
+
+    /// Lets tracks bend at the other end of their way from now on.
+    pub fn bend_otherwise(&mut self) {
+        self.straight_first = !self.straight_first;
+    }
+
+    /// The route that is begun.
+    pub fn route(&self) -> Option<&Route> {
+        match &self.tool {
+            BoardTool::Route(route) => route.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Whether a route is begun.
+    pub fn is_routing(&self) -> bool {
+        self.route().is_some()
+    }
+
+    pub(super) fn set_route(&mut self, route: Route) {
+        self.tool = BoardTool::Route(Some(route));
+    }
+
+    pub(super) fn take_route(&mut self) -> Option<Route> {
+        match &mut self.tool {
+            BoardTool::Route(route) => route.take(),
+            _ => None,
+        }
+    }
+
+    /// Clicks at a point with the tool in hand. `reach` is how near counts as
+    /// on, and `add` adds to the selection or takes from it.
+    ///
+    /// # Errors
+    ///
+    /// Says why there is no room for what the tool makes.
+    pub fn click(
+        &mut self,
+        project: &Project,
+        at: Point,
+        reach: i64,
+        add: bool,
+    ) -> Result<Option<Step>, String> {
+        let on_grid = snap(at, self.grid);
+        match &mut self.tool {
+            BoardTool::Select => {
+                self.pick(at, reach, add);
+                Ok(None)
+            }
+            BoardTool::Route(None) => {
+                let route = self.begin_route(project, at, reach);
+                self.set_route(route);
+                Ok(None)
+            }
+            BoardTool::Route(Some(route)) => {
+                let route = route.clone();
+                let (led, is_end, clash) = self.led(project, &route, at, reach);
+                if led.end() == route.end() {
+                    // A second click in one place ends it there.
+                    return Ok(self.finish(project));
+                }
+                if let Some(clash) = clash {
+                    return Err(clash);
+                }
+                self.set_route(led);
+                Ok(is_end.then(|| self.finish(project)).flatten())
+            }
+            BoardTool::Via => {
+                let (at, net) = self.via_at(project, at, reach);
+                let planned = self.planned_via(project, at, net.as_deref());
+                if let Some(clash) = self.scene.clash(project, &planned) {
+                    return Err(clash);
+                }
+                let sizes = self.sizes(project, net.as_deref());
+                let name = match &net {
+                    Some(net) => format!("Place via {net}"),
+                    None => "Place via".to_string(),
+                };
+                let via = Via {
+                    at,
+                    size: sizes.via,
+                    drill: sizes.drill,
+                    net,
+                    ..Via::default()
+                };
+                Ok(Some(self.added(name, Object::Via(via))))
+            }
+            BoardTool::Hole => {
+                let hole = Object::Hole(next_hole(project, on_grid));
+                Ok(Some(self.added("Place hole".to_string(), hole)))
+            }
+            BoardTool::Draw { pen, what } => {
+                let what = *what;
+                let shape = pen.click(on_grid);
+                Ok(shape.and_then(|shape| self.drawn(project, shape, what)))
+            }
+        }
+    }
+
+    /// Where a click puts a via, and its net.
+    fn via_at(&self, project: &Project, at: Point, reach: i64) -> (Point, Option<String>) {
+        let target = self.target(at, reach, |_| true);
+        match target.on {
+            Some((net, _)) => (target.at, net),
+            None => (target.at, self.net_of_zone(project, target.at)),
+        }
+    }
+
+    /// The step that adds an object, which is then selected.
+    fn added(&mut self, name: String, object: Object) -> Step {
+        let id = Id::new_v4();
+        self.fresh = Some(BoardItem::Object(id));
+        Step {
+            name,
+            commands: vec![Command::Add(id, object)],
+        }
+    }
+
+    /// The step that puts a figure on the board.
+    fn drawn(&mut self, project: &Project, shape: InkShape, what: DrawnAs) -> Option<Step> {
+        if !what.is_area() {
+            let kind = match &shape {
+                InkShape::Line { .. } => "line",
+                InkShape::Arc { .. } => "arc",
+                InkShape::Circle { .. } => "circle",
+                InkShape::Polygon { .. } => "polygon",
+                InkShape::Text(_) => "text",
+            };
+            let plane = self.plane_of(what);
+            let ink = ink_like(project, shape, plane);
+            let net = None;
+            let drawing = Object::Drawing(Drawing { plane, net, ink });
+            return Some(self.added(format!("Draw {kind}"), drawing));
+        }
+        let contour = match shape {
+            InkShape::Polygon { contour, .. } => contour,
+            InkShape::Circle { at, radius, .. } => Contour::circle(at, radius),
+            _ => return None,
+        };
+        let layers = BTreeSet::from([self.layer]);
+        Some(match what {
+            DrawnAs::Zone => {
+                let zone = self.next_zone(project, contour);
+                let name = match &zone.net {
+                    Some(net) => format!("Draw zone {net}"),
+                    None => "Draw zone".to_string(),
+                };
+                let step = self.added(name, Object::Zone(zone));
+                self.last_zone = match step.commands[..] {
+                    [Command::Add(id, _)] => Some(id),
+                    _ => None,
+                };
+                step
+            }
+            DrawnAs::Keepout => {
+                let barred = [Barred::Tracks, Barred::Vias, Barred::Fill];
+                let keepout = Object::Keepout(Keepout {
+                    contour,
+                    layers,
+                    barred: barred.into(),
+                });
+                self.added("Draw keepout".to_string(), keepout)
+            }
+            _ => {
+                let outline = project.board.outline.as_ref().map(Contour::points);
+                let is_within = |outline: Vec<Point>| {
+                    let mut points = contour.points().into_iter();
+                    points.all(|point| is_inside(point, &outline))
+                };
+                if outline.is_some_and(is_within) {
+                    return Some(self.added("Cut out".to_string(), Object::Cut(contour)));
+                }
+                self.fresh = Some(BoardItem::Outline);
+                Step {
+                    name: "Draw outline".to_string(),
+                    commands: vec![Command::SetOutline(Some(contour))],
+                }
+            }
+        })
+    }
+
+    /// A zone like the last one that was drawn, or like any there is. Where it
+    /// is over others it goes first.
+    fn next_zone(&self, project: &Project, contour: Contour) -> Zone {
+        let board = &project.board;
+        let last = self.last_zone.and_then(|id| board.zones.get(&id));
+        let like = last.or_else(|| board.zones.values().next());
+        let mut zone = like.cloned().unwrap_or_else(|| Zone {
+            net: self.widest_net(project),
+            clearance: self.sizes(project, None).clearance,
+            width: ZONE,
+            joint: Joint::Thermal {
+                gap: ZONE,
+                spoke: ZONE,
+            },
+            ..Zone::default()
+        });
+        let area = Blob::polygon(contour.points());
+        let below = board.zones.values().filter(|other| {
+            other.layers.contains(&self.layer)
+                && Blob::polygon(other.contour.points()).gap(&area).width <= 0.0
+        });
+        let highest = below.map(|other| other.rank).max();
+        zone.rank = highest.map_or(0, |rank| rank.saturating_add(1));
+        zone.layers = BTreeSet::from([self.layer]);
+        zone.contour = contour;
+        zone
+    }
+
+    /// The net that the most lands are on, which is most often the ground.
+    fn widest_net(&self, project: &Project) -> Option<String> {
+        let metal = &self.scene.metal;
+        let mut lands = vec![0_usize; metal.nets.len()];
+        for net in metal.copper.iter().filter_map(|copper| copper.net) {
+            lands[net as usize] += 1;
+        }
+        let most = lands
+            .iter()
+            .max()
+            .filter(|_| !project.board.parts.is_empty());
+        let net = most.and_then(|most| lands.iter().position(|count| count == most));
+        net.map(|net| metal.nets[net].clone())
+    }
+
+    fn plane_of(&self, what: DrawnAs) -> Plane {
+        match what {
+            DrawnAs::Ink => Plane::Ink(self.layer.side().unwrap_or_default()),
+            _ => Plane::Note,
+        }
+    }
+
+    /// What a click at the cursor would put on the board.
+    pub fn preview(&self, project: &Project, cursor: Point, reach: i64) -> Preview {
+        let on_grid = snap(cursor, self.grid);
+        let marks = match &self.tool {
+            BoardTool::Select | BoardTool::Route(None) => Vec::new(),
+            BoardTool::Route(Some(route)) => {
+                let (led, _, clash) = self.led(project, route, cursor, reach);
+                let marks = self.route_marks(project, &led);
+                return Preview { marks, clash };
+            }
+            BoardTool::Via => {
+                let (at, net) = self.via_at(project, cursor, reach);
+                let planned = self.planned_via(project, at, net.as_deref());
+                let clash = self.scene.clash(project, &planned);
+                let marks = via_marks(planned).collect();
+                return Preview { marks, clash };
+            }
+            BoardTool::Hole => vec![hole_mark(&next_hole(project, on_grid), &Place::LIBRARY)],
+            BoardTool::Draw { pen, what } => {
+                let film = match what {
+                    DrawnAs::Ink => Film::Ink(self.layer.side().unwrap_or_default()),
+                    DrawnAs::Note => Film::Note,
+                    DrawnAs::Edge => Film::Edge,
+                    DrawnAs::Zone => Film::Zone(self.layer),
+                    DrawnAs::Keepout => Film::Barred(self.layer),
+                };
+                let shapes = pen.preview(on_grid).into_iter().map(|shape| {
+                    let mut ink = ink_like(project, shape, self.plane_of(*what));
+                    if what.is_area() {
+                        ink.width = 2 * THIN;
+                    }
+                    let figure = ink_figure(&ink, &Place::LIBRARY);
+                    Mark { film, figure }
+                });
+                shapes.collect()
+            }
+        };
+        Preview { marks, clash: None }
+    }
+
+    /// Takes back the last place that was fixed. Returns whether there was
+    /// one.
+    pub fn step_back(&mut self) -> bool {
+        let layer = match &mut self.tool {
+            BoardTool::Route(Some(route)) => route.step_back(),
+            _ => return false,
+        };
+        match layer {
+            Some(layer) => self.set_layer(layer),
+            None => self.tool = BoardTool::Route(None),
+        }
+        true
+    }
+
+    /// Steps back: gives up what is begun, or else puts the tool away, or else
+    /// clears the selection.
+    pub fn cancel(&mut self) {
+        let had_begun = match &mut self.tool {
+            BoardTool::Route(route) => route.take().is_some(),
+            BoardTool::Draw { pen, .. } => pen.cancel(),
+            _ => false,
+        };
+        if !had_begun && std::mem::take(&mut self.tool) == BoardTool::Select {
+            self.select([]);
+        }
+    }
+}
+
+/// A figure drawn as wide as others on its plane.
+fn ink_like(project: &Project, shape: InkShape, plane: Plane) -> Ink {
+    let mut drawings = project.board.drawings.values();
+    let like = drawings.find(|drawing| drawing.plane == plane && drawing.ink.width > 0);
+    let width = like.map_or(INK, |drawing| drawing.ink.width);
+    Ink { shape, width }
+}
+
+fn next_hole(project: &Project, at: Point) -> Hole {
+    let like = project.board.holes.values().next().copied();
+    let drill = Size {
+        width: HOLE,
+        height: HOLE,
+    };
+    let hole = like.unwrap_or(Hole { at, drill, turn: 0 });
+    Hole { at, ..hole }
+}

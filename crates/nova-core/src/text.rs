@@ -21,11 +21,11 @@ const WIDTHS: [u16; 95] = [
 /// # Examples
 ///
 /// ```
-/// use nova_schematic::text::width;
+/// use nova_core::text_width;
 ///
-/// assert_eq!(width("11", 1000), 1112);
+/// assert_eq!(text_width("11", 1000), 1112);
 /// ```
-pub fn width(text: &str, size: i64) -> i64 {
+pub fn text_width(text: &str, size: i64) -> i64 {
     let thousandths: i64 = (text.chars())
         .map(|character| {
             let index = u32::from(character).wrapping_sub(u32::from(' '));

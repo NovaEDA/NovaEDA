@@ -1,0 +1,890 @@
+//! The board in the window.
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use common::TempDir;
+use common::window::{
+    Window, button, click_at, command, drag, is_dialog_open, press, retype, screen, shows, window,
+};
+use eframe::egui::{Key, Role};
+use egui_kittest::kittest::{NodeT, Queryable};
+use nova_app::NovaApp;
+use nova_core::{
+    Command, Contour, Drawing, Footprint, Id, Ink, InkShape, Joint, Land, Layer, NetClass, Object,
+    Part, PlacedSymbol, Plane, Point, Project, Rules, Side, Size, Sizes, Text, Track, Via, Zone,
+};
+use nova_layout::{BoardEditor, BoardItem, BoardTool, Film};
+use nova_parser::parser::fp_parser::save_fp;
+use nova_parser::parser::pcb_parser::parse_pcb;
+
+const MM: i64 = 1_000_000;
+
+fn mm(x: i64, y: i64) -> Point {
+    Point {
+        x: x * MM,
+        y: y * MM,
+    }
+}
+
+fn id(number: u128) -> Id {
+    Id::from_u128(number)
+}
+
+const ONE: u128 = 1;
+const TWO: u128 = 2;
+const TRACK: u128 = 3;
+const ZONE: u128 = 4;
+
+fn item(number: u128) -> BoardItem {
+    BoardItem::Object(id(number))
+}
+
+/// The commands for a board of 40 by 40 millimeters with two parts, a track
+/// at the front and a zone at the back.
+fn layout() -> Vec<Command> {
+    let part = |reference: &str, at| {
+        let nets = [("1", "IN"), ("2", "OUT")];
+        Object::Part(Part {
+            footprint: Some("CHIP".into()),
+            reference: reference.into(),
+            at,
+            nets: (nets.map(|(land, net)| (land.to_string(), net.to_string()))).into(),
+            ..Part::default()
+        })
+    };
+    let track = Track {
+        from: mm(5, 30),
+        to: mm(35, 30),
+        width: MM,
+        layer: Layer::Top,
+        net: None,
+    };
+    let zone = Zone {
+        net: Some("OUT".into()),
+        layers: BTreeSet::from([Layer::Bottom]),
+        contour: Contour::rectangle(mm(2, 2), mm(38, 38)),
+        clearance: MM / 5,
+        width: MM / 5,
+        ..Zone::default()
+    };
+    vec![
+        Command::SetOutline(Some(Contour::rectangle(mm(0, 0), mm(40, 40)))),
+        Command::Add(id(ONE), part("R1", mm(10, 10))),
+        Command::Add(id(TWO), part("R2", mm(30, 10))),
+        Command::Add(id(TRACK), Object::Track(track)),
+        Command::Add(id(ZONE), Object::Zone(zone)),
+    ]
+}
+
+/// A window with a project that has the board, and the sheet in front.
+fn design(dir: &TempDir) -> Window {
+    let mut app = NovaApp::new(None);
+    app.create(&dir.path("blink"));
+    let pad = |number: &str, at| Land {
+        number: number.into(),
+        at,
+        size: Size {
+            width: MM,
+            height: MM,
+        },
+        ..Land::default()
+    };
+    let chip = Footprint {
+        name: "CHIP".into(),
+        lands: vec![pad("1", mm(-2, 0)), pad("2", mm(2, 0))],
+        ..Footprint::default()
+    };
+    save_fp(dir.path("blink/lib/CHIP.nva_fp"), &chip).unwrap();
+    app.open(&dir.path("blink"));
+    let editor = app.editor_mut().expect("the project opens");
+    editor.execute("Lay out", layout()).unwrap();
+    window(app)
+}
+
+/// The same with the board in front.
+fn board(dir: &TempDir) -> Window {
+    let mut window = design(dir);
+    button(&mut window, "Show board");
+    window
+}
+
+fn editor(window: &Window) -> &BoardEditor {
+    window.state().board_editor().expect("the board is shown")
+}
+
+fn part(window: &Window, number: u128) -> &Part {
+    &window.state().editor().unwrap().project().board.parts[&id(number)]
+}
+
+fn selected(window: &Window) -> Vec<BoardItem> {
+    editor(window).selection().iter().copied().collect()
+}
+
+fn click(window: &mut Window, point: Point) {
+    let at = screen(window, point);
+    click_at(window, at);
+}
+
+fn last_step(window: &Window) -> Option<&str> {
+    let history = window.state().editor().unwrap().history();
+    history.undo_names().next()
+}
+
+#[test]
+fn the_board_takes_the_place_of_the_sheet_and_back() {
+    let dir = TempDir::new();
+    let mut window = design(&dir);
+    assert!(window.state().board_editor().is_none());
+    button(&mut window, "Show board");
+    window.get_by_label("Board drawing");
+    assert!(window.query_by_label("Schematic").is_none());
+    // The whole board is in sight.
+    let canvas = window.get_by_label("Board drawing").rect();
+    for corner in [mm(0, 0), mm(40, 40)] {
+        assert!(canvas.contains(screen(&window, corner)));
+    }
+    button(&mut window, "Show schematic");
+    window.get_by_label("Schematic");
+    assert!(window.state().board_editor().is_none());
+    command(&mut window, Key::B);
+    window.get_by_label("Board drawing");
+    command(&mut window, Key::B);
+    window.get_by_label("Schematic");
+}
+
+#[test]
+fn parts_are_moved_turned_and_flipped() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    click(&mut window, mm(10, 10));
+    assert_eq!(selected(&window), [item(ONE)]);
+    let (from, to) = (screen(&window, mm(10, 10)), screen(&window, mm(15, 14)));
+    drag(&mut window, from, to);
+    let moved = part(&window, ONE).at;
+    assert!((moved.x - 15 * MM).abs() < MM / 4 && (moved.y - 14 * MM).abs() < MM / 4);
+    // It is on the grid.
+    assert_eq!((moved.x % 100_000, moved.y % 100_000), (0, 0));
+    assert_eq!(last_step(&window), Some("Move R1"));
+    press(&mut window, Key::R);
+    assert_eq!(part(&window, ONE).turn, 90_000);
+    press(&mut window, Key::F);
+    assert_eq!(part(&window, ONE).side, Side::Bottom);
+    assert_eq!(part(&window, ONE).at, moved);
+    for _ in 0..3 {
+        command(&mut window, Key::Z);
+    }
+    assert_eq!(part(&window, ONE).at, mm(10, 10));
+    assert_eq!(last_step(&window), Some("Lay out"));
+    press(&mut window, Key::Delete);
+    let parts = &window.state().editor().unwrap().project().board.parts;
+    assert_eq!(parts.len(), 1);
+    assert!(selected(&window).is_empty());
+}
+
+#[test]
+fn a_box_selects_what_is_inside() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let (from, to) = (screen(&window, mm(4, 4)), screen(&window, mm(36, 16)));
+    drag(&mut window, from, to);
+    assert_eq!(selected(&window), [item(ONE), item(TWO)]);
+    press(&mut window, Key::Escape);
+    assert!(selected(&window).is_empty());
+    command(&mut window, Key::A);
+    assert_eq!(selected(&window).len(), 5);
+}
+
+#[test]
+fn layers_are_hidden_and_chosen() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    assert_eq!(editor(&window).layer(), Layer::Top);
+    click(&mut window, mm(20, 30));
+    assert_eq!(selected(&window), [item(TRACK)]);
+    button(&mut window, "Show Top");
+    assert!(!editor(&window).is_shown(Film::Copper(Layer::Top)));
+    assert!(selected(&window).is_empty());
+    click(&mut window, mm(20, 30));
+    assert!(selected(&window).is_empty());
+    // Working on it shows it again.
+    button(&mut window, "Bottom");
+    assert_eq!(editor(&window).layer(), Layer::Bottom);
+    button(&mut window, "Top");
+    assert!(editor(&window).is_shown(Film::Copper(Layer::Top)));
+    press(&mut window, Key::PageDown);
+    assert_eq!(editor(&window).layer(), Layer::Bottom);
+    press(&mut window, Key::PageUp);
+    assert_eq!(editor(&window).layer(), Layer::Top);
+}
+
+#[test]
+fn the_open_connections_are_counted_and_follow_the_design() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    // Both nets go from one part to the other; the zone is on the other side.
+    assert_eq!(editor(&window).scene().air.len(), 2);
+    window.get_by_label("Open connections (2)");
+    click(&mut window, mm(10, 10));
+    press(&mut window, Key::Delete);
+    window.get_by_label("Open connections (0)");
+    command(&mut window, Key::Z);
+    window.get_by_label("Open connections (2)");
+}
+
+#[test]
+fn the_keys_of_the_sheet_do_nothing_on_the_board() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    click(&mut window, mm(10, 10));
+    for key in [Key::W, Key::L, Key::Q, Key::P, Key::Backtick] {
+        press(&mut window, key);
+    }
+    command(&mut window, Key::D);
+    assert_eq!(last_step(&window), Some("Lay out"));
+    let tool = window.state().editor().unwrap().tool().clone();
+    assert_eq!(tool, nova_schematic::Tool::Select);
+    assert_eq!(selected(&window), [item(ONE)]);
+}
+
+#[test]
+fn the_board_is_saved_with_the_design() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    click(&mut window, mm(10, 10));
+    press(&mut window, Key::R);
+    command(&mut window, Key::S);
+    assert!(!window.state().editor().unwrap().is_changed());
+    let saved = parse_pcb(dir.path("blink/blink.nva_pcb")).unwrap();
+    assert_eq!(saved.parts[&id(ONE)].turn, 90_000);
+    // Another project begins with its sheet.
+    window.state_mut().create(&dir.path("other"));
+    window.run();
+    window.get_by_label("Schematic");
+    button(&mut window, "Show board");
+    assert!(editor(&window).scene().marks().is_empty());
+}
+
+fn project(window: &Window) -> &Project {
+    window.state().editor().unwrap().project()
+}
+
+/// Puts the symbols `R1` and `R7` on the sheet, whose footprint is that of the
+/// parts.
+fn draw_symbols(window: &mut Window) {
+    let symbol = |reference: &str, x| {
+        Object::Symbol(PlacedSymbol {
+            lib: Some("std/Passive/R".into()),
+            reference: reference.into(),
+            value: String::new(),
+            footprint: Some("CHIP".into()),
+            at: Point { x, y: 0 },
+            turn: 0,
+            flip: false,
+        })
+    };
+    let symbols = vec![
+        Command::Add(id(71), symbol("R1", 0)),
+        Command::Add(id(77), symbol("R7", 25_400_000)),
+    ];
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.execute("Draw", symbols).unwrap();
+    window.run();
+}
+
+#[test]
+fn the_board_is_brought_up_to_date_after_a_look() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    draw_symbols(&mut window);
+    button(&mut window, "Update from schematic…");
+    assert!(is_dialog_open(&window));
+    for line in ["Join R1 with its symbol", "Add R7 (CHIP)"] {
+        assert!(shows(&window, line), "{line}");
+    }
+    // Nothing happens before the user says so.
+    assert_eq!(project(&window).board.parts.len(), 2);
+    button(&mut window, "Cancel");
+    assert!(!is_dialog_open(&window));
+    assert_eq!(last_step(&window), Some("Draw"));
+
+    press(&mut window, Key::F8);
+    button(&mut window, "Update");
+    assert!(!is_dialog_open(&window));
+    assert_eq!(last_step(&window), Some("Update the board"));
+    let parts = &project(&window).board.parts;
+    let (new, _) = (parts.iter())
+        .find(|(_, part)| part.symbol == Some(id(77)))
+        .expect("the part is there");
+    assert_eq!(parts.len(), 3);
+    // The new one is in hand, and in sight.
+    assert_eq!(selected(&window), [BoardItem::Object(*new)]);
+    let canvas = window.get_by_label("Board drawing").rect();
+    assert!(canvas.contains(screen(&window, parts[new].at)));
+    command(&mut window, Key::Z);
+    assert_eq!(project(&window).board.parts.len(), 2);
+}
+
+#[test]
+fn an_update_is_asked_for_on_the_sheet_and_shows_the_board() {
+    let dir = TempDir::new();
+    let mut window = design(&dir);
+    draw_symbols(&mut window);
+    press(&mut window, Key::F8);
+    button(&mut window, "Update");
+    window.get_by_label("Board drawing");
+    // There is nothing more to do.
+    press(&mut window, Key::F8);
+    assert!(shows(&window, "The board is up to date"));
+    let update = window.get_by_role_and_label(Role::Button, "Update");
+    assert!(update.accesskit_node().is_disabled());
+    press(&mut window, Key::Escape);
+    assert!(!is_dialog_open(&window));
+}
+
+#[test]
+fn what_an_update_does_is_chosen() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    draw_symbols(&mut window);
+    press(&mut window, Key::F8);
+    button(&mut window, "Update");
+    let gone = vec![Command::Remove(id(77))];
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.execute("Take away", gone).unwrap();
+    window.run();
+    press(&mut window, Key::F8);
+    assert!(shows(&window, "Remove R7"));
+    button(&mut window, "Remove parts whose symbol is gone");
+    assert!(!shows(&window, "Remove R7"));
+    button(&mut window, "Remove parts whose symbol is gone");
+    button(&mut window, "Update");
+    assert_eq!(project(&window).board.parts.len(), 2);
+}
+
+#[test]
+fn the_values_of_a_part_are_typed() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    click(&mut window, mm(10, 10));
+    assert!(shows(&window, "Part R1"));
+    retype(&mut window, "X", "12.5");
+    press(&mut window, Key::Enter);
+    let half = Point {
+        x: 12_500_000,
+        y: 10 * MM,
+    };
+    assert_eq!(part(&window, ONE).at, half);
+    assert_eq!(last_step(&window), Some("Change R1"));
+    retype(&mut window, "Rotation", "45");
+    press(&mut window, Key::Enter);
+    assert_eq!(part(&window, ONE).turn, 45_000);
+    // The reference comes and goes.
+    assert!(part(&window, ONE).caption.is_none());
+    button(&mut window, "Print reference");
+    let caption = part(&window, ONE).caption.expect("it is printed");
+    assert!(caption.at.y < 0 && caption.size > 0);
+    button(&mut window, "Print reference");
+    assert!(part(&window, ONE).caption.is_none());
+
+    // What cannot be is said, and changes nothing.
+    retype(&mut window, "X", "wide");
+    press(&mut window, Key::Enter);
+    assert!(window.state().message().contains("not a length"));
+    assert_eq!(part(&window, ONE).at, half);
+    // What is typed is not lost by a click on something else.
+    retype(&mut window, "Y", "11");
+    click(&mut window, mm(20, 30));
+    assert_eq!(part(&window, ONE).at.y, 11 * MM);
+}
+
+#[test]
+fn the_values_of_copper_are_typed() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let via = Via {
+        at: mm(20, 35),
+        size: MM,
+        drill: MM / 2,
+        to: Layer::Bottom,
+        ..Via::default()
+    };
+    let editor = window.state_mut().editor_mut().unwrap();
+    let new = vec![Command::Add(id(9), Object::Via(via))];
+    editor.execute("Drill", new).unwrap();
+    window.run();
+
+    click(&mut window, mm(20, 30));
+    retype(&mut window, "Width", "0.4");
+    press(&mut window, Key::Enter);
+    retype(&mut window, "Net", "OUT");
+    press(&mut window, Key::Enter);
+    let track = &project(&window).board.tracks[&id(TRACK)];
+    assert_eq!((track.width, track.net.as_deref()), (400_000, Some("OUT")));
+    retype(&mut window, "Width", "0");
+    press(&mut window, Key::Enter);
+    assert!(window.state().message().contains("more than zero"));
+
+    click(&mut window, mm(20, 35));
+    retype(&mut window, "Hole", "1.2");
+    press(&mut window, Key::Enter);
+    // A hole that is wider than its via would leave no copper.
+    assert!(window.state().message().contains("hole"));
+    assert_eq!(project(&window).board.vias[&id(9)].drill, MM / 2);
+    retype(&mut window, "Hole", "0.4");
+    press(&mut window, Key::Enter);
+    assert_eq!(project(&window).board.vias[&id(9)].drill, 400_000);
+}
+
+#[test]
+fn the_values_of_a_zone_are_typed() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    // The zone is on the back only, and nothing else is there.
+    click(&mut window, mm(2, 20));
+    assert_eq!(selected(&window), [item(ZONE)]);
+    retype(&mut window, "Clearance", "0.5");
+    press(&mut window, Key::Enter);
+    button(&mut window, "Layer Top");
+    let zone = |window: &Window| project(window).board.zones[&id(ZONE)].clone();
+    assert_eq!(zone(&window).clearance, MM / 2);
+    // It could not be read from the file again.
+    retype(&mut window, "Clearance", "-0.5");
+    press(&mut window, Key::Enter);
+    assert_eq!(zone(&window).clearance, MM / 2);
+    assert!(shows(&window, "It must not be less than zero"));
+    let both = BTreeSet::from([Layer::Top, Layer::Bottom]);
+    assert_eq!(zone(&window).layers, both);
+    window.get_by_role_and_label(Role::ComboBox, "Pads").click();
+    window.run();
+    button(&mut window, "Thermal bridges");
+    assert!(matches!(zone(&window).joint, Joint::Thermal { gap, spoke } if gap > 0 && spoke > 0));
+    retype(&mut window, "Bridge width", "0.3");
+    press(&mut window, Key::Enter);
+    let joint = zone(&window).joint;
+    assert!(matches!(joint, Joint::Thermal { spoke: 300_000, .. }));
+    // It has to be on a layer.
+    button(&mut window, "Layer Top");
+    button(&mut window, "Layer Bottom");
+    assert_eq!(zone(&window).layers, BTreeSet::from([Layer::Bottom]));
+}
+
+#[test]
+fn the_values_of_a_text_are_typed() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let text = Text {
+        text: "REV 1".into(),
+        at: mm(20, 22),
+        size: 2 * MM,
+        ..Text::default()
+    };
+    let drawing = Drawing {
+        plane: Plane::Ink(Side::Top),
+        net: None,
+        ink: Ink {
+            shape: InkShape::Text(text),
+            width: MM / 5,
+        },
+    };
+    let editor = window.state_mut().editor_mut().unwrap();
+    let new = vec![Command::Add(id(9), Object::Drawing(drawing))];
+    editor.execute("Write", new).unwrap();
+    window.run();
+    click(&mut window, mm(20, 22));
+    retype(&mut window, "Text", "REV 2");
+    press(&mut window, Key::Enter);
+    let drawing = &project(&window).board.drawings[&id(9)];
+    let InkShape::Text(text) = &drawing.ink.shape else {
+        panic!("it is a text");
+    };
+    assert_eq!(text.text, "REV 2");
+
+    // Lines need a width, as the file says.
+    let line = Drawing {
+        plane: Plane::Ink(Side::Top),
+        net: None,
+        ink: Ink {
+            shape: InkShape::Line {
+                from: mm(12, 25),
+                to: mm(28, 25),
+            },
+            width: MM / 5,
+        },
+    };
+    let editor = window.state_mut().editor_mut().unwrap();
+    let new = vec![Command::Add(id(10), Object::Drawing(line))];
+    editor.execute("Draw", new).unwrap();
+    window.run();
+    click(&mut window, mm(20, 25));
+    for width in ["0", "-1"] {
+        retype(&mut window, "Line width", width);
+        press(&mut window, Key::Enter);
+        assert_eq!(project(&window).board.drawings[&id(10)].ink.width, MM / 5);
+    }
+}
+
+/// Writes pictures of the window to look at, if `NOVA_PICTURES` names a
+/// folder for them.
+#[test]
+fn pictures_of_the_board() {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(PathBuf::from) else {
+        return;
+    };
+    let write = |window: &mut Window, name: &str| {
+        window.render().unwrap().save(folder.join(name)).unwrap();
+    };
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    draw_symbols(&mut window);
+    click(&mut window, mm(2, 20));
+    write(&mut window, "board-zone.png");
+    press(&mut window, Key::F8);
+    write(&mut window, "board-update.png");
+    button(&mut window, "Update");
+    write(&mut window, "board-updated.png");
+    press(&mut window, Key::X);
+    click(&mut window, mm(32, 10));
+    click(&mut window, mm(32, 20));
+    point_at(&mut window, mm(20, 25));
+    write(&mut window, "board-route.png");
+    point_at(&mut window, mm(24, 32));
+    write(&mut window, "board-clash.png");
+    press(&mut window, Key::Escape);
+    put_narrow_track(&mut window);
+    button(&mut window, "Check");
+    write(&mut window, "board-check.png");
+    button(&mut window, NARROW);
+    point_at(&mut window, mm(5, 20));
+    write(&mut window, "board-problem.png");
+    button(&mut window, "Board setup…");
+    button(&mut window, "New class");
+    retype(&mut window, "Name", "Power");
+    write(&mut window, "board-setup.png");
+}
+
+/// Points at a place without a click.
+fn point_at(window: &mut Window, point: Point) {
+    let at = screen(window, point);
+    window.hover_at(at);
+    window.run();
+}
+
+fn tracks(window: &Window) -> Vec<&Track> {
+    project(window).board.tracks.values().collect()
+}
+
+#[test]
+fn a_track_is_led_with_the_mouse() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Route");
+    click(&mut window, mm(12, 10));
+    assert!(editor(&window).is_routing());
+    // Straight ahead is a pad of another net, and that is said.
+    click(&mut window, mm(32, 10));
+    assert!(window.state().message().contains("R2.1 (IN)"));
+    assert_eq!(tracks(&window).len(), 1);
+    for at in [mm(12, 20), mm(32, 20), mm(32, 10)] {
+        click(&mut window, at);
+    }
+    assert!(!editor(&window).is_routing());
+    assert_eq!(last_step(&window), Some("Route OUT"));
+    assert_eq!(tracks(&window).len(), 4);
+    window.get_by_label("Open connections (1)");
+    // One step takes all of it back.
+    command(&mut window, Key::Z);
+    assert_eq!(tracks(&window).len(), 1);
+}
+
+#[test]
+fn the_keys_of_a_route() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    press(&mut window, Key::X);
+    click(&mut window, mm(12, 10));
+    click(&mut window, mm(12, 14));
+    click(&mut window, mm(12, 18));
+    // The last place is taken back, and the design stays as it is.
+    press(&mut window, Key::Backspace);
+    assert!(editor(&window).is_routing());
+    assert_eq!(last_step(&window), Some("Lay out"));
+    point_at(&mut window, mm(20, 20));
+    press(&mut window, Key::V);
+    assert_eq!(editor(&window).layer(), Layer::Bottom);
+    click(&mut window, mm(30, 25));
+    press(&mut window, Key::Enter);
+    assert_eq!(last_step(&window), Some("Route OUT"));
+    let board = &project(&window).board;
+    let via = board.vias.values().next().expect("the via");
+    assert_eq!((via.at, via.net.as_deref()), (mm(20, 20), Some("OUT")));
+    assert!(
+        tracks(&window)
+            .iter()
+            .any(|track| track.layer == Layer::Bottom)
+    );
+
+    // Escape gives a route up, then puts the tool away.
+    click(&mut window, mm(8, 10));
+    press(&mut window, Key::Escape);
+    assert!(!editor(&window).is_routing());
+    assert_eq!(*editor(&window).tool(), BoardTool::Route(None));
+    press(&mut window, Key::Escape);
+    assert_eq!(*editor(&window).tool(), BoardTool::Select);
+}
+
+#[test]
+fn a_layer_from_the_list_goes_on_with_the_route() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    press(&mut window, Key::X);
+    click(&mut window, mm(12, 10));
+    click(&mut window, mm(12, 20));
+    button(&mut window, "Bottom");
+    assert!(editor(&window).is_routing());
+    press(&mut window, Key::Enter);
+    let vias = &project(&window).board.vias;
+    let places: Vec<Point> = vias.values().map(|via| via.at).collect();
+    assert_eq!(places, [mm(12, 20)]);
+}
+
+#[test]
+fn the_width_of_tracks_is_chosen() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    (window.get_by_role_and_label(Role::ComboBox, "Track width")).click();
+    window.run();
+    button(&mut window, "0.5 mm");
+    assert_eq!(editor(&window).width(), Some(MM / 2));
+    press(&mut window, Key::X);
+    click(&mut window, mm(12, 10));
+    click(&mut window, mm(12, 20));
+    assert!(editor(&window).is_routing());
+    press(&mut window, Key::Enter);
+    assert_eq!(last_step(&window), Some("Route OUT"));
+    assert!(tracks(&window).iter().any(|track| track.width == MM / 2));
+}
+
+#[test]
+fn vias_and_areas_are_drawn_on_the_board() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Add via");
+    click(&mut window, mm(20, 20));
+    assert_eq!(last_step(&window), Some("Place via OUT"));
+    assert_eq!(selected(&window).len(), 1);
+    // A zone, which is then in hand.
+    window
+        .get_by_role_and_label(Role::ComboBox, "Draw as")
+        .click();
+    window.run();
+    button(&mut window, "Zone");
+    button(&mut window, "Box");
+    click(&mut window, mm(4, 15));
+    click(&mut window, mm(15, 25));
+    assert_eq!(last_step(&window), Some("Draw zone OUT"));
+    let board = &project(&window).board;
+    let new = board.zones.iter().find(|(known, _)| **known != id(ZONE));
+    let (new, zone) = new.expect("the new zone");
+    assert_eq!(zone.layers, BTreeSet::from([Layer::Top]));
+    assert_eq!(selected(&window), [BoardItem::Object(*new)]);
+    // Lines have no inside to fill.
+    let line = window.get_by_role_and_label(Role::Button, "Line");
+    assert!(line.accesskit_node().is_disabled());
+}
+
+#[test]
+fn a_figure_is_drawn_by_dragging() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    press(&mut window, Key::L);
+    let (from, to) = (screen(&window, mm(5, 20)), screen(&window, mm(15, 20)));
+    drag(&mut window, from, to);
+    assert_eq!(last_step(&window), Some("Draw line"));
+    let drawings = &project(&window).board.drawings;
+    let drawing = drawings.values().next().expect("the line");
+    assert_eq!(drawing.plane, Plane::Ink(Side::Top));
+}
+
+/// Puts a track that is too narrow on the back.
+fn put_narrow_track(window: &mut Window) {
+    let track = Track {
+        from: mm(5, 20),
+        to: mm(8, 20),
+        width: MM / 20,
+        layer: Layer::Bottom,
+        net: Some("OUT".into()),
+    };
+    let command = Command::Add(id(9), Object::Track(track));
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.execute("Narrow", vec![command]).unwrap();
+    window.run();
+}
+
+const NARROW: &str = "Too narrow: track (OUT), 0.05mm of 0.15mm";
+const OPEN: &str = "Not connected: R1.1 (IN) and R2.1 (IN)";
+
+#[test]
+fn the_check_of_the_board_lists_problems_and_goes_there() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    put_narrow_track(&mut window);
+    assert!(!shows(&window, "Problems"));
+    button(&mut window, "Check");
+    assert!(shows(&window, OPEN));
+    button(&mut window, NARROW);
+    assert_eq!(selected(&window), [item(9)]);
+    assert_eq!(editor(&window).layer(), Layer::Bottom);
+    // It is in the middle, and large enough to be seen.
+    let ends = [mm(5, 20), mm(8, 20)].map(|end| screen(&window, end));
+    assert!(ends[1].x - ends[0].x > 50.0, "{ends:?}");
+    let canvas = window.get_by_label("Board drawing").rect();
+    let middle = ends[0] + (ends[1] - ends[0]) / 2.0;
+    assert!((middle - canvas.center()).length() < 2.0, "{middle:?}");
+}
+
+#[test]
+fn the_problems_follow_the_board() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Check");
+    assert!(!shows(&window, NARROW));
+    put_narrow_track(&mut window);
+    assert!(shows(&window, NARROW));
+    command(&mut window, Key::Z);
+    assert!(!shows(&window, NARROW));
+    // Those of the sheet are others.
+    button(&mut window, "Show schematic");
+    assert!(!shows(&window, "Problems"));
+}
+
+#[test]
+fn problems_of_one_kind_are_listed() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    put_narrow_track(&mut window);
+    button(&mut window, "Check");
+    (window.get_by_role_and_label(Role::ComboBox, "Kind")).click();
+    window.run();
+    button(&mut window, "Width (1)");
+    assert!(shows(&window, NARROW));
+    assert!(!shows(&window, OPEN));
+    // Without any of that kind all of them are listed again.
+    command(&mut window, Key::Z);
+    assert!(shows(&window, OPEN));
+}
+
+#[test]
+fn a_problem_ends_a_route_that_is_begun() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    put_narrow_track(&mut window);
+    button(&mut window, "Check");
+    press(&mut window, Key::X);
+    click(&mut window, mm(12, 10));
+    assert!(editor(&window).is_routing());
+    button(&mut window, NARROW);
+    assert!(!editor(&window).is_routing());
+    assert_eq!(last_step(&window), Some("Narrow"));
+    assert_eq!(selected(&window), [item(9)]);
+}
+
+#[test]
+fn the_board_is_set_up() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Board setup…");
+    retype(&mut window, "Copper layers", "four");
+    button(&mut window, "OK");
+    assert!(shows(&window, "four: a board has 2 to 32 layers of copper"));
+    retype(&mut window, "Copper layers", "4");
+    retype(&mut window, "Between holes", "0.4");
+    // What was typed stays while others are looked at.
+    button(&mut window, "All other nets");
+    retype(&mut window, "Track width", "0.3");
+    button(&mut window, "Layers and limits");
+    button(&mut window, "OK");
+    assert!(!is_dialog_open(&window));
+    let board = &project(&window).board;
+    assert_eq!(board.layers, 4);
+    assert_eq!(board.rules.limits.hole_gap, 400_000);
+    assert_eq!(board.rules.defaults.width, 300_000);
+    assert_eq!(last_step(&window), Some("Set up the board"));
+    button(&mut window, "Inner 1");
+    assert_eq!(editor(&window).layer(), Layer::Inner(1));
+    // All of it is one step.
+    command(&mut window, Key::Z);
+    assert_eq!(project(&window).board.layers, 2);
+    assert_eq!(project(&window).board.rules, Rules::default());
+}
+
+#[test]
+fn classes_of_nets_are_added_and_removed() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Board setup…");
+    button(&mut window, "New class");
+    retype(&mut window, "Name", "Power");
+    window.get_by_label("Nets").focus();
+    window.run();
+    window.get_by_label("Nets").type_text("OUT\n VCC* \n\n");
+    window.run();
+    retype(&mut window, "Via size", "0.2");
+    button(&mut window, "OK");
+    assert!(shows(&window, "narrower than the copper around it"));
+    retype(&mut window, "Via size", "0.8");
+    retype(&mut window, "Clearance", "0.35");
+    button(&mut window, "New class");
+    retype(&mut window, "Name", "Power");
+    button(&mut window, "OK");
+    assert!(shows(&window, "There is a class Power already"));
+    button(&mut window, "Remove class");
+    button(&mut window, "OK");
+    assert!(!is_dialog_open(&window));
+    let class = NetClass {
+        name: "Power".into(),
+        nets: vec!["OUT".into(), "VCC*".into()],
+        sizes: Sizes {
+            clearance: 350_000,
+            via: 800_000,
+            ..Sizes::default()
+        },
+    };
+    assert_eq!(project(&window).board.rules.classes, [class]);
+
+    button(&mut window, "Board setup…");
+    button(&mut window, "Power");
+    button(&mut window, "Remove class");
+    press(&mut window, Key::Escape);
+    assert!(!is_dialog_open(&window));
+    assert_eq!(project(&window).board.rules.classes.len(), 1);
+}
+
+#[test]
+fn a_layer_in_use_stays() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let track = Track {
+        from: mm(5, 20),
+        to: mm(8, 20),
+        width: MM,
+        layer: Layer::Inner(2),
+        net: None,
+    };
+    let commands = vec![
+        Command::SetLayers(6),
+        Command::Add(id(9), Object::Track(track)),
+    ];
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.execute("Use a layer", commands).unwrap();
+    window.run();
+    button(&mut window, "Board setup…");
+    retype(&mut window, "Copper layers", "2");
+    button(&mut window, "OK");
+    assert!(shows(&window, "Something is still on Inner 2"));
+    retype(&mut window, "Copper layers", "4");
+    button(&mut window, "OK");
+    assert_eq!(project(&window).board.layers, 4);
+}

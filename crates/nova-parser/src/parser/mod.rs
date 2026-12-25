@@ -8,3 +8,5 @@ pub mod netlist;
 pub mod check_parse;
 pub mod project;
 pub mod sexpr;
+
+mod figures;

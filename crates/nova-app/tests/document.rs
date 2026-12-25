@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use common::{KICAD_SHEET, TempDir};
 use nova_app::{Document, Recent};
-use nova_core::{Board, Id, Part, Point, Side, SymbolInfo};
+use nova_core::{Board, Footprint, Id, Part, Point, SymbolInfo};
 use nova_parser::parser::pcb_parser::{parse_pcb, save_pcb};
 use nova_parser::parser::sym_parser::{parse_sym, save_sym};
 
@@ -86,11 +86,8 @@ fn renaming_a_symbol_saves_the_part_on_the_board_too() {
     let board_file = folder.join("blink.nva_pcb");
     let part = Part {
         symbol: Some(id),
-        footprint: None,
         reference: "R1".into(),
-        at: Point::default(),
-        turn: 0,
-        side: Side::Top,
+        ..Part::default()
     };
     let board = Board {
         parts: BTreeMap::from([(Id::new_v4(), part)]),
@@ -270,4 +267,42 @@ fn a_folder_that_is_not_there_does_not_lead_out_of_the_project() {
         assert!(error.contains("outside of the project"), "{error}");
     }
     assert!(!dir.path("out").exists());
+}
+
+#[test]
+fn a_footprint_is_written_only_into_the_project() {
+    let dir = TempDir::new();
+    let folder = dir.path("blink");
+    let mut document = Document::create(&folder).unwrap();
+    let footprint = |name: &str| Footprint {
+        name: name.into(),
+        ..Footprint::default()
+    };
+    document.save_footprint(footprint("CHIP"), None).unwrap();
+    assert!(folder.join("lib/CHIP.nva_fp").exists());
+    let error = (document.save_footprint(footprint("../out"), None)).unwrap_err();
+    assert!(error.contains("not a usable footprint name"), "{error}");
+    // A file that is no footprint of the project is not written over.
+    std::fs::write(folder.join("lib/late.nva_fp"), "mine").unwrap();
+    let error = (document.save_footprint(footprint("late"), None)).unwrap_err();
+    assert!(error.contains("late.nva_fp"), "{error}");
+    drop(document);
+
+    let shared = dir.path("shared");
+    std::fs::remove_file(folder.join("lib/late.nva_fp")).unwrap();
+    std::fs::rename(folder.join("lib"), &shared).unwrap();
+    let manifest = folder.join("blink.nva_prj");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let line = (text.lines().find(|line| line.starts_with("footprints"))).unwrap();
+    let text = text.replace(line, "footprints = [\"../shared\"]");
+    std::fs::write(&manifest, text).unwrap();
+    let mut document = Document::open(&folder).unwrap();
+    assert_eq!(document.editor.project().libraries.footprints.len(), 1);
+    for name in ["CHIP", "new"] {
+        let error = (document.save_footprint(footprint(name), None)).unwrap_err();
+        assert!(error.contains("outside of the project"), "{error}");
+        let error = document.check_footprint(name).unwrap_err();
+        assert!(error.contains("outside of the project"), "{error}");
+    }
+    assert!(!shared.join("new.nva_fp").exists());
 }

@@ -1,10 +1,10 @@
 //! What a click on the sheet does.
 
-use nova_core::{Label, LabelKind, PlacedSymbol, Point};
+use nova_core::{Label, LabelKind, PlacedSymbol, Point, snap};
 
 use crate::draw::{label_items, mark_items};
 use crate::editor::path;
-use crate::{EditError, Editor, Figure, GRID, Item, Layer, snap, symbol_items};
+use crate::{EditError, Editor, Figure, GRID, Item, Layer, symbol_items};
 
 /// The tool in hand.
 #[derive(Debug, Clone, Default, PartialEq)]

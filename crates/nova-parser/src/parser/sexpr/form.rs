@@ -1,10 +1,5 @@
 //! Reading the lists of a file, one object each.
 
-use std::collections::BTreeMap;
-use std::collections::btree_map::{Entry, VacantEntry};
-
-use uuid::Uuid;
-
 use super::{FORMAT, FileError, Node, ParseError, Value};
 use crate::utils::units::Point;
 
@@ -147,6 +142,18 @@ impl<'a> Form<'a> {
         <&[Node; N]>::try_from(values)
             .map(Some)
             .map_err(|_| node.error(format!("`{label}` takes {N} value(s)")))
+    }
+
+    /// Whether a label is there and was not taken yet.
+    pub fn has(&self, label: &str) -> bool {
+        self.labels.iter().any(|(_, name, _)| *name == label)
+    }
+
+    /// Takes a label with however many values follow it, if it is there.
+    pub fn values(&mut self, label: &str) -> Option<(&'a Node<'a>, &'a [Node<'a>])> {
+        let index = self.labels.iter().position(|(_, name, _)| *name == label)?;
+        let (node, _, values) = self.labels.remove(index);
+        Some((node, values))
     }
 
     /// Takes a label that must be there, and its `N` values.
@@ -300,19 +307,5 @@ pub(crate) fn set_once<T>(slot: &mut Option<T>, value: T, node: &Node) -> Result
     match slot.replace(value) {
         Some(_) => Err(node.error("this may be given only once")),
         None => Ok(()),
-    }
-}
-
-/// The place in `map` for an object whose ID is given by `node`. `taken` says
-/// whether the ID is already used by another kind of object.
-pub(crate) fn vacant_id<'m, V>(
-    map: &'m mut BTreeMap<Uuid, V>,
-    node: &Node,
-    taken: impl FnOnce(&Uuid) -> bool,
-) -> Result<VacantEntry<'m, Uuid, V>, ParseError> {
-    let id = node.as_id()?;
-    match map.entry(id) {
-        Entry::Vacant(slot) if !taken(&id) => Ok(slot),
-        _ => Err(node.error(format!("the ID {id} is used twice"))),
     }
 }

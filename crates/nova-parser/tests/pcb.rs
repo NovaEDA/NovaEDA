@@ -1,8 +1,9 @@
 use std::fs;
 
-use nova_parser::parser::pcb_parser::{
-    Board, Side, parse_pcb, parse_pcb_str, save_pcb, serialize_pcb,
+use nova_core::{
+    Barred, Board, Caption, InkShape, Joint, Layer, Plane, Point, Side, Size, Sizes, Via,
 };
+use nova_parser::parser::pcb_parser::{parse_pcb, parse_pcb_str, save_pcb, serialize_pcb};
 use nova_parser::parser::sexpr::FileError;
 use uuid::Uuid;
 
@@ -20,6 +21,142 @@ fn track(id: &str) -> String {
     format!("(track \"{id}\" :from 0mm 0mm :to 1mm 0mm :width 0.2mm :side top)")
 }
 
+/// A board with four layers and one of everything, as it is written.
+fn full() -> String {
+    let id = |number: u32| format!("{number:08}-0000-4000-8000-000000000000");
+    let lines = [
+        "(layers 4)".to_string(),
+        "(defaults :clearance 0.15mm :width 0.2mm :via 0.5mm :drill 0.25mm)".into(),
+        "(class \"Power\" :nets \"VCC\" \"GND*\" :clearance 0.2mm :width 0.5mm :via 0.8mm \
+         :drill 0.4mm)"
+            .into(),
+        "(limits :clearance 0.1mm :width 0.1mm :via 0.4mm :drill 0.2mm :ring 0.1mm \
+         :hole-gap 0.25mm :hole-clearance 0.2mm :edge-clearance 0.25mm :mask 0.05mm)"
+            .into(),
+        "(outline :points 0mm 0mm 40mm 0mm over 45mm 10mm 40mm 20mm 0mm 20mm)".into(),
+        format!("(cut \"{}\" :from 5mm 5mm :to 6mm 6mm)", id(1)),
+        format!(
+            "(part \"{}\" :ref \"R1\" :at 0mm 0mm :turn 0deg :side bottom \
+             :caption 0mm -1.5mm 1mm 90deg :nets 1 \"GND\" 2 \"Net (1)\")",
+            id(2)
+        ),
+        format!(
+            "(track \"{}\" :from 0mm 0mm :to 1mm 0mm :width 0.2mm :layer inner2 :net \"GND\")",
+            id(3)
+        ),
+        format!(
+            "(track \"{}\" :from 0mm 0mm :to 1mm 0mm :width 0.2mm :side bottom)",
+            id(4)
+        ),
+        format!(
+            "(via \"{}\" :at 1mm 0mm :size 0.6mm :drill 0.3mm :net \"GND\")",
+            id(5)
+        ),
+        format!(
+            "(via \"{}\" :at 2mm 0mm :size 0.6mm :drill 0.3mm :layers top inner1)",
+            id(6)
+        ),
+        format!(
+            "(zone \"{}\" :net \"GND\" :layers top inner1 bottom :from 0mm 0mm :to 9mm 9mm \
+             :clearance 0.2mm :width 0.25mm :thermal 0.3mm 0.4mm :rank 2)",
+            id(7)
+        ),
+        format!(
+            "(zone \"{}\" :layers top :points 0mm 0mm 1mm 0mm 1mm 1mm :clearance 0mm \
+             :width 0.25mm)",
+            id(8)
+        ),
+        format!(
+            "(zone \"{}\" :layers top :from 0mm 0mm :to 9mm 9mm :clearance 0.2mm \
+             :width 0.25mm :apart)",
+            id(9)
+        ),
+        format!(
+            "(keepout \"{}\" :no tracks vias fill :layers top :from 0mm 0mm :to 9mm 9mm)",
+            id(10)
+        ),
+        format!("(hole \"{}\" :at 3mm 3mm :drill 3.2mm)", id(11)),
+        format!(
+            "(hole \"{}\" :at 3mm 3mm :turn 45deg :drill 3.2mm 4mm)",
+            id(12)
+        ),
+        format!(
+            "(drawing \"{}\" :side top :text \"Rev A\" :at 1mm 1mm :size 1mm :width 0.15mm)",
+            id(13)
+        ),
+        format!(
+            "(drawing \"{}\" :layer inner1 :net \"GND\" :from 1mm 1mm :to 2mm 1mm \
+             :width 0.15mm)",
+            id(14)
+        ),
+        format!(
+            "(drawing \"{}\" :circle :at 1mm 1mm :radius 1mm :width 0.15mm)",
+            id(15)
+        ),
+    ];
+    format!("(board\n  (format 1)\n  {})\n", lines.join("\n  "))
+}
+
+#[test]
+fn everything_on_a_board_is_read_and_written_as_it_was() {
+    let text = full();
+    let board = parse_pcb_str(&text).unwrap();
+    assert_eq!(serialize_pcb(&board).unwrap(), text);
+
+    assert_eq!(board.layers, 4);
+    assert_eq!(board.rules.defaults.clearance, 150_000);
+    let power = board.rules.sizes_of(Some("GND2"));
+    let expected = Sizes {
+        clearance: 200_000,
+        width: 500_000,
+        via: 800_000,
+        drill: 400_000,
+    };
+    assert_eq!(power, expected);
+    assert_eq!(board.rules.limits.edge_clearance, 250_000);
+    let outline = board.outline.as_ref().unwrap();
+    assert!(outline.corners[1].over.is_some() && board.cuts.len() == 1);
+
+    let part = board.parts.values().next().unwrap();
+    let caption = Caption {
+        at: Point {
+            x: 0,
+            y: -1_500_000,
+        },
+        size: 1_000_000,
+        turn: 90_000,
+    };
+    assert_eq!(part.caption, Some(caption));
+    assert_eq!(part.nets["2"], "Net (1)");
+    let layers = board.tracks.values().map(|track| track.layer);
+    assert!(layers.eq([Layer::Inner(2), Layer::Bottom]));
+    let vias: Vec<&Via> = board.vias.values().collect();
+    assert!(vias[0].is_through() && vias[1].to == Layer::Inner(1));
+    assert_eq!(vias[0].net.as_deref(), Some("GND"));
+
+    let joints = board.zones.values().map(|zone| zone.joint);
+    let thermal = Joint::Thermal {
+        gap: 300_000,
+        spoke: 400_000,
+    };
+    assert!(joints.eq([thermal, Joint::Solid, Joint::Apart]));
+    let zone = board.zones.values().next().unwrap();
+    assert_eq!((zone.layers.len(), zone.rank), (3, 2));
+    let keepout = board.keepouts.values().next().unwrap();
+    let barred = [Barred::Tracks, Barred::Vias, Barred::Fill];
+    assert!(keepout.barred.iter().eq(&barred));
+    let slot = Size {
+        width: 3_200_000,
+        height: 4_000_000,
+    };
+    assert_eq!(board.holes.values().nth(1).unwrap().drill, slot);
+    let planes = board.drawings.values().map(|drawing| drawing.plane);
+    let inner = Plane::Copper(Layer::Inner(1));
+    assert!(planes.eq([Plane::Ink(Side::Top), inner, Plane::Note]));
+    let text = &board.drawings.values().next().unwrap().ink.shape;
+    assert!(matches!(text, InkShape::Text(text) if text.text == "Rev A"));
+}
+
 fn board(body: &str) -> String {
     format!("(board\n  (format 1)\n  {body})\n")
 }
@@ -28,7 +165,9 @@ fn board(body: &str) -> String {
 fn reads_the_example() {
     let board = parse_pcb(EXAMPLE).unwrap();
     assert_eq!((board.parts.len(), board.tracks.len()), (2, 1));
-    assert_eq!(board.outline.unwrap().to.x, 20_000_000);
+    let outline = board.outline.unwrap().as_rectangle().unwrap();
+    assert_eq!(outline.to.x, 20_000_000);
+    assert_eq!(board.layers, 2);
     let part = &board.parts[&ID1.parse().unwrap()];
     assert_eq!(part.footprint.as_deref(), Some("R_0603"));
     assert_eq!(
@@ -67,8 +206,54 @@ fn rejects_mistakes() {
         (part(ID1).replace("bottom", "left"), "top, bottom"),
         (part(ID1).replace(":ref", ":symbol \"R1\" :ref"), "UUID"),
         (track(ID1).replace("0.2mm", "0mm"), "more than zero"),
-        (track(ID1).replace(":side top", ""), "needs `:side`"),
-        ("(via)".into(), "unknown"),
+        (track(ID1).replace(":side top", ""), "needs `:layer`"),
+        (
+            track(ID1).replace("side top", "layer inner0"),
+            "top, inner1",
+        ),
+        (
+            track(ID1).replace("side top", "layer inner31"),
+            "top, inner1",
+        ),
+        ("(layers 1)".into(), "2 to 32"),
+        ("(layers 33)".into(), "2 to 32"),
+        ("(layers 4) (layers 4)".into(), "only once"),
+        ("(limits :clearance -1mm)".into(), "negative"),
+        ("(defaults :width 0mm)".into(), "more than zero"),
+        ("(class \"a\" :width 1mm)".into(), "needs `:nets`"),
+        (
+            format!("(via \"{ID1}\" :at 0mm 0mm :size 1mm :drill 1mm :layers bottom top)"),
+            "front to the back",
+        ),
+        (
+            format!("(via \"{ID1}\" :at 0mm 0mm :size 0mm :drill 1mm)"),
+            "more than zero",
+        ),
+        (
+            format!("(keepout \"{ID1}\" :no wings :layers top :from 0mm 0mm :to 1mm 1mm)"),
+            "tracks, vias, lands, fill, parts",
+        ),
+        (
+            format!("{} (hole \"{ID1}\" :at 0mm 0mm :drill 1mm)", part(ID1)),
+            "used twice",
+        ),
+        (
+            part(ID1).replace(":side bottom", ":side bottom :nets 1"),
+            "a net after",
+        ),
+        (
+            part(ID1).replace(":side bottom", ":side bottom :nets 1 \"A\" 1 \"B\""),
+            "twice",
+        ),
+        (
+            format!("(drawing \"{ID1}\" :side top :layer top :from 0mm 0mm :to 1mm 1mm)"),
+            "`:side` and `:layer`",
+        ),
+        (
+            format!("(drawing \"{ID1}\" :side top :net \"A\" :from 0mm 0mm :to 1mm 1mm :width 1mm)"),
+            "unexpected `:net`",
+        ),
+        ("(rail)".into(), "unknown"),
     ] {
         match parse_pcb_str(&board(&body)) {
             Err(FileError::Parse(error)) => {
@@ -79,6 +264,16 @@ fn rejects_mistakes() {
         }
     }
     assert!(parse_pcb_str("(schematic (format 1))").is_err());
+}
+
+#[test]
+fn a_rule_that_is_not_there_is_the_usual_one() {
+    let text = board("(limits :width 0.2mm) (defaults :via 0.7mm)");
+    let rules = parse_pcb_str(&text).unwrap().rules;
+    let usual = Board::default().rules;
+    assert_eq!((rules.limits.width, rules.defaults.via), (200_000, 700_000));
+    assert_eq!(rules.limits.clearance, usual.limits.clearance);
+    assert_eq!(rules.defaults.drill, usual.defaults.drill);
 }
 
 #[test]

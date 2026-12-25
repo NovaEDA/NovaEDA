@@ -7,7 +7,9 @@ mod transform;
 
 use std::collections::BTreeSet;
 
-use nova_core::{Command, CommandError, History, Id, Object, Point, Project, SymbolLibrary};
+use nova_core::{
+    Command, CommandError, Footprint, History, Id, Object, Point, Project, SymbolLibrary,
+};
 
 use crate::pick::Index;
 use crate::{Drawing, Highlight, Tool, draw};
@@ -19,32 +21,6 @@ pub const GRID: i64 = 1_270_000;
 
 /// One full turn in millidegrees.
 const FULL_TURN: u32 = 360_000;
-
-/// The nearest point of the grid. A grid of zero or less leaves the point.
-///
-/// # Examples
-///
-/// ```
-/// use nova_core::Point;
-/// use nova_schematic::{GRID, snap};
-///
-/// let near = Point { x: GRID + 1, y: -1 };
-/// assert_eq!(snap(near, GRID), Point { x: GRID, y: 0 });
-/// ```
-pub fn snap(point: Point, grid: i64) -> Point {
-    if grid <= 0 {
-        return point;
-    }
-    let round = |value: i64| {
-        (value.saturating_add(grid / 2))
-            .div_euclid(grid)
-            .saturating_mul(grid)
-    };
-    Point {
-        x: round(point.x),
-        y: round(point.y),
-    }
-}
 
 /// Why an edit was not made. The design is then unchanged.
 #[derive(Debug, thiserror::Error)]
@@ -150,6 +126,20 @@ impl Editor {
         self.changed();
     }
 
+    /// Uses a footprint in the place of the one of its name, or beside the
+    /// others. This is not a step either.
+    pub fn set_library_footprint(&mut self, footprint: Footprint) {
+        let footprints = &mut self.project.libraries.footprints;
+        match footprints
+            .iter_mut()
+            .find(|known| known.name == footprint.name)
+        {
+            Some(known) => *known = footprint,
+            None => footprints.push(footprint),
+        }
+        self.changed();
+    }
+
     /// The selected objects.
     pub fn selection(&self) -> &BTreeSet<Id> {
         &self.selection
@@ -203,7 +193,18 @@ impl Editor {
         self.follow_highlight();
     }
 
-    fn commit(&mut self, name: impl Into<String>, commands: Vec<Command>) -> Result<(), EditError> {
+    /// Makes one step of commands, which can be for the board of the design
+    /// too, and shows the design as it then is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::Command`], and changes nothing, if one of them
+    /// does not fit the design.
+    pub fn execute(
+        &mut self,
+        name: impl Into<String>,
+        commands: Vec<Command>,
+    ) -> Result<(), EditError> {
         self.history
             .execute_group(&mut self.project, name, commands)?;
         self.changed();

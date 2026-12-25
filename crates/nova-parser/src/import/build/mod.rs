@@ -6,7 +6,7 @@ pub(super) mod schematic;
 
 use std::collections::HashSet;
 
-use nova_core::{Id, Point, Shape};
+use nova_core::{Corner, Id, Point, Shape};
 
 use super::curves::Spot;
 
@@ -50,15 +50,12 @@ impl Ids {
 /// What cannot be taken over, and why.
 pub(super) type Loss = (&'static str, &'static str);
 
-pub(super) const VIA: Loss = ("via", "a Nova board has no vias yet");
-pub(super) const ZONE: Loss = ("zone", "a Nova board has no copper areas yet");
-pub(super) const INNER_TRACK: Loss = (
-    "track",
-    "on inner layers, which a Nova board does not have yet",
+pub(super) const EMPTY_ZONE: Loss = ("zone", "it has no area, or is on no layer of copper");
+pub(super) const MASK_DRAWING: Loss = (
+    "drawing",
+    "on the solder mask, paste or glue, which Nova makes of the lands",
 );
-pub(super) const HOLE: Loss = ("hole", "a Nova footprint has only the holes of its pins");
-pub(super) const BOARD_TEXT: Loss = ("text", "a Nova board has none");
-pub(super) const BOARD_DRAWING: Loss = ("drawing", "a Nova board has only its outline");
+pub(super) const ODD_DRAWING: Loss = ("picture, table or dimension", "a Nova board has none");
 pub(super) const SHEET_TEXT: Loss = ("text", "a Nova schematic has only parts and nets");
 pub(super) const SHEET_DRAWING: Loss = ("drawing", "a Nova schematic has only parts and nets");
 
@@ -66,14 +63,10 @@ pub(super) const SHEET_DRAWING: Loss = ("drawing", "a Nova schematic has only pa
 pub(super) const NOT_FITTED: &str =
     "some parts are marked as not to be fitted; Nova has no such mark";
 
-/// Said if a footprint has pads on the side the part is not on.
-pub(super) const PADS_ON_BOTH_SIDES: &str =
-    "some footprints have pads on both sides; in Nova they are all on the side of the part";
-
 /// How many bytes may still be copied from one place of a file to many.
 ///
-/// Every use of a symbol takes a copy of it. Without a limit a small file
-/// could fill the memory that way.
+/// Every use of a symbol takes a copy of it, and every label one of the name
+/// of its net. Without a limit a small file could fill the memory that way.
 #[derive(Debug)]
 pub(super) struct Room(usize);
 
@@ -95,8 +88,15 @@ impl Room {
     pub(super) fn take_shapes(&mut self, shapes: &[Shape]) -> Result<(), &'static str> {
         self.take(shapes.len(), size_of::<Shape>())?;
         for shape in shapes {
-            if let Shape::Pin(pin) = shape {
-                self.take_texts([&pin.number, pin.name.as_deref().unwrap_or_default()])?;
+            match shape {
+                Shape::Pin(pin) => {
+                    self.take_texts([&pin.number, pin.name.as_deref().unwrap_or_default()])?;
+                }
+                Shape::Text(text) => self.take_texts([text.text.as_str()])?,
+                Shape::Polygon { contour, .. } => {
+                    self.take(contour.corners.len(), size_of::<Corner>())?;
+                }
+                _ => {}
             }
         }
         Ok(())

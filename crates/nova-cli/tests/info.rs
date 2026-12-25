@@ -39,6 +39,9 @@ fn shows_what_a_project_holds() {
             "wires:     1",
             "parts:     0",
             "tracks:    0",
+            "vias:      0",
+            "zones:     0",
+            "layers:    2",
             "outline:   no",
             "libraries: 1 symbol, 1 footprint, 0 module",
         ]

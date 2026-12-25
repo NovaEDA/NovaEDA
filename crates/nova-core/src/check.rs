@@ -20,6 +20,8 @@ pub enum FindingKind {
     ZeroLength,
     /// A track is zero wide or less.
     NonPositiveWidth,
+    /// Something is on a layer that the board does not have.
+    MissingLayer,
     /// A symbol names a library symbol that no library has.
     MissingLibrarySymbol,
     /// A part, or a symbol of a library, names a footprint that no library
@@ -52,6 +54,33 @@ pub enum FindingKind {
     PowerNotDriven,
 }
 
+impl FindingKind {
+    /// What it is called in the output for other programs, such as
+    /// `missing-layer`.
+    pub fn name(self) -> &'static str {
+        match self {
+            FindingKind::DuplicateReference => "duplicate-reference",
+            FindingKind::ZeroLength => "zero-length",
+            FindingKind::NonPositiveWidth => "non-positive-width",
+            FindingKind::MissingLayer => "missing-layer",
+            FindingKind::MissingLibrarySymbol => "missing-library-symbol",
+            FindingKind::MissingFootprint => "missing-footprint",
+            FindingKind::MissingSymbol => "missing-symbol",
+            FindingKind::PinWithoutLand => "pin-without-land",
+            FindingKind::LandWithoutPin => "land-without-pin",
+            FindingKind::UnsupportedTurn => "unsupported-turn",
+            FindingKind::UnnumberedReference => "unnumbered-reference",
+            FindingKind::PinNotConnected => "pin-not-connected",
+            FindingKind::NoConnectConnected => "no-connect-connected",
+            FindingKind::StrayNoConnect => "stray-no-connect",
+            FindingKind::LabelConnectsNothing => "label-connects-nothing",
+            FindingKind::NetNameConflict => "net-name-conflict",
+            FindingKind::OutputConflict => "output-conflict",
+            FindingKind::PowerNotDriven => "power-not-driven",
+        }
+    }
+}
+
 /// One mistake in a design.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
@@ -64,7 +93,7 @@ pub struct Finding {
 }
 
 /// Finds the mistakes in a design. The order is the same every time: the
-/// schematic first, then the board.
+/// schematic first, then the board as in [`check_board`].
 ///
 /// A reference that is empty or ends in `?` is not numbered yet and may be used
 /// more than once. A symbol that names no library symbol, or a part that names
@@ -80,7 +109,7 @@ pub struct Finding {
 pub fn check_design(project: &Project) -> Vec<Finding> {
     let mut findings = Vec::new();
     check_schematic(project, &mut findings);
-    check_board(project, &mut findings);
+    findings.append(&mut check_board(project));
     findings
 }
 
@@ -212,13 +241,27 @@ pub(crate) fn check_schematic(project: &Project, findings: &mut Vec<Finding>) {
     }
 }
 
-fn check_board(project: &Project, findings: &mut Vec<Finding>) {
+/// Finds the mistakes in what the board of a design says. Whether it can be
+/// made is not looked at.
+///
+/// # Examples
+///
+/// ```
+/// use nova_core::{FindingKind, Id, Project, Track, check_board};
+///
+/// let mut project = Project::default();
+/// project.board.tracks.insert(Id::new_v4(), Track::default());
+/// let findings = check_board(&project);
+/// assert_eq!(findings[0].kind, FindingKind::ZeroLength);
+/// ```
+pub fn check_board(project: &Project) -> Vec<Finding> {
+    let mut findings = Vec::new();
     let board = &project.board;
     let references = board.parts.iter();
     check_references(
         references.map(|(id, part)| (*id, part.reference.as_str())),
         "parts",
-        findings,
+        &mut findings,
     );
 
     let footprints = footprint_names(&project.libraries);
@@ -247,6 +290,17 @@ fn check_board(project: &Project, findings: &mut Vec<Finding>) {
             findings.push(finding(FindingKind::NonPositiveWidth, *id, "", message));
         }
     }
+
+    let mut last = None;
+    for (id, what, layer) in board.on_layers() {
+        // The first one that is missing says enough.
+        if !board.has_layer(layer) && last != Some(id) {
+            last = Some(id);
+            let message = format!("the board has no layer {layer}, which a {what} is on");
+            findings.push(finding(FindingKind::MissingLayer, id, "", message));
+        }
+    }
+    findings
 }
 
 /// A finding about one object. The message starts with the object's reference,

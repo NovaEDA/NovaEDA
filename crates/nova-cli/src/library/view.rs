@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use nova_core::units::format_mm;
-use nova_core::{Footprint, Land};
+use nova_core::units::{format_deg, format_mm};
+use nova_core::{Footprint, Land, LandShape, Size};
 use nova_parser::parser::sexpr::Keyword;
 use serde_json::{Value, json};
 
@@ -204,8 +204,15 @@ fn footprint_lines(file: &Path, footprint: &Footprint) -> Vec<String> {
             .iter()
             .map(|land| labeled("land", &land_text(land))),
     );
-    if let Some(area) = footprint.keepout {
-        let text = format!("{} to {}", point_text(area.from), point_text(area.to));
+    for hole in &footprint.holes {
+        let text = format!("at {} drill {}", point_text(hole.at), size_text(hole.drill));
+        lines.push(labeled("hole", &text));
+    }
+    if let Some(contour) = &footprint.keepout {
+        let text = match contour.as_rectangle() {
+            Some(area) => format!("{} to {}", point_text(area.from), point_text(area.to)),
+            None => count(contour.corners.len(), "corner"),
+        };
         lines.push(labeled("keepout", &text));
     }
     lines.extend(footprint.solid.iter().map(|path| labeled("solid", path)));
@@ -213,21 +220,43 @@ fn footprint_lines(file: &Path, footprint: &Footprint) -> Vec<String> {
     lines
 }
 
+/// The size of a hole: only its diameter if it is round.
+fn size_text(size: Size) -> String {
+    let width = format_mm(size.width);
+    match size.width == size.height {
+        true => width,
+        false => format!("{width} {}", format_mm(size.height)),
+    }
+}
+
 /// Such as `1 smd rect at 0mm 0mm size 0.8mm 0.95mm`.
 fn land_text(land: &Land) -> String {
-    let drill = land
-        .drill
-        .map(|drill| format!(" drill {}", format_mm(drill)));
-    format!(
-        "{} {} {} at {} size {} {}{}",
-        land.number,
-        word(land.kind),
-        word(land.shape),
-        point_text(land.at),
-        format_mm(land.size.width),
-        format_mm(land.size.height),
-        drill.unwrap_or_default()
-    )
+    let (kind, shape) = (word(land.kind), word(land.shape));
+    let mut text = format!("{} {kind} {shape} at {}", land.number, point_text(land.at));
+    match land.shape {
+        LandShape::Polygon => {
+            text.push(' ');
+            text.push_str(&count(land.outline.corners.len(), "corner"));
+        }
+        _ => {
+            let (width, height) = (format_mm(land.size.width), format_mm(land.size.height));
+            text.push_str(&format!(" size {width} {height}"));
+        }
+    }
+    if land.corner > 0 {
+        text.push_str(&format!(" corner {}", format_mm(land.corner)));
+    }
+    if land.turn > 0 {
+        text.push_str(&format!(" turn {}", format_deg(land.turn)));
+    }
+    if let Some(drill) = land.drill {
+        text.push_str(&format!(" drill {}", size_text(drill)));
+    }
+    text
+}
+
+fn size_json(size: Size) -> Value {
+    json!([format_mm(size.width), format_mm(size.height)])
 }
 
 fn footprint_json(file: &Path, footprint: &Footprint) -> Value {
@@ -239,8 +268,14 @@ fn footprint_json(file: &Path, footprint: &Footprint) -> Value {
             "kind": word(land.kind),
             "shape": word(land.shape),
             "at": point_json(land.at),
-            "size": [format_mm(land.size.width), format_mm(land.size.height)],
-            "drill": land.drill.map(format_mm),
+            "size": size_json(land.size),
+            "corner": format_mm(land.corner),
+            "turn": format_deg(land.turn),
+            "drill": land.drill.map(size_json),
+        })).collect::<Vec<_>>(),
+        "holes": footprint.holes.iter().map(|hole| json!({
+            "at": point_json(hole.at),
+            "drill": size_json(hole.drill),
         })).collect::<Vec<_>>(),
         "solid": footprint.solid,
         "file": file.display().to_string(),

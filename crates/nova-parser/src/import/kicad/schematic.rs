@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use nova_core::{Id, NoConnect, PinKind, Point, PointIndex, Project, Shape, Wire};
 
-use super::board::{id_of, read_footprint, short_name};
+use super::board::id_of;
 use super::buses::Buses;
+use super::footprints::{read_footprint, short_name};
 use super::names::{net_name, plain_name, scoped};
 use super::symbols::{Drawing, UnitDrawing, add_properties, drawing, info_of};
 use super::{children, find, is_yes, list, number, pair, points, word};
@@ -71,7 +72,9 @@ pub(super) fn read(
         reader.pages,
         reader.same_nets,
         &mut ids,
-    );
+        &mut reader.room,
+    )
+    .map_err(|why| ImportError::new(file, why))?;
     Ok(reader.symbols)
 }
 
@@ -230,6 +233,7 @@ impl Reader<'_> {
                         .map_err(|why| node.error(why))?;
                 }
                 "sheet" => {
+                    (self.room.take(1, path.len() + scope.len())).map_err(|why| node.error(why))?;
                     let sheet = inner_sheet(node, items, scope, &mut names)?;
                     for (node, items) in children(items, "pin") {
                         let text = net_name(node, items)?;
@@ -258,7 +262,7 @@ impl Reader<'_> {
         }
         self.look_for_touching(&page, &junctions);
         page.join_at(&junctions, &mut self.ids);
-        buses.finish(&mut self.same_nets);
+        (buses.finish(&mut self.same_nets, &mut self.room)).map_err(|why| root.error(why))?;
         self.pages.push(page);
         Ok(inner)
     }
@@ -331,6 +335,9 @@ impl Reader<'_> {
         add_properties(&mut properties, items);
         let texts = properties.iter().flat_map(|(name, value)| [*name, *value]);
         (self.room.take_texts(texts)).map_err(|why| node.error(why))?;
+        // The path of the symbol is made of those of its sheets.
+        let path_length = self.root.as_ref().map_or(0, String::len) + path.len();
+        (self.room.take(1, path_length)).map_err(|why| node.error(why))?;
         let property = |wanted: &str| {
             let found = properties.iter().find(|(name, _)| *name == wanted);
             found.map(|(_, value)| clean(value))
@@ -338,6 +345,9 @@ impl Reader<'_> {
 
         let id_text = id_of(items).unwrap_or_default();
         let instance = self.instance(items, path, id_text);
+        let texts = [&instance.reference, &instance.value, &instance.footprint];
+        let texts = texts.into_iter().flatten().map(String::as_str);
+        (self.room.take_texts(texts)).map_err(|why| node.error(why))?;
         let number_of = |name| text(name).and_then(|text| text.parse::<u32>().ok());
         let unit = instance.unit.or_else(|| number_of("unit")).unwrap_or(1);
         let style = number_of("body_style").or_else(|| number_of("convert"));
@@ -370,16 +380,17 @@ impl Reader<'_> {
         if power.is_some() || reference.starts_with('#') {
             // It is no part. Its supply pins name the net they are on.
             let is_local = power.is_some_and(|rest| rest.first().and_then(word) == Some("local"));
+            let supply = plain_name(&value);
+            let kind = supply_kind(&supply);
             for shape in &shapes {
                 let (Some(_), Shape::Pin(pin)) = (power, shape) else {
                     continue;
                 };
-                let name = plain_name(&value);
-                let kind = supply_kind(&name);
+                (self.room.take(1, scope.len() + supply.len())).map_err(|why| node.error(why))?;
                 let (name, reach) = match pin.kind {
-                    PinKind::PowerIn if name.is_empty() => continue,
-                    PinKind::PowerIn if is_local => (scoped(scope, &name), Reach::Local),
-                    PinKind::PowerIn => (name, Reach::Global),
+                    PinKind::PowerIn if supply.is_empty() => continue,
+                    PinKind::PowerIn if is_local => (scoped(scope, &supply), Reach::Local),
+                    PinKind::PowerIn => (supply.clone(), Reach::Global),
                     // A flag that only says that the net is supplied. It
                     // becomes a power label with the name of the net.
                     PinKind::PowerOut => {
@@ -442,7 +453,8 @@ impl Reader<'_> {
             self.notes
                 .say(format!("the schematic does not have the symbol {key}"));
         }
-        let footprint = footprint.map(|name| self.footprint(&name));
+        let footprint = footprint.map(|name| self.footprint(&name)).transpose();
+        let footprint = footprint.map_err(|why| node.error(why))?;
         self.parts.push(Part {
             id,
             group: match lib_id.split_once(':') {
@@ -468,9 +480,9 @@ impl Reader<'_> {
 
     /// The Nova name of a footprint. If the board does not have it, it is
     /// taken from the libraries of the project.
-    fn footprint(&mut self, full_name: &str) -> String {
+    fn footprint(&mut self, full_name: &str) -> Result<String, &'static str> {
         if let Some(name) = self.footprints.name_of(full_name) {
-            return name.to_string();
+            return Ok(name.to_string());
         }
         let file = full_name.split_once(':').and_then(|(library, name)| {
             // A name from the file must not lead anywhere else.
@@ -478,16 +490,21 @@ impl Reader<'_> {
             let folder = self.libraries.get(library).filter(|_| is_plain)?;
             Some(folder.join(format!("{name}.kicad_mod")))
         });
-        let found = file.and_then(|file| {
+        let text = file.and_then(|file| {
             self.look_where(&std::fs::canonicalize(&file).ok()?, &file);
-            let text = std::fs::read_to_string(&file).ok()?;
-            let name = short_name(full_name);
-            read_footprint(&text, name, &mut Notes::default()).ok()
+            std::fs::read_to_string(&file).ok()
         });
-        match found {
-            Some(footprint) => self.footprints.add(full_name, footprint),
-            None => short_name(full_name),
-        }
+        let name = short_name(full_name);
+        let Some(text) = text else {
+            return Ok(name);
+        };
+        // A file is read again for each name that its library has.
+        let room = &mut self.footprints.room;
+        room.take(1, text.len())?;
+        Ok(match read_footprint(&text, name.clone(), room) {
+            Ok(footprint) => self.footprints.add(full_name, footprint),
+            Err(_) => name,
+        })
     }
 
     /// Tells the user about a file that is not in the folder of the design.

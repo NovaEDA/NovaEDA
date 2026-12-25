@@ -2,8 +2,9 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use nova_core::{Board, SymbolInfo, SymbolLibrary};
+use nova_core::{Board, Footprint, SymbolInfo, SymbolLibrary};
 use nova_parser::import::{import_design, save_design};
+use nova_parser::parser::fp_parser::{save_fp, serialize_fp};
 use nova_parser::parser::pcb_parser::save_pcb;
 use nova_parser::parser::prj_parser::create_prj;
 use nova_parser::parser::project::{Library, load_libraries, lock_path, open_project};
@@ -29,15 +30,26 @@ pub struct Document {
     libraries: Vec<LibraryPlace>,
     /// Where new symbol libraries go, if the project has a folder for them.
     symbol_folder: Option<PathBuf>,
+    /// The same for new footprints.
+    footprint_folder: Option<PathBuf>,
     _lock: Lock,
 }
 
-/// Where a symbol library or a module is.
+/// Where a library is.
 #[derive(Debug)]
 struct LibraryPlace {
     name: String,
     file: PathBuf,
-    is_module: bool,
+    kind: LibraryKind,
+}
+
+/// What is in a library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LibraryKind {
+    Symbols,
+    Footprint,
+    /// Symbols with their footprint.
+    Module,
 }
 
 impl Document {
@@ -54,10 +66,15 @@ impl Document {
             .map_err(|error| format!("{}: {error}", lock_file.display()))?
             .ok_or_else(|| format!("{}: the project is already open", path.display()))?;
         let opened = open_project(path).map_err(|error| error.to_string())?;
-        let folders = &opened.file.manifest().libraries.symbols;
+        let folders = &opened.file.manifest().libraries;
+        let first = |folders: &[PathBuf]| {
+            let folder = folders.first()?;
+            Some(opened.file.root().join(folder))
+        };
         Ok(Document {
             libraries: library_places(path)?,
-            symbol_folder: (folders.first()).map(|folder| opened.file.root().join(folder)),
+            symbol_folder: first(&folders.symbols),
+            footprint_folder: first(&folders.footprints),
             manifest: opened.file.manifest_path().to_path_buf(),
             schematic: opened.schematic_path(),
             board: opened.board_path(),
@@ -116,9 +133,18 @@ impl Document {
         Ok(())
     }
 
+    /// The libraries with symbols, or else those with footprints.
+    fn places(&self, of_symbols: bool) -> impl Iterator<Item = &LibraryPlace> {
+        let other = match of_symbols {
+            true => LibraryKind::Footprint,
+            false => LibraryKind::Symbols,
+        };
+        (self.libraries.iter()).filter(move |place| place.kind != other)
+    }
+
     /// The symbol libraries that symbols can be saved in.
     pub fn symbol_libraries(&self) -> impl Iterator<Item = &str> {
-        let libraries = self.libraries.iter();
+        let libraries = self.places(true);
         let libraries = libraries.filter(|place| self.check_place(place).is_ok());
         libraries.map(|place| place.name.as_str())
     }
@@ -130,20 +156,51 @@ impl Document {
     /// Returns what to tell the user: it is a module, its name cannot be that
     /// of a file, or it is outside of the project.
     pub fn check_library(&self, name: &str) -> Result<(), String> {
-        match self.libraries.iter().find(|place| place.name == name) {
+        match self.places(true).find(|place| place.name == name) {
+            Some(place) if place.kind == LibraryKind::Module => {
+                Err(format!("{name}: symbols of a module cannot be changed"))
+            }
             Some(place) => self.check_place(place),
             None => self.new_library(name).map(|_| ()),
         }
     }
 
-    fn check_place(&self, place: &LibraryPlace) -> Result<(), String> {
-        match place.is_module {
-            true => Err(format!(
-                "{}: symbols of a module cannot be changed",
-                place.name
-            )),
-            false => self.check_inside(&place.file),
+    /// Checks that a footprint of this name can be saved. It may be a new one.
+    ///
+    /// # Errors
+    ///
+    /// Returns what to tell the user: it is a part of a module, its name cannot
+    /// be that of a file, or it is outside of the project.
+    pub fn check_footprint(&self, name: &str) -> Result<(), String> {
+        match self.places(false).find(|place| place.name == name) {
+            Some(place) if place.kind == LibraryKind::Module => {
+                Err(format!("{name}: footprints of a module cannot be changed"))
+            }
+            Some(place) => self.check_place(place),
+            None => self.new_footprint(name, None).map(|_| ()),
         }
+    }
+
+    fn check_place(&self, place: &LibraryPlace) -> Result<(), String> {
+        match place.kind {
+            LibraryKind::Module => Err(format!("{}: a module cannot be changed", place.name)),
+            _ => self.check_inside(&place.file),
+        }
+    }
+
+    /// The file of a footprint that is yet to be made, in the folder of the
+    /// one called `beside`, if it is known.
+    fn new_footprint(&self, name: &str, beside: Option<&str>) -> Result<PathBuf, String> {
+        if !is_valid_file_name(name) {
+            return Err(format!("{name:?}: not a usable footprint name"));
+        }
+        let known = beside.and_then(|name| self.places(false).find(|place| place.name == name));
+        let folder = known.and_then(|place| place.file.parent());
+        let folder = folder.or(self.footprint_folder.as_deref());
+        let folder = folder.ok_or("the project file names no folder for footprints")?;
+        let file = folder.join(format!("{name}.nva_fp"));
+        self.check_inside(&file)?;
+        Ok(file)
     }
 
     /// The file of a library that is yet to be made.
@@ -184,7 +241,7 @@ impl Document {
     /// The folder of the library or module with this name, which the links in
     /// it are relative to.
     pub fn library_folder(&self, name: &str) -> Option<&Path> {
-        let place = self.libraries.iter().find(|place| place.name == name)?;
+        let place = self.places(true).find(|place| place.name == name)?;
         place.file.parent()
     }
 
@@ -204,7 +261,7 @@ impl Document {
     ) -> Result<(), String> {
         let shown = |path: &Path, error: String| format!("{}: {error}", path.display());
         self.check_library(library)?;
-        let place = self.libraries.iter().find(|place| place.name == library);
+        let place = self.places(true).find(|place| place.name == library);
         let library = match place {
             Some(place) => {
                 // Read again, so that what was changed by hand is kept.
@@ -230,12 +287,50 @@ impl Document {
                 self.libraries.push(LibraryPlace {
                     name: library.to_string(),
                     file,
-                    is_module: false,
+                    kind: LibraryKind::Symbols,
                 });
                 new
             }
         };
         self.editor.set_library(library);
+        Ok(())
+    }
+
+    /// Writes a footprint of the project. One that is not there is made, in
+    /// the folder of the one called `beside`, from which its links lead to the
+    /// same files.
+    ///
+    /// # Errors
+    ///
+    /// Returns what to tell the user: the name cannot be used, or the file
+    /// cannot be written. It is then as it was.
+    pub fn save_footprint(
+        &mut self,
+        footprint: Footprint,
+        beside: Option<&str>,
+    ) -> Result<(), String> {
+        let name = &footprint.name;
+        self.check_footprint(name)?;
+        let shown = |path: &Path, error: String| format!("{}: {error}", path.display());
+        let place = self.places(false).find(|place| place.name == *name);
+        match place {
+            Some(place) => save_fp(&place.file, &footprint)
+                .map_err(|error| shown(&place.file, error.to_string()))?,
+            None => {
+                let file = self.new_footprint(name, beside)?;
+                let text =
+                    serialize_fp(&footprint).map_err(|error| shown(&file, error.to_string()))?;
+                (file.parent().map_or(Ok(()), std::fs::create_dir_all))
+                    .and_then(|()| write_new(&file, &text))
+                    .map_err(|error| shown(&file, error.to_string()))?;
+                self.libraries.push(LibraryPlace {
+                    name: name.clone(),
+                    file,
+                    kind: LibraryKind::Footprint,
+                });
+            }
+        }
+        self.editor.set_library_footprint(footprint);
         Ok(())
     }
 
@@ -255,23 +350,23 @@ impl Document {
     }
 }
 
-/// Where each library of a project is that has symbols.
+/// Where each library of a project is.
 fn library_places(project: &Path) -> Result<Vec<LibraryPlace>, String> {
     let mut places = Vec::new();
     for found in load_libraries(project).map_err(|error| error.to_string())? {
-        let mut add = |name, is_module| {
+        let mut add = |name, kind| {
             places.push(LibraryPlace {
                 name,
                 file: found.path.clone(),
-                is_module,
+                kind,
             });
         };
         match found.library {
-            Library::Symbols(library) => add(library.name, false),
+            Library::Symbols(library) => add(library.name, LibraryKind::Symbols),
             Library::Modules(modules) => {
-                (modules.into_iter()).for_each(|module| add(module.name, true));
+                (modules.into_iter()).for_each(|module| add(module.name, LibraryKind::Module));
             }
-            Library::Footprint(_) => {}
+            Library::Footprint(footprint) => add(footprint.name, LibraryKind::Footprint),
         }
     }
     Ok(places)

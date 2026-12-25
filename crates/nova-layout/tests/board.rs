@@ -1,0 +1,510 @@
+//! What is shown of a board, and moving what is on it.
+
+use std::collections::BTreeSet;
+
+use nova_core::{
+    Caption, Command, Contour, Drawing, Footprint, History, Id, Ink, InkShape, Keepout, Land,
+    LandKind, LandShape, Layer, Part, Plane, Point, Project, Side, Size, Text, Track, Via, Zone,
+};
+use nova_layout::{BoardEditor, BoardItem, Figure, Film, Place, Step, films_of};
+
+const MM: i64 = 1_000_000;
+
+fn mm(x: i64, y: i64) -> Point {
+    Point {
+        x: x * MM,
+        y: y * MM,
+    }
+}
+
+fn id(number: u128) -> Id {
+    Id::from_u128(number)
+}
+
+fn item(number: u128) -> BoardItem {
+    BoardItem::Object(id(number))
+}
+
+const TRACK: u128 = 1;
+const VIA: u128 = 2;
+const ZONE: u128 = 3;
+const PART: u128 = 4;
+const NOTE: u128 = 5;
+const BACK_TRACK: u128 = 6;
+const KEEPOUT: u128 = 7;
+
+/// A board of four layers, 40 by 40 millimeters, with one thing of each kind
+/// and a part `R1` at 20, 20 whose two pads are 2 mm apart from it.
+fn project() -> Project {
+    let mut project = Project::default();
+    let land = |number: &str, at, kind| Land {
+        number: number.into(),
+        kind,
+        shape: LandShape::Rect,
+        at,
+        size: Size {
+            width: MM,
+            height: MM,
+        },
+        drill: (kind == LandKind::Thru).then_some(Size {
+            width: MM / 2,
+            height: MM / 2,
+        }),
+        ..Land::default()
+    };
+    project.libraries.footprints.push(Footprint {
+        name: "TWO".into(),
+        lands: vec![
+            land("1", mm(-2, 0), LandKind::Smd),
+            land("2", mm(2, 0), LandKind::Thru),
+        ],
+        keepout: Some(Contour::rectangle(mm(-3, -1), mm(3, 1))),
+        ..Footprint::default()
+    });
+    let board = &mut project.board;
+    board.layers = 4;
+    board.outline = Some(Contour::rectangle(mm(0, 0), mm(40, 40)));
+    let track = |from, to, layer| Track {
+        from,
+        to,
+        width: MM / 4,
+        layer,
+        net: Some("SDA".into()),
+    };
+    let tracks = [
+        (id(TRACK), track(mm(5, 5), mm(10, 5), Layer::Top)),
+        (id(BACK_TRACK), track(mm(8, 2), mm(8, 9), Layer::Inner(1))),
+    ];
+    board.tracks.extend(tracks);
+    let via = Via {
+        at: mm(10, 5),
+        size: MM,
+        drill: MM / 2,
+        net: Some("SDA".into()),
+        ..Via::default()
+    };
+    board.vias.insert(id(VIA), via);
+    let zone = Zone {
+        net: Some("GND".into()),
+        layers: BTreeSet::from([Layer::Top, Layer::Inner(2)]),
+        contour: Contour::rectangle(mm(1, 1), mm(39, 39)),
+        clearance: MM / 5,
+        width: MM / 5,
+        ..Zone::default()
+    };
+    board.zones.insert(id(ZONE), zone);
+    let keepout = Keepout {
+        contour: Contour::rectangle(mm(30, 30), mm(35, 35)),
+        layers: BTreeSet::from([Layer::Bottom]),
+        ..Keepout::default()
+    };
+    board.keepouts.insert(id(KEEPOUT), keepout);
+    let part = Part {
+        footprint: Some("TWO".into()),
+        reference: "R1".into(),
+        at: mm(20, 20),
+        caption: Some(Caption {
+            at: mm(0, -3),
+            size: MM,
+            turn: 0,
+        }),
+        nets: [("1", "/amp/IN"), ("2", "GND")]
+            .map(|(land, net)| (land.to_string(), net.to_string()))
+            .into(),
+        ..Part::default()
+    };
+    board.parts.insert(id(PART), part);
+    let note = Drawing {
+        plane: Plane::Note,
+        net: None,
+        ink: Ink {
+            shape: InkShape::Line {
+                from: mm(5, 35),
+                to: mm(10, 35),
+            },
+            width: 0,
+        },
+    };
+    board.drawings.insert(id(NOTE), note);
+    project
+}
+
+/// A design with its history and the editor of its board.
+struct Desk {
+    project: Project,
+    history: History,
+    editor: BoardEditor,
+    revision: u64,
+}
+
+impl Desk {
+    /// Clicks with the tool that selects.
+    fn pick(&mut self, at: Point, add: bool) {
+        let step = self.editor.click(&self.project, at, 0, add);
+        assert_eq!(step, Ok(None));
+    }
+
+    fn new(project: Project) -> Self {
+        Desk {
+            editor: BoardEditor::new(&project, 0),
+            project,
+            history: History::default(),
+            revision: 0,
+        }
+    }
+
+    /// Does what the editor says, and returns the name of the step.
+    fn take(&mut self, step: impl FnOnce(&mut BoardEditor, &Project) -> Option<Step>) -> String {
+        let step = step(&mut self.editor, &self.project).expect("a step");
+        (self.history)
+            .execute_group(&mut self.project, step.name.clone(), step.commands)
+            .expect("commands that fit the design");
+        self.revision += 1;
+        self.editor.follow(&self.project, self.revision);
+        step.name
+    }
+
+    fn part(&self) -> &Part {
+        &self.project.board.parts[&id(PART)]
+    }
+}
+
+fn texts_on(desk: &Desk, film: Film) -> Vec<String> {
+    let marks = desk.editor.scene().on(film).iter();
+    let texts = marks.filter_map(|mark| match &mark.mark.figure {
+        Figure::Text(text) => Some(text.text.clone()),
+        _ => None,
+    });
+    texts.collect()
+}
+
+#[test]
+fn everything_is_on_its_film() {
+    let desk = Desk::new(project());
+    let scene = desk.editor.scene();
+    let items = |film: Film| -> BTreeSet<BoardItem> {
+        scene.on(film).iter().map(|mark| mark.item).collect()
+    };
+    let set = |items: &[BoardItem]| items.iter().copied().collect::<BTreeSet<_>>();
+    let top = Film::Copper(Layer::Top);
+    assert_eq!(items(top), set(&[item(TRACK), item(PART)]));
+    let inner = Film::Copper(Layer::Inner(1));
+    assert_eq!(items(inner), set(&[item(BACK_TRACK)]));
+    assert_eq!(items(Film::Thru), set(&[item(VIA), item(PART)]));
+    assert_eq!(items(Film::Drill), set(&[item(VIA), item(PART)]));
+    assert_eq!(items(Film::Zone(Layer::Top)), set(&[item(ZONE)]));
+    assert_eq!(items(Film::Zone(Layer::Inner(2))), set(&[item(ZONE)]));
+    assert_eq!(items(Film::Zone(Layer::Bottom)), set(&[]));
+    assert_eq!(items(Film::Barred(Layer::Bottom)), set(&[item(KEEPOUT)]));
+    assert_eq!(items(Film::Edge), set(&[BoardItem::Outline]));
+    assert_eq!(items(Film::Note), set(&[item(NOTE)]));
+    assert_eq!(
+        items(Film::Ink(Side::Top)),
+        set(&[BoardItem::Caption(id(PART))])
+    );
+    // The zone is filled on both of its layers.
+    assert_eq!(scene.fills.len(), 2);
+    // The pads and the tracks have no other copper of their nets to go to.
+    assert_eq!(scene.air.len(), 1, "{:?}", scene.air);
+}
+
+#[test]
+fn lands_show_their_number_and_net() {
+    let desk = Desk::new(project());
+    let mut smd = texts_on(&desk, Film::Number(Some(Layer::Top)));
+    smd.sort();
+    assert_eq!(smd, ["1", "IN"]);
+    let mut thru = texts_on(&desk, Film::Number(None));
+    thru.sort();
+    assert_eq!(thru, ["2", "GND"]);
+}
+
+#[test]
+fn a_part_without_its_footprint_still_shows() {
+    let mut project = project();
+    project.libraries.footprints.clear();
+    let desk = Desk::new(project);
+    assert_eq!(texts_on(&desk, Film::Ink(Side::Top)), ["R1", "R1"]);
+    assert_eq!(desk.editor.hit(mm(20, 20), 0), Some(item(PART)));
+}
+
+#[test]
+fn the_layer_worked_on_is_drawn_above_the_others() {
+    let mut desk = Desk::new(project());
+    let order = |editor: &BoardEditor| -> Vec<Layer> {
+        let copper = editor.films().filter_map(|film| match film {
+            Film::Copper(layer) => Some(layer),
+            _ => None,
+        });
+        copper.collect()
+    };
+    let (top, bottom) = (Layer::Top, Layer::Bottom);
+    let (one, two) = (Layer::Inner(1), Layer::Inner(2));
+    assert_eq!(order(&desk.editor), [bottom, two, one, top]);
+    desk.editor.set_layer(one);
+    assert_eq!(order(&desk.editor), [bottom, two, top, one]);
+    desk.editor.set_layer(bottom);
+    assert_eq!(order(&desk.editor), [top, one, two, bottom]);
+    // Seen from the back, what is printed there is above the copper.
+    let films = films_of([top, bottom].into_iter(), bottom);
+    let place = |film: Film| films.iter().position(|other| *other == film);
+    assert!(place(Film::Ink(Side::Bottom)) > place(Film::Copper(bottom)));
+    assert!(place(Film::Ink(Side::Top)) < place(Film::Copper(top)));
+}
+
+#[test]
+fn the_copper_worked_on_is_hit_first() {
+    let mut desk = Desk::new(project());
+    // Here two tracks cross.
+    let crossing = mm(8, 5);
+    assert_eq!(desk.editor.hit(crossing, 0), Some(item(TRACK)));
+    desk.editor.set_layer(Layer::Inner(1));
+    assert_eq!(desk.editor.hit(crossing, 0), Some(item(BACK_TRACK)));
+    // A via is above the end of a track, on every layer.
+    assert_eq!(desk.editor.hit(mm(10, 5), 0), Some(item(VIA)));
+    // A part is hit on its pads and between them, but not beside it.
+    assert_eq!(desk.editor.hit(mm(18, 20), 0), Some(item(PART)));
+    assert_eq!(desk.editor.hit(mm(20, 20), 0), Some(item(PART)));
+    assert_eq!(desk.editor.hit(mm(25, 25), 0), None);
+    let caption = Some(BoardItem::Caption(id(PART)));
+    assert_eq!(desk.editor.hit(mm(20, 17), 0), caption);
+    // An area is hit at its edge, and so is the board.
+    assert_eq!(desk.editor.hit(mm(1, 20), 0), Some(item(ZONE)));
+    assert_eq!(desk.editor.hit(mm(0, 20), 0), Some(BoardItem::Outline));
+    assert_eq!(desk.editor.hit(mm(10, 4), MM), Some(item(VIA)));
+}
+
+#[test]
+fn clicks_select_one_thing_or_add_to_the_others() {
+    let mut desk = Desk::new(project());
+    let selected = |desk: &Desk| desk.editor.selection().iter().copied().collect::<Vec<_>>();
+    desk.pick(mm(20, 20), false);
+    assert_eq!(selected(&desk), [item(PART)]);
+    desk.pick(mm(10, 5), true);
+    assert_eq!(selected(&desk), [item(VIA), item(PART)]);
+    desk.pick(mm(20, 20), true);
+    assert_eq!(selected(&desk), [item(VIA)]);
+    desk.pick(mm(25, 25), true);
+    assert_eq!(selected(&desk), [item(VIA)]);
+    desk.pick(mm(25, 25), false);
+    assert_eq!(selected(&desk), []);
+}
+
+#[test]
+fn what_is_hidden_cannot_be_hit_or_stay_selected() {
+    let mut desk = Desk::new(project());
+    desk.editor.select([item(TRACK), item(VIA)]);
+    desk.editor.show(Film::Copper(Layer::Top), false);
+    assert!(!desk.editor.is_shown(Film::Fill(Layer::Top)));
+    assert!(!desk.editor.is_shown(Film::Number(Some(Layer::Top))));
+    assert_eq!(desk.editor.selection(), &BTreeSet::from([item(VIA)]));
+    assert_eq!(desk.editor.hit(mm(6, 5), 0), None);
+    let all = desk.editor.hit_box(mm(-1, -1), mm(41, 41));
+    assert!(!all.contains(&item(TRACK)));
+    // The zone is still seen on its other layer, and the part by its hole.
+    assert!(all.contains(&item(ZONE)) && all.contains(&item(PART)));
+    // Working on a layer shows it.
+    desk.editor.set_layer(Layer::Top);
+    assert!(desk.editor.is_shown(Film::Copper(Layer::Top)));
+}
+
+#[test]
+fn a_box_takes_what_is_inside_or_what_it_touches() {
+    let desk = Desk::new(project());
+    let (a, b) = (mm(4, 4), mm(9, 6));
+    assert_eq!(desk.editor.hit_box(a, b), []);
+    let mut touched = desk.editor.hit_box(b, a);
+    touched.sort();
+    // The zone is around the box, which counts as touching its rectangle.
+    assert_eq!(
+        touched,
+        [
+            BoardItem::Outline,
+            item(TRACK),
+            item(ZONE),
+            item(BACK_TRACK)
+        ]
+    );
+    assert_eq!(desk.editor.hit_box(a, mm(11, 6)), [item(TRACK), item(VIA)]);
+}
+
+#[test]
+fn moving_goes_by_steps_of_the_grid() {
+    let mut desk = Desk::new(project());
+    desk.editor.select([item(PART)]);
+    desk.editor.set_grid(MM);
+    let by = Point {
+        x: 2 * MM + 10,
+        y: -400_000,
+    };
+    let name = desk.take(|editor, project| editor.move_selection(project, by));
+    assert_eq!(name, "Move R1");
+    assert_eq!(desk.part().at, mm(22, 20));
+    // What was moved stays selected, and less than half a step is none.
+    assert_eq!(desk.editor.selection().len(), 1);
+    let by = Point { x: 400_000, y: 0 };
+    assert_eq!(desk.editor.move_selection(&desk.project, by), None);
+
+    desk.editor.select([item(TRACK), item(VIA)]);
+    let name = desk.take(|editor, project| editor.move_selection(project, mm(0, 3)));
+    assert_eq!(name, "Move 2 items");
+    assert_eq!(desk.project.board.tracks[&id(TRACK)].from, mm(5, 8));
+    assert_eq!(desk.project.board.vias[&id(VIA)].at, mm(10, 8));
+    assert_eq!(desk.project.board.tracks[&id(BACK_TRACK)].from, mm(8, 2));
+}
+
+#[test]
+fn four_turns_lead_back() {
+    let mut desk = Desk::new(project());
+    let before = desk.project.board.clone();
+    let everything: Vec<BoardItem> = desk.editor.hit_box(mm(-1, -1), mm(41, 41));
+    desk.editor.select(everything);
+    assert_eq!(desk.editor.selection().len(), 9);
+    desk.take(BoardEditor::rotate);
+    assert_eq!(desk.part().turn, 90_000);
+    assert_ne!(desk.project.board, before);
+    for _ in 0..3 {
+        desk.take(BoardEditor::rotate);
+    }
+    assert_eq!(desk.project.board, before);
+    // A part alone turns about its origin.
+    desk.editor.select([item(PART)]);
+    let name = desk.take(BoardEditor::rotate);
+    assert_eq!(name, "Rotate R1");
+    assert_eq!((desk.part().at, desk.part().turn), (mm(20, 20), 90_000));
+}
+
+#[test]
+fn flipping_changes_the_side_and_the_layers() {
+    let mut desk = Desk::new(project());
+    let before = desk.project.board.clone();
+    desk.editor
+        .select([item(PART), item(TRACK), item(BACK_TRACK), item(ZONE)]);
+    // The same middle is kept for the way back.
+    desk.take(BoardEditor::flip);
+    let board = &desk.project.board;
+    assert_eq!(board.parts[&id(PART)].side, Side::Bottom);
+    assert_eq!(board.tracks[&id(TRACK)].layer, Layer::Bottom);
+    assert_eq!(board.tracks[&id(BACK_TRACK)].layer, Layer::Inner(2));
+    let layers = BTreeSet::from([Layer::Inner(1), Layer::Bottom]);
+    assert_eq!(board.zones[&id(ZONE)].layers, layers);
+    desk.take(BoardEditor::flip);
+    assert_eq!(desk.project.board, before);
+}
+
+#[test]
+fn the_pads_of_a_flipped_part_are_where_its_picture_was_mirrored() {
+    let mut desk = Desk::new(project());
+    let pads = |desk: &Desk| -> Vec<Point> {
+        let place = Place::from(desk.part());
+        [mm(-2, 0), mm(2, 1)].map(|at| place.point(at)).into()
+    };
+    desk.project.board.parts.get_mut(&id(PART)).unwrap().turn = 90_000;
+    desk.editor.follow(&desk.project, 99);
+    let before = pads(&desk);
+    desk.editor.select([item(PART)]);
+    desk.take(BoardEditor::flip);
+    let mirrored: Vec<Point> = (before.iter())
+        .map(|point| Point {
+            x: 2 * mm(20, 0).x - point.x,
+            y: point.y,
+        })
+        .collect();
+    assert_eq!(pads(&desk), mirrored);
+}
+
+#[test]
+fn a_reference_goes_where_it_is_moved_to() {
+    let caption = BoardItem::Caption(id(PART));
+    for side in [Side::Top, Side::Bottom] {
+        let mut project = project();
+        let part = project.board.parts.get_mut(&id(PART)).unwrap();
+        (part.turn, part.side) = (270_000, side);
+        let mut desk = Desk::new(project);
+        let place = |desk: &Desk| {
+            let at = desk.part().caption.unwrap().at;
+            Place::from(desk.part()).point(at)
+        };
+        let before = place(&desk);
+        desk.editor.select([caption]);
+        let name = desk.take(|editor, project| editor.move_selection(project, mm(4, 1)));
+        assert_eq!(name, "Move reference R1");
+        let after = Point {
+            x: before.x + 4 * MM,
+            y: before.y + MM,
+        };
+        assert_eq!(place(&desk), after);
+        assert_eq!(desk.part().at, mm(20, 20));
+        // Its letters turn counter-clockwise as seen from the front.
+        let turn = |desk: &Desk| {
+            let marks = desk.editor.scene().on(Film::Ink(side)).iter();
+            let mut text = marks.filter_map(|mark| match &mark.mark.figure {
+                Figure::Text(text) => Some(text.clone()),
+                _ => None,
+            });
+            let Text { turn, .. } = text.next_back().unwrap();
+            turn
+        };
+        let first = turn(&desk);
+        desk.take(BoardEditor::rotate);
+        assert_eq!((turn(&desk) + 360_000 - first) % 180_000, 90_000);
+    }
+}
+
+#[test]
+fn references_go_with_their_parts() {
+    let mut desk = Desk::new(project());
+    let caption = BoardItem::Caption(id(PART));
+    desk.editor.select([item(PART), caption]);
+    let name = desk.take(|editor, project| editor.move_selection(project, mm(1, 0)));
+    assert_eq!(name, "Move R1");
+    assert_eq!(desk.part().caption.unwrap().at, mm(0, -3));
+    // Taking away only the reference leaves the part.
+    desk.editor.select([caption]);
+    let name = desk.take(|editor, project| editor.delete_selection(project));
+    assert_eq!(name, "Delete reference R1");
+    assert_eq!(desk.part().caption, None);
+    assert!(desk.editor.selection().is_empty());
+    desk.editor.select([item(PART), BoardItem::Outline]);
+    let name = desk.take(|editor, project| editor.delete_selection(project));
+    assert_eq!(name, "Delete 2 items");
+    assert!(desk.project.board.parts.is_empty() && desk.project.board.outline.is_none());
+    assert_eq!(desk.editor.delete_selection(&desk.project), None);
+}
+
+#[test]
+fn the_editor_follows_the_design() {
+    let mut desk = Desk::new(project());
+    desk.editor.set_layer(Layer::Inner(2));
+    desk.editor.select([item(VIA)]);
+    (desk.history)
+        .execute_group(
+            &mut desk.project,
+            "Two layers",
+            vec![Command::SetLayers(2), Command::Remove(id(VIA))],
+        )
+        .unwrap();
+    // The same state is not looked at twice.
+    desk.editor.follow(&desk.project, 0);
+    assert_eq!(desk.editor.layers().len(), 4);
+    desk.editor.follow(&desk.project, 1);
+    assert_eq!(desk.editor.layers(), [Layer::Top, Layer::Bottom]);
+    assert_eq!(desk.editor.layer(), Layer::Top);
+    assert!(desk.editor.selection().is_empty());
+}
+
+#[test]
+fn the_values_of_an_item_are_set_in_a_step() {
+    let mut project = project();
+    let editor = BoardEditor::new(&project, 0);
+    let track = Track {
+        width: MM,
+        ..project.board.tracks[&id(TRACK)].clone()
+    };
+    let command = Command::Replace(id(TRACK), nova_core::Object::Track(track));
+    let step = editor.set(&project, item(TRACK), command.clone()).unwrap();
+    assert_eq!(step.name, "Change track SDA");
+    (History::default().execute_group(&mut project, step.name, step.commands)).unwrap();
+    assert_eq!(project.board.tracks[&id(TRACK)].width, MM);
+    assert_eq!(editor.set(&project, item(999), command), None);
+}

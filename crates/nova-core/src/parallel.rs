@@ -9,11 +9,16 @@ use std::{panic, thread};
 ///
 /// Starting a thread takes time, so give a small `most` for little work. Below
 /// 2, everything is done on the calling thread.
-pub(crate) fn map<T: Sync, R: Send>(
-    items: &[T],
-    most: usize,
-    f: impl Fn(&T) -> R + Sync,
-) -> Vec<R> {
+///
+/// # Examples
+///
+/// ```
+/// use nova_core::parallel;
+///
+/// let squares = parallel::map(&[1, 2, 3], usize::MAX, |number| number * number);
+/// assert_eq!(squares, [1, 4, 9]);
+/// ```
+pub fn map<T: Sync, R: Send>(items: &[T], most: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let most = most.min(items.len());
     if most < 2 {
         return items.iter().map(f).collect();

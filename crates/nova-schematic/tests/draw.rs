@@ -1,8 +1,8 @@
 use nova_core::{
-    Direction, Entry, Id, Label, LabelKind, NoConnect, Pin, PinKind, PlacedSymbol, Point, Project,
-    Shape, SymbolInfo, SymbolLibrary, Wire,
+    Align, Contour, Direction, Entry, Id, Label, LabelKind, NoConnect, Pin, PinKind, PlacedSymbol,
+    Point, Project, Shape, SymbolInfo, SymbolLibrary, Text, Wire,
 };
-use nova_schematic::{Figure, Item, Layer, draw, to_pdf, to_svg};
+use nova_schematic::{Anchor, Drawing, Figure, Item, Layer, draw, to_pdf, to_svg};
 
 const MM: i64 = 1_000_000;
 
@@ -117,6 +117,105 @@ fn a_symbol_shows_its_reference_value_and_pins() {
     let items = draw(&project).items;
     assert_eq!(texts(&items), ["1", "A", "J1", "in"]);
     assert!(items.iter().all(|item| item.id == Some(Id::from_u128(1))));
+}
+
+/// A symbol with one of every shape that is not a line, a quarter turned.
+fn shapes_of_a_turned_symbol() -> Drawing {
+    let mut project = project();
+    let symbol = SymbolInfo {
+        name: "Q".into(),
+        shapes: vec![
+            Shape::Arc {
+                from: at(1, 0),
+                over: Point {
+                    x: 707_107,
+                    y: 707_107,
+                },
+                to: at(0, 1),
+            },
+            Shape::Circle {
+                at: at(2, 0),
+                radius: MM,
+                filled: true,
+            },
+            Shape::Polygon {
+                contour: Contour::polygon([at(0, 0), at(3, 0), at(0, 2)]),
+                filled: true,
+            },
+            Shape::Text(Text {
+                text: "NPN".into(),
+                at: at(4, 0),
+                align: Align::Left,
+                size: MM,
+                turn: 0,
+            }),
+        ],
+        ..SymbolInfo::default()
+    };
+    (project.libraries.symbols[0].entries).push(Entry::Symbol(symbol));
+    place(&mut project, 1, "basic/Q", 90_000, false);
+    draw(&project)
+}
+
+#[test]
+fn curves_and_texts_follow_the_turn_of_their_symbol() {
+    let drawing = shapes_of_a_turned_symbol();
+    let body: Vec<&Figure> = (drawing.items.iter())
+        .filter(|item| item.layer == Layer::Symbol)
+        .map(|item| &item.figure)
+        .collect();
+    let [arc, circle, triangle, text] = body[..] else {
+        panic!("{body:?}");
+    };
+    // What was right of the middle is above it now.
+    let Figure::Path { points, .. } = arc else {
+        panic!("{arc:?}");
+    };
+    assert_eq!((points[0], points[8]), (at(10, 9), at(11, 10)));
+    let circled = Figure::Circle {
+        center: at(10, 8),
+        radius: MM,
+        filled: true,
+    };
+    assert_eq!(*circle, circled);
+    let pointed = Figure::Path {
+        points: vec![at(10, 10), at(10, 7), at(12, 10)],
+        closed: true,
+        filled: true,
+    };
+    assert_eq!(*triangle, pointed);
+    // The letters stand on a line that leads up, beside the point.
+    let written = Figure::Text {
+        at: Point {
+            x: 10 * MM + MM / 2,
+            y: 6 * MM,
+        },
+        text: "NPN".into(),
+        size: 1_428_571,
+        anchor: Anchor::Start,
+        turn: 90_000,
+    };
+    assert_eq!(*text, written);
+    let (low, high) = text.bounds();
+    assert!(high.y == 6 * MM && low.y < 5 * MM, "{low:?} {high:?}");
+    assert!(high.x - low.x < 2 * MM + MM / 2, "{low:?} {high:?}");
+}
+
+#[test]
+fn curves_and_turned_texts_are_exported() {
+    let drawing = shapes_of_a_turned_symbol();
+    let svg = to_svg(&drawing);
+    assert!(svg.contains("<polyline points=\"10,9 "), "{svg}");
+    let triangle = "<polygon points=\"10,10 10,7 12,10\" stroke=\"#8a1c1c\" fill=\"#8a1c1c\"/>";
+    assert!(svg.contains(triangle), "{svg}");
+    assert!(svg.contains("transform=\"rotate(-90 10.5 6)\""), "{svg}");
+    let pdf = to_pdf(&drawing);
+    assert!(
+        pdf.contains("BT /F1 4.05 Tf 0.0000 1.0000 -1.0000 0.0000 "),
+        "{pdf}"
+    );
+    // The triangle is closed, filled and has an edge.
+    assert_eq!(pdf.matches(" l b\n").count(), 1, "{pdf}");
 }
 
 #[test]

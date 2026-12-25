@@ -56,6 +56,7 @@ impl Buses {
             Reach::Global => name.to_string(),
             _ => scoped(scope, name),
         };
+        room.take(1, scope.len())?;
         match self.members(text, room)? {
             Some(members) => {
                 room.take(members.len(), scope.len())?;
@@ -142,7 +143,11 @@ impl Buses {
     }
 
     /// Adds which names are one net because their buses are joined.
-    pub(super) fn finish(self, same_nets: &mut Vec<[NetName; 2]>) {
+    pub(super) fn finish(
+        self,
+        same_nets: &mut Vec<[NetName; 2]>,
+        room: &mut Room,
+    ) -> Result<(), &'static str> {
         // The wires are numbered first, then the names.
         let first_name = self.wires.len();
         let mut groups = Groups::new(first_name + self.names.len());
@@ -170,10 +175,12 @@ impl Buses {
                     false => first.get(place),
                 };
                 if let Some(other) = other {
+                    room.take_texts([other.0.as_str(), &member.0])?;
                     same_nets.push([other.clone(), member.clone()]);
                 }
             }
         }
+        Ok(())
     }
 }
 

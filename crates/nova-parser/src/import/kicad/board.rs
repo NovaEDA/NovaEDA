@@ -1,96 +1,56 @@
-//! Reading `.kicad_pcb` boards and `.kicad_mod` footprints.
+//! Reading `.kicad_pcb` boards.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use nova_core::{Board, Footprint, Id, Land, LandKind, LandShape, Part, Side, Size};
-
-use super::{children, find, list, number, outlines, pair, word};
-use crate::import::build::board::{Footprints, add_ink, add_tracks, area_around, outline, turned};
-use crate::import::build::{
-    BOARD_DRAWING, BOARD_TEXT, HOLE, INNER_TRACK, Ids, Notes, PADS_ON_BOTH_SIDES, VIA, ZONE, clean,
-    clean_number, length, millidegrees, point,
+use nova_core::{
+    Barred, Board, Drawing, Ink, InkShape, Joint, Keepout, Layer, Part, Plane, Side, Track, Via,
+    Zone,
 };
-use crate::import::curves::Spot;
-use crate::parser::sexpr::{self, FileError, Node, ParseError};
 
-/// The name of a footprint without that of its library.
-pub(super) fn short_name(full_name: &str) -> String {
-    let name = full_name
-        .split_once(':')
-        .map_or(full_name, |(_, name)| name);
-    clean(name).replace('/', "_")
-}
+use super::footprints::{Seen, angle, footprint, layer, pen, short_name};
+use super::names::board_net_name;
+use super::{children, curve, effects, find, is_filled, list, number, pair, rules, word};
+use crate::import::build::board::{Footprints, add_tracks, caption, cut};
+use crate::import::build::{
+    EMPTY_ZONE, Ids, MASK_DRAWING, Notes, ODD_DRAWING, clean, clean_number, length, point,
+};
+use crate::import::curves::{self, Curve};
+use crate::parser::sexpr::{self, FileError, Node, ParseError, Value};
 
-/// Reads a board. Returns its parts with the paths of the symbols they stand
-/// for, such as `/<sheet>/<symbol>`.
+/// Reads a board, whose rules are those of its project so far. Returns its
+/// parts with the paths of the symbols they stand for, such as
+/// `/<sheet>/<symbol>`.
 pub(super) fn read(
     text: &str,
     board: &mut Board,
     footprints: &mut Footprints,
     notes: &mut Notes,
-) -> Result<HashMap<Id, String>, FileError> {
+) -> Result<HashMap<nova_core::Id, String>, FileError> {
     let root = sexpr::parse(text)?;
     let Some(("kicad_pcb", items)) = list(&root) else {
         return Err(root.error("this is not a KiCad board").into());
     };
-    let mut ids = Ids::default();
-    let mut paths = HashMap::new();
-    let mut edges: Vec<Vec<Spot>> = Vec::new();
+    let nets = children(items, "net").filter_map(|(_, rest)| match rest {
+        [number, name, ..] => Some((word(number)?, word(name)?)),
+        _ => None,
+    });
+    let mut reader = Reader {
+        nets: nets.collect(),
+        board,
+        footprints,
+        notes,
+        ids: Ids::default(),
+        edges: Vec::new(),
+        paths: HashMap::new(),
+    };
+    reader.set_up(items)?;
     for node in items {
-        let Some((name, items)) = list(node) else {
-            continue;
-        };
-        match name {
-            "footprint" | "module" => {
-                let (part, path) = placed(node, items, footprints, notes)?;
-                let id = ids.take(id_of(items));
-                paths.extend(path.map(|path| (id, path)));
-                board.parts.insert(id, part);
-            }
-            "segment" => {
-                let ends = vec![pair(node, items, "start")?, pair(node, items, "end")?];
-                add_track(node, items, ends, board, &mut ids, notes)?;
-            }
-            "arc" => {
-                if let Some(ends) = outlines(node, name, items)? {
-                    add_track(node, items, ends, board, &mut ids, notes)?;
-                }
-            }
-            "via" => notes.left_out(VIA),
-            "zone" => notes.left_out(ZONE),
-            "gr_text" | "gr_text_box" | "table" => {
-                notes.left_out(BOARD_TEXT);
-            }
-            "dimension" | "image" => {
-                notes.left_out(("picture or dimension", "a Nova board has none"));
-            }
-            _ => {
-                let Some(kind) = name.strip_prefix("gr_") else {
-                    continue;
-                };
-                if layer(items) != Some("Edge.Cuts") {
-                    notes.left_out(BOARD_DRAWING);
-                } else if let Some(spots) = outlines(node, kind, items)? {
-                    edges.push(spots);
-                }
-            }
+        if let Some((name, items)) = list(node) {
+            reader.add(node, name, items)?;
         }
     }
-    board.outline = outline(&edges, notes);
-    Ok(paths)
-}
-
-/// Reads the footprint `name` from the text of a `.kicad_mod` file.
-pub(super) fn read_footprint(
-    text: &str,
-    name: String,
-    notes: &mut Notes,
-) -> Result<Footprint, FileError> {
-    let root = sexpr::parse(text)?;
-    let Some(("footprint" | "module", items)) = list(&root) else {
-        return Err(root.error("this is not a KiCad footprint").into());
-    };
-    Ok(footprint(name, items, Side::Top, 0, notes)?)
+    cut(reader.board, &mut reader.ids, &reader.edges, reader.notes);
+    Ok(reader.paths)
 }
 
 /// The ID of a thing, which had another name before KiCad 8.
@@ -100,231 +60,375 @@ pub(super) fn id_of<'b>(items: &'b [Node]) -> Option<&'b str> {
         .and_then(|rest| word(rest.first()?))
 }
 
-fn layer<'b>(items: &'b [Node]) -> Option<&'b str> {
-    find(items, "layer").and_then(|rest| word(rest.first()?))
+/// A layer of copper, such as `In1.Cu`.
+fn copper(name: &str) -> Option<Layer> {
+    match name {
+        "F.Cu" => Some(Layer::Top),
+        "B.Cu" => Some(Layer::Bottom),
+        _ => {
+            let number = name.strip_prefix("In")?.strip_suffix(".Cu")?;
+            let number = number.parse().ok()?;
+            (1..Board::MOST_LAYERS - 1)
+                .contains(&number)
+                .then_some(Layer::Inner(number))
+        }
+    }
 }
 
-fn add_track(
-    node: &Node,
-    items: &[Node],
-    spots: Vec<Spot>,
-    board: &mut Board,
-    ids: &mut Ids,
-    notes: &mut Notes,
-) -> Result<(), ParseError> {
-    let side = match layer(items) {
-        Some("F.Cu") => Side::Top,
-        Some("B.Cu") => Side::Bottom,
-        _ => {
-            notes.left_out(INNER_TRACK);
+/// Where a thing on this layer is drawn on a Nova board, if it has a place.
+fn plane(name: &str) -> Option<Plane> {
+    match name {
+        "F.SilkS" | "F.Silkscreen" => Some(Plane::Ink(Side::Top)),
+        "B.SilkS" | "B.Silkscreen" => Some(Plane::Ink(Side::Bottom)),
+        "F.Mask" | "B.Mask" | "F.Paste" | "B.Paste" | "F.Adhes" | "B.Adhes" => None,
+        _ => Some(copper(name).map_or(Plane::Note, Plane::Copper)),
+    }
+}
+
+/// The length that follows `name`, if there is one.
+fn measure(items: &[Node], name: &'static str) -> Result<Option<i64>, ParseError> {
+    let first = find(items, name).and_then(<[Node]>::first);
+    Ok(first.map(number).transpose()?.map(length))
+}
+
+struct Reader<'a> {
+    /// The names of the nets by their numbers.
+    nets: HashMap<&'a str, &'a str>,
+    board: &'a mut Board,
+    footprints: &'a mut Footprints,
+    notes: &'a mut Notes,
+    ids: Ids,
+    /// The lines at the edge of the board.
+    edges: Vec<Curve>,
+    paths: HashMap<nova_core::Id, String>,
+}
+
+impl Reader<'_> {
+    /// Reads what the board says about itself.
+    fn set_up(&mut self, items: &[Node]) -> Result<(), ParseError> {
+        let layers = find(items, "layers").unwrap_or_default().iter();
+        let names = layers.filter_map(|node| word(list(node)?.1.first()?));
+        let count = names.filter(|name| copper(name).is_some()).count();
+        self.board.layers = u8::try_from(count)
+            .unwrap_or(Board::MOST_LAYERS)
+            .clamp(Board::LEAST_LAYERS, Board::MOST_LAYERS);
+        if let Some(setup) = find(items, "setup") {
+            let mask = measure(setup, "pad_to_mask_clearance")?;
+            self.board.rules.limits.mask = mask.unwrap_or_default().max(0);
+        }
+        let classes = children(items, "net_class");
+        rules::add_classes(classes.map(|(_, items)| items), &mut self.board.rules)
+    }
+
+    fn add(&mut self, node: &Node, name: &str, items: &[Node]) -> Result<(), ParseError> {
+        match name {
+            "footprint" | "module" => self.part(node, items),
+            "segment" => {
+                let ends = vec![pair(node, items, "start")?, pair(node, items, "end")?];
+                self.track(node, items, &Curve::Open(ends))
+            }
+            "arc" => match curve(node, name, items)? {
+                Some(arc) => self.track(node, items, &arc),
+                None => Ok(()),
+            },
+            "via" => self.via(node, items),
+            "zone" => self.zone(node, items, false),
+            "gr_text_box" | "table" | "dimension" | "image" => {
+                self.notes.left_out(ODD_DRAWING);
+                Ok(())
+            }
+            _ => match name.strip_prefix("gr_") {
+                Some(kind) => self.drawing(node, kind, items),
+                None => Ok(()),
+            },
+        }
+    }
+
+    /// The net that `(net 1)`, `(net 1 "GND")` or `(net "GND")` stands for.
+    fn net(&mut self, node: &Node, items: &[Node]) -> Result<Option<String>, ParseError> {
+        let name = match find(items, "net").unwrap_or_default() {
+            [_, name, ..] => word(name),
+            [one] => match &one.value {
+                Value::Str(name) => Some(&**name),
+                Value::Atom(number) => self.nets.get(&**number).copied(),
+                Value::List(_) => None,
+            },
+            [] => None,
+        };
+        // A pin that is not connected has a net for itself in KiCad.
+        let is_net = |name: &&str| !name.is_empty() && !name.starts_with("unconnected-(");
+        let Some(name) = name.filter(is_net) else {
+            return Ok(None);
+        };
+        (self.footprints.room.take_texts([name])).map_err(|why| node.error(why))?;
+        Ok(Some(board_net_name(name)))
+    }
+
+    /// The layers of copper that a thing is on.
+    fn layers(&mut self, items: &[Node]) -> BTreeSet<Layer> {
+        let names = find(items, "layers").or_else(|| find(items, "layer"));
+        let mut layers = BTreeSet::new();
+        for name in names.unwrap_or_default().iter().filter_map(word) {
+            match name {
+                "*.Cu" => layers.extend(self.board.copper()),
+                "F&B.Cu" => layers.extend([Layer::Top, Layer::Bottom]),
+                _ => layers.extend(copper(name)),
+            }
+        }
+        // A file that does not list its layers still has those it uses.
+        for layer in &layers {
+            if let Layer::Inner(number) = layer {
+                self.board.layers = self.board.layers.max(number + 2);
+            }
+        }
+        layers
+    }
+
+    fn track(&mut self, node: &Node, items: &[Node], curve: &Curve) -> Result<(), ParseError> {
+        let Some(layer) = self.layers(items).pop_first() else {
+            return Err(node.error("a track needs a layer of copper"));
+        };
+        let Some(width) = measure(items, "width")? else {
+            return Err(node.error("a track needs `width`"));
+        };
+        if width <= 0 {
+            return Err(node.error("a track must have a width"));
+        }
+        let net = self.net(node, items)?;
+        // An arc becomes many tracks.
+        let copies = curve.points().len();
+        let size = size_of::<Track>() + net.as_ref().map_or(0, String::len);
+        (self.footprints.room.take(copies, size)).map_err(|why| node.error(why))?;
+        let track = Track {
+            width,
+            layer,
+            net,
+            ..Track::default()
+        };
+        add_tracks(self.board, &mut self.ids, curve, &track, id_of(items));
+        Ok(())
+    }
+
+    fn via(&mut self, node: &Node, items: &[Node]) -> Result<(), ParseError> {
+        let net = self.net(node, items)?;
+        let usual = self.board.rules.sizes_of(net.as_deref());
+        let size = |name, usual| {
+            let size = measure(items, name)?;
+            Ok::<_, ParseError>(size.filter(|size| *size > 0).unwrap_or(usual))
+        };
+        let (size, drill) = (size("size", usual.via)?, size("drill", usual.drill)?);
+        let layers = self.layers(items);
+        let (from, to) = match (layers.first(), layers.last()) {
+            (Some(from), Some(to)) if from != to => (*from, *to),
+            _ => (Layer::Top, Layer::Bottom),
+        };
+        let via = Via {
+            at: point(pair(node, items, "at")?),
+            size,
+            drill,
+            from,
+            to,
+            net,
+        };
+        self.board.vias.insert(self.ids.take(id_of(items)), via);
+        Ok(())
+    }
+
+    /// Reads a zone, which can be one of a part.
+    fn zone(&mut self, node: &Node, items: &[Node], of_part: bool) -> Result<(), ParseError> {
+        let attributes = find(items, "attr").unwrap_or_default();
+        if find(attributes, "teardrop").is_some() {
+            self.notes.left_out(("teardrop", "Nova has none"));
             return Ok(());
         }
-    };
-    let width = match find(items, "width") {
-        Some([width, ..]) => length(number(width)?),
-        _ => return Err(node.error("a track needs `width`")),
-    };
-    if width <= 0 {
-        return Err(node.error("a track must have a width"));
+        let layers = self.layers(items);
+        let mut contours = Vec::new();
+        for (node, items) in children(items, "polygon") {
+            let contour = curve(node, "poly", items)?.and_then(|curve| curve.contour());
+            contours.extend(contour);
+        }
+        // The others are holes in the first one.
+        let mut contours = contours.into_iter().filter(|_| !layers.is_empty());
+        let Some(mut contour) = contours.next() else {
+            self.notes.left_out(EMPTY_ZONE);
+            return Ok(());
+        };
+        contours.for_each(|hole| contour.cut_out(&hole));
+        let id = id_of(items);
+        if let Some(keepout) = find(items, "keepout") {
+            let barred = [
+                ("tracks", Barred::Tracks),
+                ("vias", Barred::Vias),
+                ("pads", Barred::Lands),
+                ("copperpour", Barred::Fill),
+                ("footprints", Barred::Parts),
+            ];
+            let is_barred = |name| {
+                let rule = find(keepout, name).and_then(<[Node]>::first);
+                rule.and_then(word) == Some("not_allowed")
+            };
+            // That of a part bars all others, but would bar the part as well.
+            let barred = (barred.into_iter())
+                .filter(|(name, barred)| is_barred(name) && !(of_part && *barred == Barred::Parts));
+            let keepout = Keepout {
+                contour,
+                layers,
+                barred: barred.map(|(_, barred)| barred).collect(),
+            };
+            // One that bars nothing only marks a place.
+            if !keepout.barred.is_empty() {
+                self.board.keepouts.insert(self.ids.take(id), keepout);
+            }
+            return Ok(());
+        }
+
+        let connect = find(items, "connect_pads").unwrap_or_default();
+        let fill = find(items, "fill").unwrap_or_default();
+        let gap = measure(fill, "thermal_gap")?.unwrap_or(500_000);
+        let spoke = measure(fill, "thermal_bridge_width")?.unwrap_or(500_000);
+        let joint = match connect.first().and_then(word) {
+            Some("yes") => Joint::Solid,
+            Some("no") => Joint::Apart,
+            _ if gap <= 0 => Joint::Solid,
+            _ if spoke <= 0 => Joint::Apart,
+            _ => Joint::Thermal { gap, spoke },
+        };
+        let rank = find(items, "priority").and_then(|rest| word(rest.first()?)?.parse().ok());
+        let zone = Zone {
+            net: self.net(node, items)?,
+            layers,
+            contour,
+            clearance: measure(connect, "clearance")?.unwrap_or_default().max(0),
+            width: measure(items, "min_thickness")?.unwrap_or(250_000).max(1),
+            joint,
+            rank: rank.unwrap_or_default(),
+        };
+        self.board.zones.insert(self.ids.take(id), zone);
+        Ok(())
     }
-    add_tracks(board, ids, &spots, width, side, id_of(items));
-    Ok(())
-}
 
-/// Reads a footprint that is on a board, and the path of its symbol.
-fn placed(
-    node: &Node,
-    items: &[Node],
-    footprints: &mut Footprints,
-    notes: &mut Notes,
-) -> Result<(Part, Option<String>), ParseError> {
-    let full_name = items.first().and_then(word).unwrap_or_default();
-    let side = match layer(items) {
-        Some("B.Cu") => Side::Bottom,
-        _ => Side::Top,
-    };
-    let at = pair(node, items, "at")?;
-    let angle = match find(items, "at") {
-        Some([_, _, angle, ..]) => millidegrees(number(angle)?),
-        _ => 0,
-    };
-    let footprint = footprint(short_name(full_name), items, side, angle, notes)?;
-
-    let property = children(items, "property").find_map(|(_, rest)| match rest {
-        [name, value, ..] if word(name) == Some("Reference") => word(value),
-        _ => None,
-    });
-    // Before KiCad 8 the reference was a text of the drawing.
-    let text = || {
-        children(items, "fp_text").find_map(|(_, rest)| match rest {
-            [name, value, ..] if word(name) == Some("reference") => word(value),
+    /// Reads a `gr_…` thing: a line at the edge of the board, or a drawing.
+    fn drawing(&mut self, node: &Node, kind: &str, items: &[Node]) -> Result<(), ParseError> {
+        let name = layer(items).unwrap_or_default();
+        if name == "Edge.Cuts" {
+            self.edges.extend(curve(node, kind, items)?);
+            return Ok(());
+        }
+        let Some(plane) = plane(name) else {
+            self.notes.left_out(MASK_DRAWING);
+            return Ok(());
+        };
+        let mut inks: Vec<Ink> = Vec::new();
+        if kind == "text" {
+            let effects = effects(items)?;
+            let says = items.first().and_then(word).unwrap_or_default();
+            let at = pair(node, items, "at")?;
+            let text = curves::text(says, at, effects.align, effects.size, angle(items)?);
+            inks.extend(text.map(|text| Ink {
+                shape: InkShape::Text(text),
+                width: length(effects.pen).max(1),
+            }));
+        } else if let Some(curve) = curve(node, kind, items)? {
+            curve.add_ink(pen(items)?, is_filled(kind, items), &mut inks);
+        }
+        let net = match plane {
+            Plane::Copper(_) => {
+                self.layers(items);
+                self.net(node, items)?
+            }
             _ => None,
-        })
-    };
-    let part = Part {
-        symbol: None,
-        footprint: Some(footprints.add(full_name, footprint)),
-        reference: clean(property.or_else(text).unwrap_or_default()),
-        at: point(at),
-        // On the back KiCad mirrors top to bottom and Nova left to right,
-        // which is half a turn apart.
-        turn: match side {
-            Side::Top => angle,
-            Side::Bottom => (angle + 180_000) % 360_000,
-        },
-        side,
-    };
-    let path = find(items, "path").and_then(|rest| word(rest.first()?));
-    Ok((part, path.map(str::to_string)))
-}
-
-/// Reads the drawing of a footprint as it is seen from its own side. On a
-/// board the angles of the pads include that of the footprint, `angle`.
-fn footprint(
-    name: String,
-    items: &[Node],
-    side: Side,
-    angle: u32,
-    notes: &mut Notes,
-) -> Result<Footprint, ParseError> {
-    // On the back everything is mirrored top to bottom.
-    let own = |(x, y): Spot| match side {
-        Side::Top => (x, y),
-        Side::Bottom => (x, -y),
-    };
-    let (silk, courtyard) = match side {
-        Side::Top => ("F.SilkS", "F.CrtYd"),
-        Side::Bottom => ("B.SilkS", "B.CrtYd"),
-    };
-    let about = find(items, "descr").and_then(|rest| word(rest.first()?));
-    let mut footprint = Footprint {
-        name,
-        about: about.map(clean).filter(|about| !about.is_empty()),
-        lands: Vec::new(),
-        ink: Vec::new(),
-        keepout: None,
-        solid: None,
-    };
-    let mut around: Vec<Spot> = Vec::new();
-    for node in items {
-        let Some((name, items)) = list(node) else {
-            continue;
         };
-        if name == "pad" {
-            footprint
-                .lands
-                .extend(land(node, items, side, angle, notes)?);
-            continue;
+        let mut wanted = id_of(items);
+        let size = size_of::<Drawing>() + net.as_ref().map_or(0, String::len);
+        (self.footprints.room.take(inks.len(), size)).map_err(|why| node.error(why))?;
+        for ink in inks {
+            let net = net.clone();
+            let drawing = Drawing { plane, net, ink };
+            (self.board.drawings).insert(self.ids.take(wanted.take()), drawing);
         }
-        let Some(kind) = name.strip_prefix("fp_") else {
-            continue;
-        };
-        let layer = layer(items);
-        if layer != Some(silk) && layer != Some(courtyard) {
-            continue;
-        }
-        let Some(spots) = outlines(node, kind, items)? else {
-            continue;
-        };
-        if layer == Some(courtyard) {
-            around.extend(spots.into_iter().map(own));
-            continue;
-        }
-        let stroke = find(items, "stroke").and_then(|stroke| find(stroke, "width"));
-        let width = match stroke.or_else(|| find(items, "width")) {
-            Some([width, ..]) => length(number(width)?),
-            _ => 0,
-        };
-        let spots: Vec<Spot> = spots.into_iter().map(own).collect();
-        add_ink(&mut footprint.ink, &spots, width);
-    }
-    footprint.keepout = area_around(&around);
-    Ok(footprint)
-}
-
-/// Reads `(pad "1" smd rect (at x y angle) (size w h) (drill d) (layers …))`.
-/// Openings without copper and holes that no pin is in give `None`.
-fn land(
-    node: &Node,
-    items: &[Node],
-    side: Side,
-    angle: u32,
-    notes: &mut Notes,
-) -> Result<Option<Land>, ParseError> {
-    let mut words = items.iter().map_while(word);
-    let (number_text, kind, shape) = (words.next(), words.next(), words.next());
-    let number_text = clean_number(number_text.unwrap_or_default());
-
-    let layers = find(items, "layers").unwrap_or_default();
-    let is_on = |layer: &str| layers.iter().any(|node| word(node) == Some(layer));
-    let has_copper = layers
-        .iter()
-        .filter_map(word)
-        .any(|layer| layer.ends_with(".Cu"));
-    if kind == Some("np_thru_hole") {
-        notes.left_out(HOLE);
-        return Ok(None);
-    }
-    if !has_copper {
-        return Ok(None);
-    }
-    if number_text.is_empty() {
-        notes.left_out(("pad", "without a number they belong to no pin"));
-        return Ok(None);
+        Ok(())
     }
 
-    let (x, y) = pair(node, items, "at")?;
-    let (width, height) = pair(node, items, "size")?;
-    if width <= 0.0 || height <= 0.0 {
-        return Err(node.error("a pad must have a size"));
-    }
-    let own_angle = match find(items, "at") {
-        Some([_, _, angle, ..]) => millidegrees(number(angle)?),
-        _ => 0,
-    };
-    let size = turned((width, height), own_angle + 360_000 - angle, notes);
-    let drill = match kind {
-        Some("thru_hole") => {
-            // `(drill 0.8)` or `(drill oval 0.8 1.6)`, of which the smaller
-            // one is taken.
-            let sizes = (find(items, "drill").unwrap_or_default().iter())
-                .filter(|node| list(node).is_none())
-                .filter_map(|node| number(node).ok());
-            let drill = sizes.fold(f64::INFINITY, f64::min);
-            let drill = if drill.is_finite() { drill } else { 0.0 };
-            Some(length(drill)).filter(|drill| *drill > 0)
+    /// Reads a footprint that is on the board, and the path of its symbol.
+    fn part(&mut self, node: &Node, items: &[Node]) -> Result<(), ParseError> {
+        let full_name = items.first().and_then(word).unwrap_or_default();
+        let side = match layer(items) {
+            Some("B.Cu") => Side::Bottom,
+            _ => Side::Top,
+        };
+        let (at, angle) = (pair(node, items, "at")?, angle(items)?);
+        let seen = Seen { side, angle };
+        let name = short_name(full_name);
+        let room = &mut self.footprints.room;
+        let footprint = footprint(name, items, seen, room, self.notes)?;
+
+        let (sin, cos) = (f64::from(angle) / 1000.0).to_radians().sin_cos();
+        let mut nets = BTreeMap::new();
+        let mut reference = None;
+        for node in items {
+            let Some((name, items)) = list(node) else {
+                continue;
+            };
+            match name {
+                "pad" => {
+                    let number = clean_number(items.first().and_then(word).unwrap_or_default());
+                    if let Some(net) = self.net(node, items)?
+                        && !number.is_empty()
+                    {
+                        nets.entry(number).or_insert(net);
+                    }
+                }
+                // Its corners are where they are on the board.
+                "zone" => self.zone(node, items, true)?,
+                // Before KiCad 8 the reference was a text of the drawing.
+                "property" | "fp_text" => {
+                    let is_reference = items.first().and_then(word);
+                    let is_reference =
+                        is_reference.is_some_and(|name| name.eq_ignore_ascii_case("reference"));
+                    if is_reference && reference.is_none() {
+                        reference = Some((node, items));
+                    }
+                }
+                _ => {
+                    let kind = name.strip_prefix("fp_");
+                    if let Some(kind) = kind.filter(|_| layer(items) == Some("Edge.Cuts")) {
+                        let curve = curve(node, kind, items)?;
+                        self.edges.extend(curve.map(|curve| {
+                            curve.map(|(x, y)| (at.0 + x * cos + y * sin, at.1 - x * sin + y * cos))
+                        }));
+                    }
+                }
+            }
         }
-        _ => None,
-    };
-    let other_side = match side {
-        Side::Top => "B.Cu",
-        Side::Bottom => "F.Cu",
-    };
-    if drill.is_none() && is_on(other_side) {
-        notes.say(PADS_ON_BOTH_SIDES);
+
+        let mut part = Part {
+            footprint: Some(self.footprints.add(full_name, footprint)),
+            at: point(at),
+            // On the back KiCad mirrors top to bottom and Nova left to right,
+            // which is half a turn apart.
+            turn: match side {
+                Side::Top => angle,
+                Side::Bottom => (angle + 180_000) % 360_000,
+            },
+            side,
+            nets,
+            ..Part::default()
+        };
+        if let Some((node, items)) = reference {
+            part.reference = clean(items.get(1).and_then(word).unwrap_or_default());
+            let effects = effects(items)?;
+            let is_printed = layer(items).and_then(plane) == Some(Plane::Ink(side));
+            if is_printed && !effects.is_hidden {
+                let at = seen.spot(pair(node, items, "at")?);
+                let turn = seen.turn_of_text(items)?;
+                let text = curves::text(&part.reference, at, effects.align, effects.size, turn);
+                part.caption = text.as_ref().map(caption);
+            }
+        }
+        let id = self.ids.take(id_of(items));
+        let path = find(items, "path").and_then(|rest| word(rest.first()?));
+        self.paths.extend(path.map(|path| (id, path.to_string())));
+        self.board.parts.insert(id, part);
+        Ok(())
     }
-    if shape == Some("custom") {
-        notes.say("pads with a shape of their own became rectangles");
-    }
-    Ok(Some(Land {
-        number: number_text,
-        kind: match drill {
-            Some(_) => LandKind::Thru,
-            None => LandKind::Smd,
-        },
-        shape: match shape {
-            Some("circle") => LandShape::Circle,
-            Some("oval") => LandShape::Oval,
-            _ => LandShape::Rect,
-        },
-        at: point(match side {
-            Side::Top => (x, y),
-            Side::Bottom => (x, -y),
-        }),
-        size: Size {
-            width: length(size.0).max(1),
-            height: length(size.1).max(1),
-        },
-        drill,
-    }))
 }

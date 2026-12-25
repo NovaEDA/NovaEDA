@@ -1,77 +1,35 @@
 //! The surface on which a symbol is drawn.
 
-use eframe::egui::{self, Color32, PointerButton, Rect, Stroke};
-use nova_core::Point;
-use nova_schematic::{FINE_GRID, GRID, SymbolEditor, SymbolTool, snap};
+use std::collections::BTreeSet;
 
-use crate::app::NovaApp;
+use eframe::egui::{self, Color32, Rect, Stroke};
+use nova_core::{Pen, Point};
+use nova_schematic::{FINE_GRID, GRID, SymbolEditor, SymbolTool};
+
+use crate::app::{NovaApp, Page};
 use crate::canvas::{
-    Gesture, SELECTED, color_of, delta, paint_area, paint_grid, paint_item, surface,
+    Drawn, Gesture, SELECTED, color_of, follow_pointer, paint_area, paint_grid, paint_item,
+    shift_of, surface,
 };
 
 use super::SymbolPage;
 
 impl NovaApp {
     /// Draws the symbol and lets the pointer act on it.
-    pub(super) fn symbol_canvas(&mut self, ui: &mut egui::Ui) {
-        let Some(SymbolPage { editor, view, .. }) = &mut self.symbol else {
+    pub(crate) fn symbol_canvas(&mut self, ui: &mut egui::Ui) {
+        let Some(Page::Symbol(SymbolPage { editor, view, .. })) = &mut self.page else {
             return;
         };
         let response = surface(ui, &self.texts.symbol.canvas, view, || editor.bounds());
         self.cursor = response.hover_pos().map(|position| view.to_sheet(position));
-        let tolerance = view.reach();
-        let pointer = response.interact_pointer_pos().map(|p| view.to_sheet(p));
-        let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-        let selecting = *editor.tool() == SymbolTool::Select;
-
-        if response.secondary_clicked() {
-            editor.cancel();
-        }
-        if response.clicked_by(PointerButton::Primary) {
-            if let Some(at) = pointer {
-                editor.click(at, tolerance, add);
-            }
-        } else if response.drag_started_by(PointerButton::Primary) {
-            let origin = ui.input(|i| i.pointer.press_origin());
-            if let Some(from) = origin.map(|position| view.to_sheet(position)) {
-                self.gesture = begin(editor, from, tolerance, add);
-            }
-        }
-        if let (Some(at), Gesture::Move { to, .. } | Gesture::Box { to, .. }) =
-            (pointer, &mut self.gesture)
-        {
-            *to = at;
-        }
-        if response.drag_stopped_by(PointerButton::Primary) {
-            match std::mem::take(&mut self.gesture) {
-                Gesture::Move { from, to } => editor.move_selection(delta(from, to)),
-                Gesture::Box { from, to } => {
-                    let mut selection = match add {
-                        true => editor.selection().clone(),
-                        false => Default::default(),
-                    };
-                    selection.extend(editor.hit_box(from, to));
-                    editor.select(selection);
-                }
-                Gesture::Draw => {
-                    if let Some(at) = pointer {
-                        end_drawing(editor, at, tolerance);
-                    }
-                }
-                // With another tool, a click that slid is still a click.
-                Gesture::None if !selecting => {
-                    if let Some(at) = pointer {
-                        editor.click(at, tolerance, add);
-                    }
-                }
-                Gesture::None => {}
-            }
+        if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.gesture) {
+            self.message = error;
         }
         self.paint_symbol(ui, response.rect);
     }
 
     fn paint_symbol(&self, ui: &egui::Ui, rect: Rect) {
-        let Some(SymbolPage { editor, view, .. }) = &self.symbol else {
+        let Some(Page::Symbol(SymbolPage { editor, view, .. })) = &self.page else {
             return;
         };
         let painter = ui.painter_at(rect);
@@ -84,10 +42,7 @@ impl NovaApp {
         painter.hline(rect.x_range(), origin.y, stroke);
         painter.vline(origin.x, rect.y_range(), stroke);
 
-        let shift = match self.gesture {
-            Gesture::Move { from, to } => snap(delta(from, to), editor.step()),
-            _ => Point::default(),
-        };
+        let shift = shift_of(self.gesture, editor.step());
         for (index, drawing) in editor.drawings().iter().enumerate() {
             let selected = editor.selection().contains(&index);
             for item in &drawing.items {
@@ -109,10 +64,10 @@ impl NovaApp {
                 paint_item(&painter, view, &item, Point::default(), color, false);
             }
         }
-        if let SymbolTool::Line { from: Some(from) } | SymbolTool::Box { from: Some(from) } =
-            editor.tool()
-        {
-            painter.circle_filled(view.to_screen(*from), 3.0, SELECTED);
+        if let SymbolTool::Draw(pen) = editor.tool() {
+            for point in pen.begun() {
+                painter.circle_filled(view.to_screen(*point), 3.0, SELECTED);
+            }
         }
         if let Gesture::Box { from, to } = self.gesture {
             paint_area(&painter, view, from, to);
@@ -120,41 +75,47 @@ impl NovaApp {
     }
 }
 
-/// What a drag from `from` does.
-fn begin(editor: &mut SymbolEditor, from: Point, tolerance: i64, add: bool) -> Gesture {
-    match editor.tool() {
-        SymbolTool::Select => {}
-        SymbolTool::Line { from: None } | SymbolTool::Box { from: None } => {
-            editor.click(from, tolerance, false);
-            return Gesture::Draw;
-        }
-        _ => return Gesture::None,
-    }
-    let Some(index) = editor.hit(from, tolerance) else {
-        return Gesture::Box { from, to: from };
-    };
-    if !editor.selection().contains(&index) {
-        let mut selection = match add {
-            true => editor.selection().clone(),
-            false => Default::default(),
-        };
-        selection.insert(index);
-        editor.select(selection);
-    }
-    Gesture::Move { from, to: from }
-}
+impl Drawn for SymbolEditor {
+    type Id = usize;
 
-/// Ends the line or box that was dragged. One that went nowhere was a click
-/// that slid, and goes on.
-fn end_drawing(editor: &mut SymbolEditor, at: Point, tolerance: i64) {
-    match *editor.tool() {
-        SymbolTool::Line { from: Some(from) } if snap(at, FINE_GRID) != from => {
-            editor.click(at, tolerance, false);
-            editor.set_tool(SymbolTool::Line { from: None });
+    fn is_selecting(&self) -> bool {
+        *self.tool() == SymbolTool::Select
+    }
+
+    fn click(&mut self, at: Point, reach: i64, add: bool) -> Result<(), String> {
+        self.click(at, reach, add);
+        Ok(())
+    }
+
+    fn pen(&self) -> Option<(&Pen, i64)> {
+        match self.tool() {
+            SymbolTool::Draw(pen) => Some((pen, FINE_GRID)),
+            _ => None,
         }
-        SymbolTool::Box { from: Some(from) } if snap(at, FINE_GRID) != from => {
-            editor.click(at, tolerance, false);
-        }
-        _ => {}
+    }
+
+    fn hit(&self, at: Point, reach: i64) -> Option<usize> {
+        self.hit(at, reach)
+    }
+
+    fn hit_box(&self, from: Point, to: Point) -> Vec<usize> {
+        self.hit_box(from, to)
+    }
+
+    fn selection(&self) -> &BTreeSet<usize> {
+        self.selection()
+    }
+
+    fn select(&mut self, selection: BTreeSet<usize>) {
+        self.select(selection);
+    }
+
+    fn move_selection(&mut self, by: Point) -> Result<(), String> {
+        self.move_selection(by);
+        Ok(())
+    }
+
+    fn cancel(&mut self) {
+        self.cancel();
     }
 }

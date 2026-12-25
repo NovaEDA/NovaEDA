@@ -20,6 +20,8 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use nova_core::parallel;
+
 use crate::parser::fp_parser::parse_fp_str;
 use crate::parser::mod_parser::{ModError, parse_mod_str};
 use crate::parser::pcb_parser::parse_pcb_str;
@@ -27,7 +29,6 @@ use crate::parser::prj_parser::{ProjectError, parse_prj_str};
 use crate::parser::sch_parser::parse_sch_str;
 use crate::parser::sexpr::FileError;
 use crate::parser::sym_parser::parse_sym_str;
-use crate::utils::parallel;
 
 /// The kinds of Nova files that can be checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

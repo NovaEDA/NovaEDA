@@ -1,18 +1,53 @@
 //! What is done to a single shape of a symbol.
 
-use nova_core::{Direction, Point, Shape};
+use std::collections::HashSet;
 
-/// The shape with its points moved.
-pub(super) fn map_shape(shape: &Shape, point: &dyn Fn(Point) -> Point) -> Shape {
-    let mut shape = shape.clone();
-    match &mut shape {
-        Shape::Box { from, to } | Shape::Stroke { from, to } => {
-            *from = point(*from);
-            *to = point(*to);
+use nova_core::{Direction, Pin, PinKind, Shape, next_pin_number};
+
+/// The names and numbers that the pins of a symbol have.
+pub(super) struct Names {
+    numbers: HashSet<String>,
+    names: HashSet<String>,
+}
+
+impl Names {
+    pub(super) fn of(shapes: &[Shape]) -> Self {
+        let pins = shapes.iter().filter_map(|shape| match shape {
+            Shape::Pin(pin) => Some(pin),
+            _ => None,
+        });
+        Names {
+            numbers: pins.clone().map(|pin| pin.number.clone()).collect(),
+            names: pins.filter_map(|pin| pin.name.clone()).collect(),
         }
-        Shape::Pin(pin) => pin.at = point(pin.at),
     }
-    shape
+
+    /// Gives a copy of a pin the next free number and name. Many pins for
+    /// power have the same name, and keep it.
+    pub(super) fn rename(&mut self, pin: &mut Pin) {
+        pin.number = next_pin_number(self.numbers.iter().map(String::as_str));
+        self.numbers.insert(pin.number.clone());
+        if matches!(pin.kind, PinKind::PowerIn | PinKind::PowerOut) {
+            return;
+        }
+        if let Some(name) = &mut pin.name {
+            while self.names.contains(name)
+                && let Some(next) = next_name(name)
+            {
+                *name = next;
+            }
+            self.names.insert(name.clone());
+        }
+    }
+}
+
+/// The name with the number at its end one higher, which stays as long as it
+/// was: after `IO09` comes `IO10`.
+fn next_name(name: &str) -> Option<String> {
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let number = &name[stem.len()..];
+    let next = number.parse::<u32>().ok()?.checked_add(1)?;
+    Some(format!("{stem}{next:0width$}", width = number.len()))
 }
 
 /// The direction after a quarter turn counter-clockwise.
@@ -39,26 +74,10 @@ pub(super) fn name_of(shape: &Shape) -> String {
     match shape {
         Shape::Box { .. } => "box".to_string(),
         Shape::Stroke { .. } => "line".to_string(),
+        Shape::Arc { .. } => "arc".to_string(),
+        Shape::Circle { .. } => "circle".to_string(),
+        Shape::Polygon { .. } => "polygon".to_string(),
+        Shape::Text(_) => "text".to_string(),
         Shape::Pin(pin) => format!("pin {}", pin.number),
-    }
-}
-
-/// Whether a file can hold this as the number of a pin.
-pub(super) fn is_number(text: &str) -> bool {
-    let is_bad = |c: char| c.is_whitespace() || matches!(c, '(' | ')' | '"');
-    !text.is_empty() && !text.starts_with(':') && !text.contains(is_bad)
-}
-
-/// The number after the highest one, or `1`. Numbers such as `A1` do not count.
-pub(super) fn next_number(shapes: &[Shape]) -> String {
-    let numbers = shapes.iter().filter_map(|shape| match shape {
-        Shape::Pin(pin) => pin.number.parse::<u32>().ok(),
-        _ => None,
-    });
-    let highest = numbers.max().unwrap_or(0);
-    // Past the highest there is, letters keep it apart from the others.
-    match highest.checked_add(1) {
-        Some(next) => next.to_string(),
-        None => format!("P{}", shapes.len() + 1),
     }
 }

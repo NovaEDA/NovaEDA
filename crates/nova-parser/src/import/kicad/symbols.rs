@@ -3,7 +3,7 @@
 //! The two programs differ, so some things are changed on the way:
 //!
 //! - `y` grows upward in KiCad and downward here.
-//! - Circles and curves become straight pieces. Text in drawings is left out.
+//! - Curves with control points become straight pieces.
 //! - The units of a part with several are put side by side in one symbol, and
 //!   the second drawing style is left out.
 //! - A footprint name is kept as the field `kicad-footprint`, and a data sheet
@@ -15,13 +15,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use nova_core::{
-    Direction, Entry, Field, Link, LinkKind, Pin, PinKind, Point, Shape, SymbolInfo, SymbolLibrary,
+    Area, Direction, Entry, Field, Link, LinkKind, Pin, PinKind, Point, Shape, SymbolInfo,
+    SymbolLibrary,
 };
 
-use super::{children, find, is_yes, list, number, pair, points, word};
-use crate::import::build::schematic::{add_strokes, upward_point as point};
-use crate::import::build::{Room, clean, clean_number, unused};
-use crate::import::curves;
+use super::{children, effects, find, is_filled, is_yes, list, number, pair, points, word};
+use crate::import::build::schematic::upward_point as point;
+use crate::import::build::{Room, clean, clean_number, millidegrees, unused};
+use crate::import::curves::{self, Curve};
 use crate::parser::sexpr::{self, FileError, Node, ParseError};
 use crate::parser::sym_parser::serialize_sym;
 use crate::utils::path::is_url;
@@ -233,7 +234,10 @@ fn shapes(base: &str, items: &[Node], room: &mut Room) -> Result<Vec<Shape>, Par
             needed.div_euclid(UNIT_GRID).saturating_add(1) * UNIT_GRID
         });
         for shape in &mut unit {
-            move_right(shape, shift);
+            *shape = shape.map(|point| Point {
+                x: point.x.saturating_add(shift),
+                ..point
+            });
         }
         right = Some(high.saturating_add(shift));
         unit.retain(|shape| match shape {
@@ -304,59 +308,65 @@ pub(super) fn drawing(
 
 /// The least and greatest `x` of a drawing.
 fn span(shapes: &[Shape]) -> Option<(i64, i64)> {
-    shapes
-        .iter()
-        .flat_map(|shape| match shape {
-            Shape::Box { from, to } | Shape::Stroke { from, to } => [from.x, to.x],
-            Shape::Pin(pin) => [pin.at.x, pin.at.x],
-        })
-        .fold(None, |span, x| {
-            let (low, high) = span.unwrap_or((x, x));
-            Some((low.min(x), high.max(x)))
-        })
+    let area = Area::around(shapes.iter().flat_map(Shape::reach))?;
+    Some((area.from.x, area.to.x))
 }
 
-fn move_right(shape: &mut Shape, by: i64) {
-    let step = |point: &mut Point| point.x = point.x.saturating_add(by);
-    match shape {
-        Shape::Box { from, to } | Shape::Stroke { from, to } => {
-            step(from);
-            step(to);
-        }
-        Shape::Pin(pin) => step(&mut pin.at),
-    }
-}
-
-/// Adds what one item of a symbol's part draws. Text and unknown items draw
-/// nothing.
+/// Adds what one item of a symbol's part draws. Unknown items draw nothing.
 fn add_shapes(node: &Node, drawing: &mut UnitDrawing, room: &mut Room) -> Result<(), ParseError> {
     let Some((name, items)) = list(node) else {
         return Ok(());
     };
     let shapes = &mut drawing.shapes;
     let known = shapes.len();
+    let mut add = |curve: Curve| curve.downward().add_to_symbol(is_filled("", items), shapes);
     match name {
         "rectangle" => shapes.push(Shape::Box {
             from: point(pair(node, items, "start")?),
             to: point(pair(node, items, "end")?),
         }),
-        "polyline" => add_strokes(shapes, points(node, items)?),
+        "polyline" => {
+            let spots = points(node, items)?;
+            let is_closed = spots.len() > 3 && spots.first() == spots.last();
+            // One that is filled is closed for that.
+            add(match is_closed || is_filled("", items) && spots.len() > 2 {
+                true => Curve::Closed(spots),
+                false => Curve::Open(spots),
+            });
+        }
         "circle" => {
             let center = pair(node, items, "center")?;
             let radius = match find(items, "radius") {
                 Some([radius, ..]) => number(radius)?,
                 _ => return Err(node.error("a circle needs `radius`")),
             };
-            add_strokes(shapes, curves::circle(center, radius));
+            add(Curve::Circle { center, radius });
         }
         "arc" => {
             let [start, middle, end] = ["start", "mid", "end"].map(|name| pair(node, items, name));
-            add_strokes(shapes, curves::arc(start?, middle?, end?));
+            add(Curve::Arc([start?, middle?, end?]));
         }
         "bezier" => {
             let controls = <[_; 4]>::try_from(points(node, items)?);
             let controls = controls.map_err(|_| node.error("a curve needs four points"))?;
-            add_strokes(shapes, curves::bezier(controls));
+            add(curves::bezier(controls));
+        }
+        "text" => {
+            let effects = effects(items)?;
+            let turn = match find(items, "at") {
+                Some([_, _, angle, ..]) => number(angle)?,
+                _ => 0.0,
+            };
+            // In symbols the angles of texts are in tenths of a degree.
+            let turn = millidegrees(if turn.abs() < 360.0 {
+                turn
+            } else {
+                turn / 10.0
+            });
+            let says = items.first().and_then(word).unwrap_or_default();
+            let (x, y) = pair(node, items, "at")?;
+            let text = curves::text(says, (x, -y), effects.align, effects.size, turn);
+            shapes.extend(text.filter(|_| !effects.is_hidden).map(Shape::Text));
         }
         "pin" => {
             if let Some(pin) = pin(node, items)? {

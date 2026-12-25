@@ -1,22 +1,29 @@
 //! A symbol of a library being drawn.
 
+mod pins;
 mod shapes;
 mod tool;
 
 use std::collections::BTreeSet;
 
-use nova_core::{PlacedSymbol, Point, Shape, SymbolInfo};
+use nova_core::{
+    PlacedSymbol, Point, Shape, Steps, SymbolInfo, distance, is_inside, is_pin_number, snap,
+};
 
 use crate::draw::{around, shape_items, title_items};
-use crate::pick::distance;
-use crate::{Drawing, GRID, Layer, snap};
+use crate::pick::distance_from;
+use crate::{Drawing, GRID, Layer};
 
-use shapes::{is_number, map_shape, mirrored, name_of, turned};
+use shapes::{Names, mirrored, name_of, turned};
 
+pub use pins::{PinLine, read_pin_lines};
 pub use tool::SymbolTool;
 
 /// The grid that the lines and boxes of symbols are on, `0.254mm`.
 pub const FINE_GRID: i64 = GRID / 5;
+
+/// The most shapes that one step can make.
+const MOST: usize = 1000;
 
 /// Why a shape cannot be changed. The symbol is then as it was.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -31,6 +38,9 @@ pub enum SymbolError {
     /// A pin would be shorter than nothing.
     #[error("a pin length must not be negative")]
     NegativeLength,
+    /// Repeating would make too many shapes.
+    #[error("that would be more than {MOST} shapes")]
+    TooMany,
     /// The shape to change is not there.
     #[error("there is no such shape")]
     Missing,
@@ -53,19 +63,13 @@ pub enum SymbolError {
 /// editor.set_tool(SymbolTool::Pin { toward: nova_core::Direction::Right });
 /// editor.click(Point::default(), 0, false);
 /// assert_eq!(editor.shapes().len(), 1);
-/// assert_eq!(editor.undo_names().next(), Some("Place pin 1"));
+/// assert_eq!(editor.steps().undo_names().next(), Some("Place pin 1"));
 /// ```
 #[derive(Debug)]
 pub struct SymbolEditor {
     /// What the symbol takes over from its groups.
     inherited: SymbolInfo,
-    /// The symbol before the first step and after every one, each with the
-    /// name of the step that led to it.
-    states: Vec<(String, SymbolInfo)>,
-    /// Which of the states is shown.
-    position: usize,
-    /// Which of them was saved, unless it was dropped.
-    saved: Option<usize>,
+    steps: Steps<SymbolInfo>,
     selection: BTreeSet<usize>,
     pub(crate) tool: SymbolTool,
     /// The figures of each shape.
@@ -83,9 +87,7 @@ impl SymbolEditor {
     pub fn new(symbol: SymbolInfo, inherited: SymbolInfo) -> Self {
         let mut editor = SymbolEditor {
             inherited,
-            states: vec![(String::new(), symbol)],
-            position: 0,
-            saved: Some(0),
+            steps: Steps::new(symbol),
             selection: BTreeSet::new(),
             tool: SymbolTool::Select,
             drawings: Vec::new(),
@@ -99,7 +101,7 @@ impl SymbolEditor {
 
     /// The symbol as its library is to say it.
     pub fn symbol(&self) -> &SymbolInfo {
-        &self.states[self.position].1
+        self.steps.now()
     }
 
     /// What it takes over from its groups.
@@ -140,14 +142,13 @@ impl SymbolEditor {
     /// from the old ones becomes its own. This is not a step, but has to be
     /// saved.
     pub fn move_to(&mut self, name: &str, inherited: SymbolInfo) {
-        for (_, symbol) in &mut self.states {
+        self.steps.change_all(|symbol| {
             if inherited != self.inherited {
                 *symbol = symbol.taking_over(&self.inherited);
             }
             symbol.name = name.to_string();
-        }
+        });
         self.inherited = inherited;
-        self.saved = None;
         self.draw();
     }
 
@@ -174,7 +175,7 @@ impl SymbolEditor {
         let old = shapes.get_mut(index).ok_or(SymbolError::Missing)?;
         *old = shape;
         if let Shape::Pin(pin) = &shapes[index] {
-            if !is_number(&pin.number) {
+            if !is_pin_number(&pin.number) {
                 return Err(SymbolError::BadNumber(pin.number.clone()));
             }
             if pin.length < 0 {
@@ -194,12 +195,7 @@ impl SymbolEditor {
     /// pin is among it.
     pub fn move_selection(&mut self, by: Point) {
         let by = snap(by, self.step());
-        self.change_selected("Move", |shape| {
-            map_shape(shape, &|point| Point {
-                x: point.x.saturating_add(by.x),
-                y: point.y.saturating_add(by.y),
-            })
-        });
+        self.change_selected("Move", |shape| moved(shape, by));
     }
 
     /// Turns the pin in hand, or else what is selected, by a quarter
@@ -211,12 +207,14 @@ impl SymbolEditor {
         }
         let pivot = self.pivot();
         self.change_selected("Rotate", |shape| {
-            let mut shape = map_shape(shape, &|point| Point {
+            let mut shape = shape.map(|point| Point {
                 x: pivot.x.saturating_add(point.y.saturating_sub(pivot.y)),
                 y: pivot.y.saturating_sub(point.x.saturating_sub(pivot.x)),
             });
-            if let Shape::Pin(pin) = &mut shape {
-                pin.toward = turned(pin.toward);
+            match &mut shape {
+                Shape::Pin(pin) => pin.toward = turned(pin.toward),
+                Shape::Text(text) => *text = text.turned(90_000, false),
+                _ => {}
             }
             shape
         });
@@ -231,12 +229,14 @@ impl SymbolEditor {
         }
         let pivot = self.pivot();
         self.change_selected("Flip", |shape| {
-            let mut shape = map_shape(shape, &|point| Point {
+            let mut shape = shape.map(|point| Point {
                 x: pivot.x.saturating_sub(point.x.saturating_sub(pivot.x)),
                 y: point.y,
             });
-            if let Shape::Pin(pin) = &mut shape {
-                pin.toward = mirrored(pin.toward);
+            match &mut shape {
+                Shape::Pin(pin) => pin.toward = mirrored(pin.toward),
+                Shape::Text(text) => *text = text.turned(0, true),
+                _ => {}
             }
             shape
         });
@@ -251,6 +251,65 @@ impl SymbolEditor {
         let kept = kept.map(|(_, shape)| shape.clone()).collect();
         self.selection.clear();
         self.set_shapes(name, kept);
+    }
+
+    /// Makes a copy of what is selected beside it, and selects that instead.
+    /// Pins get the next free numbers, and names that end with one go on too:
+    /// after `D0` comes `D1`.
+    pub fn duplicate(&mut self) {
+        let name = self.step_name("Duplicate");
+        let mut shapes = self.shapes().to_vec();
+        let first = shapes.len();
+        self.copy_selected(&mut shapes, Point { x: GRID, y: GRID });
+        let copies = first..shapes.len();
+        self.set_shapes(name, shapes);
+        self.select(copies);
+    }
+
+    /// Repeats what is selected in columns and rows, each so far from the one
+    /// before, row by row. Pins get numbers and names as when they are
+    /// duplicated.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SymbolError::TooMany`] if that would be a great many.
+    pub fn repeat(&mut self, columns: usize, rows: usize, pitch: Point) -> Result<(), SymbolError> {
+        let count = columns.checked_mul(rows);
+        let count = count.and_then(|count| count.checked_mul(self.selection.len()));
+        if count.is_none_or(|count| count > MOST) {
+            return Err(SymbolError::TooMany);
+        }
+        let name = self.step_name("Repeat");
+        let pitch = snap(pitch, self.step());
+        let mut shapes = self.shapes().to_vec();
+        let first = shapes.len();
+        for row in 0..rows {
+            for column in (0..columns).filter(|column| (row, *column) != (0, 0)) {
+                let by = Point {
+                    x: pitch.x.saturating_mul(column as i64),
+                    y: pitch.y.saturating_mul(row as i64),
+                };
+                self.copy_selected(&mut shapes, by);
+            }
+        }
+        let all: Vec<usize> = (self.selection.iter().copied())
+            .chain(first..shapes.len())
+            .collect();
+        self.set_shapes(name, shapes);
+        self.select(all);
+        Ok(())
+    }
+
+    /// Adds copies of what is selected.
+    fn copy_selected(&self, shapes: &mut Vec<Shape>, by: Point) {
+        let mut names = Names::of(shapes);
+        for &index in &self.selection {
+            let mut shape = moved(&self.shapes()[index], by);
+            if let Shape::Pin(pin) = &mut shape {
+                names.rename(pin);
+            }
+            shapes.push(shape);
+        }
     }
 
     /// The selected shapes.
@@ -276,11 +335,13 @@ impl SymbolEditor {
         let ranked = (self.shapes().iter().zip(&self.drawings).enumerate()).filter_map(
             |(index, (shape, drawing))| {
                 let items = drawing.items.iter();
-                let near = items.map(|item| distance(&item.figure, point)).min()?;
+                let near = items.map(|item| distance_from(&item.figure, point)).min()?;
                 let rank = match shape {
                     Shape::Pin(_) if near <= tolerance => 0,
                     _ if near <= tolerance => 1,
                     Shape::Box { from, to } if is_within(point, *from, *to) => 2,
+                    Shape::Circle { at, radius, .. } if distance(point, *at) <= *radius as f64 => 2,
+                    Shape::Polygon { contour, .. } if is_inside(point, &contour.points()) => 2,
                     _ => return None,
                 };
                 Some(((rank, near), index))
@@ -308,56 +369,36 @@ impl SymbolEditor {
         hit.map(|(index, _)| index).collect()
     }
 
-    /// The steps that can be undone, the last one first.
-    pub fn undo_names(&self) -> impl Iterator<Item = &str> {
-        let done = &self.states[1..=self.position];
-        done.iter().rev().map(|(name, _)| name.as_str())
+    /// The steps that were taken and those that can be taken again.
+    pub fn steps(&self) -> &Steps<SymbolInfo> {
+        &self.steps
     }
 
-    /// The steps that can be made again, the next one first.
-    pub fn redo_names(&self) -> impl Iterator<Item = &str> {
-        let undone = &self.states[self.position + 1..];
-        undone.iter().map(|(name, _)| name.as_str())
-    }
-
-    /// The number of steps in effect.
-    pub fn position(&self) -> usize {
-        self.position
+    /// Goes to where `position` steps were taken, back or forth. A position
+    /// past the last step means the last step. Returns whether that is
+    /// somewhere else.
+    pub fn go_to(&mut self, position: usize) -> bool {
+        let is_new = self.steps.go_to(position);
+        if is_new {
+            self.select([]);
+            self.draw();
+        }
+        is_new
     }
 
     /// Takes back the last step. Returns whether there was one.
     pub fn undo(&mut self) -> bool {
-        let is_there = self.position > 0;
-        self.go_to(self.position.saturating_sub(1));
-        is_there
+        self.go_to(self.steps.position().saturating_sub(1))
     }
 
     /// Takes a step that was taken back. Returns whether there was one.
     pub fn redo(&mut self) -> bool {
-        let is_there = self.position + 1 < self.states.len();
-        self.go_to(self.position + 1);
-        is_there
-    }
-
-    /// Goes to where `position` steps were taken, back or forth. A position
-    /// past the last step means the last step.
-    pub fn go_to(&mut self, position: usize) {
-        let position = position.min(self.states.len() - 1);
-        if position != self.position {
-            self.position = position;
-            self.select([]);
-            self.draw();
-        }
-    }
-
-    /// Whether the symbol differs from the one that was saved.
-    pub fn is_changed(&self) -> bool {
-        self.saved != Some(self.position)
+        self.go_to(self.steps.position() + 1)
     }
 
     /// Records that the symbol as it is now was saved.
     pub fn mark_saved(&mut self) {
-        self.saved = Some(self.position);
+        self.steps.mark_saved();
     }
 
     /// The grid that what is selected moves on.
@@ -372,16 +413,9 @@ impl SymbolEditor {
 
     /// Makes a step of a changed symbol, unless nothing changed.
     fn apply(&mut self, name: String, symbol: SymbolInfo) {
-        if symbol == *self.symbol() {
-            return;
+        if self.steps.take(name, symbol) {
+            self.draw();
         }
-        self.states.truncate(self.position + 1);
-        if self.saved.is_some_and(|saved| saved > self.position) {
-            self.saved = None;
-        }
-        self.states.push((name, symbol));
-        self.position += 1;
-        self.draw();
     }
 
     fn set_shapes(&mut self, name: String, shapes: Vec<Shape>) {
@@ -482,6 +516,13 @@ impl SymbolEditor {
             flip: false,
         }
     }
+}
+
+fn moved(shape: &Shape, by: Point) -> Shape {
+    shape.map(|point| Point {
+        x: point.x.saturating_add(by.x),
+        y: point.y.saturating_add(by.y),
+    })
 }
 
 fn is_within(point: Point, a: Point, b: Point) -> bool {
