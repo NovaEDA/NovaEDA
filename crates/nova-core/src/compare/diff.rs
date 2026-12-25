@@ -144,7 +144,7 @@ fn change<T: Compared>(id: Option<Id>, old: Option<&T>, new: Option<&T>) -> Opti
         (Some(old), Some(new)) if old != new => ChangeKind::Changed,
         _ => return None,
     };
-    let properties = |object: Option<&T>| object.map(T::properties).unwrap_or_default();
+    let properties = |object: Option<&T>| object.map_or_default(T::properties);
     let (before, after) = (properties(old), properties(new));
     let count = before.len().max(after.len());
     let value = |list: &[Property], index: usize| list.get(index).and_then(|(_, v)| v.clone());

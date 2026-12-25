@@ -530,7 +530,6 @@ fn inherit(groups: &[&SymbolInfo], symbol: &SymbolInfo) -> SymbolInfo {
         fields,
         shapes: nearest_first()
             .find(|info| !info.shapes.is_empty())
-            .map(|info| info.shapes.clone())
-            .unwrap_or_default(),
+            .map_or_default(|info| info.shapes.clone()),
     }
 }
