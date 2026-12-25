@@ -9,7 +9,7 @@ use nova_layout::{DrawnAs, Film, FootprintTool, PieceId, RouteMode, Twin};
 use nova_schematic::{Editor, PinStep, SymbolTool, Tool};
 
 use super::{Dialog, Export, NovaApp};
-use crate::board::ToolKind;
+use crate::board::{ToolKind, Typed};
 use crate::canvas::Gesture;
 use crate::chooser::{Chooser, Purpose};
 use crate::keys::Place;
@@ -149,6 +149,10 @@ pub(crate) enum Action {
     DrawAs(DrawnAs),
     /// Writes such sizes on the board, printed or not.
     MeasureAs(Measure, bool),
+    /// Bends tracks in another way to make nets longer.
+    BendAs(Typed),
+    /// Lists how long the nets of the board are, or stops that.
+    ListLengths,
     /// Makes new tracks this wide, or as the rules say.
     SetWidth(Option<i64>),
     /// Chooses what tracks do where something is in their way.
@@ -434,6 +438,8 @@ impl NovaApp {
             | Action::BoardTool(_)
             | Action::DrawAs(_)
             | Action::MeasureAs(..)
+            | Action::BendAs(_)
+            | Action::ListLengths
             | Action::ShowSheet(_)
             | Action::SheetBeside(_)
             | Action::NewSheet

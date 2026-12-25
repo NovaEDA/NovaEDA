@@ -4,6 +4,7 @@ mod canvas;
 mod check;
 mod fabricate;
 mod fields;
+mod lengths;
 mod panels;
 mod rules;
 mod setup;
@@ -22,9 +23,11 @@ use crate::settings::Settings;
 
 use canvas::Pictures;
 use check::Faults;
+use lengths::Lengths;
 use tools::Last;
 
 pub(crate) use fabricate::{Fabricated, Fabricating, sheet_name};
+pub(crate) use lengths::Typed;
 pub(crate) use panels::film_name;
 use rules::Counting;
 pub(crate) use setup::{SetUp, Setup};
@@ -42,6 +45,10 @@ pub(crate) struct BoardPage {
     last: Last,
     /// What is wrong with the board, once that was asked for.
     faults: Option<Faults>,
+    /// How long the nets are, while that is listed.
+    lengths: Option<Lengths>,
+    /// How tracks are bent, as it was typed.
+    typed: Typed,
     /// The rules that count for what is selected, once they were shown.
     counting: Option<Counting>,
 }
@@ -80,6 +87,8 @@ impl NovaApp {
                 counting: None,
                 last: Last::default(),
                 faults: None,
+                lengths: None,
+                typed: Typed::default(),
             });
         }
     }
@@ -225,6 +234,8 @@ impl NovaApp {
                 let tool = page.editor.measure_tool(*measure, *is_ink);
                 page.editor.set_tool(tool);
             }
+            Action::BendAs(typed) => self.bend_as(typed),
+            Action::ListLengths => self.list_lengths(),
             Action::SetWidth(width) => page.editor.set_width(*width),
             Action::SetMode(mode) => self.change_settings(Settings {
                 mode: *mode,

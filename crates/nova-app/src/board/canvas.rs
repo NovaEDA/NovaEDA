@@ -23,6 +23,9 @@ use crate::panels::menu_point;
 /// What cannot be where the pointer is.
 const CLASH: Color32 = Color32::from_rgb(0xff, 0x6a, 0xf0);
 
+/// What there is to know about what a click would do.
+const NOTE: Color32 = Color32::from_rgb(0xd8, 0xe4, 0xf0);
+
 impl NovaApp {
     /// Draws the board and lets the pointer act on it.
     pub(crate) fn board_canvas(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -320,6 +323,9 @@ impl BoardPage {
         }
         if let Some(clash) = &preview.clash {
             say_clash(painter, view.to_screen(cursor), clash);
+        } else if let Some(note) = &preview.note {
+            let at = view.to_screen(cursor) + Vec2::new(14.0, -10.0);
+            say(painter, at, note, NOTE);
         }
     }
 }

@@ -19,7 +19,7 @@ use nova_core::{
     Part, PlacedSymbol, Plane, Point, Project, Quantity, Rules, Side, Size, Sizes, Span, Text,
     Track, Via, Which, Zone,
 };
-use nova_layout::{BoardEditor, BoardItem, BoardTool, Film, RouteMode};
+use nova_layout::{BoardEditor, BoardItem, BoardTool, Film, RouteMode, Tuning};
 use nova_parser::parser::fp_parser::save_fp;
 use nova_parser::parser::pcb_parser::parse_pcb;
 use nova_schematic::{Editor, GRID};
@@ -615,6 +615,15 @@ fn pictures_of_the_board() {
     write(&mut window, "board-pair.png");
     press(&mut window, Key::Escape);
     press(&mut window, Key::Escape);
+    add_clock(&mut window);
+    button(&mut window, "Design");
+    button(&mut window, "Net lengths");
+    button(&mut window, "Match length");
+    click(&mut window, mm(7, 20));
+    point_at(&mut window, mm(26, 20));
+    write(&mut window, "board-lengths.png");
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::Escape);
     press(&mut window, Key::D);
     for point in [mm(0, 0), mm(40, 0), mm(20, 4)] {
         click(&mut window, point);
@@ -748,6 +757,106 @@ fn a_via_leads_a_pair_to_the_other_side() {
     assert_eq!(last_step(&window), Some("Route pair D"));
     let board = &window.state().editor().unwrap().project().board;
     assert_eq!(board.vias.len(), 2);
+}
+
+/// Adds a net from left to right that a rule wants to be 40 mm long.
+fn add_clock(window: &mut Window) {
+    let track = Track {
+        from: mm(5, 20),
+        to: mm(35, 20),
+        width: MM / 4,
+        layer: Layer::Top,
+        net: Some("CLK".into()),
+    };
+    add(window, 30, Object::Track(track));
+    let mut rule = CustomRule {
+        name: "clock".into(),
+        one: Which {
+            nets: vec!["CLK".into()],
+            ..Which::default()
+        },
+        ..CustomRule::default()
+    };
+    rule.set(
+        Quantity::Length,
+        Span {
+            least: Some(39 * MM),
+            most: Some(41 * MM),
+            ..Span::default()
+        },
+    );
+    let rules = Rules {
+        custom: vec![rule],
+        ..Rules::default()
+    };
+    execute(window, Command::SetRules(rules));
+}
+
+#[test]
+fn a_net_is_made_as_long_as_it_should_be() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    add_clock(&mut window);
+    assert!(!shows(&window, "Net lengths"));
+    button(&mut window, "Design");
+    button(&mut window, "Net lengths");
+    assert!(shows(&window, "CLK: 30mm of 40mm"));
+    // Only nets with a rule are listed, unless all are wanted.
+    assert!(!shows(&window, "OUT"));
+    button(&mut window, "Match length");
+    click(&mut window, mm(7, 20));
+    click(&mut window, mm(33, 20));
+    assert_eq!(last_step(&window), Some("Match length of CLK"));
+    assert!(shows(&window, "CLK: 40mm of 40mm"));
+    assert!(tracks(&window).len() > 10);
+    // A click on the line shows the net apart from the others.
+    button(&mut window, "CLK: 40mm of 40mm");
+    assert_eq!(editor(&window).highlight(), Some("CLK"));
+    button(&mut window, "CLK: 40mm of 40mm");
+    assert_eq!(editor(&window).highlight(), None);
+}
+
+#[test]
+fn how_tracks_are_bent_can_be_chosen() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    add_clock(&mut window);
+    assert!(window.query_by_label("Target").is_none());
+    press(&mut window, Key::U);
+    retype(&mut window, "Target", "36");
+    retype(&mut window, "Height", "2.5");
+    retype(&mut window, "Gap", "1");
+    button(&mut window, "One side");
+    let how = Tuning {
+        target: Some(36 * MM),
+        height: 5 * MM / 2,
+        gap: Some(MM),
+        is_one_sided: true,
+        is_alone: false,
+    };
+    let is_so = |window: &Window, how| match editor(window).tool() {
+        BoardTool::Tune { how: own, .. } => *own == how,
+        _ => false,
+    };
+    assert!(is_so(&window, how));
+    // What cannot be read changes nothing, and an empty one is as usual.
+    retype(&mut window, "Gap", "x");
+    retype(&mut window, "Height", "");
+    let height = Tuning::default().height;
+    let gap = None;
+    assert!(is_so(&window, Tuning { height, gap, ..how }));
+    click(&mut window, mm(7, 20));
+    click(&mut window, mm(33, 20));
+    let bent = tracks(&window).into_iter();
+    let bent = bent.filter(|track| track.net.as_deref() == Some("CLK"));
+    let ys: BTreeSet<i64> = bent.map(|track| track.to.y).collect();
+    let is_above = ys.iter().all(|y| *y <= 20 * MM);
+    assert!(is_above != ys.iter().all(|y| *y >= 20 * MM));
+    // It is still so the next time.
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::X);
+    press(&mut window, Key::U);
+    assert!(is_so(&window, Tuning { height, gap, ..how }));
 }
 
 #[test]

@@ -32,6 +32,7 @@ impl NovaApp {
                     self.counting_rules(ui);
                     ui.separator();
                     self.fault_list(ui, actions);
+                    self.length_list(ui);
                     ui.heading(&self.texts.board.layers);
                     self.layer_list(ui, actions);
                     ui.separator();

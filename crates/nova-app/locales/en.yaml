@@ -543,6 +543,7 @@ board:
   # The tools.
   route: Route
   route_pair: Route pair
+  match_length: Match length
   add_via: Add via
   add_hole: Add hole
   dimension: Dimension
@@ -578,6 +579,30 @@ board:
   back_layer: Work on the back
   next_layer: Work on the next layer
   layer_before: Work on the layer before
+
+# How long the nets of the board are, and the tool that makes them longer.
+lengths:
+  title: Net lengths
+  # Also those that no rule says anything about.
+  all: Nets without a rule
+  none: No rule is about lengths
+  row: "{net}: {length} of {target}"
+  free: "{net}: {length}"
+  open: "(not connected)"
+  parts: "Tracks: {tracks}, vias: {vias}"
+  at_least: "At least {length}"
+  at_most: "At most {length}"
+  short: "Too short by {length}"
+  long: "Too long by {length}"
+  # How long it becomes, and how its bends look.
+  target: Target
+  height: Height
+  gap: Gap
+  twice: 2 x width
+  one_side: One side
+  other_side: "{key}: the other side"
+  alone: Net alone
+  alone_hint: "The nets of a pair are bent one by one, and not together"
 
 # The window in which the user chooses how the program looks and behaves.
 settings:

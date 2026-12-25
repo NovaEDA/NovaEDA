@@ -12,8 +12,8 @@ use super::canvas::say;
 use crate::app::{Action, NovaApp};
 use crate::canvas::View;
 
-const ERROR: Color32 = Color32::from_rgb(0xff, 0x5a, 0x4f);
-const WARNING: Color32 = Color32::from_rgb(0xff, 0xc8, 0x3d);
+pub(super) const ERROR: Color32 = Color32::from_rgb(0xff, 0x5a, 0x4f);
+pub(super) const WARNING: Color32 = Color32::from_rgb(0xff, 0xc8, 0x3d);
 
 /// How much of the board is seen at most around a problem, in nanometers.
 const AROUND: i64 = 25_000_000;

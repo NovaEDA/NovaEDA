@@ -3,7 +3,7 @@
 use eframe::egui::{self, Button, ComboBox};
 use nova_core::units::format_mm;
 use nova_core::{Layer, Measure, PenKind, Project};
-use nova_layout::{BoardEditor, BoardTool, DrawnAs, RouteMode};
+use nova_layout::{BoardEditor, BoardTool, DrawnAs, RouteMode, Tuning};
 
 use crate::app::{Action, NovaApp};
 use crate::keys::Deed;
@@ -11,10 +11,11 @@ use crate::language::{BoardTexts, Texts};
 use crate::panels::on_hover;
 
 /// The tools with their keys, in the order they are listed.
-const TOOLS: [(Deed, ToolKind); 13] = [
+const TOOLS: [(Deed, ToolKind); 14] = [
     (Deed::Cancel, ToolKind::Select),
     (Deed::Route, ToolKind::Route),
     (Deed::Pair, ToolKind::Pair),
+    (Deed::Tune, ToolKind::Tune),
     (Deed::Via, ToolKind::Via),
     (Deed::Hole, ToolKind::Hole),
     (Deed::Highlight, ToolKind::Highlight),
@@ -51,6 +52,8 @@ pub(super) struct Last {
     pub measure: Measure,
     /// Whether they were printed.
     pub is_ink: bool,
+    /// How tracks were bent.
+    pub how: Tuning,
 }
 
 impl Default for Last {
@@ -59,6 +62,7 @@ impl Default for Last {
             drawn_as: DrawnAs::Ink,
             measure: Measure::default(),
             is_ink: false,
+            how: Tuning::default(),
         }
     }
 }
@@ -69,6 +73,7 @@ pub(crate) enum ToolKind {
     Select,
     Route,
     Pair,
+    Tune,
     Via,
     Hole,
     Highlight,
@@ -82,6 +87,7 @@ impl ToolKind {
             BoardTool::Select => ToolKind::Select,
             BoardTool::Route(_) => ToolKind::Route,
             BoardTool::Pair(_) => ToolKind::Pair,
+            BoardTool::Tune { .. } => ToolKind::Tune,
             BoardTool::Via => ToolKind::Via,
             BoardTool::Hole => ToolKind::Hole,
             BoardTool::Highlight => ToolKind::Highlight,
@@ -96,6 +102,10 @@ impl ToolKind {
             ToolKind::Select => BoardTool::Select,
             ToolKind::Route => BoardTool::Route(None),
             ToolKind::Pair => BoardTool::Pair(None),
+            ToolKind::Tune => BoardTool::Tune {
+                how: last.how,
+                from: None,
+            },
             ToolKind::Via => BoardTool::Via,
             ToolKind::Hole => BoardTool::Hole,
             ToolKind::Highlight => BoardTool::Highlight,
@@ -134,6 +144,7 @@ impl ToolKind {
             ToolKind::Select => &texts.tools.select,
             ToolKind::Route => &words.route,
             ToolKind::Pair => &words.route_pair,
+            ToolKind::Tune => &words.match_length,
             ToolKind::Via => &words.add_via,
             ToolKind::Hole => &words.add_hole,
             ToolKind::Highlight => &texts.tools.highlight,
@@ -215,6 +226,9 @@ impl NovaApp {
                 }
                 if Some(kind) == present && matches!(kind, ToolKind::Route | ToolKind::Pair) {
                     self.choose_mode(ui, actions);
+                }
+                if Some(kind) == present && kind == ToolKind::Tune {
+                    self.choose_bends(ui, actions);
                 }
             }
         });

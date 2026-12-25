@@ -221,6 +221,8 @@ impl NovaApp {
             if on_board {
                 ui.menu_button(&texts.design, |ui| {
                     self.entry(ui, actions, &texts.check, Action::Check);
+                    let lengths = &self.texts.lengths.title;
+                    self.entry(ui, actions, lengths, Action::ListLengths);
                     self.entry(ui, actions, &self.texts.setup.ask, Action::SetUpBoard);
                 });
             }
