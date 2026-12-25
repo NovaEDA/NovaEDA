@@ -256,6 +256,20 @@ fn files_of_others_are_opened_without_a_project() {
     }
 }
 
+#[test]
+fn the_settings_open_while_files_are_looked_at() {
+    let dir = TempDir::new();
+    let mut made = board(&dir);
+    made.state_mut().export_fabrication(&dir.path("out"), false);
+    let mut window = window(NovaApp::new(None));
+    window.state_mut().open_plots(&[dir.path("out")]);
+    window.run();
+    button(&mut window, "File");
+    window.get_by_label_contains("Settings…").click();
+    window.run();
+    assert!(is_dialog_open(&window));
+}
+
 /// Writes pictures of the window to look at, if `NOVA_PICTURES` names a
 /// folder.
 #[test]

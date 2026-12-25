@@ -216,17 +216,7 @@ impl NovaApp {
             return is_asked;
         };
         match action {
-            Action::New
-            | Action::Open
-            | Action::Import
-            | Action::OpenPath(_)
-            | Action::Save
-            | Action::CloseProject
-            | Action::Quit
-            | Action::Settings
-            | Action::ListKeys
-            | Action::OpenPlots
-            | Action::OpenPlotFolder => return false,
+            action if action.is_of_program() => return false,
             Action::ZoomIn | Action::ZoomOut => {
                 let factor = if *action == Action::ZoomIn { 1.25 } else { 0.8 };
                 page.camera.zoom(factor, 0.0, 0.0, [1.0; 2]);

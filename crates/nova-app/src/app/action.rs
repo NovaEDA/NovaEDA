@@ -198,6 +198,27 @@ pub(crate) enum Action {
     SaveWaves,
 }
 
+impl Action {
+    /// Whether it is about whole files or the program itself, and so makes
+    /// sense whatever is looked at.
+    pub(crate) fn is_of_program(&self) -> bool {
+        matches!(
+            self,
+            Action::New
+                | Action::Open
+                | Action::Import
+                | Action::OpenPath(_)
+                | Action::Save
+                | Action::CloseProject
+                | Action::Quit
+                | Action::Settings
+                | Action::ListKeys
+                | Action::OpenPlots
+                | Action::OpenPlotFolder
+        )
+    }
+}
+
 impl NovaApp {
     /// Runs the action, or first asks about unsaved changes it would lose.
     pub(crate) fn request(&mut self, action: Action, ctx: &egui::Context) {
@@ -237,87 +258,11 @@ impl NovaApp {
             || self.perform_on_blocks(&action)
             || self.perform_on_variants(&action)
             || self.perform_on_board(&action)
+            || self.perform_on_files(&action, ctx)
         {
             return;
         }
-        let texts = Rc::clone(&self.texts);
-        let files = &texts.files;
         match action {
-            Action::New => {
-                let dialog = rfd::FileDialog::new()
-                    .set_title(&files.new_project)
-                    .set_file_name(&files.untitled);
-                if let Some(folder) = dialog.save_file() {
-                    self.create(&folder);
-                }
-            }
-            Action::Open => {
-                let dialog = rfd::FileDialog::new()
-                    .set_title(&files.open_project)
-                    .add_filter(&files.project, &["nva_prj"]);
-                if let Some(file) = dialog.pick_file() {
-                    self.open(&file);
-                }
-            }
-            Action::Import => {
-                let endings = ["kicad_pro", "kicad_sch", "kicad_pcb", "sch", "brd"];
-                let dialog = rfd::FileDialog::new()
-                    .set_title(&files.import)
-                    .add_filter(&files.importable, &endings);
-                let Some(file) = dialog.pick_file() else {
-                    return;
-                };
-                let name = file.file_stem().unwrap_or_default().to_string_lossy();
-                let dialog = rfd::FileDialog::new()
-                    .set_title(&files.new_project)
-                    .set_file_name(name);
-                if let Some(folder) = dialog.save_file() {
-                    self.import(&file, &folder);
-                }
-            }
-            Action::OpenPath(path) => self.open(&path),
-            Action::Save => {
-                self.save();
-            }
-            Action::CloseProject => {
-                self.close_document();
-                self.message.clear();
-            }
-            Action::Quit => {
-                self.quitting = true;
-                if let Some(document) = &mut self.document {
-                    document.let_go();
-                }
-                ctx.send_viewport_cmd(ViewportCommand::Close);
-            }
-            Action::Settings => self.ask_for_settings(Part::General),
-            Action::ListKeys => self.ask_for_settings(Part::Keys),
-            Action::Export(kind) => {
-                let Some(document) = &self.document else {
-                    return;
-                };
-                let name = format!("{}.{}", document.name(), kind.extension());
-                let dialog = rfd::FileDialog::new()
-                    .set_title(&files.export)
-                    .set_directory(document.folder())
-                    .set_file_name(name);
-                if let Some(file) = dialog.save_file() {
-                    self.export(kind, &file);
-                }
-            }
-            Action::Fabricate => self.ask_to_fabricate(),
-            Action::OpenPlots => {
-                let dialog = rfd::FileDialog::new().set_title(&texts.plots.title);
-                if let Some(files) = dialog.pick_files() {
-                    self.open_plots(&files);
-                }
-            }
-            Action::OpenPlotFolder => {
-                let dialog = rfd::FileDialog::new().set_title(&texts.plots.title);
-                if let Some(folder) = dialog.pick_folder() {
-                    self.open_plots(&[folder]);
-                }
-            }
             Action::Undo => {
                 self.commit_fields();
                 if let Some(editor) = self.editor_mut() {
@@ -365,25 +310,7 @@ impl NovaApp {
                     editor.cancel();
                 }
             }
-            Action::Tool(tool) => {
-                let tool = match tool {
-                    Tool::Label { kind, .. } => {
-                        let name = match kind {
-                            LabelKind::Power => "VCC".to_string(),
-                            LabelKind::Ground => "GND".to_string(),
-                            LabelKind::Signal | LabelKind::Global | LabelKind::Port => {
-                                self.label_name.clone()
-                            }
-                        };
-                        self.focus_label = name.is_empty();
-                        Tool::Label { name, kind }
-                    }
-                    other => other,
-                };
-                if let Some(editor) = self.editor_mut() {
-                    editor.set_tool(tool);
-                }
-            }
+            Action::Tool(tool) => self.take_tool(tool),
             Action::Draw(kind) => {
                 if let Some(editor) = self.editor_mut() {
                     editor.set_tool(editor.pen_tool(kind));
@@ -400,7 +327,7 @@ impl NovaApp {
                 let checked = (self.editor())
                     .map(|editor| (editor.revision(), nova_core::erc(editor.project())));
                 if let Some((_, found)) = &checked {
-                    self.message = texts.problems.found(found.len());
+                    self.message = self.texts.problems.found(found.len());
                     self.findings = checked;
                 }
             }
@@ -414,26 +341,7 @@ impl NovaApp {
             Action::ZoomIn => self.view.zoom(1.25),
             Action::ZoomOut => self.view.zoom(0.8),
             Action::ZoomToFit => self.view.fit_pending = true,
-            Action::Show(ids) => {
-                let Some(editor) = self.editor_mut() else {
-                    return;
-                };
-                editor.show(ids);
-                self.follow_sheet();
-                let Some(editor) = self.editor() else {
-                    return;
-                };
-                let selected: Vec<Id> = editor.selection().iter().copied().collect();
-                let middle = selected
-                    .first()
-                    .and_then(|&id| editor.drawing().bounds_of(id));
-                if let Some((low, high)) = middle {
-                    self.view.center_on(Point {
-                        x: low.x / 2 + high.x / 2,
-                        y: low.y / 2 + high.y / 2,
-                    });
-                }
-            }
+            Action::Show(ids) => self.show_things(ids),
             Action::OpenLink(lib, target) => {
                 if let Err(error) = self.open_link(&lib, &target, ctx) {
                     self.report(error);
@@ -446,6 +354,20 @@ impl NovaApp {
             Action::EditFootprint(name) => self.edit_footprint(&name),
             Action::ChooseFootprint => self.choose_footprint(),
             Action::PickFootprint => self.pick_footprint(),
+            // Done above.
+            Action::New
+            | Action::Open
+            | Action::Import
+            | Action::OpenPath(_)
+            | Action::Save
+            | Action::CloseProject
+            | Action::Quit
+            | Action::Settings
+            | Action::ListKeys
+            | Action::Export(_)
+            | Action::Fabricate
+            | Action::OpenPlots
+            | Action::OpenPlotFolder => {}
             // About a symbol, a footprint or the board, which is not open.
             Action::SaveAs
             | Action::Lock
@@ -502,6 +424,122 @@ impl NovaApp {
             | Action::ToggleScene
             | Action::LookFrom(_)
             | Action::ShowParts(_) => {}
+        }
+    }
+
+    /// Performs what is about whole files and about the program itself. Returns
+    /// whether the action was one of those.
+    fn perform_on_files(&mut self, action: &Action, ctx: &egui::Context) -> bool {
+        let texts = Rc::clone(&self.texts);
+        let files = &texts.files;
+        let ask = |title: &str| rfd::FileDialog::new().set_title(title);
+        match action {
+            Action::New => {
+                let dialog = ask(&files.new_project).set_file_name(&files.untitled);
+                if let Some(folder) = dialog.save_file() {
+                    self.create(&folder);
+                }
+            }
+            Action::Open => {
+                let dialog = ask(&files.open_project).add_filter(&files.project, &["nva_prj"]);
+                if let Some(file) = dialog.pick_file() {
+                    self.open(&file);
+                }
+            }
+            Action::Import => {
+                let endings = ["kicad_pro", "kicad_sch", "kicad_pcb", "sch", "brd"];
+                let dialog = ask(&files.import).add_filter(&files.importable, &endings);
+                let Some(file) = dialog.pick_file() else {
+                    return true;
+                };
+                let name = file.file_stem().unwrap_or_default().to_string_lossy();
+                let dialog = ask(&files.new_project).set_file_name(name);
+                if let Some(folder) = dialog.save_file() {
+                    self.import(&file, &folder);
+                }
+            }
+            Action::OpenPath(path) => self.open(path),
+            Action::Save => {
+                self.save();
+            }
+            Action::CloseProject => {
+                self.close_document();
+                self.message.clear();
+            }
+            Action::Quit => {
+                self.quitting = true;
+                if let Some(document) = &mut self.document {
+                    document.let_go();
+                }
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            Action::Settings => self.ask_for_settings(Part::General),
+            Action::ListKeys => self.ask_for_settings(Part::Keys),
+            Action::Export(kind) => {
+                let Some(document) = &self.document else {
+                    return true;
+                };
+                let name = format!("{}.{}", document.name(), kind.extension());
+                let dialog = ask(&files.export)
+                    .set_directory(document.folder())
+                    .set_file_name(name);
+                if let Some(file) = dialog.save_file() {
+                    self.export(*kind, &file);
+                }
+            }
+            Action::Fabricate => self.ask_to_fabricate(),
+            Action::OpenPlots => {
+                if let Some(files) = ask(&texts.plots.title).pick_files() {
+                    self.open_plots(&files);
+                }
+            }
+            Action::OpenPlotFolder => {
+                if let Some(folder) = ask(&texts.plots.title).pick_folder() {
+                    self.open_plots(&[folder]);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Takes a tool in hand. One for labels gets the name that is likely.
+    fn take_tool(&mut self, tool: Tool) {
+        let tool = match tool {
+            Tool::Label { kind, .. } => {
+                let name = match kind {
+                    LabelKind::Power => "VCC".to_string(),
+                    LabelKind::Ground => "GND".to_string(),
+                    LabelKind::Signal | LabelKind::Global | LabelKind::Port => {
+                        self.label_name.clone()
+                    }
+                };
+                self.focus_label = name.is_empty();
+                Tool::Label { name, kind }
+            }
+            other => other,
+        };
+        if let Some(editor) = self.editor_mut() {
+            editor.set_tool(tool);
+        }
+    }
+
+    /// Selects things and brings the first of them to the middle.
+    fn show_things(&mut self, ids: Vec<Id>) {
+        let Some(editor) = self.editor_mut() else {
+            return;
+        };
+        editor.show(ids);
+        self.follow_sheet();
+        let bounds = self.editor().and_then(|editor| {
+            let first = editor.selection().iter().next()?;
+            editor.drawing().bounds_of(*first)
+        });
+        if let Some((low, high)) = bounds {
+            self.view.center_on(Point {
+                x: low.x / 2 + high.x / 2,
+                y: low.y / 2 + high.y / 2,
+            });
         }
     }
 

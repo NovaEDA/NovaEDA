@@ -178,18 +178,8 @@ impl NovaApp {
             return false;
         };
         match action {
-            Action::New
-            | Action::Open
-            | Action::Import
-            | Action::OpenPath(_)
-            | Action::Save
-            | Action::CloseProject
-            | Action::Quit
-            | Action::Settings
-            | Action::ListKeys
-            | Action::OpenPlots
-            | Action::OpenPlotFolder
-            | Action::SetVariant(_) => return false,
+            action if action.is_of_program() => return false,
+            Action::SetVariant(_) => return false,
             Action::ToggleSimulation | Action::ClosePage => self.leave_simulation(),
             Action::Show(_) => {
                 self.leave_simulation();

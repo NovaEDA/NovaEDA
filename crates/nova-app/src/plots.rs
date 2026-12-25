@@ -203,15 +203,7 @@ impl NovaApp {
             return false;
         };
         match action {
-            Action::New
-            | Action::Open
-            | Action::Import
-            | Action::OpenPath(_)
-            | Action::Save
-            | Action::CloseProject
-            | Action::Quit
-            | Action::OpenPlots
-            | Action::OpenPlotFolder => return false,
+            action if action.is_of_program() => return false,
             Action::ZoomIn => page.view.zoom(1.25),
             Action::ZoomOut => page.view.zoom(0.8),
             Action::ZoomToFit => page.view.fit_pending = true,
