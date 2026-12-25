@@ -1,0 +1,2 @@
+# The same bytes on each system: tests compare files with what Nova writes.
+* text=auto eol=lf
