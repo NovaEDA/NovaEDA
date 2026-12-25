@@ -665,6 +665,7 @@ fn drawing_of(lib: &str, info: &SymbolInfo) -> Drawing {
         turn: 0,
         flip: false,
         build: Default::default(),
+        spice: Default::default(),
     };
     let mut items = Vec::new();
     symbol_items(Some(info), &symbol, None, &mut items);

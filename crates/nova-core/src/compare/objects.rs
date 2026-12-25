@@ -7,7 +7,7 @@ use crate::units::{Point, format_deg, format_mm};
 use crate::{
     Barred, Block, BlockPin, Board, Build, Caption, Contour, CustomRule, Dimension, Drawing, Hole,
     Ink, InkShape, Joint, Keepout, Label, LabelKind, NoConnect, Part, PlacedSymbol, Plane, Rules,
-    Sheet, Side, Size, Sketch, Teardrops, Track, Variation, Via, Wire, Zone,
+    Sheet, Side, Size, Sketch, Spice, Teardrops, Track, Variation, Via, Wire, Zone,
 };
 
 /// The name of a property and its value, if it has one.
@@ -180,6 +180,11 @@ fn merge_build(
     }
 }
 
+/// What a symbol is in a simulation, if something is said about it.
+fn simulated(spice: &Spice) -> Option<String> {
+    (!spice.is_empty()).then(|| spice.to_string())
+}
+
 impl Compared for Sheet {
     const NAMED_BY: Option<&'static str> = Some("name");
 
@@ -211,6 +216,7 @@ impl Compared for PlacedSymbol {
             ("flip", self.flip.then(|| "yes".to_string())),
             fitted_property(&self.build),
             variants_property(&self.build),
+            ("simulation", simulated(&self.spice)),
         ]
     }
 
@@ -260,6 +266,14 @@ impl Compared for PlacedSymbol {
             &theirs.build,
             messages,
         );
+        let spice = merge_property(
+            "simulation",
+            base.map(|base| &base.spice),
+            &self.spice,
+            &theirs.spice,
+            |spice| simulated(spice).unwrap_or_else(|| "none".to_string()),
+            messages,
+        );
         PlacedSymbol {
             sheet: self.sheet,
             lib,
@@ -270,6 +284,7 @@ impl Compared for PlacedSymbol {
             turn,
             flip,
             build,
+            spice,
         }
     }
 }

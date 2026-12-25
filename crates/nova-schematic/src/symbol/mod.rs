@@ -542,6 +542,7 @@ impl SymbolEditor {
             turn: 0,
             flip: false,
             build: Default::default(),
+            spice: Default::default(),
         }
     }
 }

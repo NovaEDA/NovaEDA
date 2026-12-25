@@ -279,6 +279,7 @@ impl Editor {
                     turn: *turn,
                     flip: *flip,
                     build: Default::default(),
+                    spice: Default::default(),
                 };
                 symbol_items(info.as_ref(), &symbol, None, &mut items);
             }

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use uuid::Uuid;
 
+use super::simulation::{Simulation, Spice};
 use super::variant::{Build, Variant};
 use crate::units::Point;
 use crate::{Ink, Size, free_file_name};
@@ -24,6 +25,8 @@ pub struct Schematic {
     /// The versions of the design that are built with other parts. As the list
     /// of the sheets, they are kept in the project file.
     pub variants: Vec<Variant>,
+    /// The simulations of the design, which are kept there too.
+    pub simulations: Vec<Simulation>,
     /// The parts on the sheet.
     pub symbols: BTreeMap<Uuid, PlacedSymbol>,
     /// The connections between them.
@@ -50,6 +53,7 @@ impl Default for Schematic {
                 file: String::new(),
             }],
             variants: Vec::new(),
+            simulations: Vec::new(),
             symbols: BTreeMap::new(),
             wires: BTreeMap::new(),
             buses: BTreeMap::new(),
@@ -267,6 +271,9 @@ pub struct PlacedSymbol {
     /// Whether the part is put on the board, and what is different in
     /// [variants](Variant) of the design.
     pub build: Build,
+    /// What it is in a simulation. What it does not say is as the library
+    /// symbol says.
+    pub spice: Spice,
 }
 
 impl PlacedSymbol {
@@ -288,6 +295,7 @@ impl PlacedSymbol {
     ///     turn: 90_000,
     ///     flip: false,
     ///     build: Default::default(),
+    ///     spice: Default::default(),
     /// };
     /// // A point to the right of the origin turns to above it.
     /// assert_eq!(symbol.place(Point { x: 2, y: 0 }), Some(Point { x: 10, y: 8 }));

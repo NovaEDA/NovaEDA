@@ -27,6 +27,7 @@ fn symbol(reference: &str, value: &str, at: Point) -> PlacedSymbol {
         turn: 0,
         flip: false,
         build: Default::default(),
+        spice: Default::default(),
     }
 }
 

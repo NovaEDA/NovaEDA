@@ -22,6 +22,7 @@ fn resistor(reference: &str) -> PlacedSymbol {
         at: at(0, 0),
         turn: 0,
         build: Default::default(),
+        spice: Default::default(),
     }
 }
 

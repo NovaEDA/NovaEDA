@@ -55,6 +55,7 @@ fn place(project: &mut Project, sheet: Id, reference: &str, (x, y): (i64, i64)) 
         turn: 0,
         flip: false,
         build: Default::default(),
+        spice: Default::default(),
     };
     let id = next(project);
     project.schematic.symbols.insert(id, symbol);
