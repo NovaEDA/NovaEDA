@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="board" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b4d5c"/>
+      <stop offset="1" stop-color="#0b2430"/>
+    </linearGradient>
+    <linearGradient id="star" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe9b0"/>
+      <stop offset="1" stop-color="#f2a93b"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="228" fill="url(#board)"/>
+  <!-- Tracks that lead from the star to the vias in the corners. -->
+  <g fill="none" stroke="#d98f3a" stroke-width="44" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M512 512 L300 300 L300 252"/>
+    <path d="M512 512 L724 300 L772 300"/>
+    <path d="M512 512 L724 724 L724 772"/>
+    <path d="M512 512 L300 724 L252 724"/>
+  </g>
+  <g fill="#0b2430" stroke="#d98f3a" stroke-width="40">
+    <circle cx="300" cy="222" r="50"/>
+    <circle cx="802" cy="300" r="50"/>
+    <circle cx="724" cy="802" r="50"/>
+    <circle cx="222" cy="724" r="50"/>
+  </g>
+  <path fill="url(#star)" d="M512 112 C536 380 644 488 912 512 C644 536 536 644 512 912 C488 644 380 536 112 512 C380 488 488 380 512 112 Z"/>
+</svg>

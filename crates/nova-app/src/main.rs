@@ -1,5 +1,8 @@
 //! Starts the editor, with the project named on the command line if any.
 
+// Windows would open a console beside the window of a finished program.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::path::PathBuf;
 
 use eframe::egui;
@@ -12,7 +15,10 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([640.0, 400.0])
-            .with_title("Nova"),
+            .with_title("Nova")
+            .with_icon(icon())
+            // What the desktop file for Linux is called.
+            .with_app_id("nova-eda"),
         #[cfg(target_os = "macos")]
         event_loop_builder: Some(Box::new(|builder| {
             use winit::platform::macos::EventLoopBuilderExtMacOS;
@@ -36,4 +42,14 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+/// The picture of the window where windows have one. On macOS the program
+/// keeps the one of its bundle.
+fn icon() -> egui::IconData {
+    if cfg!(target_os = "macos") {
+        return egui::IconData::default();
+    }
+    let picture = include_bytes!("../icons/nova.png");
+    eframe::icon_data::from_png_bytes(picture).unwrap_or_default()
 }
