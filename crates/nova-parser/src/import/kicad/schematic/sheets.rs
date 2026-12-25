@@ -123,7 +123,7 @@ impl Reader<'_> {
             let projects = find(items, "instances").unwrap_or_default();
             let paths = children(projects, "project");
             let own = paths.flat_map(|(_, rest)| children(rest, "path")).next();
-            let own = own.map(|(_, rest)| rest).unwrap_or_default();
+            let own = own.map_or_default(|(_, rest)| rest);
             let variants = self.variations(own).map_err(|why| node.error(why))?;
             // A block without a size could not be seen.
             let least = |length: i64| length.max(100_000);

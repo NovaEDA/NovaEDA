@@ -268,7 +268,7 @@ impl Reader<'_> {
         let has_units = drawing.units.len() > 1;
         let mut units = drawing.units.into_iter();
         let own = units.find(|(number, _)| *number == unit);
-        let own = own.map(|(_, own)| own).unwrap_or_default();
+        let own = own.map_or_default(|(_, own)| own);
         let mut shapes = drawing.common.shapes;
         shapes.extend(own.shapes);
 
