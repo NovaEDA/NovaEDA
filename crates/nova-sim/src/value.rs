@@ -215,7 +215,7 @@ pub fn write_value(value: f64, unit: Unit) -> String {
         return format!("{value} {sign}").trim_end().to_string();
     }
     if matches!(unit, Unit::Degree | Unit::Decibel) {
-        return format!("{} {sign}", trimmed(format!("{value:.2}")));
+        return format!("{} {sign}", trimmed(&format!("{value:.2}")));
     }
     let mut thousands = (value.abs().log10() / 3.0).floor();
     // What rounds to a thousand is one of the next.
@@ -233,16 +233,16 @@ pub fn write_value(value: f64, unit: Unit) -> String {
         size if size >= 9.9995 => 2,
         _ => 3,
     };
-    let number = trimmed(format!("{scaled:.digits$}"));
+    let number = trimmed(&format!("{scaled:.digits$}"));
     let text = format!("{number} {}{sign}", SIGNS[index]);
     text.trim_end().to_string()
 }
 
 /// Without zeros after the point that say nothing.
-fn trimmed(number: String) -> String {
+fn trimmed(number: &str) -> String {
     let short = match number.contains('.') {
         true => number.trim_end_matches('0').trim_end_matches('.'),
-        false => &number,
+        false => number,
     };
     match short {
         "-0" => "0".to_string(),

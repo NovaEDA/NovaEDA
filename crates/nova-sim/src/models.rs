@@ -146,7 +146,7 @@ impl Models {
                 continue;
             }
             match command.as_str() {
-                ".model" => self.put(single(file, line)),
+                ".model" => self.put(single(file, &line)),
                 ".subckt" => open = Some((circuit(file, line), 1)),
                 ".param" | ".params" | ".func" if check(&line, false).is_ok() => {
                     let shared = self.shared.entry(file.to_string()).or_default();
@@ -311,11 +311,11 @@ fn word(line: &str, at: usize) -> &str {
 }
 
 /// Reads a `.model` line.
-fn single(file: &str, line: String) -> Model {
-    let parts = model_parts(&line);
-    let name = parts.as_ref().map_or(word(&line, 1), |(name, ..)| name);
+fn single(file: &str, line: &str) -> Model {
+    let parts = model_parts(line);
+    let name = parts.as_ref().map_or(word(line, 1), |(name, ..)| name);
     let kind = parts.as_ref().map_or(Kind::Inner, |(_, _, kind, _)| *kind);
-    let mut trouble = check(&line, false).err();
+    let mut trouble = check(line, false).err();
     if kind == Kind::Inner && trouble.is_none() {
         trouble = Some("it is no part by itself".to_string());
     }
@@ -325,7 +325,7 @@ fn single(file: &str, line: String) -> Model {
         file: file.to_string(),
         nodes: Vec::new(),
         trouble,
-        lines: vec![plain(&line)],
+        lines: vec![plain(line)],
     }
 }
 
