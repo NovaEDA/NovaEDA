@@ -251,7 +251,8 @@ impl NovaApp {
             let of = Some((editor.revision(), board.is_some()));
             if is_other || finder.of != of {
                 finder.of = of;
-                finder.list(editor.project(), board);
+                let project = editor.project().in_variant(editor.variant());
+                finder.list(&project, board);
                 // What was found is seen in the next frame.
                 ctx.request_repaint();
             }

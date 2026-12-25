@@ -12,7 +12,7 @@ use std::time::SystemTime;
 use nova_core::{Command, Id, Project, Schematic};
 use nova_parser::parser::pcb_parser::{parse_pcb, serialize_pcb};
 use nova_parser::parser::prj_parser::{parse_prj_str, serialize_prj};
-use nova_parser::parser::project::{join_sheets, list_sheets, sheet_files};
+use nova_parser::parser::project::{join_sheets, list_schematic, listed_variants, sheet_files};
 use nova_parser::parser::sch_parser::{parse_sch, serialize_sheet};
 use nova_parser::utils::fs::{check_inside, write_replacing};
 
@@ -99,7 +99,7 @@ impl Document {
         }
         // After the sheets, so that it never names one that is missing.
         let mut manifest = self.file.manifest().clone();
-        if list_sheets(&mut manifest.documents, schematic) {
+        if list_schematic(&mut manifest, schematic) {
             let path = self.manifest().to_path_buf();
             let text = serialize_prj(&manifest).map_err(|error| shown(&path, error.to_string()))?;
             files.push((path, text));
@@ -177,17 +177,19 @@ impl Document {
     fn read_copies(&self) -> Option<(Project, BTreeSet<PathBuf>)> {
         let project = self.editor.project();
         let mut copies = BTreeSet::new();
-        let mut documents = self.file.manifest().documents.clone();
-        let own_files = sheet_files(&documents);
+        let mut manifest = self.file.manifest().clone();
+        let own_files = sheet_files(&manifest.documents);
         let list = copy_of(self.manifest());
         if is_there(&list) {
             let text = std::fs::read_to_string(&list).ok()?;
-            documents.schematics = parse_prj_str(&text).ok()?.documents.schematics;
+            let copy = parse_prj_str(&text).ok()?;
+            manifest.documents.schematics = copy.documents.schematics;
+            manifest.variants = copy.variants;
             copies.insert(list);
         }
 
         let mut pages: Vec<(String, Schematic)> = Vec::new();
-        for file in sheet_files(&documents) {
+        for file in sheet_files(&manifest.documents) {
             let copy = copy_of(&self.file.root().join(&file));
             let page = if is_there(&copy) {
                 let page = parse_sch(&copy).ok()?;
@@ -208,7 +210,8 @@ impl Document {
                 copies.insert(copy);
             }
         }
-        let (schematic, wrong) = join_sheets(pages);
+        let (mut schematic, wrong) = join_sheets(pages);
+        schematic.variants = listed_variants(&manifest);
         if !wrong.is_empty() {
             return None;
         }

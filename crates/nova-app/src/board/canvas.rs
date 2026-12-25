@@ -23,6 +23,9 @@ use crate::panels::menu_point;
 /// What cannot be where the pointer is.
 const CLASH: Color32 = Color32::from_rgb(0xff, 0x6a, 0xf0);
 
+/// The lines over a part that is not put on the board.
+const LEFT_OUT: Color32 = Color32::from_rgb(0xff, 0x8a, 0x3d);
+
 /// What there is to know about what a click would do.
 const NOTE: Color32 = Color32::from_rgb(0xd8, 0xe4, 0xf0);
 
@@ -283,6 +286,23 @@ impl BoardPage {
                 None => colors.mark(mark.film, true),
             };
             paint_figure(painter, view, mark, by, color);
+        }
+        for id in self.left_out.iter().flat_map(|(_, parts)| parts) {
+            let part = BoardItem::Object(*id);
+            let is_seen = scene
+                .marks_of(part)
+                .any(|mark| editor.is_shown(mark.mark.film));
+            let Some(area) = scene.area_of(part).filter(|_| is_seen) else {
+                continue;
+            };
+            let by = match selection.contains(&part) && !is_held(part) {
+                true => shift,
+                false => Point::default(),
+            };
+            let [from, to] = [area.from, area.to].map(|corner| view.to_screen(moved(corner, by)));
+            let stroke = Stroke::new(1.5, LEFT_OUT);
+            painter.line_segment([from, to], stroke);
+            painter.line_segment([Pos2::new(from.x, to.y), Pos2::new(to.x, from.y)], stroke);
         }
         if let (Some(clash), Gesture::Move { to, .. }) = (&dragged.clash, gesture) {
             say_clash(painter, view.to_screen(to), clash);

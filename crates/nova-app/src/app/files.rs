@@ -139,8 +139,9 @@ impl NovaApp {
         let text = match kind {
             Export::Svg => to_svg(editor.drawing()),
             Export::Pdf => {
+                let project = editor.project().in_variant(editor.variant());
                 let places = editor.places().iter();
-                let drawings = places.map(|(place, title)| (title, draw(editor.project(), place)));
+                let drawings = places.map(|(place, title)| (title, draw(&project, place)));
                 to_pdf(drawings).map_err(|error| error.to_string())?
             }
             Export::Netlist => {

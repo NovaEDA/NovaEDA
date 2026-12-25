@@ -101,6 +101,7 @@ impl NovaApp {
                 actions.push(Action::SetGrid(grid));
             }
             self.choose_width(ui, actions);
+            self.choose_variant(ui, actions);
         });
     }
 

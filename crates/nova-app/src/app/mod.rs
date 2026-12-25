@@ -26,7 +26,7 @@ use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
 use crate::find::Finder;
 use crate::footprint::Making;
-use crate::panels::{Changing, Naming, NetPins, NewBlock, Part, Repeat, Target, Values};
+use crate::panels::{Changing, Listing, Naming, NetPins, NewBlock, Part, Repeat, Target, Values};
 use crate::plots::PlotPage;
 use crate::ruler::Ruler;
 use crate::settings::Settings;
@@ -73,6 +73,8 @@ pub(crate) enum Dialog {
     Make(Box<Making>),
     /// Which files to make for the factory.
     Fabrication(Box<Fabricating>),
+    /// Which variants there are.
+    Variants(Listing),
     /// How the program looks and behaves.
     Settings(Box<Changing>),
 }

@@ -63,6 +63,7 @@ impl NovaApp {
                 count => texts.many.replace("{count}", &count.to_string()),
             });
             self.value_of_many(ui);
+            self.fitted_box(ui, actions);
             self.footprint_button(ui, actions);
             return;
         };
@@ -74,6 +75,7 @@ impl NovaApp {
             self.commit_drawn();
         }
         if self.drawn_values(ui, id) {
+            self.fitted_box(ui, actions);
             self.block_pins(ui, id, actions);
             return;
         }
@@ -160,6 +162,7 @@ impl NovaApp {
         } else if edited.done {
             self.commit_fields();
         }
+        self.fitted_box(ui, actions);
         self.footprint_button(ui, actions);
         if let Some(lib) = lib {
             ui.weak(&lib);
@@ -244,7 +247,7 @@ impl NovaApp {
         let Some(editor) = self.editor() else {
             return;
         };
-        let symbols = &editor.project().schematic.symbols;
+        let symbols = &editor.page().symbols;
         let selected = editor.selection().iter();
         let selected = selected.filter_map(|id| Some((*id, &symbols.get(id)?.value)));
         let (ids, values): (Vec<Id>, Vec<&String>) = selected.unzip();

@@ -12,7 +12,7 @@ use crate::details::Answer;
 use crate::footprint::Made;
 use crate::language::Texts;
 
-use super::{BlockAsked, Changed, Named, Repeated, Targeted};
+use super::{BlockAsked, Changed, Listed, Named, Repeated, Targeted};
 use crate::symbol::Typed;
 
 impl NovaApp {
@@ -46,14 +46,10 @@ impl NovaApp {
                         self.open_link(lib, &target, ctx).map(|()| false)
                     }
                     Answer::Change | Answer::Draw => self.editor_mut().map_or(Ok(true), |editor| {
-                        let footprint = Some(details.footprint.clone());
+                        let (id, footprint) = (details.id, Some(details.footprint.clone()));
                         editor
-                            .set_properties(
-                                details.id,
-                                &details.reference,
-                                &details.value,
-                                footprint,
-                            )
+                            .set_properties(id, &details.reference, &details.value, footprint)
+                            .and_then(|()| editor.set_fitted([id], details.is_fitted))
                             .map(|()| true)
                             .map_err(|error| error.to_string())
                     }),
@@ -76,7 +72,7 @@ impl NovaApp {
                 };
                 let libraries = &document.editor.project().libraries;
                 let purpose = chooser.purpose();
-                let of_footprints = purpose != Purpose::Place;
+                let of_footprints = purpose.is_of_footprints();
                 let colors = &self.settings.colors;
                 let stock = Stock::new(libraries, self.standard.shelf());
                 match chooser.show(ctx, &texts, &stock, colors) {
@@ -85,6 +81,11 @@ impl NovaApp {
                     Chosen::This(name) if purpose == Purpose::TakeFootprint => {
                         if self.bring_footprint(&name) {
                             self.take_footprint(&name);
+                        }
+                    }
+                    Chosen::This(lib) if purpose == Purpose::TakeSymbol => {
+                        if self.bring_symbol(&lib) {
+                            self.take_symbol(&lib);
                         }
                     }
                     Chosen::New if of_footprints => self.ask_for_new_footprint(),
@@ -192,6 +193,16 @@ impl NovaApp {
                     if let Err(error) = self.make_footprint(&making) {
                         making.error = Some(error);
                         self.dialog = Some(Dialog::Make(making));
+                    }
+                }
+            },
+            Dialog::Variants(mut listing) => match listing.show(ctx, &texts) {
+                Listed::Open => self.dialog = Some(Dialog::Variants(listing)),
+                Listed::Nothing => {}
+                Listed::So => {
+                    if let Err(error) = self.set_variants(&listing) {
+                        listing.error = Some(error);
+                        self.dialog = Some(Dialog::Variants(listing));
                     }
                 }
             },

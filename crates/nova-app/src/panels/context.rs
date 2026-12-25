@@ -69,8 +69,13 @@ impl NovaApp {
             self.block_menu(ui, *id, actions);
         }
         if has_symbols {
+            let change = &texts.variants.change_symbol;
+            self.entry(ui, actions, change, Action::PickSymbol);
             let pick = &texts.footprint.pick;
             self.entry(ui, actions, pick, Action::PickFootprint);
+        }
+        self.fitted_menu(ui, actions);
+        if has_symbols {
             ui.separator();
         }
         if !selection.is_empty() {

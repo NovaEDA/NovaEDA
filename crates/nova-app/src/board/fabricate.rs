@@ -1,5 +1,6 @@
 //! The popup for the files that a factory makes the board from.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use eframe::egui::{self, Button, Key, ScrollArea};
@@ -7,6 +8,7 @@ use nova_core::Project;
 use nova_layout::Level;
 use nova_layout::fab::{Content, Fabrication, Sheet, pack};
 use nova_parser::utils::fs::write_replacing;
+use nova_schematic::Editor;
 
 use super::fields::layer_name;
 use crate::app::{Dialog, NovaApp, is_design_file};
@@ -20,6 +22,8 @@ pub(crate) struct Fabricating {
     notes: Vec<String>,
     /// How many errors the board has against its rules.
     errors: usize,
+    /// The variant that they are for.
+    variant: Option<String>,
 }
 
 /// How asking went on.
@@ -38,7 +42,8 @@ pub(crate) enum Fabricated {
 }
 
 impl Fabricating {
-    fn new(project: &Project) -> Self {
+    fn new(editor: &Editor) -> Self {
+        let project = &*shown(editor);
         let fab = Fabrication::new(project);
         let faults = nova_layout::drc(project);
         let errors = faults.iter().filter(|fault| fault.level() == Level::Error);
@@ -47,6 +52,7 @@ impl Fabricating {
             contents: contents.map(|content| (content, true)).collect(),
             errors: errors.count(),
             notes: fab.notes,
+            variant: editor.variant().map(str::to_string),
         }
     }
 
@@ -56,6 +62,9 @@ impl Fabricating {
         let shown = modal.show(ctx, |ui| {
             ui.set_width(420.0);
             ui.heading(&words.title);
+            if let Some(variant) = &self.variant {
+                ui.label(texts.variants.shown.replace("{name}", variant));
+            }
             ui.add_space(4.0);
             let warn = ui.visuals().warn_fg_color;
             match self.errors {
@@ -108,6 +117,11 @@ impl Fabricating {
     }
 }
 
+/// The design as it is built in the variant that is shown.
+fn shown(editor: &Editor) -> Cow<'_, Project> {
+    editor.project().in_variant(editor.variant())
+}
+
 fn content_name(content: Content, texts: &Texts) -> String {
     match content {
         Content::Sheet(sheet) => sheet_name(sheet, texts),
@@ -142,7 +156,7 @@ impl NovaApp {
     pub(crate) fn ask_to_fabricate(&mut self) {
         self.commit_fields();
         if let Some(editor) = self.editor() {
-            let asking = Fabricating::new(editor.project());
+            let asking = Fabricating::new(editor);
             self.dialog = Some(Dialog::Fabrication(Box::new(asking)));
         }
     }
@@ -159,7 +173,7 @@ impl NovaApp {
         let target = match answer {
             Fabricated::Nothing => return,
             Fabricated::Preview => {
-                let files = asking.files(document.editor.project());
+                let files = asking.files(&shown(&document.editor));
                 self.show_plots(files);
                 return;
             }
@@ -184,10 +198,10 @@ impl NovaApp {
         let Some(editor) = self.editor() else {
             return;
         };
-        let project = editor.project();
+        let project = shown(editor);
         let files = match &asking {
-            Some(Dialog::Fabrication(asking)) => asking.files(project),
-            _ => Fabrication::new(project).files(&project.name, |_| true),
+            Some(Dialog::Fabrication(asking)) => asking.files(&project),
+            _ => Fabrication::new(&project).files(&project.name, |_| true),
         };
         let shown = target.display().to_string();
         let written = match is_packed {

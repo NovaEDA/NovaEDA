@@ -11,8 +11,10 @@ mod setup;
 mod tools;
 mod update;
 
+use std::collections::BTreeSet;
+
 use eframe::egui::{self, Popup};
-use nova_core::{Layer, Point, Project};
+use nova_core::{Id, Layer, Point, Project, left_out_parts};
 use nova_layout::{BoardEditor, BoardItem, DrawnAs, Step, copy_layout};
 
 use crate::app::{Action, NovaApp};
@@ -51,6 +53,8 @@ pub(crate) struct BoardPage {
     typed: Typed,
     /// The rules that count for what is selected, once they were shown.
     counting: Option<Counting>,
+    /// The parts that are not put on it, and the state of the design then.
+    left_out: Option<(u64, BTreeSet<Id>)>,
 }
 
 impl NovaApp {
@@ -85,6 +89,7 @@ impl NovaApp {
                 pictures: Pictures::default(),
                 values: Values::default(),
                 counting: None,
+                left_out: None,
                 last: Last::default(),
                 faults: None,
                 lengths: None,
@@ -333,6 +338,11 @@ impl BoardPage {
     /// Looks at the design as it is now.
     pub(crate) fn follow(&mut self, editor: &nova_schematic::Editor) {
         self.editor.follow(editor.project(), editor.revision());
+        let revision = editor.revision();
+        if (self.left_out.as_ref()).is_none_or(|(of, _)| *of != revision) {
+            let project = editor.project().in_variant(editor.variant());
+            self.left_out = Some((revision, left_out_parts(&project)));
+        }
     }
 
     /// Puts what was typed in the panel on the board.

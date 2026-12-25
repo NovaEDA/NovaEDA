@@ -299,6 +299,7 @@ fn draw_symbols(window: &mut Window) {
             at: Point { x, y: 0 },
             turn: 0,
             flip: false,
+            build: Default::default(),
         })
     };
     let symbols = vec![

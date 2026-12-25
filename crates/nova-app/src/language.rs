@@ -68,6 +68,10 @@ texts! {
         no_connect, open_data_sheet,
     }
     problems: Problems { title, none, one, many, all }
+    variants: VariantTexts {
+        ask, about, variant, none, shown, add, copy, copied, remove, up, down, fitted, leave_out,
+        fit, change_symbol,
+    }
     net: NetTexts { title, no_pins, highlight }
     history: History { title, opened }
     files: Files {

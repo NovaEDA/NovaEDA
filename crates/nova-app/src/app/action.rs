@@ -173,6 +173,14 @@ pub(crate) enum Action {
     EditPins,
     /// Asks which footprint the symbol, or every selected part, has.
     PickFootprint,
+    /// Asks which symbol of a library every selected part is shown by.
+    PickSymbol,
+    /// Says whether the selected parts are put on the board.
+    SetFitted(bool),
+    /// Shows the design as it is built in a variant, or as it is.
+    SetVariant(Option<String>),
+    /// Asks which variants there are.
+    ListVariants,
 }
 
 impl NovaApp {
@@ -210,6 +218,7 @@ impl NovaApp {
             || self.perform_on_page(&action)
             || self.perform_on_sheets(&action)
             || self.perform_on_blocks(&action)
+            || self.perform_on_variants(&action)
             || self.perform_on_board(&action)
         {
             return;
@@ -454,6 +463,10 @@ impl NovaApp {
             | Action::MovePin(..)
             | Action::TakeOut(..)
             | Action::CopyLayout(_)
+            | Action::PickSymbol
+            | Action::SetFitted(_)
+            | Action::SetVariant(_)
+            | Action::ListVariants
             | Action::SetWidth(_)
             | Action::SetMode(_)
             | Action::Bend

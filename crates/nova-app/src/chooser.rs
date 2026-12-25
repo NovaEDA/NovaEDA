@@ -254,6 +254,15 @@ pub(crate) enum Purpose {
     DrawFootprint,
     /// The symbol that is drawn, or every selected part, gets the footprint.
     TakeFootprint,
+    /// Every selected part is shown by the symbol.
+    TakeSymbol,
+}
+
+impl Purpose {
+    /// Whether it is a footprint that is chosen.
+    pub(crate) fn is_of_footprints(self) -> bool {
+        matches!(self, Purpose::DrawFootprint | Purpose::TakeFootprint)
+    }
 }
 
 /// What the popup shows.
@@ -414,6 +423,7 @@ impl Chooser {
             ),
             // Drawing another one would leave what is being drawn.
             Purpose::TakeFootprint => (&texts.footprint.choose, &texts.buttons.choose, None, None),
+            Purpose::TakeSymbol => (&texts.symbols.title, &texts.buttons.choose, None, None),
         };
         let mut taken = false;
         let (mut draw, mut new) = (false, false);
@@ -574,7 +584,7 @@ impl Chooser {
         let size = Vec2::new(ui.available_width(), ui.available_height() - 96.0);
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         let painter = ui.painter_at(rect);
-        let of_footprints = self.purpose != Purpose::Place;
+        let of_footprints = self.purpose.is_of_footprints();
         let paper = if of_footprints { BOARD } else { colors.sheet() };
         painter.rect_filled(rect, 4.0, paper);
         let Some(lib) = &self.chosen else {
@@ -654,6 +664,7 @@ fn drawing_of(lib: &str, info: &SymbolInfo) -> Drawing {
         at: Point::default(),
         turn: 0,
         flip: false,
+        build: Default::default(),
     };
     let mut items = Vec::new();
     symbol_items(Some(info), &symbol, None, &mut items);

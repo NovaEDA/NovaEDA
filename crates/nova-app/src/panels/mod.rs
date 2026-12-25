@@ -10,6 +10,7 @@ mod repeat;
 mod settings;
 mod sheets;
 mod target;
+mod variants;
 
 pub(crate) use blocks::{BlockAsked, NewBlock};
 pub(crate) use context::menu_point;
@@ -20,6 +21,7 @@ pub(crate) use repeat::{Repeat, Repeated};
 pub(crate) use settings::{Changed, Changing, Part};
 pub(crate) use sheets::{Named, Naming};
 pub(crate) use target::{Target, Targeted};
+pub(crate) use variants::{Listed, Listing, is_fitted};
 
 use std::rc::Rc;
 
@@ -224,6 +226,8 @@ impl NovaApp {
                     let lengths = &self.texts.lengths.title;
                     self.entry(ui, actions, lengths, Action::ListLengths);
                     self.entry(ui, actions, &self.texts.setup.ask, Action::SetUpBoard);
+                    let variants = &self.texts.variants.ask;
+                    self.entry(ui, actions, variants, Action::ListVariants);
                 });
             }
             if !on_sheet {
@@ -233,6 +237,8 @@ impl NovaApp {
             ui.menu_button(&texts.design, |ui| {
                 self.entry(ui, actions, &texts.number, Action::Annotate);
                 self.entry(ui, actions, &texts.check, Action::Check);
+                let variants = &self.texts.variants.ask;
+                self.entry(ui, actions, variants, Action::ListVariants);
                 ui.separator();
                 self.entry(ui, actions, &self.texts.sheet.new, Action::NewSheet);
                 let beside = Action::SheetBeside;
@@ -310,8 +316,7 @@ impl NovaApp {
         let (Some(only), None) = (selected.next(), selected.next()) else {
             return None;
         };
-        let symbols = &editor.project().schematic.symbols;
-        symbols.get(only)?.lib.clone()
+        editor.page().symbols.get(only)?.lib.clone()
     }
 
     /// The names of the steps of what is being edited, in the order they were
@@ -465,6 +470,7 @@ impl NovaApp {
             ] {
                 self.action_button(ui, actions, name, action);
             }
+            self.choose_variant(ui, actions);
             if let Tool::Label { name, kind } = &tool {
                 ui.separator();
                 let title = ui.label(&texts.net_name);

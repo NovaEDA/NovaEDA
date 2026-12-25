@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use common::{KICAD_SHEET, TempDir};
 use nova_app::{Document, Recent};
-use nova_core::{Board, Footprint, Id, Part, Point, SymbolInfo};
+use nova_core::{Board, Footprint, Id, Part, Point, SymbolInfo, Variant};
 use nova_parser::parser::pcb_parser::{parse_pcb, save_pcb};
 use nova_parser::parser::sym_parser::{parse_sym, save_sym};
 
@@ -459,4 +459,31 @@ fn a_new_sheet_does_not_take_a_file_that_is_there() {
     let id = document.add_sheet("Power").unwrap();
     let schematic = &document.editor.project().schematic;
     assert_eq!(schematic.sheet(id).unwrap().file, "sheets/Power_2.nva_sch");
+}
+
+#[test]
+fn a_copy_knows_the_variants() {
+    let dir = TempDir::new();
+    let folder = dir.path("blink");
+    let mut document = Document::create(&folder).unwrap();
+    let lite = Variant {
+        name: "Lite".into(),
+        about: "Small".into(),
+    };
+    let wanted = [(lite, None)];
+    document.editor.set_variants(&wanted).unwrap();
+    document.keep_copy().unwrap();
+    drop(document);
+    let mut document = Document::open(&folder).unwrap();
+    assert!(document.editor.project().schematic.variants.is_empty());
+    document.recover("Recover").unwrap();
+    assert_eq!(
+        document.editor.project().schematic.variants,
+        [wanted[0].0.clone()]
+    );
+    document.save().unwrap();
+    assert_eq!(copies(&dir), 0);
+    drop(document);
+    let document = Document::open(&folder).unwrap();
+    assert_eq!(document.editor.project().schematic.variants[0], wanted[0].0);
 }

@@ -160,6 +160,27 @@ problems:
   # In the list of kinds, for those of every kind.
   all: All
 
+# The ways in which one design is built, with other values or without some of
+# the parts.
+variants:
+  ask: Variants…
+  about: The same board, with other values or without some of its parts
+  variant: Variant
+  # What is there without any variant.
+  none: Main design
+  shown: "Variant {name}"
+  add: New variant
+  copy: "Copy {name}"
+  copied: "{name} copy"
+  remove: "Remove {name}"
+  up: "Move {name} up"
+  down: "Move {name} down"
+  # Whether a part is put on the board.
+  fitted: Fitted
+  leave_out: Do not fit
+  fit: Fit on the board
+  change_symbol: Change symbol…
+
 # The highlighted net.
 net:
   title: "Net {name}"
