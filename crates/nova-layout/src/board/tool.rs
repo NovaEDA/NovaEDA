@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use nova_core::{
     Barred, Command, Contour, Dimension, Drawing, Hole, Id, Ink, InkShape, Joint, Keepout, Kind,
-    Measure, Object, Pen, PenKind, Plane, Point, Project, Size, Via, Zone, is_inside, snap,
+    Layer, Measure, Object, Pen, PenKind, Plane, Point, Project, Size, Via, Zone, is_inside, snap,
 };
 
 use super::route::{Route, RouteMode, via_marks};
@@ -89,6 +89,23 @@ pub struct Preview {
     pub marks: Vec<Mark>,
     /// Why it cannot be there, if it cannot.
     pub clash: Option<String>,
+    /// The tracks and vias that are pushed aside, and are not where they were.
+    pub gone: BTreeSet<Id>,
+    /// How those look then.
+    pub instead: Vec<Mark>,
+}
+
+/// All that the way of a route depends on, besides the board.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Asked {
+    cursor: Point,
+    reach: i64,
+    route: Route,
+    width: Option<i64>,
+    grid: i64,
+    layer: Layer,
+    straight_first: bool,
+    mode: RouteMode,
 }
 
 impl BoardEditor {
@@ -436,16 +453,39 @@ impl BoardEditor {
         let marks = match &self.tool {
             BoardTool::Select | BoardTool::Highlight | BoardTool::Route(None) => Vec::new(),
             BoardTool::Route(Some(route)) => {
+                let asked = Asked {
+                    cursor,
+                    reach,
+                    route: route.clone(),
+                    width: self.width,
+                    grid: self.grid,
+                    layer: self.layer,
+                    straight_first: self.straight_first,
+                    mode: self.mode,
+                };
+                let mut shown = self.shown.borrow_mut();
+                if let Some((_, preview)) = shown.as_ref().filter(|(known, _)| *known == asked) {
+                    return preview.clone();
+                }
                 let (led, _, clash) = self.led(project, route, cursor, reach);
-                let marks = self.route_marks(project, &led);
-                return Preview { marks, clash };
+                let preview = Preview {
+                    marks: self.route_marks(project, &led),
+                    clash,
+                    gone: led.shoved().gone().collect(),
+                    instead: self.shoved_marks(project, &led),
+                };
+                *shown = Some((asked, preview.clone()));
+                return preview;
             }
             BoardTool::Via => {
                 let (at, net) = self.via_at(project, cursor, reach);
                 let planned = self.planned_via(project, at, net.as_deref());
                 let clash = self.scene.clash(project, &planned);
-                let marks = via_marks(planned).collect();
-                return Preview { marks, clash };
+                return Preview {
+                    marks: via_marks(planned).collect(),
+                    clash,
+                    ..Preview::default()
+                };
             }
             BoardTool::Hole => vec![hole_mark(&next_hole(project, on_grid), &Place::LIBRARY)],
             BoardTool::Draw { pen, what } => {
@@ -473,7 +513,10 @@ impl BoardEditor {
                     .collect()
             }
         };
-        Preview { marks, clash: None }
+        Preview {
+            marks,
+            ..Preview::default()
+        }
     }
 
     /// Takes back the last place that was fixed. Returns whether there was

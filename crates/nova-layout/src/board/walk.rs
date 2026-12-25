@@ -8,11 +8,11 @@ use nova_core::Point;
 use super::route::{bend, delta};
 use crate::Blob;
 
-/// How many ways are tried before it is given up.
+/// How many ways are tried before it is given up, unless less is allowed.
 const MOST_TRIES: usize = 6_000;
 
 /// Around how many things in the way it is looked from one point.
-const MOST_HURDLES: usize = 12;
+pub(super) const MOST_HURDLES: usize = 12;
 
 /// How much longer a way may be for one corner less, in nanometers.
 const CORNER: i64 = 50_000;
@@ -50,6 +50,33 @@ pub(super) fn corners_around(blob: &Blob, away: i64) -> Hurdle {
         (right, right - right_up),
     ]
     .map(|(x, y)| Point { x, y })
+}
+
+/// How far along a line it goes into what the corners are around, and how far
+/// along it comes out: from 0 at the beginning to 1 at the end.
+pub(super) fn span_in(hurdle: &Hurdle, from: Point, to: Point) -> Option<(f64, f64)> {
+    let way = delta(from, to);
+    let (mut first, mut last) = (0.0_f64, 1.0_f64);
+    for (number, corner) in hurdle.iter().enumerate() {
+        let side = delta(*corner, hurdle[(number + 1) % hurdle.len()]);
+        let own = delta(*corner, from);
+        let across = |of: Point| side.x as f64 * of.y as f64 - side.y as f64 * of.x as f64;
+        // How far inside of this side the line begins, and how much further it
+        // goes in until its end.
+        let (inside, more) = (across(own), across(way));
+        if more == 0.0 {
+            if inside < 0.0 {
+                return None;
+            }
+            continue;
+        }
+        let meets = -inside / more;
+        match more > 0.0 {
+            true => first = first.max(meets),
+            false => last = last.min(meets),
+        }
+    }
+    (first <= last).then_some((first, last))
 }
 
 /// The point on the lines between the corners that is nearest to another one.
@@ -133,7 +160,12 @@ pub(super) struct Walk<'p> {
     pub straight_first: bool,
     /// The direction in which the track comes to where it begins.
     pub heading: Option<u8>,
-    tries: usize,
+    /// The direction in which it goes on from where it ends.
+    pub ending: Option<u8>,
+    /// How many ways are tried before it is given up.
+    pub most: usize,
+    /// How many were tried.
+    pub tries: usize,
 }
 
 impl<'p> Walk<'p> {
@@ -142,17 +174,20 @@ impl<'p> Walk<'p> {
             probe,
             straight_first: true,
             heading: None,
+            ending: None,
+            most: MOST_TRIES,
             tries: 0,
         }
     }
 
     /// The best leg from one point to another with what its corners count, or
-    /// what is in the way of it.
+    /// what is in the way of it. `after` is how it goes on from there, if that
+    /// is known.
     fn leg(
         &mut self,
         from: Point,
         to: Point,
-        before: Option<u8>,
+        [before, after]: [Option<u8>; 2],
     ) -> Result<(i64, Leg, Option<u8>), Vec<Hurdle>> {
         let bends = [self.straight_first, !self.straight_first];
         let [first, second] = bends.map(|straight_first| bend(from, to, straight_first));
@@ -164,16 +199,17 @@ impl<'p> Walk<'p> {
             .map(|bend| {
                 let leg = Leg { bend, to };
                 let (cost, heading) = corners(from, leg, before);
-                (cost, leg, heading)
+                (cost + turn(heading, after), leg, heading)
             })
             .collect();
         legs.sort_by_key(|(cost, ..)| *cost);
         let mut hurdles = Vec::new();
         for (cost, leg, heading) in legs {
-            self.tries += 1;
             let points = [Some(from), leg.bend, Some(to)];
             let points: Vec<Point> = points.into_iter().flatten().collect();
             let found = (self.probe)(&points);
+            // Where there is much it takes longer to look.
+            self.tries += 1 + found.len() / 4;
             if found.is_empty() {
                 return Ok((cost, leg, heading));
             }
@@ -213,6 +249,13 @@ impl<'p> Walk<'p> {
 
     /// The shortest way from one point to another, if there is one.
     pub(super) fn find(&mut self, from: Point, to: Point) -> Option<Vec<Leg>> {
+        if [from, to]
+            .iter()
+            .any(|end| !(self.probe)(&[*end]).is_empty())
+        {
+            // There is no need to look for a way.
+            return None;
+        }
         let mut nodes = vec![Node {
             at: from,
             cost: 0,
@@ -232,7 +275,7 @@ impl<'p> Walk<'p> {
             if best[&at] < cost {
                 continue;
             }
-            if self.tries > MOST_TRIES {
+            if self.tries > self.most {
                 return None;
             }
             let mut goals = VecDeque::from([to]);
@@ -242,7 +285,8 @@ impl<'p> Walk<'p> {
                 if goal == at || best.get(&goal).is_some_and(|best| *best <= far) {
                     continue;
                 }
-                match self.leg(at, goal, heading) {
+                let after = self.ending.filter(|_| goal == to);
+                match self.leg(at, goal, [heading, after]) {
                     Ok((corners, leg, heading)) => {
                         let cost = far + corners;
                         if best.get(&goal).is_none_or(|best| cost < *best) {
@@ -272,6 +316,7 @@ impl<'p> Walk<'p> {
 
     /// The same way with fewer corners, where it can go straight on.
     fn tightened(&mut self, from: Point, mut legs: Vec<Leg>) -> Vec<Leg> {
+        let ending = self.ending;
         let cost = |legs: &[Leg]| {
             let (mut at, mut before, mut cost) = (from, self.heading, 0);
             for leg in legs {
@@ -279,7 +324,7 @@ impl<'p> Walk<'p> {
                 cost += length(at, leg.to) + corners;
                 (at, before) = (leg.to, heading);
             }
-            cost
+            cost + turn(before, ending)
         };
         let straight_first = self.straight_first;
         let mut first = 0;
@@ -332,6 +377,20 @@ fn legs(nodes: &[Node], mut number: usize) -> Vec<Leg> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_goes_into_the_corners_and_out_again() {
+        let corners = corners_around(&Blob::dot(Point { x: 0, y: 0 }, 0), 1_000);
+        let span = |from: (i64, i64), to: (i64, i64)| {
+            let [from, to] = [from, to].map(|(x, y)| Point { x, y });
+            span_in(&corners, from, to)
+        };
+        assert_eq!(span((-2_000, 0), (2_000, 0)), Some((0.25, 0.75)));
+        assert_eq!(span((0, 0), (0, -4_000)), Some((0.0, 0.25)));
+        assert_eq!(span((-2_000, 1_001), (2_000, 1_001)), None);
+        assert_eq!(span((2_000, 0), (3_000, 0)), None);
+        assert_eq!(span((-10, 10), (10, 10)), Some((0.0, 1.0)));
+    }
 
     #[test]
     fn corners_are_far_enough_and_no_further() {

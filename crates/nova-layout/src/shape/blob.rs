@@ -154,6 +154,9 @@ impl Blob {
         let mut best = (f64::INFINITY, (0.0, 0.0), (0.0, 0.0));
         for a in self.sides() {
             for b in other.sides() {
+                if at_least(a, b) >= best.0 {
+                    continue;
+                }
                 let found = between_lines(a, b);
                 if found.0 < best.0 {
                     best = found;
@@ -211,6 +214,18 @@ type Spot = (f64, f64);
 
 fn spot(point: Point) -> Spot {
     (point.x as f64, point.y as f64)
+}
+
+/// How far two lines are apart at least, which is known at once.
+fn at_least(a: (Point, Point), b: (Point, Point)) -> f64 {
+    let apart = |a: (i64, i64), b: (i64, i64)| {
+        let (a, b) = ((a.0.min(a.1), a.0.max(a.1)), (b.0.min(b.1), b.0.max(b.1)));
+        let gap = (b.0 as f64 - a.1 as f64).max(a.0 as f64 - b.1 as f64);
+        gap.max(0.0)
+    };
+    let x = apart((a.0.x, a.1.x), (b.0.x, b.1.x));
+    let y = apart((a.0.y, a.1.y), (b.0.y, b.1.y));
+    x.max(y)
 }
 
 /// The area that goes further by so much on every side.

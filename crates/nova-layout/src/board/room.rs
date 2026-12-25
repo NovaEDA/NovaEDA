@@ -1,13 +1,15 @@
 //! Whether there is room for new copper.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use nova_core::units::format_mm;
-use nova_core::{Barred, Board, Kind, Project, Quantity};
+use nova_core::{Area, Barred, Board, Id, Kind, Project, Quantity, Track, Via};
 
 use super::Scene;
 use super::walk::{Hurdle, corners_around};
 use crate::check::SLACK;
 use crate::copper::{Case, edge_lines, near};
-use crate::shape::Tree;
+use crate::shape::{Tree, grown, touches};
 use crate::{Blob, Layers, Owner};
 
 /// What copper stays away from that is not copper itself.
@@ -58,10 +60,75 @@ pub(super) struct Planned {
     pub net: Option<u32>,
 }
 
+/// A track or a via that is not where the board has it.
+#[derive(Debug, Clone)]
+pub(super) struct Loose {
+    /// What it was, if it is not new.
+    pub owner: Option<Owner>,
+    /// What it is now.
+    pub form: Form,
+    /// Its copper.
+    pub planned: Planned,
+    /// Whether it stays there, and others have to make room for it.
+    pub is_settled: bool,
+    case: Case,
+    around: Area,
+}
+
+/// What can be moved out of the way.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Form {
+    Track(Track),
+    Via(Via),
+}
+
+impl Loose {
+    pub(super) fn new(
+        scene: &Scene,
+        owner: Option<Owner>,
+        form: Form,
+        planned: Planned,
+        is_settled: bool,
+    ) -> Self {
+        Loose {
+            owner,
+            form,
+            case: scene.case(&planned),
+            around: planned.blob.area(),
+            planned,
+            is_settled,
+        }
+    }
+}
+
+/// The tracks and vias that are not where the board has them.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Moved {
+    /// Those of the board that are not there any more.
+    pub gone: BTreeSet<Id>,
+    /// Where they are now.
+    pub loose: BTreeMap<usize, Loose>,
+    /// Those that others have to go around.
+    pub stuck: BTreeSet<Id>,
+}
+
+/// What of the board counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Whom {
+    /// Everything.
+    All,
+    /// What cannot be moved out of the way, or not any more.
+    Firm,
+    /// Only what was moved or is new, and stays there.
+    Settled,
+}
+
 /// Something that is in the way of planned copper.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Blocker<'b> {
     what: What,
+    /// The number in [`Moved::loose`], if it is not where the board has it.
+    pub loose: Option<usize>,
     /// Its form.
     pub blob: &'b Blob,
     gap: f64,
@@ -73,11 +140,21 @@ pub(super) struct Blocker<'b> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum What {
     Of(Owner),
+    /// What is just being drawn.
+    New,
     Edge,
     Keepout,
 }
 
 impl Blocker<'_> {
+    /// The track or the via of the board that it is.
+    pub(super) fn movable(&self) -> Option<Owner> {
+        match self.what {
+            What::Of(owner @ (Owner::Track(_) | Owner::Via(_))) => Some(owner),
+            _ => None,
+        }
+    }
+
     /// The pieces of it that are in the way, and the corners around each. One
     /// that is hollow has a piece on every side.
     pub(super) fn hurdles(&self, planned: &Planned) -> impl Iterator<Item = (Blob, Hurdle)> {
@@ -106,6 +183,7 @@ impl Blocker<'_> {
     fn message(&self, project: &Project) -> String {
         let what = match self.what {
             What::Of(owner) => owner.name(project),
+            What::New => "what is drawn".to_string(),
             What::Edge => "the edge".to_string(),
             What::Keepout => return "In a keepout".to_string(),
         };
@@ -117,21 +195,60 @@ impl Blocker<'_> {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Ground<'b> {
     scene: &'b Scene,
+    moved: Option<&'b Moved>,
+    whom: Whom,
 }
 
 impl<'b> Ground<'b> {
     pub(super) fn new(scene: &'b Scene) -> Self {
-        Ground { scene }
+        Ground {
+            scene,
+            moved: None,
+            whom: Whom::All,
+        }
+    }
+
+    /// The board with some of it moved.
+    pub(super) fn with(scene: &'b Scene, moved: &'b Moved, whom: Whom) -> Self {
+        Ground {
+            scene,
+            moved: Some(moved),
+            whom,
+        }
+    }
+
+    /// Whether something counts that is where the board has it.
+    fn has(&self, owner: Owner) -> bool {
+        let (Some(moved), Owner::Track(id) | Owner::Via(id)) = (self.moved, owner) else {
+            return true;
+        };
+        let is_firm = self.whom == Whom::All || moved.stuck.contains(&id);
+        is_firm && !moved.gone.contains(&id)
+    }
+
+    /// Whether something counts that is somewhere else now.
+    fn has_loose(&self, loose: &Loose) -> bool {
+        let is_stuck = |owner: Owner| {
+            let moved = self.moved;
+            moved.is_some_and(|moved| moved.stuck.contains(&owner.id()))
+        };
+        loose.is_settled
+            || match self.whom {
+                Whom::All => true,
+                Whom::Firm => loose.owner.is_some_and(is_stuck),
+                Whom::Settled => false,
+            }
     }
 
     /// Everything that is in the way of planned copper.
     pub(super) fn blockers(&self, planned: &Planned) -> Vec<Blocker<'b>> {
         let mut found = Vec::new();
-        let mut check = |what: What, blob: &'b Blob, own: &Blob, wanted: i64| {
+        let mut check = |what: What, at: Option<usize>, blob: &'b Blob, own: &Blob, wanted: i64| {
             let gap = blob.gap(own).width;
             if is_near(gap, wanted) {
                 found.push(Blocker {
                     what,
+                    loose: at,
                     blob,
                     gap,
                     wanted,
@@ -143,36 +260,75 @@ impl<'b> Ground<'b> {
         let metal = &self.scene.metal;
         let demands = metal.demands();
         let case = self.scene.case(planned);
-        for number in metal.copper_by(blob, metal.most_clearance()) {
+        let is_all = self.whom != Whom::Settled;
+        let near_copper = match is_all {
+            true => metal.copper_by(blob, metal.most_clearance()),
+            false => Vec::new(),
+        };
+        for number in near_copper {
             let other = &metal.copper[number];
             let layers = other.layers.common(planned.layers);
-            if other.net == *net || layers.is_empty() {
+            if other.net == *net || layers.is_empty() || !self.has(other.owner) {
                 continue;
             }
             let two = metal.copper_case(number);
             let wanted = demands.between(Quantity::Clearance, &case, two, layers);
-            check(What::Of(other.owner), &other.blob, blob, wanted.least);
+            check(What::Of(other.owner), None, &other.blob, blob, wanted.least);
         }
-        let mut holes = |quantity: Quantity, own: &Blob, is_connected: bool| {
-            for number in metal.bores_by(own, demands.most(quantity)) {
+        let drill = planned.drill.as_ref();
+        let holes = [(Quantity::HoleClearance, blob, true)]
+            .into_iter()
+            .chain(drill.map(|drill| (Quantity::HoleGap, drill, false)));
+        for (quantity, own, is_connected) in holes.clone() {
+            let near_bores = match is_all {
+                true => metal.bores_by(own, demands.most(quantity)),
+                false => Vec::new(),
+            };
+            for number in near_bores {
                 let bore = &metal.bores[number];
                 let layers = bore.layers.common(planned.layers);
                 let is_own = is_connected && bore.is_plated && bore.net == *net;
-                if is_own || layers.is_empty() {
+                if is_own || layers.is_empty() || !self.has(bore.owner) {
                     continue;
                 }
                 let wanted = demands.between(quantity, &case, metal.bore_case(number), layers);
-                check(What::Of(bore.owner), &bore.blob, own, wanted.least);
+                check(What::Of(bore.owner), None, &bore.blob, own, wanted.least);
             }
-        };
-        holes(Quantity::HoleClearance, blob, true);
-        if let Some(drill) = &planned.drill {
-            holes(Quantity::HoleGap, drill, false);
+        }
+        let loose = self.moved.iter().flat_map(|moved| &moved.loose);
+        let around = blob.area();
+        for (at, loose) in loose.filter(|(_, loose)| self.has_loose(loose)) {
+            let other = &loose.planned;
+            let layers = other.layers.common(planned.layers);
+            let most = metal
+                .most_clearance()
+                .max(demands.most(Quantity::HoleClearance));
+            let most = most.max(demands.most(Quantity::HoleGap));
+            if layers.is_empty() || !touches(&grown(loose.around, most), &around) {
+                continue;
+            }
+            let what = loose.owner.map_or(What::New, What::Of);
+            if other.net != *net {
+                let wanted = demands.between(Quantity::Clearance, &case, &loose.case, layers);
+                check(what, Some(*at), &other.blob, blob, wanted.least);
+            }
+            for (quantity, own, is_connected) in holes.clone() {
+                let Some(bore) = other.drill.as_ref() else {
+                    continue;
+                };
+                if !is_connected || other.net != *net {
+                    let wanted = demands.between(quantity, &case, &loose.case, layers);
+                    check(what, Some(*at), bore, own, wanted.least);
+                }
+            }
+        }
+        if !is_all {
+            return found;
         }
         let bounds = &self.scene.bounds;
         let wanted = demands.of(Quantity::EdgeClearance, &case, planned.layers);
         for number in near(&bounds.edge_tree, blob, wanted.least) {
-            check(What::Edge, &bounds.edges[number], blob, wanted.least);
+            check(What::Edge, None, &bounds.edges[number], blob, wanted.least);
         }
         for keepout in &bounds.keepouts {
             let is_for = keepout.barred.contains(&planned.kind)
@@ -184,6 +340,7 @@ impl<'b> Ground<'b> {
             if gap < 0.0 {
                 found.push(Blocker {
                     what: What::Keepout,
+                    loose: None,
                     blob: &keepout.area,
                     gap,
                     wanted: 0,

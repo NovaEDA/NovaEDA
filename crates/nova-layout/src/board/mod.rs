@@ -3,6 +3,7 @@
 mod explain;
 mod item;
 mod net;
+mod push;
 mod room;
 mod route;
 pub(crate) mod scene;
@@ -11,6 +12,7 @@ mod trail;
 mod twins;
 mod walk;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use nova_core::{
@@ -27,6 +29,7 @@ pub use explain::Explained;
 pub use item::{BoardItem, object_of};
 pub use route::{Route, RouteMode};
 pub use scene::{BoardMark, Scene, films_of};
+use tool::Asked;
 pub use tool::{BoardTool, DrawnAs, Preview};
 pub use trail::Trails;
 pub use twins::{Twin, copy_layout, twins};
@@ -78,6 +81,8 @@ pub struct BoardEditor {
     pivot: Option<Point>,
     /// The net that is shown apart from the others.
     highlight: Option<String>,
+    /// What was shown of a route last, as it can take a while to find a way.
+    shown: RefCell<Option<(Asked, Preview)>>,
 }
 
 /// What the scene was made of.
@@ -141,6 +146,7 @@ impl BoardEditor {
             hidden: BTreeSet::new(),
             pivot: None,
             highlight: None,
+            shown: RefCell::default(),
         }
     }
 
@@ -155,6 +161,7 @@ impl BoardEditor {
         }
         self.seen = Seen::new(project);
         self.scene = Scene::new(project, &mut self.filler);
+        self.shown.take();
         self.layers = project.board.copper().collect();
         if !self.layers.contains(&self.layer) {
             self.layer = Layer::Top;
