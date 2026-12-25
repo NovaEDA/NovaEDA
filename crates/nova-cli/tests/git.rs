@@ -143,7 +143,12 @@ fn a_commit_of_a_broken_file_is_stopped() {
 #[test]
 fn a_file_with_a_name_git_would_quote_is_checked() {
     let repository = Repository::with_resistor();
-    repository.dir.write("a \"b\"\t.nva_sch", "(oops");
+    let name = match cfg!(windows) {
+        // Quotes cannot be in a name there.
+        true => "\u{fc} b.nva_sch",
+        false => "a \"b\"\t.nva_sch",
+    };
+    repository.dir.write(name, "(oops");
     repository.git(&["add", "."]);
     let run = repository.nova(&["git", "hook", "pre-commit"]);
     assert_eq!(run.code, 1, "{}", run.stderr);

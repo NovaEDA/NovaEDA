@@ -152,7 +152,8 @@ fn writes_all_of_a_board_into_a_packed_folder() {
     let list = tar(&["-tzf", "blink.tgz"]);
     assert!(list.lines().all(|name| name.starts_with("blink/")));
     for name in ["matrix/matrix", "steps/pcb/layers/top/features"] {
-        assert!(list.contains(&format!("blink/{name}\n")), "{list}");
+        let name = format!("blink/{name}");
+        assert!(list.lines().any(|line| line == name), "{list}");
     }
     // It is made now.
     let info = tar(&["-xzOf", "blink.tgz", "blink/misc/info"]);
