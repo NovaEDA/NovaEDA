@@ -5,30 +5,12 @@ use std::fmt::{self, Display, Write};
 use nova_core::{Arc, Contour, Point};
 
 use crate::Island;
-use crate::fab::decimal;
+use crate::fab::numbers::{Degrees, Mm, up};
 use crate::fab::stamp::Shape;
 
 /// Whether a letter cannot be in the file.
 pub(super) fn is_unknown(letter: char) -> bool {
     letter.is_control() || matches!(letter, '\u{FFFE}' | '\u{FFFF}')
-}
-
-/// A length in millimeters.
-pub(super) struct Mm(pub i64);
-
-impl Display for Mm {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(&decimal(self.0, 0))
-    }
-}
-
-/// An angle in degrees, given in millidegrees.
-pub(super) struct Degrees(pub u32);
-
-impl Display for Degrees {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(&decimal(i64::from(self.0) * 1_000, 0))
-    }
 }
 
 /// The attributes of an element.
@@ -176,11 +158,6 @@ impl Xml {
         }
         self.point("Location", at);
     }
-}
-
-/// How far up something is that is so far down.
-pub(super) fn up(y: i64) -> Mm {
-    Mm(y.saturating_neg())
 }
 
 /// Writes text so that it can be the value of an attribute.

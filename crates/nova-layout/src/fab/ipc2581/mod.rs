@@ -5,21 +5,21 @@ mod xml;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Display;
-use std::hash::Hash;
 use std::time::SystemTime;
 
-use nova_core::{Contour, Footprint, Id, LandKind, Layer, Point, Side, beside};
+use nova_core::{Contour, Footprint, Id, LandKind, Point, Side, beside};
 
 use super::assembly::{Assembly, Mount, Names, pins};
+use super::levels::{
+    Known, Level, copper_layer, diameter, gap_name, holes_name, is_core, is_there, levels, of_kind,
+    sheet_name, thicknesses,
+};
+use super::numbers::{Degrees, Mm, up};
 use super::stamp::{Shape, Stamp, is_nothing};
-use super::{Drilling, Fabrication, Form, Piece, Role, Sheet, civil_time, layer_number};
+use super::{Fabrication, Form, Piece, Role, Sheet, civil_time, layer_number};
 use crate::draw::{FULL_TURN, THIN};
 use crate::{Bore, Owner, Place, area_of, footprint_marks, land as land_copper};
-use xml::{Degrees, Mm, Values, Xml, is_unknown, up};
-
-/// How thick the copper is at most. A design does not say it, and this is what
-/// nearly all boards have.
-const COPPER: i64 = 35_000;
+use xml::{Values, Xml, is_unknown};
 
 /// What the file calls the one that it comes from.
 const OWNER: &str = "Owner";
@@ -129,108 +129,36 @@ struct Row {
 /// All layers, from the front to the back, and then those that are not at one
 /// height.
 fn layers(fab: &Fabrication) -> Vec<Row> {
-    let row = |name: String, function, side| Row {
-        name,
-        function,
-        side,
-        span: None,
+    let of = |side: Option<Side>| match side {
+        None => "INTERNAL",
+        Some(Side::Top) => "TOP",
+        Some(Side::Bottom) => "BOTTOM",
     };
-    let sheet = |sheet: Sheet| {
-        let (function, side) = match sheet {
-            Sheet::Copper(layer) => ("CONDUCTOR", layer.side()),
-            Sheet::Mask(side) => ("SOLDERMASK", Some(side)),
-            Sheet::Paste(side) => ("SOLDERPASTE", Some(side)),
-            Sheet::Ink(side) => ("SILKSCREEN", Some(side)),
-            Sheet::Edge => ("BOARD_OUTLINE", None),
-        };
-        let side = match (sheet, side) {
-            (Sheet::Edge, _) => "ALL",
-            (_, None) => "INTERNAL",
-            (_, Some(Side::Top)) => "TOP",
-            (_, Some(Side::Bottom)) => "BOTTOM",
-        };
-        row(sheet_name(sheet, fab.layers), function, side)
-    };
-    let mut rows: Vec<Row> = [Sheet::Paste, Sheet::Ink, Sheet::Mask]
-        .map(|of| sheet(of(Side::Top)))
-        .into();
-    for number in 0..fab.layers {
-        if number > 0 {
-            // Those next to the outer layers are pressed on, and then it takes
-            // turns.
-            let is_core = fab.layers < 3 || number % 2 == 0;
-            let function = if is_core { "DIELCORE" } else { "DIELPREG" };
-            rows.push(row(dielectric_name(number), function, "INTERNAL"));
-        }
-        rows.push(sheet(Sheet::Copper(copper_layer(number, fab.layers))));
-    }
-    rows.extend([Sheet::Mask, Sheet::Ink, Sheet::Paste].map(|of| sheet(of(Side::Bottom))));
-    if fab.pictures.iter().any(|own| own.sheet == Sheet::Edge) {
-        rows.push(sheet(Sheet::Edge));
-    }
-    for drilling in &fab.drillings {
-        for is_slot in [false, true] {
-            if of_kind(drilling, is_slot).next().is_some() {
-                rows.push(Row {
-                    span: Some((drilling.from, drilling.to)),
-                    ..row(
-                        drill_name(drilling, is_slot),
-                        if is_slot { "ROUT" } else { "DRILL" },
-                        "ALL",
-                    )
-                });
+    let row = |level: Level| {
+        let (function, side) = match level {
+            Level::Sheet(Sheet::Copper(layer)) => ("CONDUCTOR", of(layer.side())),
+            Level::Sheet(Sheet::Mask(side)) => ("SOLDERMASK", of(Some(side))),
+            Level::Sheet(Sheet::Paste(side)) => ("SOLDERPASTE", of(Some(side))),
+            Level::Sheet(Sheet::Ink(side)) => ("SILKSCREEN", of(Some(side))),
+            Level::Sheet(Sheet::Edge) => ("BOARD_OUTLINE", "ALL"),
+            Level::Gap(number) => {
+                let is_core = is_core(number, fab.layers);
+                (if is_core { "DIELCORE" } else { "DIELPREG" }, of(None))
             }
+            Level::Holes(_, is_slot) => (if is_slot { "ROUT" } else { "DRILL" }, "ALL"),
+        };
+        let span = match level {
+            Level::Holes(at, _) => Some((fab.drillings[at].from, fab.drillings[at].to)),
+            Level::Sheet(_) | Level::Gap(_) => None,
+        };
+        Row {
+            name: level.name(fab),
+            function,
+            side,
+            span,
         }
-    }
-    rows
-}
-
-/// The layer of copper at a place counted from the front.
-fn copper_layer(number: usize, layers: usize) -> Layer {
-    match number {
-        0 => Layer::Top,
-        _ if number + 1 == layers => Layer::Bottom,
-        _ => Layer::Inner(number as u8),
-    }
-}
-
-fn sheet_name(sheet: Sheet, layers: usize) -> String {
-    let of = |what: &str, side: Side| match side {
-        Side::Top => format!("{what}TOP"),
-        Side::Bottom => format!("{what}BOTTOM"),
     };
-    match sheet {
-        Sheet::Copper(layer) => match layer.side() {
-            Some(side) => of("", side),
-            None => format!("INNER{}", layer_number(layer, layers)),
-        },
-        Sheet::Mask(side) => of("MASK_", side),
-        Sheet::Paste(side) => of("PASTE_", side),
-        Sheet::Ink(side) => of("PRINT_", side),
-        Sheet::Edge => "OUTLINE".to_string(),
-    }
-}
-
-fn dielectric_name(number: usize) -> String {
-    format!("DIELECTRIC_{number}")
-}
-
-fn drill_name(drilling: &Drilling, is_slot: bool) -> String {
-    let what = if is_slot { "SLOT" } else { "DRILL" };
-    let end = if drilling.is_plated { "" } else { "_UNPLATED" };
-    format!("{what}_{}-{}{end}", drilling.from + 1, drilling.to + 1)
-}
-
-/// The holes that are slots, or those that are round.
-fn of_kind(drilling: &Drilling, is_slot: bool) -> impl Iterator<Item = &Bore> {
-    let bores = drilling.bores.iter();
-    bores.filter(move |bore| (diameter(bore).is_none()) == is_slot)
-}
-
-/// How wide a round hole is.
-fn diameter(bore: &Bore) -> Option<i64> {
-    let is_round = bore.blob.core.windows(2).all(|ends| ends[0] == ends[1]);
-    is_round.then_some(2 * bore.blob.radius)
+    levels(fab).into_iter().map(row).collect()
 }
 
 fn line_name(number: usize) -> String {
@@ -257,29 +185,6 @@ fn clean(name: &str, or: &str) -> String {
         or.to_string()
     } else {
         name
-    }
-}
-
-/// Things that are listed once and then only named.
-struct Known<T> {
-    numbers: HashMap<T, usize>,
-    all: Vec<T>,
-}
-
-impl<T: Clone + Eq + Hash> Known<T> {
-    fn new() -> Self {
-        Known {
-            numbers: HashMap::new(),
-            all: Vec::new(),
-        }
-    }
-
-    /// The place of a thing in the list.
-    fn number(&mut self, thing: T) -> usize {
-        *self.numbers.entry(thing).or_insert_with_key(|thing| {
-            self.all.push(thing.clone());
-            self.all.len() - 1
-        })
     }
 }
 
@@ -504,15 +409,10 @@ impl<'f, 'p> Writer<'f, 'p> {
         }
     }
 
-    /// How thick each layer is. The copper has its usual thickness, and what is
-    /// between shares the rest. It is only a proposal, as a design says just
-    /// how thick the board is.
+    /// How thick each layer is.
     fn stackup(&mut self) {
         let whole = self.fab.project.board.rules.making.thickness;
-        let count = self.fab.layers as i64;
-        let gaps = (count - 1).max(1);
-        let copper = COPPER.min(whole / (2 * (count + gaps)));
-        let rest = whole - copper * count;
+        let (copper, gaps) = thicknesses(self.fab);
         let zero = Mm(0);
         let about: Values = &[
             ("name", &"STACKUP"),
@@ -544,9 +444,7 @@ impl<'f, 'p> Writer<'f, 'p> {
         };
         for number in 0..self.fab.layers {
             if number > 0 {
-                let own = number as i64;
-                let thickness = rest * own / gaps - rest * (own - 1) / gaps;
-                row(&mut self.xml, dielectric_name(number), thickness);
+                row(&mut self.xml, gap_name(number), gaps[number - 1]);
             }
             let name = self.copper_name(number);
             row(&mut self.xml, name, copper);
@@ -918,7 +816,7 @@ impl<'f, 'p> Writer<'f, 'p> {
                 if bores.is_empty() {
                     continue;
                 }
-                let name = drill_name(drilling, is_slot);
+                let name = holes_name(drilling, is_slot);
                 self.xml.open("LayerFeature", &[("layerRef", &name)]);
                 let stack = |pads: &BTreeMap<Owner, Pad>, bore: &Bore| {
                     pads.get(&bore.owner).map(|pad| pad.stack)
@@ -976,16 +874,6 @@ impl<'f, 'p> Writer<'f, 'p> {
             self.xml.close();
         }
         self.xml.close();
-    }
-}
-
-/// Whether there is something of a form to be seen.
-fn is_there(form: &Form) -> bool {
-    match form {
-        Form::Flash(blob) => !is_nothing(blob),
-        Form::Line { points, .. } => !points.is_empty(),
-        Form::Area(island) => island.outline.len() > 2,
-        Form::Around { contour, .. } => !contour.corners.is_empty(),
     }
 }
 

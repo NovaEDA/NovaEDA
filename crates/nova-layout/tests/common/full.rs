@@ -4,10 +4,12 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeSet;
+use std::time::{Duration, SystemTime};
 
 use nova_core::{
-    Align, Caption, Contour, Drawing, Footprint, Hole, Id, Ink, InkShape, Land, LandKind,
-    LandShape, Layer, Part, Plane, Point, Project, Side, Size, Text, Track, Via, Zone,
+    Align, Build, Caption, Contour, Drawing, Entry, FIRST_SHEET, Footprint, Hole, Id, Ink,
+    InkShape, Land, LandKind, LandShape, Layer, Order, Part, PlacedSymbol, Plane, Point, Project,
+    Side, Size, SymbolInfo, SymbolLibrary, Text, Track, Via, Zone,
 };
 use nova_layout::fab::Form;
 
@@ -218,4 +220,99 @@ pub fn is_near_edge(plot: &[(bool, &Form)], point: Point) -> bool {
         };
         is_there(plot, beside) != is
     })
+}
+
+/// The last second of a leap day.
+pub fn made() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(1_709_251_199)
+}
+
+/// A board with parts of a schematic: two alike, another of these that is left
+/// out, one that has a code and one without a symbol.
+pub fn bought() -> Project {
+    let mut project = Project::default();
+    project.libraries.footprints.push(Footprint {
+        name: "R_0603".into(),
+        lands: vec![
+            land("1", LandKind::Smd, LandShape::Rect, t(-8, 0)),
+            land("2", LandKind::Smd, LandShape::Rect, t(8, 0)),
+        ],
+        ..Footprint::default()
+    });
+    project.libraries.footprints.push(Footprint {
+        name: "Logo".into(),
+        ..Footprint::default()
+    });
+    let symbol = SymbolInfo {
+        name: "Chip".into(),
+        order: Some(Order {
+            maker: "Some & Co".into(),
+            code: "AB<12>".into(),
+        }),
+        ..SymbolInfo::default()
+    };
+    project.libraries.symbols.push(SymbolLibrary {
+        name: "own".into(),
+        entries: vec![Entry::Symbol(symbol)],
+    });
+    project.board.outline = Some(Contour::rectangle(t(0, 0), t(300, 200)));
+    for (number, reference, value, lib, is_left_out) in [
+        (1, "R10", "10k", None, false),
+        (2, "R2", "10k", None, false),
+        (3, "R3", "10k", None, true),
+        (4, "U1", "Chip", Some("own/Chip"), false),
+    ] {
+        let symbol = PlacedSymbol {
+            sheet: FIRST_SHEET,
+            lib: lib.map(str::to_string),
+            reference: reference.into(),
+            value: value.into(),
+            footprint: net("R_0603"),
+            at: Point::default(),
+            turn: 0,
+            flip: false,
+            build: Build {
+                is_left_out,
+                ..Build::default()
+            },
+        };
+        project.schematic.symbols.insert(id(100 + number), symbol);
+        let part = part(
+            reference,
+            "R_0603",
+            Some(id(100 + number)),
+            t(40 * number as i64, 50),
+        );
+        project.board.parts.insert(id(number), part);
+    }
+    let logo = part("G1", "Logo", None, t(200, 150));
+    project.board.parts.insert(id(5), logo);
+    project
+}
+
+pub fn part(reference: &str, footprint: &str, symbol: Option<Id>, at: Point) -> Part {
+    Part {
+        symbol,
+        footprint: net(footprint),
+        reference: reference.into(),
+        at,
+        ..Part::default()
+    }
+}
+
+/// Holds what was read against what the board shows, at many points of it.
+pub fn assert_alike(name: &str, own: &[(bool, &Form)], read: &[(bool, &Form)]) {
+    let mut on = 0;
+    for x in (-100_000..30_500_000).step_by(170_003) {
+        for y in (-2_500_000..20_500_000).step_by(130_007) {
+            let point = Point { x, y };
+            let is = is_there(own, point);
+            on += usize::from(is);
+            assert!(
+                is_there(read, point) == is || is_near_edge(own, point),
+                "{name}: {point:?} is {is}"
+            );
+        }
+    }
+    assert!(on > 3, "{name}: {on}");
 }

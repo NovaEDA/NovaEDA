@@ -105,19 +105,24 @@ pub(super) fn is_nothing(blob: &Blob) -> bool {
 
 fn odd(blob: &Blob) -> Stamp {
     let at = blob.middle();
-    let mut clip = Clip::default();
-    for mut line in blob.outlines(ERROR, false) {
-        for point in &mut line {
-            point.x -= at.x;
-            point.y -= at.y;
-        }
-        clip.add_around(0, &line);
-    }
     Stamp {
-        shape: Shape::Odd(clip.islands(|counts| counts[0] != 0)),
+        shape: Shape::Odd(covered(blob, at)),
         at,
         turn: 0,
     }
+}
+
+/// What a blob covers, seen from a point.
+pub(super) fn covered(blob: &Blob, from: Point) -> Vec<Island> {
+    let mut clip = Clip::default();
+    for mut line in blob.outlines(ERROR, false) {
+        for point in &mut line {
+            point.x -= from.x;
+            point.y -= from.y;
+        }
+        clip.add_around(0, &line);
+    }
+    clip.islands(|counts| counts[0] != 0)
 }
 
 /// How long the way from one point to another is, and where it goes to.

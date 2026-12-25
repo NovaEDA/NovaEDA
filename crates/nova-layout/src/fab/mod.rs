@@ -5,11 +5,15 @@ mod assembly;
 mod drill;
 mod gerber;
 mod ipc2581;
+mod levels;
+mod numbers;
+mod odb;
 mod pack;
 mod picture;
 mod read;
 mod stamp;
 mod tables;
+mod tar;
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::SystemTime;
@@ -26,6 +30,7 @@ pub use pack::{PackError, pack, unpack};
 pub use picture::{Form, Picture, Piece, Role, Sheet};
 pub use read::{Allowance, Plot, PlotKind, Plotted, ReadError, read_plot, read_plot_within};
 pub use tables::{bom_csv, positions_csv};
+pub use tar::pack_tar;
 
 /// Holes that are drilled at once.
 #[derive(Debug, Clone, PartialEq)]
@@ -176,6 +181,14 @@ impl<'p> Fabrication<'p> {
     /// has to say when it was made.
     pub fn ipc2581(&self, name: &str, made: SystemTime) -> String {
         ipc2581::ipc2581(self, name, made)
+    }
+
+    /// All of the board as a folder of files, in the format ODB++ (version 8.1):
+    /// their paths, which begin with the name, and what is in them. They have to
+    /// say when they were made. Factories want them in one file, as
+    /// [`pack_tar`] makes it.
+    pub fn odb(&self, name: &str, made: SystemTime) -> Vec<(String, String)> {
+        odb::odb(self, name, made)
     }
 
     /// What there can be files about, in the order in which they are made.
