@@ -1722,7 +1722,7 @@ fn sheets_are_relative_to_the_sheet_they_are_in() {
     let notes = with("../shared/child.kicad_sch").unwrap().notes.join("\n");
     assert!(notes.contains("../shared/child.kicad_sch"), "{notes}");
     for file in [
-        child.to_str().unwrap(),
+        &child.to_str().unwrap().replace('\\', "/"),
         "//server/a.kicad_sch",
         "C:/a.kicad_sch",
     ] {

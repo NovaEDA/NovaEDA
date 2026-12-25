@@ -26,7 +26,8 @@ impl TempDir {
     fn describe(&self, files: &[LibraryFile]) -> Vec<String> {
         (files.iter())
             .map(|file| {
-                let path = file.path.strip_prefix(&self.0).unwrap().display();
+                let path = file.path.strip_prefix(&self.0).unwrap();
+                let path = path.to_str().unwrap().replace('\\', "/");
                 match &file.library {
                     Library::Symbols(library) => format!("{path} symbols {}", library.name),
                     Library::Footprint(footprint) => {
