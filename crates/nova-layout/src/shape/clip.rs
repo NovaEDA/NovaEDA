@@ -625,7 +625,7 @@ fn islands(edges: &[Edge]) -> Vec<Island> {
     let mut island_of: Vec<Option<usize>> = Vec::with_capacity(lines.len());
     for (points, first) in lines {
         let size = doubled_size(&points);
-        let points = without_straight(points);
+        let points = without_straight(&points);
         let left = edges[first as usize].left;
         let beside = left.and_then(|left| *island_of.get(line_of[left as usize] as usize)?);
         island_of.push(if size > 0 {
@@ -670,7 +670,7 @@ fn dot(middle: Point, a: Point, b: Point) -> i128 {
 }
 
 /// A closed line without the points at which it goes straight on.
-fn without_straight(points: Vec<Point>) -> Vec<Point> {
+fn without_straight(points: &[Point]) -> Vec<Point> {
     let count = points.len();
     let bends = (0..count).filter(|&at| {
         let (before, after) = (points[(at + count - 1) % count], points[(at + 1) % count]);

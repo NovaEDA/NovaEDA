@@ -92,7 +92,7 @@ impl<'p> Data<'p> {
                 packages.push(Package {
                     name: names.give(&word(name, "PACKAGE")),
                     footprint: placed.footprint,
-                    pins: placed.footprint.map(pins).unwrap_or_default(),
+                    pins: placed.footprint.map_or_default(pins),
                 });
                 packages.len() - 1
             })
