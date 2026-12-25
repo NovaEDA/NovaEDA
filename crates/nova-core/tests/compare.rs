@@ -1,8 +1,9 @@
 use nova_core::{
-    Board, Caption, Change, ChangeKind, Contour, CustomRule, Dimension, Id, Ink, InkShape, Keepout,
-    Kind, Label, LabelKind, Layer, Measure, Merged, NoConnect, Part, PlacedSymbol, Plane, Point,
-    Quantity, Rules, Schematic, Side, Sketch, Span, Track, Via, Which, Wire, Zone, diff_boards,
-    diff_schematics, merge_boards, merge_schematics,
+    Analysis, Board, Caption, Change, ChangeKind, Contour, CustomRule, Dimension, Id, Ink,
+    InkShape, Keepout, Kind, Label, LabelKind, Layer, Measure, Merged, NoConnect, Part,
+    PlacedSymbol, Plane, Point, Quantity, Rules, Schematic, Side, Simulation, Sketch, Source, Span,
+    Track, Variant, Via, Which, Wire, Zone, diff_boards, diff_schematics, merge_boards,
+    merge_schematics,
 };
 
 fn id(number: u128) -> Id {
@@ -113,6 +114,61 @@ fn schematic_changes_are_told_by_what_the_objects_are_called() {
     );
     assert_eq!(changes[0].kind, ChangeKind::Changed);
     assert_eq!(changes[0].id, Some(id(1)));
+}
+
+#[test]
+fn variants_and_simulations_are_compared_by_their_names() {
+    let mut old = schematic();
+    let variant = |name: &str, about: &str| Variant {
+        name: name.into(),
+        about: about.into(),
+    };
+    old.variants = vec![variant("Lite", "cheap"), variant("Full", "")];
+    let sweep = Analysis::Sweep {
+        source: "VIN".into(),
+        from: "0".into(),
+        to: "5".into(),
+        step: "0.1".into(),
+    };
+    let source = |name: &str, drive: &str, is_current: bool| Source {
+        name: name.into(),
+        is_current,
+        plus: "IN".into(),
+        minus: String::new(),
+        drive: drive.into(),
+    };
+    let simulation = |name: &str, analysis: Analysis| Simulation {
+        name: name.into(),
+        analysis,
+        sources: vec![source("VIN", "5", false)],
+        ..Simulation::default()
+    };
+    old.simulations = vec![simulation("Step", sweep), Simulation::default()];
+
+    let mut new = old.clone();
+    // Where they stand in the list is no change.
+    new.variants = vec![variant("Pro", "all of it"), variant("Lite", "cheaper")];
+    new.simulations.reverse();
+    assert!(diff_schematics(&old, &old.clone()).is_empty());
+    let changed = &mut new.simulations[1];
+    changed.analysis = Analysis::Time {
+        stop: "5ms".into(),
+        step: String::new(),
+    };
+    changed.sources.push(source("LOAD", "1m", true));
+    changed.probes = vec!["V(OUT)".into(), "I(R1)".into()];
+
+    assert_eq!(
+        lines(&diff_schematics(&old, &new)),
+        [
+            "- variant Full",
+            "~ variant Lite: description cheap -> cheaper",
+            "+ variant Pro: description all of it",
+            "~ simulation Step: analysis sweep source VIN from 0 to 5 step 0.1 -> time stop 5ms, \
+             sources VIN voltage 5 from ground to IN -> VIN voltage 5 from ground to IN, \
+             LOAD current 1m from ground to IN, probes none -> V(OUT) I(R1)",
+        ]
+    );
 }
 
 #[test]
