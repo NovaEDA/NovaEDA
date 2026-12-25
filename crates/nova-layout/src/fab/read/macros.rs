@@ -83,32 +83,13 @@ pub(super) fn stamp(
 
 fn primitive(values: &[f64], unit: f64, pieces: &mut Pieces, allowance: &Allowance) -> Option<()> {
     let (code, values) = values.split_first()?;
-    let of = |at: usize| values.get(at).copied();
-    let or_none = |at: usize| of(at).unwrap_or(0.0);
-    let nm = |value: f64| length(value * unit);
-    // A place in the file, where `y` grows upward, after a turn.
-    let place = |x: f64, y: f64, turn: f64| {
-        let turn = (turn.rem_euclid(360.0) * 1000.0).round() as u32;
-        Some(beside(Point::default(), turn, nm(x)?, nm(-y)?))
-    };
-    let polygon = |corners: &[(f64, f64)], turn: f64| {
-        let corners = corners.iter().map(|(x, y)| place(*x, *y, turn));
-        Some(Blob::polygon(corners.collect::<Option<_>>()?))
-    };
-    let around = |x: f64, y: f64, width: f64, height: f64| {
-        let (w, h) = (width / 2.0, height / 2.0);
-        [
-            (x - w, y - h),
-            (x + w, y - h),
-            (x + w, y + h),
-            (x - w, y + h),
-        ]
-    };
+    let own = Primitive { values, unit };
+    let (of, or_none) = (|at| own.of(at), |at| own.or_none(at));
     let is_there = of(0)? != 0.0;
     match *code as i64 {
         1 => {
-            let at = place(of(2)?, of(3)?, or_none(4))?;
-            pieces.push((is_there, Blob::dot(at, nm(of(1)? / 2.0)?)));
+            let at = own.place(of(2)?, of(3)?, or_none(4))?;
+            pieces.push((is_there, own.dot(at, of(1)?)?));
         }
         2 | 20 => {
             let (width, x, y) = (of(1)?, of(2)?, of(3)?);
@@ -123,18 +104,18 @@ fn primitive(values: &[f64], unit: f64, pieces: &mut Pieces, allowance: &Allowan
                     (tx - ax, ty - ay),
                     (x - ax, y - ay),
                 ];
-                pieces.push((is_there, polygon(&corners, or_none(6))?));
+                pieces.push((is_there, own.polygon(&corners, or_none(6))?));
             }
         }
         21 => {
             let corners = around(of(3)?, of(4)?, of(1)?, of(2)?);
-            pieces.push((is_there, polygon(&corners, or_none(5))?));
+            pieces.push((is_there, own.polygon(&corners, or_none(5))?));
         }
         22 => {
             let (width, height) = (of(1)?, of(2)?);
             let middle = (of(3)? + width / 2.0, of(4)? + height / 2.0);
             let corners = around(middle.0, middle.1, width, height);
-            pieces.push((is_there, polygon(&corners, or_none(5))?));
+            pieces.push((is_there, own.polygon(&corners, or_none(5))?));
         }
         4 => {
             // The first corner comes again at the end, and then the turn.
@@ -142,7 +123,8 @@ fn primitive(values: &[f64], unit: f64, pieces: &mut Pieces, allowance: &Allowan
             let end = count.checked_add(1)?.checked_mul(2)?.checked_add(2)?;
             let places = values.get(2..end)?;
             let corners: Vec<(f64, f64)> = places.chunks(2).map(|at| (at[0], at[1])).collect();
-            pieces.push((is_there, polygon(corners.get(..count)?, or_none(end))?));
+            let corners = corners.get(..count)?;
+            pieces.push((is_there, own.polygon(corners, or_none(end))?));
         }
         5 => {
             let count = of(1)? as usize;
@@ -150,50 +132,106 @@ fn primitive(values: &[f64], unit: f64, pieces: &mut Pieces, allowance: &Allowan
                 return None;
             }
             let corners = regular(count, of(2)?, of(3)?, of(4)?, 0.0);
-            pieces.push((is_there, polygon(&corners, or_none(5))?));
+            pieces.push((is_there, own.polygon(&corners, or_none(5))?));
         }
-        6 => {
-            let (x, y, turn) = (of(0)?, of(1)?, or_none(8));
-            let (mut wide, ring, gap) = (of(2)?, of(3)?, of(4)?);
-            let at = place(x, y, turn)?;
-            for _ in 0..(of(5)? as usize).min(100) {
-                if wide <= 0.0 {
-                    break;
-                }
-                pieces.push((true, Blob::dot(at, nm(wide / 2.0)?)));
-                let inner = wide - 2.0 * ring;
-                if inner <= 0.0 {
-                    break;
-                }
-                pieces.push((false, Blob::dot(at, nm(inner / 2.0)?)));
-                wide = inner - 2.0 * gap;
-            }
-            let (thin, long) = (of(6)?, of(7)?);
-            for (width, height) in [(long, thin), (thin, long)] {
-                if thin > 0.0 {
-                    pieces.push((true, polygon(&around(x, y, width, height), turn)?));
-                }
-            }
-        }
-        7 => {
-            let (x, y, turn) = (of(0)?, of(1)?, or_none(5));
-            let (outer, inner, gap) = (of(2)?, of(3)?, of(4)?);
-            let at = place(x, y, turn)?;
-            // By itself, as what is taken away must not take from others.
-            let mut own = vec![
-                (true, Blob::dot(at, nm(outer / 2.0)?)),
-                (false, Blob::dot(at, nm(inner / 2.0)?)),
-            ];
-            for (width, height) in [(outer, gap), (gap, outer)] {
-                own.push((false, polygon(&around(x, y, width, height), turn)?));
-            }
-            for island in Stamp::new(own, allowance).ok()?.islands {
-                pieces.push((true, Blob::polygon(super::super::one_line(&island))));
-            }
-        }
+        6 => own.rings(pieces)?,
+        7 => own.thermal(pieces, allowance)?,
         _ => return None,
     }
     Some(())
+}
+
+/// The corners of a rectangle around a point.
+fn around(x: f64, y: f64, width: f64, height: f64) -> [(f64, f64); 4] {
+    let (w, h) = (width / 2.0, height / 2.0);
+    [
+        (x - w, y - h),
+        (x + w, y - h),
+        (x + w, y + h),
+        (x - w, y + h),
+    ]
+}
+
+/// The numbers of a simple form, of which each kind has its own.
+struct Primitive<'v> {
+    values: &'v [f64],
+    /// How many nanometers one of them is.
+    unit: f64,
+}
+
+impl Primitive<'_> {
+    fn of(&self, at: usize) -> Option<f64> {
+        self.values.get(at).copied()
+    }
+
+    fn or_none(&self, at: usize) -> f64 {
+        self.of(at).unwrap_or(0.0)
+    }
+
+    fn nm(&self, value: f64) -> Option<i64> {
+        length(value * self.unit)
+    }
+
+    /// A place in the file, where `y` grows upward, after a turn.
+    fn place(&self, x: f64, y: f64, turn: f64) -> Option<Point> {
+        let turn = (turn.rem_euclid(360.0) * 1000.0).round() as u32;
+        Some(beside(Point::default(), turn, self.nm(x)?, self.nm(-y)?))
+    }
+
+    fn dot(&self, at: Point, width: f64) -> Option<Blob> {
+        Some(Blob::dot(at, self.nm(width / 2.0)?))
+    }
+
+    fn polygon(&self, corners: &[(f64, f64)], turn: f64) -> Option<Blob> {
+        let corners = corners.iter().map(|(x, y)| self.place(*x, *y, turn));
+        Some(Blob::polygon(corners.collect::<Option<_>>()?))
+    }
+
+    /// Rings inside of each other with a cross.
+    fn rings(&self, pieces: &mut Pieces) -> Option<()> {
+        let of = |at| self.of(at);
+        let (x, y, turn) = (of(0)?, of(1)?, self.or_none(8));
+        let (mut wide, ring, gap) = (of(2)?, of(3)?, of(4)?);
+        let at = self.place(x, y, turn)?;
+        for _ in 0..(of(5)? as usize).min(100) {
+            if wide <= 0.0 {
+                break;
+            }
+            pieces.push((true, self.dot(at, wide)?));
+            let inner = wide - 2.0 * ring;
+            if inner <= 0.0 {
+                break;
+            }
+            pieces.push((false, self.dot(at, inner)?));
+            wide = inner - 2.0 * gap;
+        }
+        let (thin, long) = (of(6)?, of(7)?);
+        for (width, height) in [(long, thin), (thin, long)] {
+            if thin > 0.0 {
+                let corners = around(x, y, width, height);
+                pieces.push((true, self.polygon(&corners, turn)?));
+            }
+        }
+        Some(())
+    }
+
+    /// A ring with four gaps.
+    fn thermal(&self, pieces: &mut Pieces, allowance: &Allowance) -> Option<()> {
+        let of = |at| self.of(at);
+        let (x, y, turn) = (of(0)?, of(1)?, self.or_none(5));
+        let (outer, inner, gap) = (of(2)?, of(3)?, of(4)?);
+        let at = self.place(x, y, turn)?;
+        // By itself, as what is taken away must not take from others.
+        let mut own = vec![(true, self.dot(at, outer)?), (false, self.dot(at, inner)?)];
+        for (width, height) in [(outer, gap), (gap, outer)] {
+            let corners = around(x, y, width, height);
+            own.push((false, self.polygon(&corners, turn)?));
+        }
+        for island in Stamp::new(own, allowance).ok()?.islands {
+            pieces.push((true, Blob::polygon(super::super::one_line(&island))));
+        }
+        Some(())
+    }
 }
 
 /// The corners of a polygon whose sides are all alike.

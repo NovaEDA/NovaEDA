@@ -7,7 +7,7 @@ use nova_core::{Barred, Id, Point, Project, Track, distance};
 
 use super::goals::total;
 use super::lanes::Lanes;
-use super::line::{Piece, Yard};
+use super::line::{Line, Piece, Yard};
 use super::meander::{Bends, Bump, Frame, gain};
 use super::push::Shoved;
 use super::room::{Ground, Moved, Planned, Whom};
@@ -113,6 +113,68 @@ struct Stretch {
 }
 
 impl Stretch {
+    /// A track of a line, which can be bent between two places.
+    fn new((id, track): (Id, Track), line: &Line, frame: Frame, span: [i64; 2], gap: i64) -> Self {
+        let pins = line.pins.iter().map(|pin| frame.beside(line.at(*pin)).x);
+        Stretch {
+            bends: Bends {
+                apart: frame.steps(track.width + gap),
+                lanes: None,
+            },
+            gap,
+            frame,
+            span,
+            pins: pins.collect(),
+            moved: without([id]),
+            tracks: vec![(id, track)],
+            bumps: Vec::new(),
+        }
+    }
+
+    /// This track together with one of the other net, as far as they are side
+    /// by side and not farther than `most` from each other.
+    fn with(
+        &self,
+        (other_id, mut beside): (Id, Track),
+        line_of: impl Fn(Id) -> Option<Line>,
+        gap: i64,
+        most: i64,
+    ) -> Option<Self> {
+        let frame = self.frame;
+        let (id, track) = self.tracks.first()?;
+        let [mut a, mut b] = [beside.from, beside.to].map(|at| frame.beside(at));
+        if a.x > b.x {
+            std::mem::swap(&mut a, &mut b);
+            std::mem::swap(&mut beside.from, &mut beside.to);
+        }
+        let span = [self.span[0].max(a.x), self.span[1].min(b.x)];
+        let is_parallel = (a.y - b.y).abs() <= 2 && a.y != 0;
+        let apart = a.y.abs();
+        if !is_parallel || span[0] >= span[1] || apart > frame.steps(most) {
+            return None;
+        }
+        let line = line_of(other_id)?;
+        let lanes = Lanes::new(apart);
+        let pins = line.pins.iter().map(|pin| frame.beside(line.at(*pin)).x);
+        let own = (*id, track.clone());
+        Some(Stretch {
+            bends: Bends {
+                apart: apart + frame.steps(track.width.max(beside.width) + gap),
+                lanes: Some(lanes),
+            },
+            gap,
+            frame: frame.moved(a.y.signum() * lanes.away),
+            span,
+            pins: pins.chain(self.pins.iter().copied()).collect(),
+            moved: without([*id, other_id]),
+            tracks: match a.y > 0 {
+                true => vec![own, (other_id, beside)],
+                false => vec![(other_id, beside), own],
+            },
+            bumps: Vec::new(),
+        })
+    }
+
     /// How much longer it is, if no bend goes out farther than this.
     fn gained(&self, height: i64) -> f64 {
         let way = self.way(&self.bumps, height);
@@ -338,24 +400,10 @@ impl BoardEditor {
                 (begin - link.start).max(0),
                 (end - link.start).min(link.long()),
             ];
-            let own_pins = line.pins.iter().map(|pin| frame.beside(line.at(*pin)).x);
-            let own_pins: Vec<i64> = own_pins.collect();
-            let own = (id, track.clone());
             let gap = how.gap.unwrap_or(track.width * 2);
+            let own = Stretch::new((id, track.clone()), &line, frame, span, gap);
             let [net, other] = aim.nets[..] else {
-                found.push(Stretch {
-                    bends: Bends {
-                        apart: frame.steps(track.width + gap),
-                        lanes: None,
-                    },
-                    gap,
-                    frame,
-                    span,
-                    pins: own_pins,
-                    moved: without([id]),
-                    tracks: vec![own],
-                    bumps: Vec::new(),
-                });
+                found.push(own);
                 continue;
             };
             // Bends of one net are next to those of the other one.
@@ -363,40 +411,8 @@ impl BoardEditor {
             let names = [net, other].map(|net| &*self.scene.metal.nets[net as usize]);
             let gap = gap.max(self.least_between(names, layers));
             let most = self.lanes_of(project, names[0], track.layer).1.away * 4;
-            for (other_id, mut beside) in self.tracks_of(project, other, track) {
-                let [mut a, mut b] = [beside.from, beside.to].map(|at| frame.beside(at));
-                if a.x > b.x {
-                    std::mem::swap(&mut a, &mut b);
-                    std::mem::swap(&mut beside.from, &mut beside.to);
-                }
-                let span = [span[0].max(a.x), span[1].min(b.x)];
-                let is_parallel = (a.y - b.y).abs() <= 2 && a.y != 0;
-                let apart = a.y.abs();
-                if !is_parallel || span[0] >= span[1] || apart > frame.steps(most) {
-                    continue;
-                }
-                let Some(line) = line_of(other_id) else {
-                    continue;
-                };
-                let lanes = Lanes::new(apart);
-                let pins = line.pins.iter().map(|pin| frame.beside(line.at(*pin)).x);
-                let own = own.clone();
-                found.push(Stretch {
-                    bends: Bends {
-                        apart: apart + frame.steps(track.width.max(beside.width) + gap),
-                        lanes: Some(lanes),
-                    },
-                    gap,
-                    frame: frame.moved(a.y.signum() * lanes.away),
-                    span,
-                    pins: pins.chain(own_pins.iter().copied()).collect(),
-                    moved: without([id, other_id]),
-                    tracks: match a.y > 0 {
-                        true => vec![own, (other_id, beside)],
-                        false => vec![(other_id, beside), own],
-                    },
-                    bumps: Vec::new(),
-                });
+            for beside in self.tracks_of(project, other, track) {
+                found.extend(own.with(beside, line_of, gap, most));
             }
         }
         if found.is_empty() && aim.nets.len() > 1 && begin < end {
