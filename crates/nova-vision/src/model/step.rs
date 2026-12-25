@@ -15,6 +15,7 @@ mod surface;
 mod unit;
 mod work;
 
+use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 
 use self::file::{File, Record};
@@ -103,7 +104,12 @@ impl Assembly {
             let [Some(&a), Some(&b)] = relation.both.map(|id| numbers.get(&id)) else {
                 continue;
             };
-            let (from, to) = (a.max(b), a.min(b));
+            // The fewer ones are moved, so that none is moved often.
+            let size = |group: usize| groups[group].representations.len();
+            let (from, to) = match size(a).cmp(&size(b)).then(b.cmp(&a)) {
+                Ordering::Less => (a, b),
+                _ => (b, a),
+            };
             if from != to {
                 let moved = std::mem::take(&mut groups[from].representations);
                 numbers.extend(moved.iter().map(|id| (*id, to)));

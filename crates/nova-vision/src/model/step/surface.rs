@@ -431,6 +431,15 @@ impl Surface {
         }
     }
 
+    /// How much there is to do to know where a place on it is.
+    pub(super) fn place_work(&self) -> usize {
+        match self {
+            Surface::Plane(_) | Surface::Round { .. } => 5,
+            Surface::Turned { curve, .. } | Surface::Swept { curve, .. } => curve.place_work(),
+            Surface::Sheet(sheet) => 5 + sheet.weight(),
+        }
+    }
+
     /// How much there is to do to find out where to cut it.
     pub(super) fn cut_work(&self) -> usize {
         match self {

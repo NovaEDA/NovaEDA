@@ -188,6 +188,14 @@ impl Curve {
         }
     }
 
+    /// How much there is to do to know where a place on it is.
+    pub(super) fn place_work(&self) -> usize {
+        match self {
+            Curve::Spline(spline) => 5 + spline.knots.weight().pow(2),
+            _ => 5,
+        }
+    }
+
     /// How much there is to do to find out where to cut it.
     pub(super) fn cut_work(&self) -> usize {
         match self {

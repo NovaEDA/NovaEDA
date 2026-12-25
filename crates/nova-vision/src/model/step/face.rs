@@ -178,6 +178,8 @@ impl Face<'_> {
         }
         self.work.spend(self.surface.cut_work())?;
         let slabs = Slabs::new(self, sides);
+        let steps = slabs.steps.iter().map(|steps| steps.0.len()).sum::<usize>();
+        self.work.spend(steps * self.surface.place_work())?;
         slabs.fill(mesh)
     }
 
@@ -577,6 +579,7 @@ impl<'f> Slabs<'f> {
                 }
             })
         };
+        self.face.work.spend(2 * pieces * surface.place_work())?;
         let mut below = row(0);
         for number in 1..=pieces {
             check_room(mesh)?;

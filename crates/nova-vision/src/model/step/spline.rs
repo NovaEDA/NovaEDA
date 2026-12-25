@@ -40,8 +40,9 @@ impl Knots {
         counts: &[usize],
         points: usize,
     ) -> Result<Self, ModelError> {
+        Knots::check_size(degree, points)?;
         let sum = (counts.iter()).try_fold(0usize, |sum, count| sum.checked_add(*count));
-        if values.len() != counts.len() || sum != points.checked_add(degree + 1) {
+        if values.len() != counts.len() || sum != Some(points + degree + 1) {
             return Err(broken("a spline has not as many points as it needs"));
         }
         let all = values.iter().zip(counts);
@@ -52,30 +53,36 @@ impl Knots {
     /// With the same distance everywhere. If the curve is held at its ends, it
     /// begins and ends at a point.
     pub(super) fn even(degree: usize, points: usize, is_held: bool) -> Result<Self, ModelError> {
-        let last = points.saturating_sub(degree) as f64;
+        Knots::check_size(degree, points)?;
+        let last = (points - degree) as f64;
         let all = (0..=points + degree).map(|number| {
             let at = number as f64 - degree as f64;
             let at = if is_held { at.clamp(0.0, last) } else { at };
-            at / last.max(1.0)
+            at / last
         });
         Knots::check(degree, all.collect(), points)
     }
 
     /// With pieces that each have their own points.
     pub(super) fn pieces(degree: usize, points: usize) -> Result<Self, ModelError> {
-        let all = (0..=points + degree).map(|number| {
-            let last = points.saturating_sub(1) / degree.max(1);
-            (number.saturating_sub(1) / degree.max(1)).min(last) as f64
-        });
+        Knots::check_size(degree, points)?;
+        let last = (points - 1) / degree;
+        let all = (0..=points + degree)
+            .map(|number| (number.saturating_sub(1) / degree).min(last) as f64);
         Knots::check(degree, all.collect(), points)
     }
 
+    /// Checks the degree, which a file can say to be any number, before there
+    /// is something made that is as large.
+    fn check_size(degree: usize, points: usize) -> Result<(), ModelError> {
+        match (1..=HIGHEST).contains(&degree) && points > degree {
+            true => Ok(()),
+            false => Err(broken("a spline that cannot be drawn")),
+        }
+    }
+
     fn check(degree: usize, all: Vec<f64>, points: usize) -> Result<Self, ModelError> {
-        let is_good = (1..=HIGHEST).contains(&degree)
-            && points > degree
-            && all.is_sorted()
-            && all[degree] < all[points];
-        match is_good {
+        match all.is_sorted() && all[degree] < all[points] {
             true => Ok(Knots { degree, all }),
             false => Err(broken("a spline that cannot be drawn")),
         }
@@ -246,6 +253,9 @@ mod tests {
         assert!(Knots::new(1, &[0.0, 1.0], &[usize::MAX, 2], 2).is_err());
         assert!(Knots::even(0, 3, true).is_err());
         assert!(Knots::even(40, 60, true).is_err());
+        assert!(Knots::even(usize::MAX, 3, true).is_err());
+        assert!(Knots::pieces(usize::MAX, 3).is_err());
+        assert!(Knots::new(usize::MAX, &[0.0, 1.0], &[2, 2], 2).is_err());
         assert!(Knots::pieces(2, 0).is_err());
     }
 }

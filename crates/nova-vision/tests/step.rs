@@ -711,3 +711,75 @@ fn a_small_file_cannot_make_endlessly_much_of_a_block() {
     }
     assert_eq!(text.read(), Err(ModelError::TooLarge));
 }
+
+#[test]
+fn numbers_of_a_file_do_not_say_how_much_is_made() {
+    // A curve and a surface with a degree of many millions, of which there
+    // cannot be as many points.
+    for (kind, degree, points) in [
+        ("QUASI_UNIFORM_CURVE", "900000000", "(#1,#2)"),
+        ("BEZIER_CURVE", "900000000", "(#1,#2)"),
+        ("QUASI_UNIFORM_SURFACE", "900000000,1", "((#1,#2),(#1,#2))"),
+        ("BEZIER_SURFACE", "1,900000000", "((#1,#2),(#1,#2))"),
+    ] {
+        let mut text = Text::default();
+        text.point([0.0; 3]);
+        text.point([1.0, 0.0, 0.0]);
+        let ends = [[0.0; 3], X].map(|at| text.vertex(at));
+        let form = ".UNSPECIFIED.,.F.,.F.,.F.";
+        let pulled = text.add(&format!("{kind}('',{degree},{points},{form})"));
+        let is_curve = kind.ends_with("CURVE");
+        let curve = if is_curve {
+            pulled
+        } else {
+            text.line([0.0; 3], X).0
+        };
+        let edge = match is_curve {
+            true => text.add(&format!(
+                "EDGE_CURVE('',#{},#{},#{curve},.T.)",
+                ends[0], ends[1]
+            )),
+            false => curve,
+        };
+        let ring = [(edge, true)];
+        let face = match is_curve {
+            true => text.flat([0.0; 3], Z, X, &[&ring]),
+            false => text.face(pulled, true, &[&ring]),
+        };
+        let solid = text.solid(&[face]);
+        let units = text.units(".MILLI.,.METRE.");
+        text.shape(&[solid], units);
+        let error = text.read().unwrap_err().to_string();
+        assert_eq!(error, "a spline that cannot be drawn", "{kind}");
+    }
+}
+
+#[test]
+fn many_ways_around_the_same_edges_do_not_take_long() {
+    // Two faces that share all of their many edges, half of them in the wrong
+    // direction, and many shapes that are all said to be the same.
+    let mut text = Text::default();
+    let edges: Vec<_> = (0..20_000)
+        .map(|x| text.line([x as f64, 0.0, 0.0], [x as f64, 1.0, 0.0]).0)
+        .collect();
+    let around = |turned: usize| {
+        let edges = edges.iter().enumerate();
+        let edges = edges.map(|(at, edge)| (*edge, at % 2 == turned || at % 3 == 0));
+        edges.collect::<Vec<_>>()
+    };
+    let (a, b) = (around(0), around(1));
+    let faces = [&a, &b].map(|ring| text.flat([0.0; 3], Z, X, &[ring]));
+    let solid = text.solid(&faces);
+    let units = text.units(".MILLI.,.METRE.");
+    let shapes: Vec<_> = (0..20_000).map(|_| text.shape(&[], units)).collect();
+    for pair in shapes.windows(2).rev() {
+        text.add(&format!(
+            "SHAPE_REPRESENTATION_RELATIONSHIP('','',#{},#{})",
+            pair[0], pair[1]
+        ));
+    }
+    text.shape(&[solid], units);
+    let start = std::time::Instant::now();
+    let _ = text.read();
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}

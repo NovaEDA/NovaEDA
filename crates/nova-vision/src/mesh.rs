@@ -45,15 +45,18 @@ impl Mesh {
     }
 
     /// Adds a piece with four corners in the order around it, which each have a
-    /// way that they face.
+    /// way that they face. Nothing is added if it has no width.
     pub(crate) fn add_piece(&mut self, corners: [Corner; 4]) {
         let first = self.corners.len() as u32;
         let is_same = |a: usize, b: usize| corners[a].place == corners[b].place;
-        self.corners.extend(corners);
+        let known = self.triangles.len();
         for [a, b, c] in [[0, 1, 2], [0, 2, 3]] {
             if !(is_same(a, b) || is_same(b, c) || is_same(c, a)) {
                 self.triangles.push([a, b, c].map(|at| first + at as u32));
             }
+        }
+        if self.triangles.len() > known {
+            self.corners.extend(corners);
         }
     }
 

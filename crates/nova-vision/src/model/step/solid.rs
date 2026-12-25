@@ -73,7 +73,7 @@ impl<'a, 'f> Solids<'a, 'f> {
                 "SHELL_BASED_SURFACE_MODEL" | "FACE_BASED_SURFACE_MODEL" => Some(part.links(1)?),
                 "CLOSED_SHELL" | "OPEN_SHELL" | "CONNECTED_FACE_SET" => {
                     let faces = part.links(1)?;
-                    let wrong = self.wrong_ways(&faces);
+                    let wrong = self.wrong_ways(&faces)?;
                     self.wrong.extend(wrong);
                     Some(faces)
                 }
@@ -124,7 +124,7 @@ impl<'a, 'f> Solids<'a, 'f> {
         face.fill(&lines, &mut self.mesh)?;
         // The whole of a file is not to be much larger than one model may be.
         let added = self.mesh.triangles.len() - before;
-        self.file.work.spend(added * 100)
+        self.file.work.spend(added * 200)
     }
 
     /// The edges along a line around a face, each with whether the line goes
@@ -149,7 +149,7 @@ impl<'a, 'f> Solids<'a, 'f> {
     /// Finds the faces with lines that go the wrong way around them, which some
     /// programs write. Two faces that meet go along their edge in opposite
     /// directions, and a face is wrong if it does so at the fewer of its edges.
-    fn wrong_ways(&self, faces: &[u64]) -> Vec<u64> {
+    fn wrong_ways(&self, faces: &[u64]) -> Result<Vec<u64>, ModelError> {
         let mut uses: HashMap<u64, Vec<(usize, bool)>> = HashMap::new();
         for (number, id) in faces.iter().enumerate() {
             let bounds = self.file.part(*id).and_then(|part| part.links(1));
@@ -162,15 +162,19 @@ impl<'a, 'f> Solids<'a, 'f> {
                 }
             }
         }
-        let mut beside: HashMap<usize, Vec<(usize, bool)>> = HashMap::new();
+        // For the faces beside each one, how many more edges are wrong than are
+        // right.
+        let mut beside: HashMap<usize, HashMap<usize, i64>> = HashMap::new();
         let mut doubtful = BTreeSet::new();
         for both in uses.values() {
             if let [(a, a_along), (b, b_along)] = both[..]
                 && a != b
             {
                 let is_right = a_along != b_along;
-                beside.entry(a).or_default().push((b, is_right));
-                beside.entry(b).or_default().push((a, is_right));
+                for [face, other] in [[a, b], [b, a]] {
+                    let others = beside.entry(face).or_default();
+                    *others.entry(other).or_default() += if is_right { -1 } else { 1 };
+                }
                 if !is_right {
                     doubtful.extend([a, b]);
                 }
@@ -179,17 +183,18 @@ impl<'a, 'f> Solids<'a, 'f> {
         let mut wrong: HashSet<usize> = HashSet::new();
         // How many more edges are right if a face is turned.
         let gain = |face: usize, wrong: &HashSet<usize>| {
-            let gains = beside[&face].iter().map(|(other, is_right)| {
+            self.file.work.spend(1 + 5 * beside[&face].len())?;
+            let gains = beside[&face].iter().map(|(other, much)| {
                 let is_same = wrong.contains(&face) == wrong.contains(other);
-                if *is_right == is_same { -1i64 } else { 1 }
+                if is_same { *much } else { -much }
             });
-            gains.sum::<i64>()
+            Ok::<i64, ModelError>(gains.sum())
         };
         // Those of which it is the clearest are first.
-        let doubtful = doubtful.into_iter().map(|face| (gain(face, &wrong), face));
-        let mut doubtful: BinaryHeap<(i64, usize)> = doubtful.collect();
+        let doubtful = (doubtful.into_iter()).map(|face| Ok((gain(face, &wrong)?, face)));
+        let mut doubtful = doubtful.collect::<Result<BinaryHeap<_>, ModelError>>()?;
         while let Some((expected, face)) = doubtful.pop() {
-            let much = gain(face, &wrong);
+            let much = gain(face, &wrong)?;
             if much <= 0 {
                 continue;
             }
@@ -201,10 +206,11 @@ impl<'a, 'f> Solids<'a, 'f> {
             if !wrong.remove(&face) {
                 wrong.insert(face);
             }
-            let others = beside[&face].iter().map(|(other, _)| *other);
-            doubtful.extend(others.map(|other| (gain(other, &wrong), other)));
+            for other in beside[&face].keys() {
+                doubtful.push((gain(*other, &wrong)?, *other));
+            }
         }
-        wrong.into_iter().map(|number| faces[number]).collect()
+        Ok(wrong.into_iter().map(|number| faces[number]).collect())
     }
 
     /// The lines around a face.
@@ -295,7 +301,7 @@ impl<'a, 'f> Solids<'a, 'f> {
         let cuts = curve.cuts(start, end, self.fine());
         let inner = cuts.into_iter().map(|t| curve.at(t).0);
         let edge: Rc<[Place]> = [from].into_iter().chain(inner).chain([to]).collect();
-        self.file.work.spend(edge.len() * 5)?;
+        self.file.work.spend(edge.len() * curve.place_work())?;
         self.edges.insert(id, edge.clone());
         Ok(edge)
     }

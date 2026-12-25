@@ -108,6 +108,10 @@ pub(super) fn even(from: f64, to: f64, step: f64) -> impl Iterator<Item = f64> {
     (1..count as usize).map(move |number| from + (to - from) * number as f64 / count)
 }
 
+/// How often one curve is cut at the most. What is left is cut more coarsely
+/// then. Real ones need a tenth of it.
+const MOST_CUTS: usize = 50_000;
+
 /// Finds where a curve has to be cut so that straight lines are as good as it,
 /// and adds what is between `from` and `to`. All of `curves` are cut there.
 pub(super) fn refine(
@@ -128,7 +132,8 @@ pub(super) fn refine(
         let is_sharp = turned.is_some_and(|(a, b)| dot(a, b) < 0.96);
         far > fine || (is_sharp && far > fine / 50.0)
     };
-    if depth == 0 || middle == from || middle == to || !curves.iter().any(is_bent) {
+    let is_enough = depth == 0 || cuts.len() >= MOST_CUTS;
+    if is_enough || middle == from || middle == to || !curves.iter().any(is_bent) {
         return;
     }
     refine(curves, [from, middle], fine, depth - 1, cuts);
