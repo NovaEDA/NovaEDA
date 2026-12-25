@@ -4,8 +4,8 @@ mod common;
 
 use common::Design;
 use nova_core::{
-    Command, FIRST_SHEET, FindingKind, Id, LabelKind, Object, Part, annotate, annotation_commands,
-    bom, diff_schematics, id_in, merge_schematics, number_copies, whole,
+    Command, FIRST_SHEET, FindingKind, Id, LabelKind, Object, Part, Variation, annotate,
+    annotation_commands, bom, diff_schematics, id_in, merge_schematics, number_copies, whole,
 };
 
 /// `R1` on the first sheet, and a sheet with `R2` between the ports `IN` and
@@ -340,6 +340,35 @@ fn long_names_are_not_copied_without_end() {
     assert!(whole.is_cut);
     assert!(whole.places.len() > 10);
     assert_eq!(whole.places.len(), whole.schematic.sheets.len());
+}
+
+#[test]
+fn what_is_different_in_variants_is_not_copied_without_end() {
+    for is_of_block in [false, true] {
+        let mut design = Design::new();
+        let sheet = design.sheet("Long");
+        for y in 0..900 {
+            design.block("", "Long", (0, y), &[]);
+        }
+        design.on(sheet);
+        let part = design.resistor("R1", (0, 0));
+        let block = design.block("", "Missing", (0, 0), &[]);
+        let schematic = &mut design.project.schematic;
+        let build = match is_of_block {
+            true => &mut schematic.blocks.get_mut(&block).unwrap().build,
+            false => &mut schematic.symbols.get_mut(&part).unwrap().build,
+        };
+        let long = "a".repeat(500_000);
+        let variation = Variation {
+            value: Some(long.clone()),
+            lib: Some(long),
+            ..Variation::default()
+        };
+        build.set("Lite", variation);
+        let whole = whole(&design.project.schematic);
+        assert!(whole.is_cut);
+        assert!(whole.places.len() > 10);
+    }
 }
 
 #[test]

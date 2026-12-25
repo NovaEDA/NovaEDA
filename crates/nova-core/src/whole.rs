@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::reference::{FreeReferences, split_reference};
-use crate::{Block, Command, FIRST_SHEET, Id, Object, Project, Schematic, Sheet};
+use crate::{Block, Build, Command, FIRST_SHEET, Id, Object, Project, Schematic, Sheet};
 
 /// How many sheets are looked at. Sheets that are in one another several times
 /// can stand for more than anyone could.
@@ -312,21 +312,26 @@ pub fn whole(schematic: &Schematic) -> Whole<'_> {
 fn bytes_of(page: &Schematic) -> usize {
     // With the entries of all maps that are made of it.
     const OBJECT: usize = 300;
+    let build = |build: &Build| {
+        let variants = build.variants.iter().map(|(name, variation)| {
+            let texts = [&variation.value, &variation.lib].into_iter().flatten();
+            OBJECT + name.len() + texts.map(String::len).sum::<usize>()
+        });
+        variants.sum::<usize>()
+    };
     let symbols = page.symbols.values().map(|symbol| {
         let texts = [&symbol.reference, &symbol.value];
         let named = [&symbol.lib, &symbol.footprint].into_iter().flatten();
-        texts
-            .into_iter()
-            .chain(named)
-            .map(String::len)
-            .sum::<usize>()
+        let texts = texts.into_iter().chain(named).map(String::len);
+        build(&symbol.build) + texts.sum::<usize>()
     });
     let labels = page.labels.values().map(|label| label.name.len());
     let blocks = page.blocks.values().map(|block| {
         let pins = block.pins.iter().map(|pin| OBJECT + pin.name.len());
         let references = block.references.iter();
         let references = references.map(|(path, name)| OBJECT + path.len() * 16 + name.len());
-        block.name.len() + block.file.len() + pins.chain(references).sum::<usize>()
+        let texts = block.name.len() + block.file.len();
+        build(&block.build) + texts + pins.chain(references).sum::<usize>()
     });
     page.ids().count() * OBJECT + symbols.chain(labels).chain(blocks).sum::<usize>()
 }
