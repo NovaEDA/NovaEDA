@@ -13,6 +13,7 @@ use common::window::{
 use eframe::egui::{Key, Modifiers, Role, Theme};
 use egui_kittest::kittest::Queryable;
 use nova_app::NovaApp;
+use nova_layout::RouteMode;
 use nova_schematic::Tool;
 
 /// A window with a project called `blink`, and with what is kept in `config`.
@@ -105,6 +106,26 @@ fn a_board_that_is_open_follows_the_settings() {
     button(&mut window, "Tracks follow parts that are moved");
     button(&mut window, "OK");
     assert!(!window.state().board_editor().unwrap().is_trailing());
+}
+
+#[test]
+fn what_tracks_do_with_others_is_kept() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    button(&mut window, "Show board");
+    button(&mut window, "Route");
+    choose(&mut window, "In its way", "Push");
+    assert_eq!(kept(&dir), "in_the_way: push\n");
+    drop(window);
+
+    let mut window = project(&dir);
+    button(&mut window, "Show board");
+    let mode = |window: &Window| window.state().board_editor().unwrap().mode();
+    assert_eq!(mode(&window), RouteMode::Push);
+    command(&mut window, Key::Comma);
+    choose(&mut window, "What is in the way of a track", "Stop");
+    button(&mut window, "OK");
+    assert_eq!(mode(&window), RouteMode::Stop);
 }
 
 #[test]

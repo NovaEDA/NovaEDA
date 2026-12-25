@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use eframe::egui::{self, Event, Popup, ViewportCommand};
 use nova_core::{Alike, Arrangement, Id, LabelKind, Layer, Measure, PenKind, Point};
-use nova_layout::{DrawnAs, Film, FootprintTool, PieceId, Twin};
+use nova_layout::{DrawnAs, Film, FootprintTool, PieceId, RouteMode, Twin};
 use nova_schematic::{Editor, PinStep, SymbolTool, Tool};
 
 use super::{Dialog, Export, NovaApp};
@@ -151,6 +151,8 @@ pub(crate) enum Action {
     MeasureAs(Measure, bool),
     /// Makes new tracks this wide, or as the rules say.
     SetWidth(Option<i64>),
+    /// Chooses what tracks do where something is in their way.
+    SetMode(RouteMode),
     /// Lets a track bend at the other end of its way.
     Bend,
     /// Ends a track where it is.
@@ -447,6 +449,7 @@ impl NovaApp {
             | Action::TakeOut(..)
             | Action::CopyLayout(_)
             | Action::SetWidth(_)
+            | Action::SetMode(_)
             | Action::Bend
             | Action::Finish
             | Action::ShowFilm(..)

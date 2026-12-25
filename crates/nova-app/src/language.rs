@@ -110,7 +110,7 @@ texts! {
         print_reference, clearance, least_width, pads, solid, thermal, apart, gap, spoke, rank,
         no_tracks, no_vias, no_pads, no_fill, no_parts, no_layer, same_layer, wide_hole, no_rank,
         lock, copy_layout, copy_layout_to, all_others, locked, held, all_held, route, add_via, add_hole, dimension, measure_as, measures, level, upright,
-        direct, radius, diameter, printed, away, letters, draw_as, print, a_note, track_width, by_rules, route_keys,
+        direct, radius, diameter, printed, away, letters, draw_as, print, a_note, track_width, by_rules, in_its_way, stop, go_around, push_aside, route_keys,
         bend, finish, front_layer, back_layer, next_layer, layer_before,
     }
     update: UpdateTexts {
@@ -128,7 +128,7 @@ texts! {
     }
     settings: SettingsTexts {
         ask, ask_keys, title, general, colors, keys, files, drawing, theme, system, light, dark,
-        grid_note, autosave, never, one_minute, minutes, trailing, dark_sheet, air, press, no_key,
+        grid_note, autosave, never, one_minute, minutes, trailing, in_the_way, dark_sheet, air, press, no_key,
         taken, fixed, reset, reset_all,
     }
     fab: FabTexts {

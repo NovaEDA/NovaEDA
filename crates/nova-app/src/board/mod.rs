@@ -18,6 +18,7 @@ use crate::app::{Action, NovaApp};
 use crate::canvas::{Gesture, View};
 use crate::language::Texts;
 use crate::panels::Values;
+use crate::settings::Settings;
 
 use canvas::Pictures;
 use check::Faults;
@@ -27,7 +28,7 @@ pub(crate) use fabricate::{Fabricated, Fabricating, sheet_name};
 pub(crate) use panels::film_name;
 use rules::Counting;
 pub(crate) use setup::{SetUp, Setup};
-pub(crate) use tools::ToolKind;
+pub(crate) use tools::{ToolKind, modes};
 pub(crate) use update::{Updated, Updating};
 
 /// The board as it is shown. It stays as it is while the sheet is in front.
@@ -67,6 +68,7 @@ impl NovaApp {
             let mut editor = BoardEditor::new(editor.project(), editor.revision());
             editor.set_grid(self.settings.grid);
             editor.set_trailing(self.settings.is_trailing);
+            editor.set_mode(self.settings.mode);
             let mut view = View::new(editor.grid());
             view.fit_pending = true;
             self.board = Some(BoardPage {
@@ -224,6 +226,10 @@ impl NovaApp {
                 page.editor.set_tool(tool);
             }
             Action::SetWidth(width) => page.editor.set_width(*width),
+            Action::SetMode(mode) => self.change_settings(Settings {
+                mode: *mode,
+                ..self.settings.clone()
+            }),
             Action::Bend => page.editor.bend_otherwise(),
             Action::Finish => self.change_board(BoardEditor::finish),
             Action::Rotate | Action::Flip | Action::Delete if page.editor.is_all_held() => {

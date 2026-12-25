@@ -563,6 +563,11 @@ board:
   a_note: Note
   track_width: Track width
   by_rules: By the rules
+  # What a track does where something is in its way.
+  in_its_way: In its way
+  stop: Stop
+  go_around: Go around
+  push_aside: Push
   # The keys while a track is led.
   route_keys: "{via}: via to the other side   {bend}: bend   {back}: back   {end}: end   {give_up}: give up"
   # What keys do.
@@ -594,6 +599,7 @@ settings:
   one_minute: Minute
   minutes: "{count} minutes"
   trailing: Tracks follow parts that are moved
+  in_the_way: What is in the way of a track
   dark_sheet: Dark sheet
   air: Open connections
   press: Press a key. Esc keeps the one there is.

@@ -8,7 +8,7 @@ use eframe::egui::{
 use nova_layout::Film;
 
 use super::choose_grid;
-use crate::board::film_name;
+use crate::board::{film_name, modes};
 use crate::canvas::Colors;
 use crate::keys::{Deed, Section, pressed, shown};
 use crate::language::Texts;
@@ -184,6 +184,11 @@ impl Changing {
                 .labelled_by(title);
         });
         ui.checkbox(&mut settings.is_trailing, &words.trailing);
+        ui.horizontal(|ui| {
+            let title = ui.label(&words.in_the_way).id;
+            let list = ComboBox::from_id_salt("mode");
+            modes(ui, list, title, &mut settings.mode, &texts.board);
+        });
     }
 
     fn colors(&mut self, ui: &mut egui::Ui, texts: &Texts) {

@@ -237,6 +237,7 @@ impl NovaApp {
         self.set_autosave(settings.autosave());
         if let Some(page) = &mut self.board {
             page.editor_mut().set_trailing(settings.is_trailing);
+            page.editor_mut().set_mode(settings.mode);
         }
         self.settings = settings;
         if let Err(error) = self.settings.save(self.config.as_deref()) {

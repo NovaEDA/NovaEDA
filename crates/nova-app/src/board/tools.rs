@@ -3,7 +3,7 @@
 use eframe::egui::{self, Button, ComboBox};
 use nova_core::units::format_mm;
 use nova_core::{Layer, Measure, PenKind, Project};
-use nova_layout::{BoardEditor, BoardTool, DrawnAs};
+use nova_layout::{BoardEditor, BoardTool, DrawnAs, RouteMode};
 
 use crate::app::{Action, NovaApp};
 use crate::keys::Deed;
@@ -208,6 +208,9 @@ impl NovaApp {
                 if Some(kind) == present && kind == ToolKind::Dimension {
                     self.choose_measure(ui, actions);
                 }
+                if Some(kind) == present && kind == ToolKind::Route {
+                    self.choose_mode(ui, actions);
+                }
             }
         });
     }
@@ -243,6 +246,16 @@ impl NovaApp {
         }
     }
 
+    /// What a track does where something is in its way.
+    fn choose_mode(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let title = ui.label(&self.texts.board.in_its_way).id;
+        let mut mode = self.settings.mode;
+        let list = ComboBox::from_id_salt("mode").width(ui.available_width());
+        if modes(ui, list, title, &mut mode, &self.texts.board) {
+            actions.push(Action::SetMode(mode));
+        }
+    }
+
     /// A list of widths for new tracks.
     pub(super) fn choose_width(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let Some(editor) = self.board_editor() else {
@@ -270,4 +283,30 @@ impl NovaApp {
             .response
             .labelled_by(title);
     }
+}
+
+/// A list of all that a track can do where something is in its way. Returns
+/// whether another one was chosen.
+pub(crate) fn modes(
+    ui: &mut egui::Ui,
+    list: ComboBox,
+    title: egui::Id,
+    mode: &mut RouteMode,
+    texts: &BoardTexts,
+) -> bool {
+    let name = |mode: RouteMode| match mode {
+        RouteMode::Stop => &texts.stop,
+        RouteMode::Around => &texts.go_around,
+        RouteMode::Push => &texts.push_aside,
+    };
+    let before = *mode;
+    list.selected_text(name(before))
+        .show_ui(ui, |ui| {
+            for other in [RouteMode::Stop, RouteMode::Around, RouteMode::Push] {
+                ui.selectable_value(mode, other, name(other));
+            }
+        })
+        .response
+        .labelled_by(title);
+    *mode != before
 }

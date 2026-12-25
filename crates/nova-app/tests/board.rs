@@ -19,7 +19,7 @@ use nova_core::{
     Part, PlacedSymbol, Plane, Point, Project, Quantity, Rules, Side, Size, Sizes, Span, Text,
     Track, Via, Which, Zone,
 };
-use nova_layout::{BoardEditor, BoardItem, BoardTool, Film};
+use nova_layout::{BoardEditor, BoardItem, BoardTool, Film, RouteMode};
 use nova_parser::parser::fp_parser::save_fp;
 use nova_parser::parser::pcb_parser::parse_pcb;
 use nova_schematic::{Editor, GRID};
@@ -597,6 +597,15 @@ fn pictures_of_the_board() {
     write(&mut window, "board-rule.png");
     let dir = TempDir::new();
     let mut window = board(&dir);
+    // Another track makes room for the one that is led.
+    press(&mut window, Key::X);
+    choose(&mut window, "In its way", "Push");
+    click(&mut window, mm(12, 10));
+    click(&mut window, mm(12, 30));
+    point_at(&mut window, mm(24, 30));
+    write(&mut window, "board-push.png");
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::Escape);
     press(&mut window, Key::D);
     for point in [mm(0, 0), mm(40, 0), mm(20, 4)] {
         click(&mut window, point);
@@ -629,6 +638,7 @@ fn a_track_is_led_with_the_mouse() {
     let dir = TempDir::new();
     let mut window = board(&dir);
     button(&mut window, "Route");
+    choose(&mut window, "In its way", "Stop");
     click(&mut window, mm(12, 10));
     assert!(editor(&window).is_routing());
     // Straight ahead is a pad of another net, and that is said.
@@ -645,6 +655,20 @@ fn a_track_is_led_with_the_mouse() {
     // One step takes all of it back.
     command(&mut window, Key::Z);
     assert_eq!(tracks(&window).len(), 1);
+}
+
+#[test]
+fn a_track_goes_around_what_is_in_its_way() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Route");
+    click(&mut window, mm(12, 10));
+    // Straight ahead is a pad of another net.
+    click(&mut window, mm(32, 10));
+    assert!(!editor(&window).is_routing());
+    assert_eq!(last_step(&window), Some("Route OUT"));
+    assert!(tracks(&window).len() > 3);
+    window.get_by_label("Open connections (1)");
 }
 
 #[test]
@@ -713,6 +737,78 @@ fn the_width_of_tracks_is_chosen() {
     press(&mut window, Key::Enter);
     assert_eq!(last_step(&window), Some("Route OUT"));
     assert!(tracks(&window).iter().any(|track| track.width == MM / 2));
+}
+
+#[test]
+fn a_track_pushes_others_aside_if_that_is_chosen() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    assert!(window.query_by_label("In its way").is_none());
+    button(&mut window, "Route");
+    assert_eq!(editor(&window).mode(), RouteMode::Around);
+    choose(&mut window, "In its way", "Push");
+    assert_eq!(editor(&window).mode(), RouteMode::Push);
+    click(&mut window, mm(12, 10));
+    // The other track is a millimeter wide, and in the middle of this.
+    click(&mut window, mm(12, 30));
+    click(&mut window, mm(20, 30));
+    let before = project(&window).board.tracks[&id(TRACK)].clone();
+    assert_eq!(before.from, mm(5, 30));
+    press(&mut window, Key::Enter);
+    assert_eq!(last_step(&window), Some("Route OUT"));
+    let board = &project(&window).board;
+    assert_ne!(board.tracks.get(&id(TRACK)), Some(&before));
+    let is_there = |track: &&Track| track.net.as_deref() == Some("OUT") && track.to == mm(20, 30);
+    assert_eq!(board.tracks.values().filter(is_there).count(), 1);
+    command(&mut window, Key::Z);
+    assert_eq!(project(&window).board.tracks[&id(TRACK)], before);
+
+    choose(&mut window, "In its way", "Stop");
+    click(&mut window, mm(12, 10));
+    click(&mut window, mm(12, 30));
+    assert!(!window.state().message().is_empty());
+}
+
+#[test]
+fn a_track_is_dragged_with_those_beside_it() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let led = |from, to| {
+        Object::Track(Track {
+            from,
+            to,
+            width: MM / 4,
+            layer: Layer::Top,
+            net: Some("OUT".into()),
+        })
+    };
+    add(&mut window, 20, led(mm(12, 10), mm(12, 16)));
+    add(&mut window, 21, led(mm(12, 16), mm(16, 20)));
+    add(&mut window, 22, led(mm(16, 20), mm(32, 20)));
+    add(&mut window, 23, led(mm(32, 20), mm(32, 10)));
+    let (from, to) = (screen(&window, mm(24, 20)), screen(&window, mm(24, 23)));
+    drag(&mut window, from, to);
+    assert_eq!(last_step(&window), Some("Move track OUT"));
+    let tracks = &project(&window).board.tracks;
+    let ends = |number: u128| {
+        let track = &tracks[&id(number)];
+        (track.from, track.to)
+    };
+    assert_eq!(ends(20), (mm(12, 10), mm(12, 16)));
+    assert_eq!(ends(21), (mm(12, 16), mm(19, 23)));
+    assert_eq!(ends(22), (mm(19, 23), mm(32, 23)));
+    assert_eq!(ends(23), (mm(32, 23), mm(32, 10)));
+
+    // Nothing can be on the edge of the board.
+    execute(&mut window, Command::Remove(id(TRACK)));
+    add(&mut window, 24, led(mm(5, 30), mm(35, 30)));
+    press(&mut window, Key::X);
+    choose(&mut window, "In its way", "Push");
+    press(&mut window, Key::Escape);
+    let (from, to) = (screen(&window, mm(10, 30)), screen(&window, mm(10, 40)));
+    drag(&mut window, from, to);
+    assert!(!window.state().message().is_empty());
+    assert_eq!(project(&window).board.tracks[&id(24)].from, mm(5, 30));
 }
 
 #[test]

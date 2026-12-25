@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use eframe::egui::{Color32, ThemePreference};
 use nova_core::units::{format_mm, parse_mm};
-use nova_layout::Film;
+use nova_layout::{Film, RouteMode};
 use nova_parser::utils::fs::write_replacing;
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +30,8 @@ pub(crate) struct Settings {
     pub grid: i64,
     /// Whether tracks go along with a part that is moved.
     pub is_trailing: bool,
+    /// What tracks do where something is in their way.
+    pub mode: RouteMode,
     pub keys: Keymap,
     pub colors: Colors,
 }
@@ -41,6 +43,7 @@ impl Default for Settings {
             autosave: 5,
             grid: GRID,
             is_trailing: true,
+            mode: RouteMode::default(),
             keys: Keymap::default(),
             colors: Colors::default(),
         }
@@ -61,6 +64,8 @@ struct Written {
     grid: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tracks_follow: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    in_the_way: Option<InTheWay>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     keys: BTreeMap<Deed, Vec<String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -72,6 +77,15 @@ struct Written {
 enum Theme {
     Light,
     Dark,
+}
+
+/// What tracks do where something is in their way, as it is in the file.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum InTheWay {
+    Stop,
+    Around,
+    Push,
 }
 
 impl Settings {
@@ -134,6 +148,12 @@ impl Settings {
             autosave: written.autosave_minutes.unwrap_or(first.autosave),
             grid,
             is_trailing: written.tracks_follow.unwrap_or(first.is_trailing),
+            mode: match written.in_the_way {
+                None => first.mode,
+                Some(InTheWay::Stop) => RouteMode::Stop,
+                Some(InTheWay::Around) => RouteMode::Around,
+                Some(InTheWay::Push) => RouteMode::Push,
+            },
             keys: Keymap::read(written.keys)?,
             colors,
         })
@@ -160,6 +180,13 @@ impl Settings {
                 .filter(|grid| *grid != first.grid)
                 .map(format_mm),
             tracks_follow: Some(self.is_trailing).filter(|follow| !follow),
+            in_the_way: Some(self.mode)
+                .filter(|mode| *mode != first.mode)
+                .map(|mode| match mode {
+                    RouteMode::Stop => InTheWay::Stop,
+                    RouteMode::Around => InTheWay::Around,
+                    RouteMode::Push => InTheWay::Push,
+                }),
             keys: self.keys.written(),
             colors: colors.collect(),
         };
@@ -207,6 +234,7 @@ mod tests {
         settings.autosave = 0;
         settings.grid = 50_000;
         settings.is_trailing = false;
+        settings.mode = RouteMode::Push;
         settings
             .colors
             .set(Film::Note, Color32::from_rgb(1, 2, 0xff));
