@@ -2137,6 +2137,7 @@ dependencies = [
  "nova-layout",
  "nova-parser",
  "nova-schematic",
+ "nova-sim",
  "serde_json",
 ]
 

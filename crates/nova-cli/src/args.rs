@@ -142,6 +142,18 @@ pub(crate) enum Command {
     #[command(subcommand)]
     Pcb(PcbCommand),
 
+    /// Find out how the schematic works.
+    ///
+    /// The simulations are in the project file. What each part is follows from
+    /// its value or from a model of its maker in a library folder of the
+    /// project.
+    ///
+    /// This needs ngspice, a program of its own from
+    /// <https://ngspice.sourceforge.io>. It is found where programs usually
+    /// are, or where the variable NOVA_NGSPICE says.
+    #[command(subcommand)]
+    Sim(SimCommand),
+
     /// Make files from a design.
     #[command(subcommand)]
     Export(ExportCommand),
@@ -231,6 +243,63 @@ pub(crate) enum SchCommand {
 pub(crate) enum PcbCommand {
     /// List the parts and tracks.
     List {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum SimCommand {
+    /// List the simulations of a project.
+    List {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+
+    /// Work out one simulation, or all of them.
+    ///
+    /// The exit code is 1 if something in the design keeps one from being
+    /// worked out.
+    Run {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The simulation. All of them if left out.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+        /// The variant that is built. It is the design itself if left out.
+        #[arg(long, value_name = "NAME")]
+        variant: Option<String>,
+        /// The file for all values of one simulation, as CSV.
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+        /// How many seconds each may take.
+        #[arg(long, value_name = "SECONDS", default_value_t = 60)]
+        limit: u32,
+    },
+
+    /// Write what ngspice gets to work out.
+    Netlist {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The simulation. It can be left out if there is only one.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+        /// The variant that is built. It is the design itself if left out.
+        #[arg(long, value_name = "NAME")]
+        variant: Option<String>,
+        /// The file to write. It is printed if left out.
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
+
+    /// List the models in the library folders of a project.
+    ///
+    /// The exit code is 1 if one of them cannot be used.
+    Models {
         /// A project folder or project file.
         #[arg(default_value = ".")]
         path: PathBuf,
