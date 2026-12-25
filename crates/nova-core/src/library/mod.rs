@@ -5,7 +5,7 @@ mod module;
 mod number;
 mod symbol;
 
-pub use footprint::{Footprint, Hole, Land, LandKind, LandShape};
+pub use footprint::{Footprint, Hole, Land, LandKind, LandShape, SOLID_ENDINGS};
 pub use module::{Module, ModuleLibrary};
 pub use number::{is_pin_number, next_pin_number};
 pub use symbol::{

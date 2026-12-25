@@ -56,8 +56,8 @@ pub use geometry::{
 };
 pub use library::{
     Direction, Entry, Field, Footprint, Group, Hole, Land, LandKind, LandShape, Link, LinkKind,
-    Module, ModuleLibrary, Order, Pin, PinKind, PlaceError, Shape, SymbolInfo, SymbolLibrary,
-    is_pin_number, next_pin_number,
+    Module, ModuleLibrary, Order, Pin, PinKind, PlaceError, SOLID_ENDINGS, Shape, SymbolInfo,
+    SymbolLibrary, is_pin_number, next_pin_number,
 };
 pub use lists::{BomLine, Position, bom, left_out_parts, positions};
 pub use measure::{distance, distance_to_line, is_inside, snap};
