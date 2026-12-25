@@ -21,7 +21,7 @@ pub(crate) use repeat::{Repeat, Repeated};
 pub(crate) use settings::{Changed, Changing, Part};
 pub(crate) use sheets::{Named, Naming};
 pub(crate) use target::{Target, Targeted};
-pub(crate) use variants::{Listed, Listing, is_fitted};
+pub(crate) use variants::{Listed, Listing, call, is_fitted};
 
 use std::rc::Rc;
 
@@ -40,6 +40,9 @@ impl NovaApp {
         }
         if self.scene.is_some() {
             return self.scene_panels(ui, actions);
+        }
+        if self.is_simulating() {
+            return self.simulation_panels(ui, actions);
         }
         if self.document.is_none() {
             egui::CentralPanel::default().show(ui, |ui| self.welcome(ui, actions));
@@ -102,7 +105,9 @@ impl NovaApp {
         // What is behind files that are looked at is out of reach.
         let on_plots = self.plots.is_some();
         let on_scene = self.scene.is_some();
-        let open = self.document.is_some() && !on_plots && !on_scene;
+        let on_simulation = self.is_simulating() && !on_plots && !on_scene;
+        let is_there = self.document.is_some() && !on_plots && !on_scene;
+        let open = is_there && !on_simulation;
         // The sheet is out of sight while something is drawn in its place.
         let on_board = self.board_page().is_some();
         let on_sheet = self.page.is_none() && !on_board;
@@ -119,7 +124,7 @@ impl NovaApp {
                         }
                     }
                 });
-                if open {
+                if is_there {
                     ui.separator();
                     self.entry(ui, actions, &texts.save, Action::Save);
                 }
@@ -152,12 +157,17 @@ impl NovaApp {
                     let close = &self.texts.scene.close;
                     self.entry(ui, actions, close, Action::ClosePage);
                 }
+                if on_simulation {
+                    let words = &self.texts.simulation;
+                    self.entry(ui, actions, &words.save, Action::SaveWaves);
+                    self.entry(ui, actions, &words.close, Action::ClosePage);
+                }
                 ui.separator();
                 let settings = &self.texts.settings;
                 self.entry(ui, actions, &settings.ask, Action::Settings);
                 self.entry(ui, actions, &settings.ask_keys, Action::ListKeys);
                 ui.separator();
-                if open {
+                if is_there {
                     self.entry(ui, actions, &texts.close, Action::CloseProject);
                 }
                 self.entry(ui, actions, &texts.quit, Action::Quit);
@@ -167,7 +177,7 @@ impl NovaApp {
                 self.entry(ui, actions, &texts.zoom_out, Action::ZoomOut);
                 self.entry(ui, actions, &texts.zoom_to_fit, Action::ZoomToFit);
             };
-            if on_plots || on_scene {
+            if on_plots || on_scene || on_simulation {
                 ui.menu_button(&texts.view, |ui| zoom(ui, actions));
             }
             if !open {
@@ -238,6 +248,8 @@ impl NovaApp {
                     self.entry(ui, actions, &self.texts.setup.ask, Action::SetUpBoard);
                     let variants = &self.texts.variants.ask;
                     self.entry(ui, actions, variants, Action::ListVariants);
+                    let simulation = &self.texts.simulation.title;
+                    self.entry(ui, actions, simulation, Action::ToggleSimulation);
                 });
             }
             if !on_sheet {
@@ -249,6 +261,8 @@ impl NovaApp {
                 self.entry(ui, actions, &texts.check, Action::Check);
                 let variants = &self.texts.variants.ask;
                 self.entry(ui, actions, variants, Action::ListVariants);
+                let simulation = &self.texts.simulation.title;
+                self.entry(ui, actions, simulation, Action::ToggleSimulation);
                 ui.separator();
                 self.entry(ui, actions, &self.texts.sheet.new, Action::NewSheet);
                 let beside = Action::SheetBeside;

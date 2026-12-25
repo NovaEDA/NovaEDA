@@ -7,6 +7,7 @@ use eframe::egui;
 
 use super::{Dialog, NovaApp};
 use crate::language::Texts;
+use crate::popup::popup;
 
 impl NovaApp {
     /// Sets how long changes stay without a copy, or that none is made.
@@ -42,6 +43,7 @@ impl NovaApp {
         self.leave_page();
         self.plots = None;
         self.scene = None;
+        self.simulation = None;
         self.board = None;
         if let Some(mut document) = self.document.take() {
             document.let_go();
@@ -57,7 +59,7 @@ impl NovaApp {
             return;
         };
         let words = &texts.lost;
-        let shown = egui::Modal::new(egui::Id::unique("lost")).show(ctx, |ui| {
+        let shown = popup(ctx, "lost", |ui| {
             ui.set_width(380.0);
             ui.heading(&words.title);
             ui.add_space(4.0);

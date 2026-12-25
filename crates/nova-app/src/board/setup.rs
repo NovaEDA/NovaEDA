@@ -14,6 +14,7 @@ use super::rules::RuleForm;
 use crate::app::{Dialog, NovaApp};
 use crate::language::{SetupTexts, Texts};
 use crate::panels::{Reader, Rows};
+use crate::popup::popup;
 
 /// What is set up, as far as it was typed.
 #[derive(Debug)]
@@ -83,8 +84,7 @@ impl Setup {
 
     pub(crate) fn show(&mut self, ctx: &egui::Context, texts: &Texts, board: &Board) -> SetUp {
         let words = &texts.setup;
-        let modal = egui::Modal::new(egui::Id::unique("setup"));
-        let shown = modal.show(ctx, |ui| {
+        let shown = popup(ctx, "setup", |ui| {
             ui.set_width(820.0);
             ui.heading(&words.title);
             ui.add_space(4.0);

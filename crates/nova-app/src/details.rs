@@ -5,11 +5,13 @@ use std::collections::{HashMap, HashSet};
 use eframe::egui::{self, Button, Grid, Key, RichText, ScrollArea, TextEdit, Vec2};
 use nova_core::reference::natural_cmp;
 use nova_core::units::format_mm;
-use nova_core::{Id, LinkKind, PinKind, Project, Shape, nets};
+use nova_core::{Id, LinkKind, PinKind, Project, Shape, Spice, nets};
 use nova_schematic::Editor;
 
 use crate::language::{PinTypes, Texts};
-use crate::panels::is_fitted;
+use crate::panels::{Rows, is_fitted};
+use crate::popup::popup;
+use crate::spice;
 
 /// Every type a pin can have.
 pub(crate) const PIN_KINDS: [PinKind; 9] = [
@@ -33,6 +35,8 @@ pub(crate) struct Details {
     pub footprint: String,
     /// Whether it is put on the board.
     pub is_fitted: bool,
+    /// What it is in a simulation.
+    spice: Rows,
     /// The variant that it is changed in.
     variant: Option<String>,
     /// Why the last thing the user asked for could not be done.
@@ -76,13 +80,18 @@ impl Details {
     /// Gathers what there is to know about a symbol, if it is one.
     pub(crate) fn of(editor: &Editor, id: Id, texts: &Texts) -> Option<Self> {
         let project = editor.project();
-        let pin_types = &texts.pin_types;
+        let (all, pin_types) = (texts, &texts.pin_types);
         let texts = &texts.details;
         let symbol = editor.page().symbols.get(&id)?;
         let info = symbol
             .lib
             .as_deref()
             .and_then(|lib| project.libraries.symbol(lib));
+
+        let mut spice = Rows::default();
+        let inherited = info.as_ref().map(|info| info.spice.clone());
+        let inherited = inherited.unwrap_or_default();
+        spice::add_rows(&mut spice, &symbol.spice, &inherited, all);
 
         let row = |name: &str, value: String| (name.to_string(), value);
         let at = format!("{}, {}", format_mm(symbol.at.x), format_mm(symbol.at.y));
@@ -153,6 +162,7 @@ impl Details {
             value: symbol.value.clone(),
             footprint: symbol.footprint.clone().unwrap_or_default(),
             is_fitted: is_fitted(editor, id).unwrap_or(true),
+            spice,
             variant: editor.variant().map(str::to_string),
             error: None,
             lib: symbol.lib.clone(),
@@ -164,39 +174,45 @@ impl Details {
         })
     }
 
+    /// What it is in a simulation, as it was typed.
+    pub(crate) fn spice(&self, texts: &Texts) -> Spice {
+        spice::read(&mut self.spice.read(texts))
+    }
+
     pub(crate) fn show(&mut self, ctx: &egui::Context, texts: &Texts) -> Answer {
         let mut answer = Answer::Open;
-        let modal = egui::Modal::new(egui::Id::unique("symbol details"));
-        let (ok, cancel, draw) = modal
-            .show(ctx, |ui| {
-                let room = ui.ctx().content_rect().size() - Vec2::splat(80.0);
-                ui.set_width(room.x.min(520.0));
-                ui.heading(&self.title);
-                if let Some(variant) = &self.variant {
-                    ui.weak(texts.variants.shown.replace("{name}", variant));
-                }
-                ScrollArea::vertical()
-                    .max_height(room.y.min(640.0) - 90.0)
-                    .show(ui, |ui| {
-                        self.facts(ui, texts, &mut answer);
-                        self.pin_table(ui, texts);
-                    });
-                if let Some(error) = &self.error {
-                    ui.colored_label(ui.visuals().error_fg_color, error);
-                }
+        let (ok, cancel, draw) = popup(ctx, "symbol details", |ui| {
+            let room = ui.ctx().content_rect().size() - Vec2::splat(80.0);
+            ui.set_width(room.x.min(520.0));
+            ui.heading(&self.title);
+            if let Some(variant) = &self.variant {
+                ui.weak(texts.variants.shown.replace("{name}", variant));
+            }
+            ScrollArea::vertical()
+                .max_height(room.y.min(640.0) - 90.0)
+                .show(ui, |ui| {
+                    self.facts(ui, texts, &mut answer);
+                    ui.add_space(8.0);
+                    ui.strong(&texts.spice.title);
+                    self.spice.show(ui, self.id);
+                    self.pin_table(ui, texts);
+                });
+            if let Some(error) = &self.error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            ui.separator();
+            let buttons = &texts.buttons;
+            ui.horizontal(|ui| {
+                let ok = ui.button(&buttons.ok).clicked();
+                let cancel = ui.button(&buttons.cancel).clicked();
                 ui.separator();
-                let buttons = &texts.buttons;
-                ui.horizontal(|ui| {
-                    let ok = ui.button(&buttons.ok).clicked();
-                    let cancel = ui.button(&buttons.cancel).clicked();
-                    ui.separator();
-                    let draw = Button::new(&texts.menu.edit_symbol);
-                    let draw = ui.add_enabled(self.lib.is_some(), draw).clicked();
-                    (ok, cancel, draw)
-                })
-                .inner
+                let draw = Button::new(&texts.menu.edit_symbol);
+                let draw = ui.add_enabled(self.lib.is_some(), draw).clicked();
+                (ok, cancel, draw)
             })
-            .inner;
+            .inner
+        })
+        .inner;
         // A click beside the popup does not close it: that would lose what
         // was typed.
         let (enter, escape) =

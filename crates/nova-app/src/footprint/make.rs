@@ -10,6 +10,7 @@ use crate::app::{Dialog, NovaApp};
 use crate::canvas::{BOARD, Colors, View, paint_marks};
 use crate::language::{MakeTexts, Texts};
 use crate::panels::{Reader, Rows};
+use crate::popup::popup;
 
 /// How large the picture is.
 const PICTURE: Vec2 = Vec2::new(340.0, 400.0);
@@ -53,8 +54,7 @@ impl Making {
     pub(crate) fn show(&mut self, ctx: &egui::Context, texts: &Texts, colors: &Colors) -> Made {
         // Escape closes an open list first.
         let is_picking = Popup::is_any_open(ctx);
-        let modal = egui::Modal::new(egui::Id::unique("make footprint"));
-        let shown = modal.show(ctx, |ui| {
+        let shown = popup(ctx, "make footprint", |ui| {
             ui.heading(&texts.make.title);
             ui.add_space(4.0);
             ui.horizontal_top(|ui| {

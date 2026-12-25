@@ -466,6 +466,81 @@ scene:
   nothing: There is nothing on the board yet
   no_graphics: 3D cannot be drawn on this computer
 
+# The page on which the design is simulated.
+simulation:
+  title: Simulation
+  close: Close simulation
+  save: Save as CSV…
+  run: Run
+  stop: Stop
+  running: "{name}, {time} s"
+  stopped: Stopped
+  failed: The simulation could not be run
+  done: Done in {time}
+  hint: Drag to zoom in, double click to see all, scroll to zoom, drag with the right button to move, click to set a marker
+  results: Results
+  curves: Curves
+  add: Add
+  none: Add a simulation to begin
+  not_run: Press Run to see the results
+  no_engine: "ngspice was not found. Install it, or choose where it is in the settings."
+  old: The design was changed since then
+  notes: What ngspice noted
+  place: "At {place}"
+  distance: "From the marker {distance}"
+  extremes: "{low} to {high}"
+  kind: Kind
+  # What is worked out.
+  point: Operating point
+  sweep: DC sweep
+  frequency: AC sweep
+  time: Transient
+  source: Source
+  from: From
+  to: To
+  step: Step
+  points: Points per decade
+  until: Until
+  longest_step: Longest step
+  by_itself: found by itself
+  ground: Ground
+  by_label: the ground label
+  probes: Looks at
+  all_nets: the voltages of all nets
+  # The button beside a field. The name is that of the field.
+  choose: "Choose: {name}"
+  sources: Sources
+  sources_about: What feeds the design only in this simulation
+  add_source: Add a source
+  voltage: Voltage
+  current: Current
+  plus: Plus
+  minus: Minus
+  drive: Gives
+  # Examples of what a source gives.
+  steady: Steady
+  signal: For an AC sweep
+  sine: Sine
+  pulse: Pulses
+  exponential: Exponential
+  points_of_wave: From point to point
+
+# What a part is in a simulation.
+spice:
+  title: In a simulation
+  role: It is
+  automatic: As its value or model says
+  nothing: Not there
+  resistor: Resistor
+  capacitor: Capacitor
+  inductor: Inductor
+  voltage: Voltage source
+  current: Current source
+  model: Model
+  value: Simulated value
+  pins: Pins in order
+  by_name: by their names
+
 # The popup in which a symbol is chosen.
 symbols:
   title: Choose a symbol
@@ -668,6 +743,10 @@ settings:
   minutes: "{count} minutes"
   trailing: Tracks follow parts that are moved
   in_the_way: What is in the way of a track
+  # The field with the program that simulates.
+  ngspice: Program ngspice
+  found: found by itself
+  choose: Choose…
   dark_sheet: Dark sheet
   air: Open connections
   press: Press a key. Esc keeps the one there is.

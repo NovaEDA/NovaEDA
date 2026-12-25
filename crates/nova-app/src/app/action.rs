@@ -188,6 +188,14 @@ pub(crate) enum Action {
     SetVariant(Option<String>),
     /// Asks which variants there are.
     ListVariants,
+    /// Shows the simulations of the design, or goes back from there.
+    ToggleSimulation,
+    /// Works out the simulation that is looked at.
+    Simulate,
+    /// Stops that before it is done.
+    StopSimulation,
+    /// Writes the results of a simulation to a file.
+    SaveWaves,
 }
 
 impl NovaApp {
@@ -202,7 +210,7 @@ impl NovaApp {
                 | Action::CloseProject
                 | Action::Quit
         );
-        let is_in_front = self.plots.is_some() || self.scene.is_some();
+        let is_in_front = self.plots.is_some() || self.scene.is_some() || self.is_simulating();
         if discards || (action == Action::ClosePage && !is_in_front) {
             self.commit_fields();
             if !self.commit_page() {
@@ -220,7 +228,8 @@ impl NovaApp {
         if action == Action::Cancel && !self.is_covered() && self.finder.take().is_some() {
             return;
         }
-        if self.perform_on_scene(&action)
+        if self.perform_on_simulation(&action, ctx)
+            || self.perform_on_scene(&action)
             || self.perform_on_ruler(&action)
             || self.perform_on_plots(&action)
             || self.perform_on_page(&action)
@@ -475,6 +484,10 @@ impl NovaApp {
             | Action::SetFitted(_)
             | Action::SetVariant(_)
             | Action::ListVariants
+            | Action::ToggleSimulation
+            | Action::Simulate
+            | Action::StopSimulation
+            | Action::SaveWaves
             | Action::SetWidth(_)
             | Action::SetMode(_)
             | Action::Bend

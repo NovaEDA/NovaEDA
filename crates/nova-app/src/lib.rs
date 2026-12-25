@@ -16,9 +16,12 @@ mod keys;
 mod language;
 mod panels;
 mod plots;
+mod popup;
 mod ruler;
 mod scene;
 mod settings;
+mod simulation;
+mod spice;
 mod symbol;
 
 pub use app::{Export, NovaApp};

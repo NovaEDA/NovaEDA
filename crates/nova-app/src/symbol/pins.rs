@@ -8,6 +8,7 @@ use super::fields::DIRECTIONS;
 use crate::app::{Dialog, NovaApp, Page};
 use crate::details::{PIN_KINDS, type_name};
 use crate::language::{SymbolTexts, Texts};
+use crate::popup::popup;
 
 /// The widths of the columns: the number, the name, the type and the side.
 const WIDTHS: [f32; 4] = [64.0, 190.0, 130.0, 90.0];
@@ -47,8 +48,7 @@ impl PinTable {
         // A list that is open takes the keys itself, and is closed by them.
         let has_list = Popup::is_any_open(ctx);
         let words = &texts.symbol;
-        let modal = egui::Modal::new(egui::Id::unique("pins"));
-        let shown = modal.show(ctx, |ui| {
+        let shown = popup(ctx, "pins", |ui| {
             let room = ui.ctx().content_rect().size() - Vec2::splat(80.0);
             ui.set_width(room.x.min(600.0));
             ui.heading(&words.all_pins);

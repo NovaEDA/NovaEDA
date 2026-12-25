@@ -31,6 +31,7 @@ use crate::plots::PlotPage;
 use crate::ruler::Ruler;
 use crate::scene::{Graphics, ScenePage};
 use crate::settings::Settings;
+use crate::simulation::SimulationPage;
 use crate::symbol::PinTable;
 use crate::{Document, Recent, Texts};
 
@@ -125,7 +126,10 @@ pub struct NovaApp {
     pub(crate) plots: Option<PlotPage>,
     /// The board in three dimensions, in front of all the rest too.
     pub(crate) scene: Option<ScenePage>,
-    /// What draws that, once the window is there.
+    /// The simulations and their results, in front of the design while they
+    /// are looked at.
+    pub(crate) simulation: Option<SimulationPage>,
+    /// What draws the board, once the window is there.
     pub(crate) graphics: Option<Graphics>,
     pub(crate) recent: Recent,
     /// What the user chose for the window.
@@ -193,6 +197,7 @@ impl NovaApp {
             page: None,
             plots: None,
             scene: None,
+            simulation: None,
             graphics: None,
             recent: Recent::load(recent),
             texts: Rc::default(),
@@ -293,7 +298,8 @@ impl NovaApp {
 
     /// Whether the sheet and the board are out of sight.
     pub(crate) fn is_covered(&self) -> bool {
-        self.page.is_some() || self.plots.is_some() || self.scene.is_some()
+        let is_in_front = self.plots.is_some() || self.scene.is_some();
+        is_in_front || self.page.is_some() || self.is_simulating()
     }
 
     fn is_changed(&self) -> bool {
@@ -319,6 +325,7 @@ impl NovaApp {
     /// Puts what was typed in the properties panel into the design.
     pub(crate) fn commit_fields(&mut self) {
         self.commit_board();
+        self.commit_simulation();
         if let Some((ids, value)) = self.fields.many.take() {
             self.edit(|editor| editor.set_values(ids, &value));
         }

@@ -14,6 +14,7 @@ use nova_schematic::Editor;
 use super::fields::layer_name;
 use crate::app::{Dialog, NovaApp, is_design_file};
 use crate::language::Texts;
+use crate::popup::popup;
 
 /// How high the list of the files can get.
 const HIGHEST: f32 = 420.0;
@@ -82,8 +83,7 @@ impl Fabricating {
 
     pub(crate) fn show(&mut self, ctx: &egui::Context, texts: &Texts) -> Fabricated {
         let words = &texts.fab;
-        let modal = egui::Modal::new(egui::Id::unique("fabrication"));
-        let shown = modal.show(ctx, |ui| {
+        let shown = popup(ctx, "fabrication", |ui| {
             ui.set_width(420.0);
             ui.heading(&words.title);
             if let Some(variant) = &self.variant {

@@ -9,6 +9,7 @@ nova-core = { path = "../nova-core" }
 nova-layout = { path = "../nova-layout" }
 nova-parser = { path = "../nova-parser" }
 nova-schematic = { path = "../nova-schematic" }
+nova-sim = { path = "../nova-sim" }
 nova-vision = { path = "../nova-vision" }
 eframe = "0.38.1"
 rfd = "0.18.0"

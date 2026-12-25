@@ -10,6 +10,7 @@ use super::inspector::turned_arrow;
 use crate::app::{Action, Dialog, NovaApp};
 use crate::chooser::{Chooser, Purpose};
 use crate::language::Texts;
+use crate::popup::popup;
 
 /// How wide the fields for the names and for the descriptions are.
 const WIDTHS: [f32; 2] = [140.0, 250.0];
@@ -57,8 +58,7 @@ impl Listing {
 
     pub(crate) fn show(&mut self, ctx: &egui::Context, texts: &Texts) -> Listed {
         let words = &texts.variants;
-        let modal = egui::Modal::new(egui::Id::unique("variants"));
-        let shown = modal.show(ctx, |ui| {
+        let shown = popup(ctx, "variants", |ui| {
             ui.set_width(600.0);
             ui.heading(words.ask.trim_end_matches('…'));
             ui.weak(&words.about);
@@ -185,7 +185,7 @@ impl Listing {
 }
 
 /// Gives something a name for who does not see where it is.
-fn call(widget: &Response, name: &str) {
+pub(crate) fn call(widget: &Response, name: &str) {
     let context = &widget.ctx;
     context.accesskit_node_builder(widget.id, |node| node.set_label(name));
 }

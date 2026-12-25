@@ -9,6 +9,7 @@ use super::form::{Reader, Rows};
 use super::inspector::turned_arrow;
 use crate::app::{Action, NovaApp};
 use crate::language::Texts;
+use crate::popup::popup;
 
 /// What a new block is to show, as far as it was chosen.
 #[derive(Debug)]
@@ -58,8 +59,7 @@ impl NewBlock {
             rows.text(&texts.properties.name, "");
             rows
         });
-        let modal = egui::Modal::new(egui::Id::unique("new block"));
-        let shown = modal.show(ctx, |ui| {
+        let shown = popup(ctx, "new block", |ui| {
             ui.set_width(300.0);
             ui.heading(words.new.trim_end_matches('…'));
             ui.add_space(4.0);

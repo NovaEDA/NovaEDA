@@ -13,6 +13,7 @@ use crate::footprint::Made;
 use crate::language::Texts;
 
 use super::{BlockAsked, Changed, Listed, Named, Repeated, Targeted};
+use crate::popup::popup;
 use crate::symbol::Typed;
 
 impl NovaApp {
@@ -50,6 +51,7 @@ impl NovaApp {
                         editor
                             .set_properties(id, &details.reference, &details.value, footprint)
                             .and_then(|()| editor.set_fitted([id], details.is_fitted))
+                            .and_then(|()| editor.set_spice(id, details.spice(&texts)))
                             .map(|()| true)
                             .map_err(|error| error.to_string())
                     }),
@@ -233,7 +235,7 @@ impl NovaApp {
         };
         let question = self.texts.files.save_changes.replace("{name}", &name);
         let buttons = &self.texts.buttons;
-        let shown = egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
+        let shown = popup(ctx, "unsaved", |ui| {
             ui.label(question);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -260,7 +262,7 @@ impl NovaApp {
 
 /// Shows a message. Returns whether the user closed it.
 fn is_read(ctx: &egui::Context, texts: &Texts, heading: Option<&str>, message: &str) -> bool {
-    let shown = egui::Modal::new(egui::Id::unique("message")).show(ctx, |ui| {
+    let shown = popup(ctx, "message", |ui| {
         ui.set_max_width(480.0);
         if let Some(heading) = heading {
             ui.heading(heading);

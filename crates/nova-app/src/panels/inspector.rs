@@ -484,7 +484,7 @@ pub(crate) struct Edited {
 
 impl Edited {
     /// Of something that is not typed but chosen.
-    pub(super) fn at_once(changed: bool) -> Self {
+    pub(crate) fn at_once(changed: bool) -> Self {
         Edited {
             typed: changed,
             done: changed,

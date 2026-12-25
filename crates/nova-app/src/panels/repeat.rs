@@ -5,6 +5,7 @@ use nova_core::Point;
 
 use super::Rows;
 use crate::language::Texts;
+use crate::popup::popup;
 
 /// How often and how far apart, as far as it was typed.
 #[derive(Debug)]
@@ -51,8 +52,7 @@ impl Repeat {
             rows.length(&words.row_pitch, pitch);
             rows
         });
-        let modal = egui::Modal::new(egui::Id::unique("repeat"));
-        let shown = modal.show(ctx, |ui| {
+        let shown = popup(ctx, "repeat", |ui| {
             ui.set_width(280.0);
             ui.heading(&words.title);
             ui.add_space(4.0);

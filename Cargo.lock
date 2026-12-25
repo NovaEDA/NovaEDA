@@ -2121,6 +2121,7 @@ dependencies = [
  "nova-layout",
  "nova-parser",
  "nova-schematic",
+ "nova-sim",
  "nova-vision",
  "rfd",
  "serde",
