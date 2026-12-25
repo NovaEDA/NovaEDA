@@ -1,6 +1,7 @@
 //! `nova export`: files made from a design.
 
 use std::path::Path;
+use std::time::SystemTime;
 
 use nova_core::units::{format_deg, format_mm};
 use nova_core::{Place, Project, Schematic, places, whole};
@@ -275,7 +276,8 @@ fn into_folder(
     for (name, text) in &files {
         write_new_output(&folder.join(name), text)?;
     }
-    let mut outcome = made(&project, &fab, &files);
+    let mut outcome = made(&project, &fab);
+    outcome.json["files"] = names(&files);
     outcome.json["folder"] = shown.to_string().into();
     outcome.summary = format!("wrote {} to {shown}", count(files.len(), "file"));
     Ok(outcome)
@@ -288,14 +290,41 @@ pub(crate) fn fab(path: &Path, variant: Option<&str>, output: &Path) -> Result<O
     let files = fab.files(&project.name, |_| true);
     let shown = output.display();
     write_new_output(output, pack(&files))?;
-    let mut outcome = made(&project, &fab, &files);
+    let mut outcome = made(&project, &fab);
+    outcome.json["files"] = names(&files);
     outcome.json["file"] = shown.to_string().into();
     outcome.summary = format!("wrote {shown}: {}", count(files.len(), "file"));
     Ok(outcome)
 }
 
-/// What was made of a board, with what one should know about it.
-fn made(project: &Project, fab: &Fabrication, files: &[(String, String)]) -> Outcome {
+/// Writes all of the board into one file of the format IPC-2581.
+pub(crate) fn ipc2581(
+    path: &Path,
+    variant: Option<&str>,
+    output: &Path,
+) -> Result<Outcome, String> {
+    let project = open_in(path, variant)?;
+    let fab = Fabrication::new(&project);
+    let shown = output.display();
+    write_new_output(output, fab.ipc2581(&project.name, SystemTime::now()))?;
+    let mut outcome = made(&project, &fab);
+    outcome.json["file"] = shown.to_string().into();
+    outcome.summary = format!("wrote {shown}: {}", size(&project, &fab));
+    Ok(outcome)
+}
+
+/// How much there is on a board.
+fn size(project: &Project, fab: &Fabrication) -> String {
+    let parts = count(project.board.parts.len(), "part");
+    format!("{parts}, {}", count(fab.nets.len(), "net"))
+}
+
+fn names(files: &[(String, String)]) -> Value {
+    files.iter().map(|(name, _)| name.as_str()).collect()
+}
+
+/// What one should know about what was made of a board.
+fn made(project: &Project, fab: &Fabrication) -> Outcome {
     let faults = nova_layout::drc(project);
     let errors = (faults.iter())
         .filter(|fault| fault.level() == Level::Error)
@@ -305,11 +334,10 @@ fn made(project: &Project, fab: &Fabrication, files: &[(String, String)]) -> Out
         let errors = count(errors, "error");
         lines.push(format!("{errors} against the rules; `nova drc` lists them"));
     }
-    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
     Outcome {
         lines,
         summary: String::new(),
-        json: json!({ "files": names, "notes": fab.notes, "errors": errors }),
+        json: json!({ "notes": fab.notes, "errors": errors }),
         found: errors > 0,
     }
 }

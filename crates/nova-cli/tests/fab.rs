@@ -79,6 +79,35 @@ fn packs_all_that_a_factory_needs() {
 }
 
 #[test]
+fn writes_all_of_a_board_into_one_file() {
+    let dir = project("");
+    let run = dir.nova(&["export", "ipc2581", "blink", "-o", "blink.xml"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("wrote blink.xml: 0 parts, 1 net"),
+        "{}",
+        run.stdout
+    );
+    let text = dir.read("blink.xml");
+    assert!(text.contains("<IPC-2581 revision=\"C\""), "{text}");
+    assert!(text.contains("<Step name=\"blink\""), "{text}");
+    // It is made now.
+    let made = text.split("origination=\"").nth(1).unwrap();
+    let year: u32 = made[..4].parse().unwrap();
+    assert!(year > 2025, "{made}");
+
+    let json = dir.nova(&["export", "ipc2581", "blink", "-o", "blink.xml", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    assert_eq!(
+        (&json["file"], &json["errors"]),
+        (&"blink.xml".into(), &0.into())
+    );
+    let near = project(NEAR);
+    let run = near.nova(&["export", "ipc2581", "blink", "-o", "blink.xml"]);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+}
+
+#[test]
 fn warns_if_the_board_is_against_the_rules() {
     let dir = project(NEAR);
     let run = dir.nova(&["export", "fab", "blink", "-o", "blink.zip"]);
