@@ -13,3 +13,4 @@ pub mod sym_parser;
 
 mod custom_rules;
 mod figures;
+mod spice;

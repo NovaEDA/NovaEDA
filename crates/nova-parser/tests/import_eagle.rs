@@ -441,6 +441,7 @@ fn takes_over_a_board() {
             turn: part.turn,
             flip: false,
             build: Default::default(),
+            spice: Default::default(),
         };
         place.place(Point { x, y: land.y }).unwrap()
     };

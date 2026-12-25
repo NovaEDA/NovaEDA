@@ -9,8 +9,8 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use nova_core::{
-    Board, FIRST_SHEET, Footprint, Id, Libraries, Module, Project, Schematic, Sheet, SymbolLibrary,
-    Variant, parallel,
+    Analysis, Board, FIRST_SHEET, Footprint, Id, Libraries, Module, Project, Schematic, Sheet,
+    Simulation, Source, SymbolLibrary, Variant, parallel,
 };
 
 use crate::parser::check_parse::{
@@ -20,7 +20,8 @@ use crate::parser::fp_parser::parse_fp;
 use crate::parser::mod_parser::parse_mod;
 use crate::parser::pcb_parser::parse_pcb;
 use crate::parser::prj_parser::{
-    self, ProjectDocuments, ProjectLibraries, ProjectManifest, ProjectVariant, parse_prj, save_prj,
+    self, ProjectAnalysis, ProjectDocuments, ProjectLibraries, ProjectManifest, ProjectSimulation,
+    ProjectSource, ProjectVariant, SourceKind, parse_prj, save_prj,
 };
 use crate::parser::sch_parser::{parse_sch, serialize_sheet};
 use crate::parser::solid::find_solids;
@@ -161,7 +162,7 @@ pub fn open_project(path: impl AsRef<Path>) -> Result<Opened, OpenError> {
         }
     }
     let (mut schematic, wrong) = join_sheets(pages);
-    schematic.variants = listed_variants(manifest);
+    take_lists(&mut schematic, manifest);
     problems.extend(
         (wrong.into_iter()).map(|(sheet, message)| Problem::new(&file.root().join(sheet), message)),
     );
@@ -249,8 +250,15 @@ pub fn join_sheets(
     (schematic, wrong)
 }
 
+/// Gives a schematic what its project file lists: the variants and the
+/// simulations.
+pub fn take_lists(schematic: &mut Schematic, manifest: &ProjectManifest) {
+    schematic.variants = listed_variants(manifest);
+    schematic.simulations = manifest.simulations.iter().map(simulation_of).collect();
+}
+
 /// The variants of a design, which its project file lists.
-pub fn listed_variants(manifest: &ProjectManifest) -> Vec<Variant> {
+fn listed_variants(manifest: &ProjectManifest) -> Vec<Variant> {
     let variants = manifest.variants.iter().map(|variant| Variant {
         name: variant.name.clone(),
         about: variant.description.clone(),
@@ -258,8 +266,79 @@ pub fn listed_variants(manifest: &ProjectManifest) -> Vec<Variant> {
     variants.collect()
 }
 
-/// Lists the sheets and the variants of a schematic in what a project file
-/// says. Sheets that were listed keep their spelling, and the file of the first
+fn simulation_of(listed: &ProjectSimulation) -> Simulation {
+    let analysis = match listed.analysis.clone() {
+        ProjectAnalysis::Point => Analysis::Point,
+        ProjectAnalysis::Sweep {
+            source,
+            from,
+            to,
+            step,
+        } => Analysis::Sweep {
+            source,
+            from,
+            to,
+            step,
+        },
+        ProjectAnalysis::Frequency { from, to, points } => Analysis::Frequency { from, to, points },
+        ProjectAnalysis::Time { stop, step } => Analysis::Time { stop, step },
+    };
+    let sources = listed.sources.iter().cloned().map(|source| Source {
+        name: source.name,
+        is_current: source.kind == SourceKind::Current,
+        plus: source.plus,
+        minus: source.minus,
+        drive: source.drive,
+    });
+    Simulation {
+        name: listed.name.clone(),
+        analysis,
+        ground: listed.ground.clone(),
+        sources: sources.collect(),
+        probes: listed.probes.clone(),
+    }
+}
+
+/// The opposite of [`simulation_of`].
+fn listed_simulation(simulation: &Simulation) -> ProjectSimulation {
+    let analysis = match simulation.analysis.clone() {
+        Analysis::Point => ProjectAnalysis::Point,
+        Analysis::Sweep {
+            source,
+            from,
+            to,
+            step,
+        } => ProjectAnalysis::Sweep {
+            source,
+            from,
+            to,
+            step,
+        },
+        Analysis::Frequency { from, to, points } => ProjectAnalysis::Frequency { from, to, points },
+        Analysis::Time { stop, step } => ProjectAnalysis::Time { stop, step },
+    };
+    let sources = simulation.sources.iter().cloned();
+    let sources = sources.map(|source| ProjectSource {
+        name: source.name,
+        kind: match source.is_current {
+            true => SourceKind::Current,
+            false => SourceKind::Voltage,
+        },
+        plus: source.plus,
+        minus: source.minus,
+        drive: source.drive,
+    });
+    ProjectSimulation {
+        name: simulation.name.clone(),
+        analysis,
+        ground: simulation.ground.clone(),
+        probes: simulation.probes.clone(),
+        sources: sources.collect(),
+    }
+}
+
+/// Lists the sheets, the variants and the simulations of a schematic in what a
+/// project file says. Sheets that were listed keep their spelling, and the file of the first
 /// one stays the same.
 ///
 /// Returns whether that changed something.
@@ -294,8 +373,12 @@ pub fn listed_variants(manifest: &ProjectManifest) -> Vec<Variant> {
 /// # Ok::<(), nova_parser::parser::prj_parser::ProjectError>(())
 /// ```
 pub fn list_schematic(manifest: &mut ProjectManifest, schematic: &Schematic) -> bool {
-    let is_other = listed_variants(manifest) != schematic.variants;
-    if is_other {
+    let simulations = schematic.simulations.iter().map(listed_simulation);
+    let simulations: Vec<_> = simulations.collect();
+    let mut is_other = simulations != manifest.simulations;
+    manifest.simulations = simulations;
+    if listed_variants(manifest) != schematic.variants {
+        is_other = true;
         let variants = schematic.variants.iter().map(|variant| ProjectVariant {
             name: variant.name.clone(),
             description: variant.about.clone(),
@@ -320,7 +403,8 @@ fn list_sheets(documents: &mut ProjectDocuments, schematic: &Schematic) -> bool 
 }
 
 /// Writes the schematic of a project, each sheet into its file, and lists the
-/// sheets and the variants in the project file. Files in which nothing changes are not touched.
+/// sheets, the variants and the simulations in the project file. Files in which
+/// nothing changes are not touched.
 ///
 /// The file of a sheet that is not there any more stays, but is no longer
 /// listed.

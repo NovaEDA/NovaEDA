@@ -3,7 +3,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nova_core::{FIRST_SHEET, Id, Label, LabelKind, NoConnect, Point, Schematic, Sheet, Variant};
+use nova_core::{
+    Analysis, FIRST_SHEET, Id, Label, LabelKind, NoConnect, Point, Schematic, Sheet, Simulation,
+    Source, Variant,
+};
 use nova_parser::parser::prj_parser::create_prj;
 use nova_parser::parser::project::{OpenError, join_sheets, open_project, save_schematic};
 use nova_parser::parser::sch_parser::{parse_sch_str, serialize_sch, serialize_sheet};
@@ -276,6 +279,96 @@ fn the_project_file_lists_the_variants() {
 
     dir.write("blink.nva_prj", &text);
     schematic.variants.clear();
+    save_schematic(&mut opened.file, &schematic).unwrap();
+    assert_eq!(dir.read("blink.nva_prj"), before);
+}
+
+#[test]
+fn the_project_file_has_the_simulations() {
+    let dir = TempDir::project();
+    let before = dir.read("blink.nva_prj");
+    let mut opened = open_project(&dir.0).unwrap();
+    let mut schematic = opened.project.schematic.clone();
+    let source = Source {
+        name: "VIN".into(),
+        is_current: false,
+        plus: "IN".into(),
+        minus: String::new(),
+        drive: "PULSE(0 5)".into(),
+    };
+    let load = Source {
+        name: "LOAD".into(),
+        is_current: true,
+        plus: "OUT".into(),
+        minus: "IN".into(),
+        drive: "1mA".into(),
+    };
+    let simulation = |name: &str, analysis| Simulation {
+        name: name.into(),
+        analysis,
+        ..Simulation::default()
+    };
+    let text = |text: &str| text.to_string();
+    let step = Analysis::Time {
+        stop: text("5ms"),
+        step: String::new(),
+    };
+    schematic.simulations = vec![
+        Simulation {
+            ground: "AGND".into(),
+            sources: vec![source, load],
+            probes: vec!["V(OUT)".into(), "I(R1)".into()],
+            ..simulation("Step", step)
+        },
+        simulation("Rest", Analysis::Point),
+        simulation(
+            "Filter",
+            Analysis::Frequency {
+                from: text("1Hz"),
+                to: text("1MHz"),
+                points: text("50"),
+            },
+        ),
+        simulation(
+            "Curve",
+            Analysis::Sweep {
+                source: text("VIN"),
+                from: text("0"),
+                to: text("5"),
+                step: text("0.1"),
+            },
+        ),
+    ];
+    save_schematic(&mut opened.file, &schematic).unwrap();
+    let written = dir.read("blink.nva_prj");
+    let expected = "[[simulations]]\n\
+                    name = \"Step\"\n\
+                    analysis = \"time\"\n\
+                    stop = \"5ms\"\n\
+                    ground = \"AGND\"\n";
+    assert!(written.contains(expected), "{written}");
+    assert!(written.contains("kind = \"current\""), "{written}");
+    assert_eq!(open_project(&dir.0).unwrap().project.schematic, schematic);
+
+    for (old, new, says) in [
+        (
+            "\"Rest\"",
+            "\"Step\"",
+            "two simulations are called \"Step\"",
+        ),
+        ("\"Rest\"", "\"\"", "a simulation needs a name"),
+        ("\"LOAD\"", "\"VIN\"", "two sources are called \"VIN\""),
+        ("\"point\"", "\"noise\"", "unknown variant"),
+        ("stop = \"5ms\"\n", "", "missing field `stop`"),
+    ] {
+        assert!(written.contains(old), "{old}: {written}");
+        dir.write("blink.nva_prj", &written.replace(old, new));
+        let found = problems(&dir.0);
+        assert!(found[0].contains(says), "{new}: {found:?}");
+    }
+
+    dir.write("blink.nva_prj", &written);
+    schematic.simulations.clear();
     save_schematic(&mut opened.file, &schematic).unwrap();
     assert_eq!(dir.read("blink.nva_prj"), before);
 }

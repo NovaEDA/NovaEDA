@@ -90,6 +90,10 @@ pub struct ProjectManifest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variants: Vec<ProjectVariant>,
 
+    /// The simulations of the design.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub simulations: Vec<ProjectSimulation>,
+
     /// External libraries the project needs, keyed by name.
     #[serde(default)]
     pub dependencies: BTreeMap<String, Dependency>,
@@ -236,6 +240,119 @@ pub struct ProjectVariant {
     /// What it is for. Empty if omitted.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+}
+
+/// One of the `[[simulations]]`: what is worked out about the design. What a
+/// single part is in a simulation is in the schematic and the libraries.
+///
+/// Numbers are texts, such as `"5ms"`, and are not validated.
+///
+/// # Errors
+///
+/// Deserializing returns an error if `name`, `analysis` or what the analysis
+/// needs is missing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectSimulation {
+    /// What it is called, such as `Step`.
+    pub name: String,
+    /// What is worked out, and over what.
+    #[serde(flatten)]
+    pub analysis: ProjectAnalysis,
+    /// The net that has 0 V. The one with a ground label if omitted.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ground: String,
+    /// What is looked at, such as `V(OUT)`. All nets with a label if omitted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub probes: Vec<String>,
+    /// What feeds the design.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<ProjectSource>,
+}
+
+/// The `analysis` of a [`ProjectSimulation`], with the keys that go with it.
+///
+/// # Errors
+///
+/// Deserializing returns an error for any other `analysis`, or if one of the
+/// keys is missing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "analysis", rename_all = "lowercase")]
+pub enum ProjectAnalysis {
+    /// What everything settles at.
+    Point,
+    /// The same for each step of a source.
+    Sweep {
+        /// The source that is stepped.
+        source: String,
+        /// Its first value.
+        from: String,
+        /// Its last value.
+        to: String,
+        /// How far one value is from the next.
+        step: String,
+    },
+    /// How small signals of many frequencies come through.
+    Frequency {
+        /// The lowest frequency.
+        from: String,
+        /// The highest frequency.
+        to: String,
+        /// How many frequencies there are in a decade.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        points: String,
+    },
+    /// What happens over time.
+    Time {
+        /// When it ends.
+        stop: String,
+        /// The longest step.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        step: String,
+    },
+}
+
+/// One of the `[[simulations.sources]]`: something that is connected to two
+/// nets for a simulation.
+///
+/// # Errors
+///
+/// Deserializing returns an error if `name`, `plus` or `drive` is missing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectSource {
+    /// What it is called, such as `VIN`.
+    pub name: String,
+    /// What it gives. A voltage if omitted.
+    #[serde(default, skip_serializing_if = "SourceKind::is_voltage")]
+    pub kind: SourceKind,
+    /// The net at its positive end.
+    pub plus: String,
+    /// The net at its other end. The ground if omitted.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub minus: String,
+    /// What it gives, such as `SIN(0 1 1k)`. Not validated.
+    pub drive: String,
+}
+
+/// What a [`ProjectSource`] gives.
+///
+/// # Errors
+///
+/// Deserializing returns an error for any value other than `"voltage"` or
+/// `"current"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SourceKind {
+    /// A voltage. This is the default.
+    #[default]
+    Voltage,
+    /// A current.
+    Current,
+}
+
+impl SourceKind {
+    fn is_voltage(&self) -> bool {
+        *self == SourceKind::Voltage
+    }
 }
 
 /// One entry of the `[dependencies]` table.
@@ -459,7 +576,8 @@ pub fn parse_prj_str(text: &str) -> Result<ProjectManifest, ProjectError> {
 ///   - the project name cannot be used as a file name,
 ///   - a document is not a relative path inside the project folder, or does
 ///     not end in `.nva_sch` (schematics) or `.nva_pcb` (board), or
-///   - a variant has no name, or that of another one, or
+///   - a variant has no name, or that of another one, and the same for a
+///     simulation and a source of it, or
 ///   - a dependency table has no `version`, `path` or `git`, has both `path`
 ///     and `git`, has more than one of `branch`, `tag` and `rev`, or has one
 ///     of them without `git`.
@@ -474,14 +592,11 @@ pub fn validate_prj(manifest: &ProjectManifest) -> Result<(), ProjectError> {
     }
     check_document(&documents.board, "nva_pcb")?;
 
-    let mut names = HashSet::new();
-    for ProjectVariant { name, .. } in &manifest.variants {
-        if name.trim().is_empty() {
-            return Err(invalid("a variant needs a name"));
-        }
-        if !names.insert(name) {
-            return Err(invalid(format!("two variants are called {name:?}")));
-        }
+    check_names("variant", manifest.variants.iter().map(|one| &one.name))?;
+    let simulations = &manifest.simulations;
+    check_names("simulation", simulations.iter().map(|one| &one.name))?;
+    for simulation in simulations {
+        check_names("source", simulation.sources.iter().map(|one| &one.name))?;
     }
 
     for (name, dependency) in &manifest.dependencies {
@@ -607,6 +722,7 @@ pub fn create_prj(root: impl AsRef<Path>, name: &str) -> Result<Project, Project
             models: vec!["lib/".into()],
         },
         variants: Vec::new(),
+        simulations: Vec::new(),
         dependencies: BTreeMap::new(),
         plugins: BTreeMap::new(),
         extensions: BTreeMap::new(),
@@ -671,6 +787,23 @@ fn check_name(name: &str) -> Result<(), ProjectError> {
         return Err(invalid(format!(
             "project name {name:?} cannot be used as a file name"
         )));
+    }
+    Ok(())
+}
+
+/// Checks that these things all have a name, and each one of its own.
+fn check_names<'a>(
+    what: &str,
+    names: impl Iterator<Item = &'a String>,
+) -> Result<(), ProjectError> {
+    let mut known = HashSet::new();
+    for name in names {
+        if name.trim().is_empty() {
+            return Err(invalid(format!("a {what} needs a name")));
+        }
+        if !known.insert(name) {
+            return Err(invalid(format!("two {what}s are called {name:?}")));
+        }
     }
     Ok(())
 }

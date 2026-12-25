@@ -327,3 +327,18 @@ fn reads_and_writes_every_figure() {
     let mistake = text.replace(":radius 1mm", ":radius 0mm");
     assert!(message(&mistake).contains("more than zero"));
 }
+
+#[test]
+fn a_symbol_takes_over_what_its_group_is_in_a_simulation() {
+    let body = "(spice :pins \"2\" \"1\")\n    \
+                (symbol \"4148\"\n      (spice :model \"1N4148\"))\n    \
+                (symbol \"Array\"\n      (spice :model \"Four\" :pins \"1\" \"2\" \"3\"))";
+    let text = library(body);
+    let read = parse_sym_str(&text).unwrap();
+    assert_eq!(serialize_sym(&read).unwrap(), text);
+    let spice = |path: &str| read.resolve(path).unwrap().spice.to_string();
+    assert_eq!(spice("g/4148"), "model 1N4148, pins 2 1");
+    assert_eq!(spice("g/Array"), "model Four, pins 1 2 3");
+    let twice = library("(spice :as none)\n    (spice :as none)");
+    assert!(message(&twice).contains("only once"), "{}", message(&twice));
+}

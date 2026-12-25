@@ -31,6 +31,9 @@
 //! the project file lists: `(variant "Lite" :fit no)`, and for a symbol also
 //! `:value "…"` and `:lib "…"`.
 //!
+//! What a symbol is in a simulation can be said in it, as in
+//! `(spice :model "1N4148" :pins "2" "1")` or `(spice :as none)`.
+//!
 //! A drawing is a text or a figure for the reader. It is written as on a board,
 //! but its `:width` can be left out, for a line like the others.
 //!
@@ -51,7 +54,8 @@ use std::path::Path;
 use uuid::Uuid;
 
 use crate::parser::figures::{plain_ink, plain_ink_parts};
-use crate::parser::sexpr::{self, FileError, Form, Node, ParseError, check_written};
+use crate::parser::sexpr::{self, FileError, Form, Node, ParseError, check_written, set_once};
+use crate::parser::spice::{read_spice, spice_node};
 use crate::utils::fs::write_replacing;
 
 pub use nova_core::{
@@ -148,6 +152,15 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
                 };
                 let turn = turn.as_angle()?;
                 let is_left_out = left_out(&mut item)?;
+                let mut spice = None;
+                let mut variants = Vec::new();
+                for node in item.finish()? {
+                    let item = Form::new(node)?;
+                    match item.name() {
+                        "spice" => set_once(&mut spice, read_spice(node, item)?, node)?,
+                        _ => variants.push(node),
+                    }
+                }
                 let symbol = PlacedSymbol {
                     sheet: FIRST_SHEET,
                     lib,
@@ -157,7 +170,8 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
                     at,
                     turn,
                     flip,
-                    build: read_build(is_left_out, item.finish()?, true)?,
+                    build: read_build(is_left_out, variants, true)?,
+                    spice: spice.unwrap_or_default(),
                 };
                 schematic.symbols.insert(id, symbol);
                 continue;
@@ -438,6 +452,7 @@ fn symbol_node<'a>(id: &Uuid, symbol: &'a PlacedSymbol) -> Node<'a> {
         parts.extend([Node::atom(":flip"), Node::atom("yes")]);
     }
     parts.extend(left_out_parts(&symbol.build));
+    parts.extend(spice_node(&symbol.spice));
     parts.extend(variant_nodes(&symbol.build));
     Node::list("symbol", parts)
 }
