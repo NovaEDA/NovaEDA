@@ -73,6 +73,14 @@ fn what_is_wrong_with_an_stl_file_is_said() {
 }
 
 #[test]
+fn every_format_that_a_footprint_can_name_is_known() {
+    for ending in nova_core::SOLID_ENDINGS {
+        let read = Model::read(&format!("chip.{ending}"), b"");
+        assert!(!matches!(read, Err(ModelError::Unknown(_))), "{ending}");
+    }
+}
+
+#[test]
 fn other_formats_are_not_known() {
     let text = "models in the format `iges` cannot be shown yet";
     assert_eq!(error("chip.IGES", ""), text);
