@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::iter::Peekable;
 use std::rc::Rc;
 
-use super::{ModelError, PLAIN, add};
+use super::{ModelError, PLAIN, add, broken};
 use crate::Mesh;
 use crate::vector::{Vector, dot, minus, plus, times, unit};
 
@@ -27,7 +27,7 @@ enum Node {
 pub(super) fn read(text: &str) -> Result<Mesh, ModelError> {
     let head = text.trim_start_matches('\u{feff}');
     if !head.starts_with("#VRML V2.0") {
-        return Err(ModelError::Broken("this is not a VRML 2 file".to_string()));
+        return Err(broken("this is not a VRML 2 file"));
     }
     let mut reader = Reader {
         words: Words { rest: head }.peekable(),
@@ -95,10 +95,6 @@ struct Reader<'t> {
     /// How many triangles were copied so far, as the same can be used again
     /// and again in itself.
     made: usize,
-}
-
-fn broken(what: impl Into<String>) -> ModelError {
-    ModelError::Broken(what.into())
 }
 
 impl<'t> Reader<'t> {

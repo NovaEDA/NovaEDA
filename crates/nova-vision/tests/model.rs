@@ -74,8 +74,8 @@ fn what_is_wrong_with_an_stl_file_is_said() {
 
 #[test]
 fn other_formats_are_not_known() {
-    let text = "models in the format `step` cannot be shown yet";
-    assert_eq!(error("chip.STEP", "ISO-10303-21;"), text);
+    let text = "models in the format `iges` cannot be shown yet";
+    assert_eq!(error("chip.IGES", ""), text);
     assert_eq!(
         error("chip", ""),
         "models in the format `` cannot be shown yet"

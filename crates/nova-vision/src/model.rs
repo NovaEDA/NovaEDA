@@ -4,6 +4,7 @@
 //! back as in the drawing of its footprint, and with its origin where that of
 //! the footprint is.
 
+mod step;
 mod stl;
 mod vrml;
 
@@ -23,6 +24,8 @@ const PLAIN: [u8; 4] = [0x8c, 0x90, 0x98, 0x40];
 pub struct Model {
     /// Its surface, in millimeters.
     pub mesh: Mesh,
+    /// How many faces of it cannot be shown and are not in the surface.
+    pub left_out: usize,
 }
 
 /// Why a model cannot be read.
@@ -32,7 +35,7 @@ pub enum ModelError {
     Unknown(String),
     /// What is wrong in the file.
     Broken(String),
-    /// There are more triangles in it than can be shown.
+    /// There is more in it than can be shown.
     TooLarge,
     /// There is no surface in it.
     Empty,
@@ -45,7 +48,7 @@ impl fmt::Display for ModelError {
                 write!(f, "models in the format `{ending}` cannot be shown yet")
             }
             ModelError::Broken(what) => f.write_str(what),
-            ModelError::TooLarge => write!(f, "it has more than {MOST} triangles"),
+            ModelError::TooLarge => f.write_str("there is more in it than can be shown"),
             ModelError::Empty => f.write_str("there is no surface in it"),
         }
     }
@@ -54,11 +57,12 @@ impl fmt::Display for ModelError {
 impl std::error::Error for ModelError {}
 
 impl Model {
-    /// Reads an STL file, of text or of numbers, or a VRML 2 file. Which of
-    /// them it is, is known by its name.
+    /// Reads a STEP file, an STL file, of text or of numbers, or a VRML 2 file.
+    /// Which of them it is, is known by its name.
     ///
-    /// An STL file is in millimeters. A VRML file is in tenths of an inch, as
-    /// is usual for the models of parts.
+    /// A STEP file says in which units it is. An STL file is in millimeters,
+    /// and a VRML file is in tenths of an inch, as is usual for the models of
+    /// parts.
     ///
     /// # Errors
     ///
@@ -82,30 +86,45 @@ impl Model {
     pub fn read(name: &str, bytes: &[u8]) -> Result<Self, ModelError> {
         let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
         let ending = ending.to_ascii_lowercase();
-        let mesh = match &*ending {
-            "stl" => stl::read(bytes)?,
-            "wrl" | "vrml" => vrml::read(&String::from_utf8_lossy(bytes))?,
+        let whole = |mesh| Model { mesh, left_out: 0 };
+        let model = match &*ending {
+            "step" | "stp" => step::read(bytes)?,
+            "stl" => whole(stl::read(bytes)?),
+            "wrl" | "vrml" => whole(vrml::read(&String::from_utf8_lossy(bytes))?),
             _ => return Err(ModelError::Unknown(ending)),
         };
-        match mesh.triangles.is_empty() {
+        match model.mesh.triangles.is_empty() {
             true => Err(ModelError::Empty),
-            false => Ok(Model { mesh }),
+            false => Ok(model),
         }
     }
+}
+
+fn broken(what: impl Into<String>) -> ModelError {
+    ModelError::Broken(what.into())
 }
 
 /// Adds a triangle, unless there are too many or it is not at a place that
 /// can be shown.
 fn add(mesh: &mut Mesh, places: [Vector; 3], color: [u8; 4]) -> Result<(), ModelError> {
-    if mesh.triangles.len() >= MOST {
-        return Err(ModelError::TooLarge);
-    }
-    let mut parts = places.iter().flatten();
-    if !parts.all(|part| part.abs() < 1e5) {
-        return Err(ModelError::Broken(
-            "it goes further than a hundred meters".to_string(),
-        ));
-    }
+    check_room(mesh)?;
+    places.into_iter().try_for_each(check_place)?;
     mesh.add_triangle(places, color);
     Ok(())
+}
+
+/// Checks that there are not too many triangles for one more piece.
+fn check_room(mesh: &Mesh) -> Result<(), ModelError> {
+    match mesh.triangles.len() < MOST {
+        true => Ok(()),
+        false => Err(ModelError::TooLarge),
+    }
+}
+
+/// Checks that something can be shown where it is.
+fn check_place(place: Vector) -> Result<(), ModelError> {
+    match place.iter().all(|part| part.abs() < 1e5) {
+        true => Ok(()),
+        false => Err(broken("it goes further than a hundred meters")),
+    }
 }

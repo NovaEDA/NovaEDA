@@ -1,6 +1,6 @@
 //! STL files: only triangles.
 
-use super::{ModelError, PLAIN, add};
+use super::{ModelError, PLAIN, add, broken};
 use crate::Mesh;
 
 /// How long the head of a file of numbers is, with the count after it.
@@ -15,7 +15,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Mesh, ModelError> {
         // Files of numbers can begin with `solid` too.
         Some(count) if (bytes.len() - HEAD) / TRIANGLE >= count => numbers(&bytes[HEAD..], count),
         _ if bytes.trim_ascii_start().starts_with(b"solid") => text(bytes),
-        _ => Err(ModelError::Broken("the file ends too soon".to_string())),
+        _ => Err(broken("the file ends too soon")),
     }
 }
 
@@ -49,16 +49,12 @@ fn text(bytes: &[u8]) -> Result<Mesh, ModelError> {
             "vertex" => {
                 let mut number = || words.next()?.parse::<f32>().ok();
                 let place = number().zip(number()).zip(number());
-                let ((x, y), z) = place.ok_or_else(|| {
-                    ModelError::Broken("`vertex` without three numbers".to_string())
-                })?;
+                let ((x, y), z) = place.ok_or_else(|| broken("`vertex` without three numbers"))?;
                 corners.push([x, y, z]);
             }
             "endloop" => {
                 let places = std::mem::take(&mut corners).try_into();
-                let places = places.map_err(|_| {
-                    ModelError::Broken("a facet that is not a triangle".to_string())
-                })?;
+                let places = places.map_err(|_| broken("a facet that is not a triangle"))?;
                 add(&mut mesh, places, PLAIN)?;
             }
             _ => {}

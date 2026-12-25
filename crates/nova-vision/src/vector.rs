@@ -1,24 +1,26 @@
 //! Calculating with places and directions.
 
+use std::ops::{Add, Mul, Sub};
+
 pub(crate) type Vector = [f32; 3];
 
-pub(crate) fn plus(a: Vector, b: Vector) -> Vector {
+pub(crate) fn plus<T: Copy + Add<Output = T>>(a: [T; 3], b: [T; 3]) -> [T; 3] {
     std::array::from_fn(|at| a[at] + b[at])
 }
 
-pub(crate) fn minus(a: Vector, b: Vector) -> Vector {
+pub(crate) fn minus<T: Copy + Sub<Output = T>>(a: [T; 3], b: [T; 3]) -> [T; 3] {
     std::array::from_fn(|at| a[at] - b[at])
 }
 
-pub(crate) fn times(a: Vector, by: f32) -> Vector {
+pub(crate) fn times<T: Copy + Mul<Output = T>>(a: [T; 3], by: T) -> [T; 3] {
     a.map(|part| part * by)
 }
 
-pub(crate) fn dot(a: Vector, b: Vector) -> f32 {
-    a.iter().zip(b).map(|(a, b)| a * b).sum()
+pub(crate) fn dot<T: Copy + Add<Output = T> + Mul<Output = T>>(a: [T; 3], b: [T; 3]) -> T {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-pub(crate) fn cross(a: Vector, b: Vector) -> Vector {
+pub(crate) fn cross<T: Copy + Sub<Output = T> + Mul<Output = T>>(a: [T; 3], b: [T; 3]) -> [T; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],

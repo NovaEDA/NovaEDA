@@ -44,6 +44,19 @@ impl Mesh {
         }
     }
 
+    /// Adds a piece with four corners in the order around it, which each have a
+    /// way that they face.
+    pub(crate) fn add_piece(&mut self, corners: [Corner; 4]) {
+        let first = self.corners.len() as u32;
+        let is_same = |a: usize, b: usize| corners[a].place == corners[b].place;
+        self.corners.extend(corners);
+        for [a, b, c] in [[0, 1, 2], [0, 2, 3]] {
+            if !(is_same(a, b) || is_same(b, c) || is_same(c, a)) {
+                self.triangles.push([a, b, c].map(|at| first + at as u32));
+            }
+        }
+    }
+
     /// Adds a triangle. Which way it faces is where its corners go around it
     /// counter-clockwise.
     pub(crate) fn add_triangle(&mut self, places: [Vector; 3], color: [u8; 4]) {
