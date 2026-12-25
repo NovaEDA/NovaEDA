@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use nova_core::{
     Align, Barred, Caption, Contour, Dimension, Drawing, FIRST_SHEET, Ink, InkShape, Joint,
     Keepout, LabelKind, LandKind, LandShape, Layer, Limits, Making, Measure, Net, NetClass, Part,
-    Plane, Point, Schematic, Shape, Side, Size, Sizes, Text, Via, check_design, erc, id_in,
-    is_inside, nets, whole,
+    Plane, Point, Schematic, Shape, Side, Size, Sizes, Teardrops, Text, Via, check_design, erc,
+    id_in, is_inside, nets, whole,
 };
 use nova_parser::import::{ImportedDesign, import_design, save_design};
 use nova_parser::parser::pcb_parser::serialize_pcb;
@@ -934,6 +934,55 @@ fn corners(contour: &Contour) -> Vec<Point> {
 }
 
 #[test]
+fn takes_over_whether_tracks_get_wider_at_pads() {
+    let import = |items: &str| {
+        let dir = TempDir::new();
+        let text = format!("(kicad_pcb (version 20240108) {items})");
+        let design = import_design(dir.write("a.kicad_pcb", &text)).unwrap();
+        assert!(design.project.board.zones.is_empty());
+        (design.project.board.rules.making.teardrops, design.notes)
+    };
+    let how = |is_on: &str| {
+        format!(
+            "(teardrops (best_length_ratio 0.6) (max_length 1) (best_width_ratio 0.8) \
+             (max_width 2) (filter_ratio 0.9) (enabled {is_on}))"
+        )
+    };
+    let via = |number: u8, is_on: &str| {
+        format!(
+            "(via (at {number} 0) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") {})",
+            how(is_on)
+        )
+    };
+    let pad = |is_on: &str| {
+        format!(
+            "(footprint \"X\" (layer \"F.Cu\") (at 5 5) \
+             (pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") {}))",
+            how(is_on)
+        )
+    };
+    let zone = "(zone (net 0) (net_name \"\") (layer \"F.Cu\") (attr (teardrop (type padvia))) \
+                (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))";
+    let (none, notes) = import(&(via(1, "no") + &pad("no")));
+    assert_eq!((none, notes.len()), (Teardrops::default(), 0));
+    let (on, notes) = import(&(via(1, "yes") + &pad("no") + zone));
+    let wanted = Teardrops {
+        pads: false,
+        vias: true,
+        length: 60,
+        width: 80,
+    };
+    assert_eq!((on, notes.len()), (wanted, 0));
+    // Nova has them at all vias or at none.
+    let (on, notes) = import(&(via(1, "yes") + &via(2, "no") + &pad("yes")));
+    assert_eq!((on.pads, on.vias), (true, true));
+    assert!(notes[0].contains("teardrops"), "{notes:?}");
+    // Older boards have only their copper.
+    let (on, notes) = import(zone);
+    assert_eq!((on.pads, on.vias, notes.len()), (true, true, 0));
+}
+
+#[test]
 fn takes_over_the_copper_of_a_board() {
     let dir = TempDir::new();
     dir.write("a.kicad_pro", RULES);
@@ -946,6 +995,7 @@ fn takes_over_the_copper_of_a_board() {
         thickness: 800_000,
         paste: 20_000,
         open_vias: true,
+        ..Making::default()
     };
     assert_eq!(board.rules.making, making);
     let part = |reference: &str| {

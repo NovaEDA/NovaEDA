@@ -18,6 +18,7 @@
 //! | `rule` | What counts instead for some of the copper: `:width min 0.2mm max 0.5mm` for what is in `:nets`, `:classes`, `:parts`, `:areas` or `:kinds` |
 //! | `limits` | What nothing may go below |
 //! | `making` | How thick it is, and what the solder mask and the paste leave out |
+//! | `teardrops` | Whether tracks get wider at lands and vias, and how much in percent |
 //! | `outline` | The line the board is cut along: two corners or `:points` |
 //! | `cut` | What is cut out inside of it, or another board beside it |
 //! | `part` | A part, with the nets of its lands and the place of its reference |
@@ -40,7 +41,7 @@ use std::path::Path;
 
 use nova_core::{
     Barred, Caption, Contour, Dimension, Drawing, Hole, Joint, Keepout, Layer, Limits, Making,
-    Measure, NetClass, Plane, Rules, Sizes, Via, Zone,
+    Measure, NetClass, Plane, Rules, Sizes, Teardrops, Via, Zone,
 };
 use uuid::Uuid;
 
@@ -130,6 +131,7 @@ pub fn parse_pcb_str(text: &str) -> Result<Board, FileError> {
 
     let mut board = Board::default();
     let (mut layers, mut defaults, mut limits, mut making) = (None, None, None, None);
+    let mut teardrops = None;
     let mut ids = Ids::default();
     for node in lists {
         let mut item = Form::new(node)?;
@@ -139,6 +141,7 @@ pub fn parse_pcb_str(text: &str) -> Result<Board, FileError> {
             "defaults" => set_once(&mut defaults, default_sizes(form)?, node)?,
             "limits" => set_once(&mut limits, read_limits(form)?, node)?,
             "making" => set_once(&mut making, read_making(form)?, node)?,
+            "teardrops" => set_once(&mut teardrops, read_teardrops(form)?, node)?,
             "class" => board.rules.classes.push(class(form)?),
             "rule" => board.rules.custom.push(custom_rules::read(form)?),
             "outline" => set_once(&mut board.outline, contour(form)?, node)?,
@@ -177,6 +180,7 @@ pub fn parse_pcb_str(text: &str) -> Result<Board, FileError> {
     board.rules.defaults = defaults.unwrap_or_default();
     board.rules.limits = limits.unwrap_or_default();
     board.rules.making = making.unwrap_or_default();
+    board.rules.making.teardrops = teardrops.unwrap_or_default();
     Ok(board)
 }
 
@@ -392,6 +396,56 @@ fn making_node(making: &Making) -> Node<'static> {
         Node::atom(vias.as_str()),
     ];
     Node::list("making", parts)
+}
+
+fn read_teardrops(form: &mut Form) -> Result<Teardrops, ParseError> {
+    let mut teardrops = Teardrops::default();
+    let (_, words) = form.values(":on").unzip();
+    for node in words.into_iter().flatten() {
+        match node.as_atom()? {
+            PADS => teardrops.pads = true,
+            VIAS => teardrops.vias = true,
+            _ => {
+                let error = format!("`:on` is followed by some of {PADS}, {VIAS}");
+                return Err(node.error(error));
+            }
+        }
+    }
+    for (label, value, known) in [
+        (":length", &mut teardrops.length, Teardrops::LENGTHS),
+        (":width", &mut teardrops.width, Teardrops::WIDTHS),
+    ] {
+        if let Some([node]) = form.optional::<1>(label)? {
+            let percent = node.as_atom()?.parse().ok();
+            let percent = percent.filter(|percent| known.contains(percent));
+            *value = percent.ok_or_else(|| {
+                let (least, most) = known.into_inner();
+                node.error(format!("this is a whole number from {least} to {most}"))
+            })?;
+        }
+    }
+    Ok(teardrops)
+}
+
+const PADS: &str = "pads";
+const VIAS: &str = "vias";
+
+fn teardrops_node(teardrops: &Teardrops) -> Node<'static> {
+    let on = [(teardrops.pads, PADS), (teardrops.vias, VIAS)].into_iter();
+    let mut parts: Vec<Node> = on
+        .filter(|(is_on, _)| *is_on)
+        .map(|(_, word)| Node::atom(word))
+        .collect();
+    if !parts.is_empty() {
+        parts.insert(0, Node::atom(":on"));
+    }
+    parts.extend([
+        Node::atom(":length"),
+        Node::atom(teardrops.length.to_string()),
+        Node::atom(":width"),
+        Node::atom(teardrops.width.to_string()),
+    ]);
+    Node::list("teardrops", parts)
 }
 
 fn part(form: &mut Form) -> Result<Part, ParseError> {
@@ -748,8 +802,16 @@ pub fn serialize_pcb(board: &Board) -> Result<String, FileError> {
     if *limits != Limits::default() {
         sexpr::write_line(&limits_node(*limits), &mut text);
     }
-    if *making != Making::default() {
+    let teardrops = &making.teardrops;
+    let plain = Making {
+        teardrops: Teardrops::default(),
+        ..*making
+    };
+    if plain != Making::default() {
         sexpr::write_line(&making_node(making), &mut text);
+    }
+    if *teardrops != Teardrops::default() {
+        sexpr::write_line(&teardrops_node(teardrops), &mut text);
     }
     if let Some(outline) = &board.outline {
         sexpr::write_line(&Node::list("outline", contour_parts(outline)), &mut text);

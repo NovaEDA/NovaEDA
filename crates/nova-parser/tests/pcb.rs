@@ -2,7 +2,7 @@ use std::fs;
 
 use nova_core::{
     Barred, Board, Caption, InkShape, Joint, Kind, Layer, Making, Plane, Point, Quantity, Side,
-    Size, Sizes, Span, Via,
+    Size, Sizes, Span, Teardrops, Via,
 };
 use nova_parser::parser::pcb_parser::{parse_pcb, parse_pcb_str, save_pcb, serialize_pcb};
 use nova_parser::parser::sexpr::FileError;
@@ -47,6 +47,7 @@ fn full() -> String {
          :hole-gap 0.25mm :hole-clearance 0.2mm :edge-clearance 0.25mm :mask 0.05mm)"
             .into(),
         "(making :thickness 1mm :paste 0.03mm :vias open)".into(),
+        "(teardrops :on pads vias :length 60 :width 80)".into(),
         "(outline :points 0mm 0mm 40mm 0mm over 45mm 10mm 40mm 20mm 0mm 20mm)".into(),
         format!("(cut \"{}\" :from 5mm 5mm :to 6mm 6mm)", id(1)),
         format!(
@@ -164,6 +165,12 @@ fn everything_on_a_board_is_read_and_written_as_it_was() {
         thickness: 1_000_000,
         paste: 30_000,
         open_vias: true,
+        teardrops: Teardrops {
+            pads: true,
+            vias: true,
+            length: 60,
+            width: 80,
+        },
     };
     assert_eq!(board.rules.making, making);
     let outline = board.outline.as_ref().unwrap();
@@ -273,6 +280,9 @@ fn rejects_mistakes() {
         ("(limits :clearance -1mm)".into(), "negative"),
         ("(making :thickness 0mm)".into(), "more than zero"),
         ("(making :vias shut)".into(), "covered, open"),
+        ("(teardrops :on holes)".into(), "pads, vias"),
+        ("(teardrops :on pads :length 0)".into(), "1 to 400"),
+        ("(teardrops :on pads :width 101)".into(), "1 to 100"),
         ("(defaults :width 0mm)".into(), "more than zero"),
         ("(class \"a\" :width 1mm)".into(), "needs `:nets`"),
         (

@@ -1,10 +1,11 @@
 //! Reading `.kicad_pcb` boards.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::RangeInclusive;
 
 use nova_core::{
-    Barred, Board, Drawing, Id, Ink, InkShape, Joint, Keepout, Layer, Part, Plane, Side, Track,
-    Via, Zone,
+    Barred, Board, Drawing, Id, Ink, InkShape, Joint, Keepout, Layer, Part, Plane, Side, Teardrops,
+    Track, Via, Zone,
 };
 
 use super::dimensions::{self, Measured};
@@ -46,6 +47,7 @@ pub(super) fn read(
         paths: HashMap::new(),
     };
     reader.set_up(items)?;
+    reader.take_teardrops(items);
     for node in items {
         if let Some((name, items)) = list(node) {
             reader.add(node, name, items)?;
@@ -129,6 +131,51 @@ impl Reader<'_> {
         }
         let classes = children(items, "net_class");
         rules::add_classes(classes.map(|(_, items)| items), &mut self.board.rules)
+    }
+
+    /// Reads where tracks get wider, which KiCad knows of each pad and via.
+    fn take_teardrops(&mut self, items: &[Node]) {
+        let is_drop = |zone: &[Node]| {
+            find(zone, "attr").is_some_and(|attributes| find(attributes, "teardrop").is_some())
+        };
+        let parts = || children(items, "footprint").chain(children(items, "module"));
+        let pads = parts().flat_map(|(_, part)| children(part, "pad"));
+        let mut how = Teardrops::default();
+        let mut is_mixed = false;
+        let mut look = |things: &mut dyn Iterator<Item = &[Node]>| {
+            let (mut on, mut off) = (false, false);
+            for thing in things {
+                let own = find(thing, "teardrops").filter(|own| is_yes(own, "enabled"));
+                let Some(own) = own else {
+                    off = true;
+                    continue;
+                };
+                let percent = |name, usual, known: RangeInclusive<u32>| {
+                    let part = find(own, name).and_then(<[Node]>::first);
+                    let part = part.and_then(|part| number(part).ok());
+                    let percent = part.map_or(usual, |part| (part * 100.0).round() as u32);
+                    percent.clamp(*known.start(), *known.end())
+                };
+                if !on {
+                    how.length = percent("best_length_ratio", how.length, Teardrops::LENGTHS);
+                    how.width = percent("best_width_ratio", how.width, Teardrops::WIDTHS);
+                }
+                on = true;
+            }
+            is_mixed |= on && off;
+            on
+        };
+        let on_pads = look(&mut pads.map(|(_, pad)| pad));
+        let on_vias = look(&mut children(items, "via").map(|(_, via)| via));
+        (how.pads, how.vias) = (on_pads, on_vias);
+        if !on_pads && !on_vias && children(items, "zone").any(|(_, zone)| is_drop(zone)) {
+            (how.pads, how.vias) = (true, true);
+        }
+        if is_mixed {
+            let note = "only some pads or vias had teardrops; now all of them have";
+            self.notes.say(note);
+        }
+        self.board.rules.making.teardrops = how;
     }
 
     fn add(&mut self, node: &Node, name: &str, items: &[Node]) -> Result<(), ParseError> {
@@ -278,7 +325,7 @@ impl Reader<'_> {
     fn zone(&mut self, node: &Node, items: &[Node], of_part: bool) -> Result<(), ParseError> {
         let attributes = find(items, "attr").unwrap_or_default();
         if find(attributes, "teardrop").is_some() {
-            self.notes.left_out(("teardrop", "Nova has none"));
+            // They are made anew.
             return Ok(());
         }
         let layers = self.layers(items);
