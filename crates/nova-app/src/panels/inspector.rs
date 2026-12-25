@@ -14,8 +14,9 @@ use nova_schematic::Editor;
 
 use super::blocks::{read_block, rows_of_block};
 use super::form::Rows;
-use crate::app::{Action, NovaApp};
+use crate::app::{Action, Fields, NovaApp};
 use crate::footprint::{read_sketch, rows_of_ink, shape_name};
+use crate::language::Properties;
 
 /// The pins of the net that is shown apart from the others.
 #[derive(Debug)]
@@ -48,23 +49,7 @@ impl NovaApp {
         let mut selected = editor.selection().iter();
         let (first, more) = (selected.next().copied(), selected.next().is_some());
         let Some(id) = first.filter(|_| !more) else {
-            let is_other = |editor: &Editor, ids: &[Id]| {
-                let is_there = |id: &Id| editor.selection().contains(id);
-                !ids.iter().all(is_there)
-            };
-            let typed = self.fields.many.as_ref();
-            if self.fields.typed || typed.is_some_and(|(ids, _)| is_other(editor, ids)) {
-                self.commit_fields();
-            }
-            self.commit_drawn();
-            let count = self.editor().map_or(0, |e| e.selection().len());
-            ui.weak(match count {
-                0 => texts.nothing.clone(),
-                count => texts.many.replace("{count}", &count.to_string()),
-            });
-            self.value_of_many(ui);
-            self.fitted_box(ui, actions);
-            self.footprint_button(ui, actions);
+            self.properties_of_many(ui, actions);
             return;
         };
         if self.fields.of.is_some_and(|(of, _)| of != id) {
@@ -105,38 +90,7 @@ impl NovaApp {
                     edited.add(text_field(ui, id, name, text, ""));
                 }
             } else if is_label {
-                edited.add(text_field(ui, id, &texts.name, &mut fields.name, ""));
-                ui.label(&texts.kind);
-                let mut row = |ui: &mut egui::Ui, kinds: &[(LabelKind, &String)]| {
-                    ui.horizontal(|ui| {
-                        for (kind, name) in kinds {
-                            let radio = ui.radio_value(&mut fields.kind, *kind, *name);
-                            if radio.changed() {
-                                edited.typed = true;
-                                edited.done = true;
-                            }
-                        }
-                    });
-                };
-                ui.vertical(|ui| {
-                    let (signal, power) = (&texts.signal, &texts.power);
-                    row(
-                        ui,
-                        &[
-                            (LabelKind::Signal, signal),
-                            (LabelKind::Global, &texts.global),
-                        ],
-                    );
-                    row(
-                        ui,
-                        &[
-                            (LabelKind::Power, power),
-                            (LabelKind::Ground, &texts.ground),
-                        ],
-                    );
-                    row(ui, &[(LabelKind::Port, &texts.port)]);
-                });
-                ui.end_row();
+                label_rows(ui, id, texts, fields, &mut edited);
             }
         });
         if let Some(line) = wire.or(bus) {
@@ -176,6 +130,31 @@ impl NovaApp {
                 }
             }
         }
+    }
+
+    /// What is shown if not exactly one thing is selected.
+    fn properties_of_many(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let Some(editor) = self.editor() else {
+            return;
+        };
+        let is_other = |editor: &Editor, ids: &[Id]| {
+            let is_there = |id: &Id| editor.selection().contains(id);
+            !ids.iter().all(is_there)
+        };
+        let typed = self.fields.many.as_ref();
+        if self.fields.typed || typed.is_some_and(|(ids, _)| is_other(editor, ids)) {
+            self.commit_fields();
+        }
+        self.commit_drawn();
+        let count = self.editor().map_or(0, |e| e.selection().len());
+        let texts = &self.texts.properties;
+        ui.weak(match count {
+            0 => texts.nothing.clone(),
+            count => texts.many.replace("{count}", &count.to_string()),
+        });
+        self.value_of_many(ui);
+        self.fitted_box(ui, actions);
+        self.footprint_button(ui, actions);
     }
 
     /// The values of a text, a figure or a block. Returns `false` if this is
@@ -520,4 +499,40 @@ pub(crate) fn text_field(
         done,
         given_up: done && ui.input(|i| i.key_pressed(Key::Escape)),
     }
+}
+
+/// The rows for the name and the kind of a label.
+fn label_rows(
+    ui: &mut egui::Ui,
+    id: Id,
+    texts: &Properties,
+    fields: &mut Fields,
+    edited: &mut Edited,
+) {
+    edited.add(text_field(ui, id, &texts.name, &mut fields.name, ""));
+    ui.label(&texts.kind);
+    let rows: [&[(LabelKind, &String)]; 3] = [
+        &[
+            (LabelKind::Signal, &texts.signal),
+            (LabelKind::Global, &texts.global),
+        ],
+        &[
+            (LabelKind::Power, &texts.power),
+            (LabelKind::Ground, &texts.ground),
+        ],
+        &[(LabelKind::Port, &texts.port)],
+    ];
+    ui.vertical(|ui| {
+        for row in rows {
+            ui.horizontal(|ui| {
+                for (kind, name) in row {
+                    if ui.radio_value(&mut fields.kind, *kind, *name).changed() {
+                        edited.typed = true;
+                        edited.done = true;
+                    }
+                }
+            });
+        }
+    });
+    ui.end_row();
 }

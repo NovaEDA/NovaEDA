@@ -6,7 +6,8 @@ use std::sync::Arc;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Stroke, Vec2};
 use nova_core::{Area, Id, Pen, Point, Project};
 use nova_layout::{
-    BoardEditor, BoardItem, BoardMark, BoardTool, Figure, Film, Island, Mark, Owner, Preview,
+    BoardEditor, BoardItem, BoardMark, BoardTool, Copper, Dragged, Figure, Fill, Film, Island,
+    Mark, Owner, Preview,
 };
 use nova_schematic::Editor;
 
@@ -187,36 +188,125 @@ impl BoardPage {
         paint_dark_grid(painter, view, editor.grid());
         self.pictures.follow(editor);
 
-        let scene = editor.scene();
-        let seen = view.seen();
         let shift = shift_of(gesture, editor.grid());
-        let selection = editor.selection();
-        // The reference of a locked part stays with it.
-        let is_held = |item: BoardItem| match item {
-            BoardItem::Caption(id) if selection.contains(&BoardItem::Object(id)) => {
-                editor.is_held(BoardItem::Object(id))
-            }
-            item => editor.is_held(item),
+        let sight = Sight {
+            painter,
+            view,
+            editor,
+            colors,
+            // The tracks that go along or make room, as they will be.
+            dragged: editor.dragged(project, shift),
+            shift,
+            plan,
         };
-        // The tracks that go along or make room, as they will be.
-        let dragged = editor.dragged(project, shift);
-        let is_elsewhere =
-            |id: Id| dragged.has(id) || plan.is_some_and(|plan| plan.gone.contains(&id));
-        let mut above = Vec::new();
         let net = editor.highlighted();
-        // How strong the colors are of what is not of the net.
-        let rest = if net.is_some() { 0.3 } else { 1.0 };
+        let above = sight.paint_films(&mut self.pictures, net.is_some());
+        if let Some((copper, fills)) = net {
+            sight.paint_net(&mut self.pictures, &copper, &fills);
+        }
+        sight.paint_air();
+        for mark in plan.iter().flat_map(|plan| &plan.instead) {
+            let color = colors.mark(mark.film, false);
+            paint_figure(painter, view, mark, Point::default(), color);
+        }
+        for mark in sight.dragged.marks() {
+            let color = colors.mark(mark.film, true);
+            paint_figure(painter, view, &mark, Point::default(), color);
+        }
+        for BoardMark { item, mark, .. } in above {
+            let by = sight.shift_of(*item);
+            let color = match sight.dragged.clash {
+                Some(_) => CLASH,
+                None => colors.mark(mark.film, true),
+            };
+            paint_figure(painter, view, mark, by, color);
+        }
+        for id in self.left_out.iter().flat_map(|(_, parts)| parts) {
+            sight.cross_out(BoardItem::Object(*id));
+        }
+        if let (Some(clash), Gesture::Move { to, .. }) = (&sight.dragged.clash, gesture) {
+            say_clash(painter, view.to_screen(to), clash);
+        }
+        if let Gesture::Box { from, to } = gesture {
+            paint_area(painter, view, from, to);
+        }
+    }
+}
+
+/// What is seen of the board while it is painted.
+struct Sight<'a> {
+    painter: &'a egui::Painter,
+    view: &'a View,
+    editor: &'a BoardEditor,
+    colors: &'a Colors,
+    /// What goes along with what is dragged.
+    dragged: Dragged,
+    /// How far the selection is dragged.
+    shift: Point,
+    plan: Option<&'a Preview>,
+}
+
+impl<'a> Sight<'a> {
+    /// Whether something stays where it is when it is dragged. The reference of
+    /// a locked part stays with it.
+    fn is_held(&self, item: BoardItem) -> bool {
+        match item {
+            BoardItem::Caption(id) if self.is_selected(BoardItem::Object(id)) => {
+                self.editor.is_held(BoardItem::Object(id))
+            }
+            item => self.editor.is_held(item),
+        }
+    }
+
+    fn is_selected(&self, item: BoardItem) -> bool {
+        self.editor.selection().contains(&item)
+    }
+
+    /// How far something is dragged that goes with the selection.
+    fn shift_of(&self, item: BoardItem) -> Point {
+        match self.is_held(item) {
+            true => Point::default(),
+            false => self.shift,
+        }
+    }
+
+    /// How far something is dragged, if it is selected.
+    fn shift_if_selected(&self, item: BoardItem) -> Point {
+        match self.is_selected(item) {
+            true => self.shift_of(item),
+            false => Point::default(),
+        }
+    }
+
+    /// Whether something is painted where it will be, and not where it is.
+    fn is_elsewhere(&self, id: Id) -> bool {
+        self.dragged.has(id) || self.plan.is_some_and(|plan| plan.gone.contains(&id))
+    }
+
+    /// Paints what is on the films, the lowest first, and weaker beside a net
+    /// that is highlighted. Returns what is above all: the selection.
+    fn paint_films(&self, pictures: &mut Pictures, is_beside_net: bool) -> Vec<&'a BoardMark> {
+        let Sight {
+            painter,
+            view,
+            editor,
+            colors,
+            ..
+        } = *self;
+        let (selection, seen) = (editor.selection(), view.seen());
+        let rest = if is_beside_net { 0.3 } else { 1.0 };
+        let mut above = Vec::new();
         for film in editor.films() {
             if let Film::Fill(layer) = film {
                 // What is below is seen through it.
                 let strength = if layer == editor.layer() { 0.45 } else { 0.25 };
                 let color = colors.mark(film, false).gamma_multiply(strength * rest);
-                self.pictures.paint(painter, view, film, color);
+                pictures.paint(painter, view, film, color);
             }
             let color = colors.mark(film, false).gamma_multiply(rest);
-            for mark in scene.on(film) {
-                if mark.item.id().is_some_and(is_elsewhere) {
-                    // Shown below where it will be.
+            for mark in editor.scene().on(film) {
+                if mark.item.id().is_some_and(|id| self.is_elsewhere(id)) {
+                    // Shown where it will be.
                 } else if goes_with(mark.item, selection) {
                     above.push(mark);
                 } else if meet(mark.area, seen) {
@@ -224,92 +314,72 @@ impl BoardPage {
                 }
             }
         }
-        if let Some((copper, fills)) = net {
-            for film in editor.films() {
-                let color = colors.mark(film, false);
-                match film {
-                    Film::Fill(layer) => {
-                        let zones = fills.iter().filter(|fill| fill.layer == layer);
-                        for fill in zones {
-                            let color = color.gamma_multiply(0.7);
-                            self.pictures.paint_one(painter, view, &fill.islands, color);
-                        }
+        above
+    }
+
+    /// Paints the copper of the net that is highlighted.
+    fn paint_net(&self, pictures: &mut Pictures, copper: &[&Copper], fills: &[&Fill]) {
+        let (painter, view, editor) = (self.painter, self.view, self.editor);
+        let seen = view.seen();
+        for film in editor.films() {
+            let color = self.colors.mark(film, false);
+            match film {
+                Film::Fill(layer) => {
+                    for fill in fills.iter().filter(|fill| fill.layer == layer) {
+                        let color = color.gamma_multiply(0.7);
+                        pictures.paint_one(painter, view, &fill.islands, color);
                     }
-                    Film::Copper(layer) => {
-                        let number = scene.metal.layer_number(layer);
-                        for piece in copper.iter().filter(|piece| {
-                            piece.layers.has(number) && !is_elsewhere(piece.owner.id())
-                        }) {
-                            if meet(piece.blob.area(), seen) {
-                                let figure = Figure::Blob(piece.blob.clone());
-                                let mark = Mark { film, figure };
-                                paint_figure(painter, view, &mark, Point::default(), color);
-                            }
-                        }
-                    }
-                    _ => {}
                 }
+                Film::Copper(layer) => {
+                    let number = editor.scene().metal.layer_number(layer);
+                    let pieces = copper.iter().filter(|piece| {
+                        piece.layers.has(number)
+                            && !self.is_elsewhere(piece.owner.id())
+                            && meet(piece.blob.area(), seen)
+                    });
+                    for piece in pieces {
+                        let figure = Figure::Blob(piece.blob.clone());
+                        let mark = Mark { film, figure };
+                        paint_figure(painter, view, &mark, Point::default(), color);
+                    }
+                }
+                _ => {}
             }
         }
-        if editor.is_shown(Film::Air) {
-            let stroke = Stroke::new(1.0, colors.mark(Film::Air, false).gamma_multiply(0.7));
-            for air in &scene.air {
-                // The lines go along with what is dragged.
-                let end = |at: Point, owner: Owner| {
-                    let item = BoardItem::Object(owner.id());
-                    let by = match selection.contains(&item) && !is_held(item) {
-                        true => shift,
-                        false => Point::default(),
-                    };
-                    view.to_screen(moved(at, by))
-                };
-                let ends = [end(air.from, air.from_owner), end(air.to, air.to_owner)];
-                painter.line_segment(ends, stroke);
-            }
+    }
+
+    /// Paints the lines between what is still to be connected. They go along
+    /// with what is dragged.
+    fn paint_air(&self) {
+        if !self.editor.is_shown(Film::Air) {
+            return;
         }
-        for mark in plan.iter().flat_map(|plan| &plan.instead) {
-            let color = colors.mark(mark.film, false);
-            paint_figure(painter, view, mark, Point::default(), color);
+        let color = self.colors.mark(Film::Air, false).gamma_multiply(0.7);
+        let stroke = Stroke::new(1.0, color);
+        let end = |at: Point, owner: Owner| {
+            let by = self.shift_if_selected(BoardItem::Object(owner.id()));
+            self.view.to_screen(moved(at, by))
+        };
+        for air in &self.editor.scene().air {
+            let ends = [end(air.from, air.from_owner), end(air.to, air.to_owner)];
+            self.painter.line_segment(ends, stroke);
         }
-        for mark in dragged.marks() {
-            let color = colors.mark(mark.film, true);
-            paint_figure(painter, view, &mark, Point::default(), color);
-        }
-        for BoardMark { item, mark, .. } in above {
-            let by = if is_held(*item) {
-                Point::default()
-            } else {
-                shift
-            };
-            let color = match dragged.clash {
-                Some(_) => CLASH,
-                None => colors.mark(mark.film, true),
-            };
-            paint_figure(painter, view, mark, by, color);
-        }
-        for id in self.left_out.iter().flat_map(|(_, parts)| parts) {
-            let part = BoardItem::Object(*id);
-            let is_seen = scene
-                .marks_of(part)
-                .any(|mark| editor.is_shown(mark.mark.film));
-            let Some(area) = scene.area_of(part).filter(|_| is_seen) else {
-                continue;
-            };
-            let by = match selection.contains(&part) && !is_held(part) {
-                true => shift,
-                false => Point::default(),
-            };
-            let [from, to] = [area.from, area.to].map(|corner| view.to_screen(moved(corner, by)));
-            let stroke = Stroke::new(1.5, LEFT_OUT);
-            painter.line_segment([from, to], stroke);
-            painter.line_segment([Pos2::new(from.x, to.y), Pos2::new(to.x, from.y)], stroke);
-        }
-        if let (Some(clash), Gesture::Move { to, .. }) = (&dragged.clash, gesture) {
-            say_clash(painter, view.to_screen(to), clash);
-        }
-        if let Gesture::Box { from, to } = gesture {
-            paint_area(painter, view, from, to);
-        }
+    }
+
+    /// Paints a cross over a part that is left out, if anything of it is shown.
+    fn cross_out(&self, part: BoardItem) {
+        let scene = self.editor.scene();
+        let mut marks = scene.marks_of(part);
+        let is_seen = marks.any(|mark| self.editor.is_shown(mark.mark.film));
+        let Some(area) = scene.area_of(part).filter(|_| is_seen) else {
+            return;
+        };
+        let by = self.shift_if_selected(part);
+        let [from, to] = [area.from, area.to].map(|at| self.view.to_screen(moved(at, by)));
+        let across = [Pos2::new(from.x, to.y), Pos2::new(to.x, from.y)];
+        let stroke = Stroke::new(1.5, LEFT_OUT);
+        self.painter.line_segment([from, to], stroke);
+        self.painter.line_segment(across, stroke);
     }
 }
 
