@@ -606,6 +606,15 @@ fn pictures_of_the_board() {
     write(&mut window, "board-push.png");
     press(&mut window, Key::Escape);
     press(&mut window, Key::Escape);
+    add_plugs(&mut window);
+    button(&mut window, "Route pair");
+    choose(&mut window, "In its way", "Go around");
+    click(&mut window, mm(6, 18));
+    click(&mut window, mm(14, 24));
+    point_at(&mut window, mm(24, 16));
+    write(&mut window, "board-pair.png");
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::Escape);
     press(&mut window, Key::D);
     for point in [mm(0, 0), mm(40, 0), mm(20, 4)] {
         click(&mut window, point);
@@ -669,6 +678,76 @@ fn a_track_goes_around_what_is_in_its_way() {
     assert_eq!(last_step(&window), Some("Route OUT"));
     assert!(tracks(&window).len() > 3);
     window.get_by_label("Open connections (1)");
+}
+
+/// Puts two plugs with a pair of nets on the board, `D+` over `D-`.
+fn add_plugs(window: &mut Window) {
+    for (number, x) in [(20, 6), (21, 34)] {
+        let nets = [("1", "D-"), ("2", "D+")];
+        let part = Part {
+            footprint: Some("CHIP".into()),
+            reference: format!("J{number}"),
+            at: mm(x, 20),
+            turn: 90_000,
+            nets: (nets.map(|(land, net)| (land.to_string(), net.to_string()))).into(),
+            ..Part::default()
+        };
+        add(window, number, Object::Part(part));
+    }
+}
+
+#[test]
+fn a_pair_is_led_with_the_mouse() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    add_plugs(&mut window);
+    button(&mut window, "Route pair");
+    assert_eq!(*editor(&window).tool(), BoardTool::Pair(None));
+    // It says what is missing where there is no pair.
+    click(&mut window, mm(12, 10));
+    assert!(window.state().message().contains("no pair of nets"));
+    choose(&mut window, "In its way", "Go around");
+    click(&mut window, mm(6, 18));
+    assert!(editor(&window).is_routing());
+    // Each click is a place, and Delete takes it back.
+    click(&mut window, mm(16, 20));
+    press(&mut window, Key::Delete);
+    assert!(editor(&window).is_routing());
+    let before = tracks(&window).len();
+    click(&mut window, mm(34, 18));
+    assert!(!editor(&window).is_routing());
+    assert_eq!(last_step(&window), Some("Route pair D"));
+    assert!(tracks(&window).len() >= before + 2);
+    let nets = tracks(&window)
+        .into_iter()
+        .filter_map(|track| track.net.clone());
+    let nets: BTreeSet<String> = nets.collect();
+    assert_eq!(nets, ["D+", "D-"].map(str::to_string).into());
+    // The key for it, and one step takes all of it back.
+    command(&mut window, Key::Z);
+    assert_eq!(tracks(&window).len(), before);
+    press(&mut window, Key::Escape);
+    window.key_press_modifiers(Modifiers::SHIFT, Key::X);
+    window.run();
+    assert_eq!(*editor(&window).tool(), BoardTool::Pair(None));
+}
+
+#[test]
+fn a_via_leads_a_pair_to_the_other_side() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    add_plugs(&mut window);
+    window.key_press_modifiers(Modifiers::SHIFT, Key::X);
+    click(&mut window, mm(6, 18));
+    point_at(&mut window, mm(16, 20));
+    press(&mut window, Key::V);
+    assert_eq!(editor(&window).layer(), Layer::Bottom);
+    assert!(editor(&window).is_routing());
+    click(&mut window, mm(24, 20));
+    press(&mut window, Key::Enter);
+    assert_eq!(last_step(&window), Some("Route pair D"));
+    let board = &window.state().editor().unwrap().project().board;
+    assert_eq!(board.vias.len(), 2);
 }
 
 #[test]

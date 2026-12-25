@@ -542,6 +542,7 @@ board:
   all_held: These parts are locked
   # The tools.
   route: Route
+  route_pair: Route pair
   add_via: Add via
   add_hole: Add hole
   dimension: Dimension

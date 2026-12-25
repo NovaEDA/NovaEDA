@@ -109,7 +109,7 @@ texts! {
         part, track, via, zone, keepout, area, bars_nothing, cut, many, side, layer, on_layer, from_layer, to_layer,
         print_reference, clearance, least_width, pads, solid, thermal, apart, gap, spoke, rank,
         no_tracks, no_vias, no_pads, no_fill, no_parts, no_layer, same_layer, wide_hole, no_rank,
-        lock, copy_layout, copy_layout_to, all_others, locked, held, all_held, route, add_via, add_hole, dimension, measure_as, measures, level, upright,
+        lock, copy_layout, copy_layout_to, all_others, locked, held, all_held, route, route_pair, add_via, add_hole, dimension, measure_as, measures, level, upright,
         direct, radius, diameter, printed, away, letters, draw_as, print, a_note, track_width, by_rules, in_its_way, stop, go_around, push_aside, route_keys,
         bend, finish, front_layer, back_layer, next_layer, layer_before,
     }

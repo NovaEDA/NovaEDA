@@ -150,7 +150,7 @@ impl NovaApp {
         let Some(page) = &self.board else {
             return;
         };
-        let end = page.editor.route().map(|route| route.end());
+        let end = page.editor.led_to();
         let at: Point = self.cursor.or(end).unwrap_or_default();
         let reach = page.view.reach();
         self.act_on_board(|board, project| {

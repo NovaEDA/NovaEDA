@@ -11,9 +11,10 @@ use crate::language::{BoardTexts, Texts};
 use crate::panels::on_hover;
 
 /// The tools with their keys, in the order they are listed.
-const TOOLS: [(Deed, ToolKind); 12] = [
+const TOOLS: [(Deed, ToolKind); 13] = [
     (Deed::Cancel, ToolKind::Select),
     (Deed::Route, ToolKind::Route),
+    (Deed::Pair, ToolKind::Pair),
     (Deed::Via, ToolKind::Via),
     (Deed::Hole, ToolKind::Hole),
     (Deed::Highlight, ToolKind::Highlight),
@@ -67,6 +68,7 @@ impl Default for Last {
 pub(crate) enum ToolKind {
     Select,
     Route,
+    Pair,
     Via,
     Hole,
     Highlight,
@@ -79,6 +81,7 @@ impl ToolKind {
         match tool {
             BoardTool::Select => ToolKind::Select,
             BoardTool::Route(_) => ToolKind::Route,
+            BoardTool::Pair(_) => ToolKind::Pair,
             BoardTool::Via => ToolKind::Via,
             BoardTool::Hole => ToolKind::Hole,
             BoardTool::Highlight => ToolKind::Highlight,
@@ -92,6 +95,7 @@ impl ToolKind {
         match self {
             ToolKind::Select => BoardTool::Select,
             ToolKind::Route => BoardTool::Route(None),
+            ToolKind::Pair => BoardTool::Pair(None),
             ToolKind::Via => BoardTool::Via,
             ToolKind::Hole => BoardTool::Hole,
             ToolKind::Highlight => BoardTool::Highlight,
@@ -129,6 +133,7 @@ impl ToolKind {
         match self {
             ToolKind::Select => &texts.tools.select,
             ToolKind::Route => &words.route,
+            ToolKind::Pair => &words.route_pair,
             ToolKind::Via => &words.add_via,
             ToolKind::Hole => &words.add_hole,
             ToolKind::Highlight => &texts.tools.highlight,
@@ -208,7 +213,7 @@ impl NovaApp {
                 if Some(kind) == present && kind == ToolKind::Dimension {
                     self.choose_measure(ui, actions);
                 }
-                if Some(kind) == present && kind == ToolKind::Route {
+                if Some(kind) == present && matches!(kind, ToolKind::Route | ToolKind::Pair) {
                     self.choose_mode(ui, actions);
                 }
             }

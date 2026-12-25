@@ -162,6 +162,7 @@ deeds! {
     SheetText: Sheet, &[Place::Sheet], ["T"];
 
     Route: Board, &[Place::Board], ["X"];
+    Pair: Board, &[Place::Board], ["Shift+X"];
     Via: Board, &[Place::Board], ["V"];
     Bend: Board, &[Place::Board], ["Slash"];
     Finish: Board, &[Place::Board], ["Enter"];
@@ -288,6 +289,7 @@ impl Deed {
             Deed::NextSheet => &texts.sheet.next,
             Deed::SheetBefore => &texts.sheet.before,
             Deed::Route => &board.route,
+            Deed::Pair => &board.route_pair,
             Deed::Via => &board.add_via,
             Deed::Bend => &board.bend,
             Deed::Finish => &board.finish,
