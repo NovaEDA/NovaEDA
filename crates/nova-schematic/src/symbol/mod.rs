@@ -69,7 +69,7 @@ pub enum SymbolError {
 #[derive(Debug)]
 pub struct SymbolEditor {
     /// What the symbol takes over from its groups.
-    inherited: SymbolInfo,
+    inherited: Box<SymbolInfo>,
     steps: Steps<SymbolInfo>,
     selection: BTreeSet<usize>,
     pub(crate) tool: SymbolTool,
@@ -87,7 +87,7 @@ impl SymbolEditor {
     /// from its groups.
     pub fn new(symbol: SymbolInfo, inherited: SymbolInfo) -> Self {
         let mut editor = SymbolEditor {
-            inherited,
+            inherited: Box::new(inherited),
             steps: Steps::new(symbol),
             selection: BTreeSet::new(),
             tool: SymbolTool::Select,
@@ -144,12 +144,12 @@ impl SymbolEditor {
     /// saved.
     pub fn move_to(&mut self, name: &str, inherited: SymbolInfo) {
         self.steps.change_all(|symbol| {
-            if inherited != self.inherited {
+            if inherited != *self.inherited {
                 *symbol = symbol.taking_over(&self.inherited);
             }
             symbol.name = name.to_string();
         });
-        self.inherited = inherited;
+        *self.inherited = inherited;
         self.draw();
     }
 
