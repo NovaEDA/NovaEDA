@@ -1,11 +1,11 @@
 //! Reading `.kicad_sch` schematics, with all their sheets.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use nova_core::{
-    Block, BlockPin, FIRST_SHEET, Id, Ink, InkShape, NoConnect, PinKind, Point, PointIndex,
-    Project, Shape, Size, Wire, id_in,
+    Block, BlockPin, Build, FIRST_SHEET, Id, Ink, InkShape, NoConnect, PinKind, Point, PointIndex,
+    Project, Shape, Size, Variant, Variation, Wire, id_in,
 };
 
 use super::board::id_of;
@@ -20,7 +20,7 @@ use crate::import::build::board::Footprints;
 use crate::import::build::page::{NewLabel, Page, Place, Reach, Unit};
 use crate::import::build::schematic::{Drawn, NetName, Part, finish_schematic, supply_kind};
 use crate::import::build::{
-    Ids, NOT_FITTED, Notes, PICTURE, Room, clean, millidegrees, point, unused,
+    Ids, Notes, PICTURE, Room, VARIANT_FOOTPRINT, clean, millidegrees, point, unused,
 };
 use crate::import::{ImportError, read as read_file};
 use crate::parser::sexpr::{self, Node, ParseError};
@@ -86,6 +86,7 @@ pub(super) fn read(
         let (parts, pages) = (reader.parts, reader.pages);
         let (room, notes) = (&mut reader.room, reader.notes);
         finish_blocks(project, LIBRARY, parts, pages, &mut ids, room, notes).map_err(fail)?;
+        project.schematic.variants = named(reader.variants);
         return Ok(reader.symbols);
     }
 
@@ -105,7 +106,16 @@ pub(super) fn read(
     };
     let (room, notes) = (&mut reader.room, reader.notes);
     finish_schematic(project, LIBRARY, drawn, &mut ids, room, notes).map_err(fail)?;
+    project.schematic.variants = named(reader.variants);
     Ok(reader.symbols)
+}
+
+fn named(names: Vec<String>) -> Vec<Variant> {
+    let variants = names.into_iter().map(|name| Variant {
+        name,
+        about: String::new(),
+    });
+    variants.collect()
 }
 
 /// The folders of footprint libraries that belong to the project, by name.
@@ -181,6 +191,8 @@ struct Placed {
     unit: Option<u32>,
     value: Option<String>,
     footprint: Option<String>,
+    /// What is different in variants, by their names.
+    variants: BTreeMap<String, Variation>,
 }
 
 struct Reader<'r> {
@@ -207,6 +219,10 @@ struct Reader<'r> {
     /// The files of all sheets so far.
     read: HashSet<PathBuf>,
     room: Room,
+    /// The names of the variants, as they were found.
+    variants: Vec<String>,
+    /// Whether the sheet that is read is in one that is not fitted.
+    is_left_out: bool,
     /// How many marks say that a net is supplied.
     flags: usize,
     /// How often something ends on a wire without being joined to it.
@@ -229,6 +245,8 @@ impl<'r> Reader<'r> {
             placed_ids: Vec::new(),
             units: HashMap::new(),
             pages: Vec::new(),
+            variants: Vec::new(),
+            is_left_out: false,
             same_nets: Vec::new(),
             symbols: HashMap::new(),
             open: Vec::new(),
@@ -342,6 +360,11 @@ impl<'r> Reader<'r> {
                 let name = name.map_err(|why| node.error(why))?;
                 pins.extend(name.map(|name| BlockPin { name, at }));
             }
+            let projects = find(items, "instances").unwrap_or_default();
+            let paths = children(projects, "project");
+            let own = paths.flat_map(|(_, rest)| children(rest, "path")).next();
+            let own = own.map(|(_, rest)| rest).unwrap_or_default();
+            let variants = self.variations(own).map_err(|why| node.error(why))?;
             // A block without a size could not be seen.
             let least = |length: i64| length.max(100_000);
             let size = point(pair(node, items, "size")?);
@@ -356,6 +379,10 @@ impl<'r> Reader<'r> {
                 },
                 pins,
                 references: Default::default(),
+                build: Build {
+                    is_left_out: sheet.is_left_out,
+                    variants,
+                },
             };
             found.push((sheet, block));
         }
@@ -442,7 +469,10 @@ impl<'r> Reader<'r> {
         let folder = file.parent().unwrap_or(Path::new(""));
         for sheet in inner {
             let path = format!("{path}/{}", sheet.id);
+            let before = self.is_left_out;
+            self.is_left_out |= sheet.is_left_out;
             self.sheet(&folder.join(sheet.file), &path, &sheet.scope)?;
+            self.is_left_out = before;
         }
         self.open.pop();
         Ok(())
@@ -594,10 +624,45 @@ impl<'r> Reader<'r> {
                     unit: text("unit").and_then(|unit| unit.parse().ok()),
                     value: text("value"),
                     footprint: text("footprint"),
+                    variants: BTreeMap::new(),
                 };
                 self.placed.insert(path.to_string(), placed);
             }
         }
+    }
+
+    /// Reads what is different in variants of the design.
+    fn variations(&mut self, items: &[Node]) -> Result<BTreeMap<String, Variation>, &'static str> {
+        let mut found = BTreeMap::new();
+        for (_, rest) in children(items, "variant") {
+            let text = |items: &[Node], name| {
+                let text = find(items, name).and_then(|rest| word(rest.first()?));
+                text.map(clean)
+            };
+            let Some(name) = text(rest, "name").filter(|name| !name.is_empty()) else {
+                continue;
+            };
+            let mut variation = Variation {
+                is_fitted: find(rest, "dnp").map(|_| !is_yes(rest, "dnp")),
+                ..Variation::default()
+            };
+            for (_, field) in children(rest, "field") {
+                match text(field, "name").as_deref() {
+                    Some("Value") => variation.value = text(field, "value"),
+                    Some("Footprint") => self.notes.left_out(VARIANT_FOOTPRINT),
+                    _ => {}
+                }
+            }
+            let value = variation.value.as_deref().unwrap_or_default();
+            self.room.take_texts([name.as_str(), value])?;
+            if !self.variants.contains(&name) {
+                self.variants.push(name.clone());
+            }
+            if !variation.is_empty() {
+                found.insert(name, variation);
+            }
+        }
+        Ok(found)
     }
 
     /// What the file says about each of these uses of a symbol. A sheet that is
@@ -616,7 +681,7 @@ impl<'r> Reader<'r> {
                 own.entry(path).or_insert(rest);
             }
         }
-        let root = self.root.as_deref().unwrap_or_default();
+        let root = self.root.clone().unwrap_or_default();
         let mut found = Vec::with_capacity(uses.len());
         for Use { path, .. } in uses {
             // The path of the symbol is made of those of its sheets.
@@ -634,6 +699,7 @@ impl<'r> Reader<'r> {
                     .or_else(|| old?.unit),
                 value: old.and_then(|old| old.value.clone()),
                 footprint: old.and_then(|old| old.footprint.clone()),
+                variants: self.variations(own.unwrap_or_default())?,
             };
             let texts = [&placed.reference, &placed.value, &placed.footprint];
             let texts = texts.into_iter().flatten().map(String::as_str);
@@ -683,8 +749,8 @@ impl<'r> Reader<'r> {
             .collect();
         let is_same = |other: &Placed| {
             let first = &instances[0];
-            (other.unit, &other.value, &other.footprint)
-                == (first.unit, &first.value, &first.footprint)
+            (other.unit, &other.value, &other.footprint, &other.variants)
+                == (first.unit, &first.value, &first.footprint, &first.variants)
         };
         if !instances.iter().all(is_same) {
             // One symbol cannot stand for all of them.
@@ -698,6 +764,10 @@ impl<'r> Reader<'r> {
         let number_of = |name| text(name).and_then(|text| text.parse::<u32>().ok());
         let unit = instance.unit.or_else(|| number_of("unit")).unwrap_or(1);
         let style = number_of("body_style").or_else(|| number_of("convert"));
+        let build = Build {
+            is_left_out: self.is_left_out || is_yes(items, "dnp"),
+            variants: instance.variants,
+        };
         let value = instance.value.or_else(|| property("Value"));
         let value = clean(&value.unwrap_or_default());
 
@@ -760,9 +830,6 @@ impl<'r> Reader<'r> {
             at: place.point(at),
             reach: Reach::Global,
         }));
-        if is_yes(items, "dnp") {
-            self.notes.say(NOT_FITTED);
-        }
 
         // The units of one part have one reference.
         let is_numbered = |name: &String| !name.is_empty() && !name.ends_with('?');
@@ -850,6 +917,7 @@ impl<'r> Reader<'r> {
             value,
             footprint,
             copies,
+            build,
         });
         let part = self.parts.len() - 1;
         for (copy, name) in names {
@@ -937,6 +1005,8 @@ struct Inner {
     id: String,
     file: String,
     scope: String,
+    /// Whether nothing in it is fitted.
+    is_left_out: bool,
 }
 
 fn inner_sheet(
@@ -969,6 +1039,7 @@ fn inner_sheet(
         id: id_of(items).unwrap_or_default().to_string(),
         file: file.to_string(),
         scope: scoped(scope, &name),
+        is_left_out: is_yes(items, "dnp"),
     })
 }
 

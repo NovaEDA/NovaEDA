@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 
 use nova_core::{
     Board, FIRST_SHEET, Footprint, Id, Libraries, Module, Project, Schematic, Sheet, SymbolLibrary,
-    parallel,
+    Variant, parallel,
 };
 
 use crate::parser::check_parse::{
@@ -19,7 +19,9 @@ use crate::parser::check_parse::{
 use crate::parser::fp_parser::parse_fp;
 use crate::parser::mod_parser::parse_mod;
 use crate::parser::pcb_parser::parse_pcb;
-use crate::parser::prj_parser::{self, ProjectDocuments, ProjectLibraries, parse_prj, save_prj};
+use crate::parser::prj_parser::{
+    self, ProjectDocuments, ProjectLibraries, ProjectManifest, ProjectVariant, parse_prj, save_prj,
+};
 use crate::parser::sch_parser::{parse_sch, serialize_sheet};
 use crate::parser::sym_parser::parse_sym;
 use crate::utils::fs::{check_inside, write_replacing};
@@ -157,7 +159,8 @@ pub fn open_project(path: impl AsRef<Path>) -> Result<Opened, OpenError> {
             Err(found) => problems.extend(found),
         }
     }
-    let (schematic, wrong) = join_sheets(pages);
+    let (mut schematic, wrong) = join_sheets(pages);
+    schematic.variants = listed_variants(manifest);
     problems.extend(
         (wrong.into_iter()).map(|(sheet, message)| Problem::new(&file.root().join(sheet), message)),
     );
@@ -245,8 +248,18 @@ pub fn join_sheets(
     (schematic, wrong)
 }
 
-/// Lists the sheets of a schematic in what a project file says. What was
-/// listed keeps its spelling, and the file of the first sheet stays the same.
+/// The variants of a design, which its project file lists.
+pub fn listed_variants(manifest: &ProjectManifest) -> Vec<Variant> {
+    let variants = manifest.variants.iter().map(|variant| Variant {
+        name: variant.name.clone(),
+        about: variant.description.clone(),
+    });
+    variants.collect()
+}
+
+/// Lists the sheets and the variants of a schematic in what a project file
+/// says. Sheets that were listed keep their spelling, and the file of the first
+/// one stays the same.
 ///
 /// Returns whether that changed something.
 ///
@@ -254,21 +267,44 @@ pub fn join_sheets(
 ///
 /// ```
 /// use nova_core::{Schematic, Sheet};
-/// use nova_parser::parser::prj_parser::ProjectDocuments;
-/// use nova_parser::parser::project::list_sheets;
+/// use nova_parser::parser::prj_parser::parse_prj_str;
+/// use nova_parser::parser::project::list_schematic;
 ///
-/// let mut documents = ProjectDocuments {
-///     main_schematic: "./blink.nva_sch".into(),
-///     schematics: Vec::new(),
-///     board: "./blink.nva_pcb".into(),
-/// };
+/// let mut manifest = parse_prj_str(r#"
+///     format_version = "1.0.0"
+///     [project]
+///     id = "550e8400-e29b-41d4-a716-446655440000"
+///     name = "blink"
+///     version = "0.1.0"
+///     license = "MIT"
+///     [settings]
+///     coordinate_resolution = "1nm"
+///     language = "en-US"
+///     [documents]
+///     main-schematic = "./blink.nva_sch"
+///     board = "./blink.nva_pcb"
+///     [libraries]
+/// "#)?;
 /// let mut schematic = Schematic::default();
 /// schematic.sheets.push(Sheet::new("Power", "power.nva_sch"));
-/// assert!(list_sheets(&mut documents, &schematic));
-/// assert_eq!(documents.schematics, ["./power.nva_sch"].map(std::path::PathBuf::from));
-/// assert!(!list_sheets(&mut documents, &schematic));
+/// assert!(list_schematic(&mut manifest, &schematic));
+/// assert_eq!(manifest.documents.schematics, ["./power.nva_sch"].map(std::path::PathBuf::from));
+/// assert!(!list_schematic(&mut manifest, &schematic));
+/// # Ok::<(), nova_parser::parser::prj_parser::ProjectError>(())
 /// ```
-pub fn list_sheets(documents: &mut ProjectDocuments, schematic: &Schematic) -> bool {
+pub fn list_schematic(manifest: &mut ProjectManifest, schematic: &Schematic) -> bool {
+    let is_other = listed_variants(manifest) != schematic.variants;
+    if is_other {
+        let variants = schematic.variants.iter().map(|variant| ProjectVariant {
+            name: variant.name.clone(),
+            description: variant.about.clone(),
+        });
+        manifest.variants = variants.collect();
+    }
+    list_sheets(&mut manifest.documents, schematic) || is_other
+}
+
+fn list_sheets(documents: &mut ProjectDocuments, schematic: &Schematic) -> bool {
     let further = schematic.sheets.iter().skip(1).map(|sheet| &sheet.file);
     if further.clone().eq(sheet_files(documents).iter().skip(1)) {
         return false;
@@ -283,7 +319,7 @@ pub fn list_sheets(documents: &mut ProjectDocuments, schematic: &Schematic) -> b
 }
 
 /// Writes the schematic of a project, each sheet into its file, and lists the
-/// sheets in the project file. Files in which nothing changes are not touched.
+/// sheets and the variants in the project file. Files in which nothing changes are not touched.
 ///
 /// The file of a sheet that is not there any more stays, but is no longer
 /// listed.
@@ -301,9 +337,13 @@ pub fn save_schematic(
         let message = "cannot save: something is on no sheet of the schematic";
         return Err(Problem::new(file.manifest_path(), message));
     }
-    let mut documents = file.manifest().documents.clone();
-    let is_other_list = list_sheets(&mut documents, schematic);
-    for (sheet, name) in schematic.sheets.iter().zip(sheet_files(&documents)) {
+    let mut manifest = file.manifest().clone();
+    let is_other_list = list_schematic(&mut manifest, schematic);
+    for (sheet, name) in schematic
+        .sheets
+        .iter()
+        .zip(sheet_files(&manifest.documents))
+    {
         let path = file.root().join(name);
         let wrong = |error: String| Problem::new(&path, error);
         let text =
@@ -324,7 +364,7 @@ pub fn save_schematic(
         return Ok(());
     }
     // Written last, so that it never names a sheet that is missing.
-    file.manifest_mut().documents = documents;
+    *file.manifest_mut() = manifest;
     save_prj(file).map_err(|error| Problem::new(file.manifest_path(), error.to_string()))
 }
 

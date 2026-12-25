@@ -149,3 +149,44 @@ fn a_drawing_cannot_be_nothing() {
         assert!(error.contains(says), "{wrong}: {error}");
     }
 }
+
+#[test]
+fn says_what_is_built_in_variants() {
+    let text = format!(
+        "(schematic\n  (format 1)\n  \
+         (symbol \"{ID1}\" :ref \"R1\" :value \"1k\" :at 0mm 0mm :turn 90deg :fit no\n    \
+         (variant \"Lite\" :fit yes)\n    \
+         (variant \"Pro\" :value \"10k\" :lib \"basic/R\"))\n  \
+         (block \"{ID2}\" :sheet \"a.nva_sch\" :at 0mm 0mm :size 5mm 5mm\n    \
+         (variant \"Lite\" :fit no)))\n"
+    );
+    let schematic = parse_sch_str(&text).unwrap();
+    let built = &schematic.symbols[&id(ID1)].build;
+    assert!(built.is_left_out);
+    assert_eq!(built.variants["Lite"].is_fitted, Some(true));
+    assert_eq!(built.variants["Pro"].value.as_deref(), Some("10k"));
+    assert_eq!(built.variants["Pro"].lib.as_deref(), Some("basic/R"));
+    let block = &schematic.blocks[&id(ID2)].build;
+    assert!(!block.is_left_out);
+    assert!(block.is_left_out_in(Some("Lite")));
+    assert_eq!(serialize_sch(&schematic).unwrap(), text);
+
+    for (old, new, expected) in [
+        (":fit yes", ":fit maybe", "`yes` or `no`"),
+        (":fit no\n", ":fit yes\n", "only ever `no`"),
+        (" :fit yes", "", "nothing is different in the variant"),
+        ("\"Lite\" :fit yes", "\"Pro\" :fit yes", "is there twice"),
+        ("\"Lite\" :fit yes", "\"\" :fit yes", "must not be empty"),
+        (
+            "(variant \"Lite\" :fit no)",
+            "(variant \"Lite\" :value \"1\")",
+            "unexpected",
+        ),
+    ] {
+        assert!(text.contains(old), "{old}");
+        let error = parse_sch_str(&text.replace(old, new))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(expected), "{new}: {error}");
+    }
+}

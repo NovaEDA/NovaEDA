@@ -2013,3 +2013,52 @@ fn a_long_pad_number_is_not_copied_without_end() {
     let path = dir.write("a.kicad_pcb", &board("1", 3000));
     assert!(import_design(&path).is_ok());
 }
+
+#[test]
+fn takes_over_what_is_not_fitted() {
+    let dir = TempDir::new();
+    let instance = "(instances (project \"a\" (path \"/00000000-0000-0000-0000-000000000001\" (reference \"R2\") (unit 1) \
+                    (variant (name \"Lite\") (dnp yes)) \
+                    (variant (name \"Pro\") (dnp no) (field (name \"Value\") (value \"10k\")) \
+                    (field (name \"Footprint\") (value \"X\"))))))";
+    let text = sheet(
+        &(symbol("R", "R1", "1k", "0 0 0", "(dnp yes)")
+            + &symbol("R", "R2", "2k", "10 0 0", instance)
+            + "(sheet (at 50 50) (size 20 20) (dnp yes) \
+               (property \"Sheetname\" \"In\") (property \"Sheetfile\" \"in.kicad_sch\"))"),
+    );
+    dir.write("in.kicad_sch", &sheet(""));
+    dir.write(
+        "a.kicad_pro",
+        "{\"schematic\": {\"variants\": [{\"name\": \"Pro\", \"description\": \"All\"}]}}",
+    );
+    let design = import_design(dir.write("a.kicad_sch", &text)).unwrap();
+    let schematic = &design.project.schematic;
+    let of = |reference: &str| {
+        let mut symbols = schematic.symbols.values();
+        let symbol = symbols.find(|symbol| symbol.reference == reference);
+        symbol.unwrap().build.clone()
+    };
+    assert!(of("R1").is_left_out);
+    let second = of("R2");
+    assert!(!second.is_left_out);
+    assert!(second.is_left_out_in(Some("Lite")));
+    assert!(!second.is_left_out_in(Some("Pro")));
+    assert_eq!(second.variants["Pro"].value.as_deref(), Some("10k"));
+    let variants = schematic.variants.iter();
+    let variants: Vec<_> = variants
+        .map(|variant| (variant.name.as_str(), variant.about.as_str()))
+        .collect();
+    assert_eq!(variants, [("Pro", "All"), ("Lite", "")]);
+    assert!(
+        schematic
+            .blocks
+            .values()
+            .all(|block| block.build.is_left_out)
+    );
+    assert!(
+        design.notes.iter().any(|note| note.contains("footprint")),
+        "{:?}",
+        design.notes
+    );
+}

@@ -3,15 +3,34 @@
 //! Since KiCad 6 it is in the `.kicad_pro` file of the project, and before
 //! that it was in the board.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use nova_core::{NetClass, Rules};
+use nova_core::{NetClass, Rules, Variant};
 use serde_json::Value;
 
 use super::names::board_net_name;
 use super::{children, find, word};
 use crate::import::build::{Room, clean, length};
 use crate::parser::sexpr::{Node, ParseError};
+
+/// Puts the variants that a `.kicad_pro` file lists in front of those that were
+/// only found in the schematic.
+pub(super) fn list_variants(text: &str, variants: &mut Vec<Variant>) {
+    let project: Value = serde_json::from_str(text).unwrap_or_default();
+    let listed = project["schematic"]["variants"].as_array();
+    let mut names = HashSet::new();
+    let listed = listed.into_iter().flatten().filter_map(|variant| {
+        let name = variant.as_str().or_else(|| variant["name"].as_str());
+        let name = clean(name?);
+        let about = clean(variant["description"].as_str().unwrap_or_default());
+        let is_new = !name.is_empty() && names.insert(name.clone());
+        is_new.then_some(Variant { name, about })
+    });
+    let mut all: Vec<Variant> = listed.collect();
+    variants.retain(|variant| !names.contains(&variant.name));
+    all.append(variants);
+    *variants = all;
+}
 
 /// Reads the text of a `.kicad_pro` file. Returns `None` if it says nothing
 /// about them. The error says that they are too large for `room`.

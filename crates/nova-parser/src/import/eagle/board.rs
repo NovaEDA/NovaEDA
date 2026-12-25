@@ -25,6 +25,7 @@ pub(super) fn read(
     board: &mut Board,
     footprints: &mut Footprints,
     notes: &mut Notes,
+    is_alone: bool,
 ) -> Result<(), Wrong> {
     let design = DesignRules::new(node);
     rules::read(node, &design, &mut board.rules)?;
@@ -46,6 +47,7 @@ pub(super) fn read(
         notes,
         ids: Ids::default(),
         parts: HashMap::new(),
+        is_alone,
     };
     let mut edges: Vec<Curve> = Vec::new();
     for node in children(node, "plain").flat_map(|plain| plain.children()) {
@@ -71,6 +73,8 @@ struct Reader<'a, 'b> {
     ids: Ids,
     /// The parts by the names of their elements.
     parts: HashMap<&'a str, Id>,
+    /// Whether there is no schematic.
+    is_alone: bool,
 }
 
 /// The numbers of the layers of copper from the front to the back.
@@ -219,7 +223,7 @@ impl<'a> Reader<'a, '_> {
                 .transpose()?;
             text.flatten().as_ref().map(caption)
         };
-        if node.attribute("populate") == Some("no") {
+        if self.is_alone && node.attribute("populate") == Some("no") {
             self.notes.say(NOT_FITTED);
         }
         let id = self.ids.take(None);

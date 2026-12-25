@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use nova_core::{
-    Entry, FIRST_SHEET, Group, Id, Label, LabelKind, PlacedSymbol, Point, Project, Schematic,
-    Shape, Sheet, SymbolInfo, SymbolLibrary, nets,
+    Build, Entry, FIRST_SHEET, Group, Id, Label, LabelKind, PlacedSymbol, Point, Project,
+    Schematic, Shape, Sheet, SymbolInfo, SymbolLibrary, nets,
 };
 
 use super::page::{NewLabel, Page, Place, Reach, Unit};
@@ -25,6 +25,8 @@ pub(crate) struct Part {
     pub(crate) footprint: Option<String>,
     /// What it is called where other blocks lead to it, with their IDs.
     pub(crate) copies: Vec<(Vec<Id>, String)>,
+    /// Whether it is fitted, and what is different in variants.
+    pub(crate) build: Build,
 }
 
 /// A position in the drawing of a symbol of another program, in millimeters
@@ -219,6 +221,7 @@ pub(super) fn lay_out(
             at: place.at,
             turn: place.turn,
             flip: place.flip,
+            build: part.build,
         };
         schematic.symbols.insert(part.id, symbol);
     }

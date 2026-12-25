@@ -6,7 +6,8 @@
 use std::collections::{HashMap, HashSet};
 
 use nova_core::{
-    FIRST_SHEET, Groups, Id, Ink, InkShape, LabelKind, Point, Project, Shape, Wire, nets,
+    Build, FIRST_SHEET, Groups, Id, Ink, InkShape, LabelKind, Point, Project, Shape, Variant,
+    Variation, Wire, nets,
 };
 
 use super::library::{Device, Gate, Libraries, Role, about};
@@ -80,7 +81,17 @@ pub(super) fn read(
     }
     (reader.name_nets()).map_err(|why| Wrong::new(node, why))?;
     reader.connect_supplies()?;
-    (reader.finish(project)).map_err(|why| Wrong::new(node, why))
+    (reader.finish(project)).map_err(|why| Wrong::new(node, why))?;
+    let mut names = HashSet::new();
+    let variants = members(node, "variantdefs", "variantdef")
+        .filter_map(|variant| Some(clean(variant.attribute("name")?)))
+        .filter(|name| !name.is_empty() && names.insert(name.clone()))
+        .map(|name| Variant {
+            name,
+            about: String::new(),
+        });
+    project.schematic.variants = variants.collect();
+    Ok(())
 }
 
 struct Reader<'a, 'r> {
@@ -221,6 +232,16 @@ impl<'a> Reader<'a, '_> {
                 }
                 None => None,
             };
+            let variants = children(node, "variant").filter_map(|variant| {
+                let variation = Variation {
+                    is_fitted: (variant.attribute("populate") == Some("no")).then_some(false),
+                    value: variant.attribute("value").map(clean),
+                    lib: None,
+                };
+                let name = clean(variant.attribute("name")?);
+                (!name.is_empty() && !variation.is_empty()).then_some((name, variation))
+            });
+            let variants = variants.collect();
             self.parts.push(Part {
                 id: self.ids.take(None),
                 group: clean(text(node, "library")?),
@@ -229,6 +250,10 @@ impl<'a> Reader<'a, '_> {
                 value: std::mem::take(&mut device.value),
                 footprint,
                 copies: Vec::new(),
+                build: Build {
+                    is_left_out: false,
+                    variants,
+                },
             });
             Some(self.parts.len() - 1)
         };

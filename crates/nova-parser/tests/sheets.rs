@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nova_core::{FIRST_SHEET, Id, Label, LabelKind, NoConnect, Point, Schematic, Sheet};
+use nova_core::{FIRST_SHEET, Id, Label, LabelKind, NoConnect, Point, Schematic, Sheet, Variant};
 use nova_parser::parser::prj_parser::create_prj;
 use nova_parser::parser::project::{OpenError, join_sheets, open_project, save_schematic};
 use nova_parser::parser::sch_parser::{parse_sch_str, serialize_sch, serialize_sheet};
@@ -241,4 +241,41 @@ fn nothing_is_written_through_a_link_out_of_the_project() {
         "{error}"
     );
     assert_eq!(other.read("power.nva_sch"), text);
+}
+
+#[test]
+fn the_project_file_lists_the_variants() {
+    let dir = TempDir::project();
+    let before = dir.read("blink.nva_prj");
+    let mut opened = open_project(&dir.0).unwrap();
+    let mut schematic = opened.project.schematic.clone();
+    assert!(schematic.variants.is_empty());
+    let variant = |name: &str, about: &str| Variant {
+        name: name.into(),
+        about: about.into(),
+    };
+    schematic.variants = vec![variant("Pro", ""), variant("Lite", "Without the radio")];
+    save_schematic(&mut opened.file, &schematic).unwrap();
+    let text = dir.read("blink.nva_prj");
+    assert!(
+        text.contains("[[variants]]\nname = \"Lite\"\ndescription = \"Without the radio\"\n"),
+        "{text}"
+    );
+    assert_eq!(open_project(&dir.0).unwrap().project.schematic, schematic);
+
+    let twice = text.replace("\"Lite\"", "\"Pro\"");
+    dir.write("blink.nva_prj", &twice);
+    let found = problems(&dir.0);
+    assert!(
+        found[0].contains("two variants are called \"Pro\""),
+        "{found:?}"
+    );
+    dir.write("blink.nva_prj", &text.replace("\"Lite\"", "\" \""));
+    let found = problems(&dir.0);
+    assert!(found[0].contains("a variant needs a name"), "{found:?}");
+
+    dir.write("blink.nva_prj", &text);
+    schematic.variants.clear();
+    save_schematic(&mut opened.file, &schematic).unwrap();
+    assert_eq!(dir.read("blink.nva_prj"), before);
 }

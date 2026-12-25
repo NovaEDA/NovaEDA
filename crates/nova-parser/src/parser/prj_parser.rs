@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use semver::{Version, VersionReq};
@@ -85,6 +85,10 @@ pub struct ProjectManifest {
     pub documents: ProjectDocuments,
     /// The folders searched for symbols, footprints and 3D models.
     pub libraries: ProjectLibraries,
+
+    /// The versions of the design that are built with other parts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<ProjectVariant>,
 
     /// External libraries the project needs, keyed by name.
     #[serde(default)]
@@ -217,6 +221,21 @@ pub struct ProjectLibraries {
     pub footprints: Vec<PathBuf>,
     /// Folders that contain 3D models.
     pub models: Vec<PathBuf>,
+}
+
+/// One of the `[[variants]]`: a version of the design in which some parts are
+/// others or left out. Which ones they are is in the schematic.
+///
+/// # Errors
+///
+/// Deserializing returns an error if `name` is missing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectVariant {
+    /// What it is called, such as `Lite`.
+    pub name: String,
+    /// What it is for. Empty if omitted.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
 }
 
 /// One entry of the `[dependencies]` table.
@@ -440,6 +459,7 @@ pub fn parse_prj_str(text: &str) -> Result<ProjectManifest, ProjectError> {
 ///   - the project name cannot be used as a file name,
 ///   - a document is not a relative path inside the project folder, or does
 ///     not end in `.nva_sch` (schematics) or `.nva_pcb` (board), or
+///   - a variant has no name, or that of another one, or
 ///   - a dependency table has no `version`, `path` or `git`, has both `path`
 ///     and `git`, has more than one of `branch`, `tag` and `rev`, or has one
 ///     of them without `git`.
@@ -453,6 +473,16 @@ pub fn validate_prj(manifest: &ProjectManifest) -> Result<(), ProjectError> {
         check_document(path, "nva_sch")?;
     }
     check_document(&documents.board, "nva_pcb")?;
+
+    let mut names = HashSet::new();
+    for ProjectVariant { name, .. } in &manifest.variants {
+        if name.trim().is_empty() {
+            return Err(invalid("a variant needs a name"));
+        }
+        if !names.insert(name) {
+            return Err(invalid(format!("two variants are called {name:?}")));
+        }
+    }
 
     for (name, dependency) in &manifest.dependencies {
         let Dependency::Detailed(detail) = dependency else {
@@ -576,6 +606,7 @@ pub fn create_prj(root: impl AsRef<Path>, name: &str) -> Result<Project, Project
             footprints: vec!["lib/".into()],
             models: vec!["lib/".into()],
         },
+        variants: Vec::new(),
         dependencies: BTreeMap::new(),
         plugins: BTreeMap::new(),
         extensions: BTreeMap::new(),

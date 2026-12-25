@@ -73,6 +73,10 @@ pub(super) fn import(file: &Path) -> Result<ImportedDesign, ImportError> {
             let path = parts.get(id);
             part.symbol = path.and_then(|path| symbols.get(path)).copied();
         }
+        let settings = file.with_extension("kicad_pro");
+        if settings.is_file() {
+            rules::list_variants(&read(&settings)?, &mut project.schematic.variants);
+        }
         link_by_reference(&mut project);
         footprints.follow_board(&mut project);
     }

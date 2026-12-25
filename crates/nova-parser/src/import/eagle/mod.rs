@@ -45,7 +45,14 @@ pub(super) fn import(file: &Path) -> Result<ImportedDesign, ImportError> {
     let mut footprints = Footprints::default();
     if board.is_file() {
         with_drawing(board, "board", |node| {
-            board::read(node, &mut project.board, &mut footprints, &mut notes)
+            let is_alone = !sheet.is_file();
+            board::read(
+                node,
+                &mut project.board,
+                &mut footprints,
+                &mut notes,
+                is_alone,
+            )
         })?;
     }
     if sheet.is_file() {

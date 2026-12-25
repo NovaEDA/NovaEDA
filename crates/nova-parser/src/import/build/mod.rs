@@ -58,6 +58,10 @@ pub(super) const MASK_DRAWING: Loss = (
 );
 pub(super) const PICTURE: Loss = ("picture", "a Nova design has only lines and texts");
 pub(super) const FRAME: Loss = ("frame", "Nova draws none around a sheet");
+pub(super) const VARIANT_FOOTPRINT: Loss = (
+    "footprint of a variant",
+    "the board is the same for all variants",
+);
 pub(super) const ARROW: Loss = ("arrow", "a Nova board has only dimensions");
 
 pub(super) const FLAG: Loss = (
@@ -65,9 +69,9 @@ pub(super) const FLAG: Loss = (
     "it says that a net has a supply, but its sheet is used several times, each with another net",
 );
 
-/// Said if a part has a mark that it is not to be fitted.
+/// Said if a part of a board without a schematic is not to be fitted.
 pub(super) const NOT_FITTED: &str =
-    "some parts are marked as not to be fitted; Nova has no such mark";
+    "some parts are marked as not to be fitted, which in Nova only a schematic can say";
 
 /// How many bytes may still be copied from one place of a file to many.
 ///

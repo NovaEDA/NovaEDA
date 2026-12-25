@@ -440,6 +440,7 @@ fn takes_over_a_board() {
             at: part.at,
             turn: part.turn,
             flip: false,
+            build: Default::default(),
         };
         place.place(Point { x, y: land.y }).unwrap()
     };
@@ -1015,4 +1016,33 @@ fn a_package_is_there_once_whatever_its_users_call_its_library() {
     let design = import_design(dir.0.join("a.brd")).unwrap();
     assert_eq!(design.project.board.parts.len(), 50);
     assert_eq!(design.project.libraries.footprints.len(), 1);
+}
+
+#[test]
+fn takes_over_the_variants_of_the_parts() {
+    let dir = TempDir::new();
+    let variants = r#"<variant name="Lite" populate="no"/><variant name="Pro" value="10k"/>"#;
+    let parts = resistor("R1") + &resistor("R2").replacen("/>", &format!(">{variants}</part>"), 1);
+    let sheet = instance("R1", "G$1", 0.0, 0.0, "R0") + &instance("R2", "G$1", 20.0, 0.0, "R0");
+    let text = schematic(&parts, &[(&sheet, "")]);
+    let defined = r#"<variantdefs><variantdef name="Lite"/><variantdef name="Pro" current="yes"/></variantdefs>"#;
+    let text = text.replacen("<parts>", &format!("{defined}<parts>"), 1);
+    assert!(text.contains(defined), "{text}");
+    dir.write("a.sch", text);
+    let design = dir.import("a.sch");
+    let schematic = &design.project.schematic;
+    let names = schematic
+        .variants
+        .iter()
+        .map(|variant| variant.name.as_str());
+    assert_eq!(names.collect::<Vec<_>>(), ["Lite", "Pro"]);
+    let of = |reference: &str| {
+        let mut symbols = schematic.symbols.values();
+        let symbol = symbols.find(|symbol| symbol.reference == reference);
+        symbol.unwrap().build.clone()
+    };
+    assert_eq!(of("R1"), Default::default());
+    assert!(of("R2").is_left_out_in(Some("Lite")));
+    assert!(!of("R2").is_left_out_in(Some("Pro")));
+    assert_eq!(of("R2").variants["Pro"].value.as_deref(), Some("10k"));
 }

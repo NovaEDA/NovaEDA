@@ -26,6 +26,11 @@
 //! symbol has when it is reached through the block, with the IDs of the blocks
 //! inside that lead there and of the symbol.
 //!
+//! What is not put on the board has `:fit no`. In a symbol or a block, a
+//! `variant` says what is different in one of the variants of the design, which
+//! the project file lists: `(variant "Lite" :fit no)`, and for a symbol also
+//! `:value "…"` and `:lib "…"`.
+//!
 //! A drawing is a text or a figure for the reader. It is written as on a board,
 //! but its `:width` can be left out, for a line like the others.
 //!
@@ -50,8 +55,8 @@ use crate::parser::sexpr::{self, FileError, Form, Node, ParseError, check_writte
 use crate::utils::fs::write_replacing;
 
 pub use nova_core::{
-    Block, BlockPin, FIRST_SHEET, Label, LabelKind, NoConnect, PlacedSymbol, Schematic, Sheet,
-    Size, Sketch, Wire,
+    Block, BlockPin, Build, FIRST_SHEET, Label, LabelKind, NoConnect, PlacedSymbol, Schematic,
+    Sheet, Size, Sketch, Variation, Wire,
 };
 
 /// The words for the kinds of labels.
@@ -141,6 +146,8 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
                     Some([word]) => return Err(word.error("`:flip` is only ever `yes`").into()),
                     None => false,
                 };
+                let turn = turn.as_angle()?;
+                let is_left_out = left_out(&mut item)?;
                 let symbol = PlacedSymbol {
                     sheet: FIRST_SHEET,
                     lib,
@@ -148,10 +155,12 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
                     value,
                     footprint,
                     at,
-                    turn: turn.as_angle()?,
+                    turn,
                     flip,
+                    build: read_build(is_left_out, item.finish()?, true)?,
                 };
                 schematic.symbols.insert(id, symbol);
+                continue;
             }
             "wire" | "bus" => {
                 let wire = Wire {
@@ -215,6 +224,88 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
     Ok(schematic)
 }
 
+/// Reads `:fit no`, if it is there.
+fn left_out(item: &mut Form) -> Result<bool, ParseError> {
+    match item.optional::<1>(":fit")? {
+        Some([word]) if word.as_atom()? == "no" => Ok(true),
+        Some([word]) => Err(word.error("`:fit` is only ever `no` here")),
+        None => Ok(false),
+    }
+}
+
+/// Reads what is different in variants. Only a part can have another value or
+/// be another one.
+fn read_build<'a>(
+    is_left_out: bool,
+    variants: impl IntoIterator<Item = &'a Node<'a>>,
+    is_part: bool,
+) -> Result<Build, ParseError> {
+    let mut build = Build {
+        is_left_out,
+        ..Build::default()
+    };
+    for node in variants {
+        let mut item = Form::new(node)?;
+        if item.name() != "variant" {
+            return Err(node.error(format!("unknown entry `{}`", item.name())));
+        }
+        let name_node = item.value("the name of the variant")?;
+        let name = name_node.as_string()?;
+        if name.is_empty() {
+            return Err(name_node.error("the name of a variant must not be empty"));
+        }
+        let is_fitted = match item.optional::<1>(":fit")? {
+            Some([word]) => match word.as_atom()? {
+                "yes" => Some(true),
+                "no" => Some(false),
+                _ => return Err(word.error("`:fit` is `yes` or `no`")),
+            },
+            None => None,
+        };
+        let mut variation = Variation {
+            is_fitted,
+            ..Variation::default()
+        };
+        if is_part {
+            variation.value = item.optional_string(":value")?;
+            variation.lib = item.optional_string(":lib")?;
+        }
+        item.end()?;
+        if variation.is_empty() {
+            return Err(node.error("nothing is different in the variant"));
+        }
+        if build.variants.insert(name, variation).is_some() {
+            return Err(name_node.error("this variant is there twice"));
+        }
+    }
+    Ok(build)
+}
+
+/// Writes what [`left_out`] reads.
+fn left_out_parts(build: &Build) -> Vec<Node<'static>> {
+    match build.is_left_out {
+        true => vec![Node::atom(":fit"), Node::atom("no")],
+        false => Vec::new(),
+    }
+}
+
+/// Writes what [`read_build`] reads.
+fn variant_nodes(build: &Build) -> impl Iterator<Item = Node<'_>> {
+    build.variants.iter().map(|(name, variation)| {
+        let mut parts = vec![Node::string(name)];
+        if let Some(is_fitted) = variation.is_fitted {
+            let word = if is_fitted { "yes" } else { "no" };
+            parts.extend([Node::atom(":fit"), Node::atom(word)]);
+        }
+        for (label, text) in [(":value", &variation.value), (":lib", &variation.lib)] {
+            if let Some(text) = text {
+                parts.extend([Node::atom(label), Node::string(text)]);
+            }
+        }
+        Node::list("variant", parts)
+    })
+}
+
 /// Reads a block after its ID.
 fn read_block(mut item: Form) -> Result<Block, ParseError> {
     let not_empty = |node: &Node, what: &str| match node.as_string()? {
@@ -234,10 +325,17 @@ fn read_block(mut item: Form) -> Result<Block, ParseError> {
         },
         pins: Vec::new(),
         references: Default::default(),
+        build: Default::default(),
     };
+    let is_left_out = left_out(&mut item)?;
+    let mut variants = Vec::new();
     for node in item.finish()? {
         let mut item = Form::new(node)?;
         match item.name() {
+            "variant" => {
+                variants.push(node);
+                continue;
+            }
             "pin" => {
                 let name = not_empty(item.value("a name")?, "the name of a pin")?;
                 let at = item.point(":at")?;
@@ -258,6 +356,7 @@ fn read_block(mut item: Form) -> Result<Block, ParseError> {
         }
         item.end()?;
     }
+    block.build = read_build(is_left_out, variants, false)?;
     Ok(block)
 }
 
@@ -338,6 +437,8 @@ fn symbol_node<'a>(id: &Uuid, symbol: &'a PlacedSymbol) -> Node<'a> {
     if symbol.flip {
         parts.extend([Node::atom(":flip"), Node::atom("yes")]);
     }
+    parts.extend(left_out_parts(&symbol.build));
+    parts.extend(variant_nodes(&symbol.build));
     Node::list("symbol", parts)
 }
 
@@ -385,6 +486,7 @@ fn block_node<'a>(id: &Uuid, block: &'a Block) -> Node<'a> {
         Node::length(width),
         Node::length(height),
     ]);
+    parts.extend(left_out_parts(&block.build));
     parts.extend(block.pins.iter().map(|pin| {
         let [label, x, y] = Node::point(":at", pin.at);
         Node::list("pin", [Node::string(&pin.name), label, x, y])
@@ -393,6 +495,7 @@ fn block_node<'a>(id: &Uuid, block: &'a Block) -> Node<'a> {
         let path = path.iter().map(|id| Node::string(id.to_string()));
         Node::list("ref", [Node::string(reference)].into_iter().chain(path))
     }));
+    parts.extend(variant_nodes(&block.build));
     Node::list("block", parts)
 }
 
