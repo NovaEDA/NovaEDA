@@ -1,5 +1,7 @@
 //! What the copper and the holes of a board have to keep to.
 
+use std::ops::RangeInclusive;
+
 use super::CustomRule;
 
 /// The rules of a board. Everything is in nanometers.
@@ -122,6 +124,42 @@ pub struct Making {
     pub paste: i64,
     /// Whether vias are left out of the solder mask, which else covers them.
     pub open_vias: bool,
+    /// Where tracks get wider.
+    pub teardrops: Teardrops,
+}
+
+/// Copper that makes tracks wider where they come out of a land or a via, so
+/// that they hold better. It is made where there is room for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Teardrops {
+    /// Whether lands have it.
+    pub pads: bool,
+    /// Whether vias have it.
+    pub vias: bool,
+    /// How far it goes out, in percent of how wide the land or the via is
+    /// where it is narrow.
+    pub length: u32,
+    /// How wide it is there, in percent of the same.
+    pub width: u32,
+}
+
+impl Teardrops {
+    /// The lengths there can be.
+    pub const LENGTHS: RangeInclusive<u32> = 1..=400;
+
+    /// The widths there can be.
+    pub const WIDTHS: RangeInclusive<u32> = 1..=100;
+}
+
+impl Default for Teardrops {
+    fn default() -> Self {
+        Teardrops {
+            pads: false,
+            vias: false,
+            length: 50,
+            width: 90,
+        }
+    }
 }
 
 impl Default for Making {
@@ -130,6 +168,7 @@ impl Default for Making {
             thickness: 1_600_000,
             paste: 0,
             open_vias: false,
+            teardrops: Teardrops::default(),
         }
     }
 }

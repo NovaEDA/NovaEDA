@@ -7,7 +7,7 @@ use crate::units::{Point, format_deg, format_mm};
 use crate::{
     Barred, Block, BlockPin, Board, Caption, Contour, CustomRule, Dimension, Drawing, Hole, Ink,
     InkShape, Joint, Keepout, Label, LabelKind, NoConnect, Part, PlacedSymbol, Plane, Rules, Sheet,
-    Side, Size, Sketch, Track, Via, Wire, Zone,
+    Side, Size, Sketch, Teardrops, Track, Via, Wire, Zone,
 };
 
 /// The name of a property and its value, if it has one.
@@ -395,6 +395,17 @@ impl Compared for Setup {
         let making = &self.rules.making;
         let vias = if making.open_vias { "open" } else { "covered" };
         let length = |length| Some(format_mm(length));
+        let on = [
+            (making.teardrops.pads, "pads"),
+            (making.teardrops.vias, "vias"),
+        ];
+        let on: Vec<&str> = (on.into_iter().filter(|(is_on, _)| *is_on))
+            .map(|(_, name)| name)
+            .collect();
+        let drops = (!on.is_empty()).then(|| {
+            let Teardrops { length, width, .. } = making.teardrops;
+            format!("{} {length}% {width}%", on.join(" "))
+        });
         let classes = self.rules.classes.iter().map(|class| {
             let (nets, sizes) = (class.nets.join(" "), &class.sizes);
             let [clearance, width] = [sizes.clearance, sizes.width].map(format_mm);
@@ -423,6 +434,7 @@ impl Compared for Setup {
             ("mask", length(limits.mask)),
             ("thickness", length(making.thickness)),
             ("paste", length(making.paste)),
+            ("teardrops", drops),
             ("vias", Some(vias.to_string())),
         ]
     }

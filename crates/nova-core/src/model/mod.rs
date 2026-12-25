@@ -13,7 +13,7 @@ pub use board::{
 pub use custom::{CustomRule, Kind, Quantity, Span, Thing, Which};
 pub use dimension::{Dimension, Measure};
 pub use project::{Libraries, Project};
-pub use rules::{Limits, Making, NetClass, Rules, Sizes, is_name_like};
+pub use rules::{Limits, Making, NetClass, Rules, Sizes, Teardrops, is_name_like};
 pub(crate) use schematic::hashed_id;
 pub use schematic::{
     Block, BlockPin, FIRST_SHEET, Label, LabelKind, NoConnect, PlacedSymbol, Schematic, Sheet,

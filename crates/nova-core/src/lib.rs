@@ -65,7 +65,7 @@ pub use model::{
     Barred, Block, BlockPin, Board, Caption, CustomRule, Dimension, Drawing, FIRST_SHEET, Joint,
     Keepout, Kind, Label, LabelKind, Layer, Libraries, Limits, Making, Measure, NetClass,
     NoConnect, Part, PlacedSymbol, Plane, Project, Quantity, Rules, Schematic, Sheet, Side, Sizes,
-    Sketch, Span, Thing, Track, Via, Which, Wire, Zone, is_name_like,
+    Sketch, Span, Teardrops, Thing, Track, Via, Which, Wire, Zone, is_name_like,
 };
 pub use nets::{Net, NetPin, nets, nets_of};
 pub use pairs::{pair_of, pairs};
