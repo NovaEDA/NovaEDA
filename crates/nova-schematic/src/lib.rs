@@ -18,7 +18,7 @@ mod symbol;
 mod tool;
 
 pub use draw::{Anchor, Drawing, Figure, Item, Layer, draw, symbol_items};
-pub use editor::{EditError, Editor, GRID, PinStep};
+pub use editor::{EditError, Editor, GRID, PinStep, SIMULATIONS_STEP};
 pub use highlight::Highlight;
 pub use nova_core::snap;
 pub use pdf::{TooLarge, to_pdf};
