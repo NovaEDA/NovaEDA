@@ -152,7 +152,7 @@ pub struct Picture {
 }
 
 /// The parts of a board: their references and footprints.
-type Parts<'p> = HashMap<Id, (&'p str, Option<&'p Footprint>)>;
+pub(super) type Parts<'p> = HashMap<Id, (&'p str, Option<&'p Footprint>)>;
 
 /// All pictures of a board, in the order that a factory lists them.
 pub(super) fn pictures(

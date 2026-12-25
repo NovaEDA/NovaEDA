@@ -11,3 +11,4 @@ thiserror = "2.0.22"
 
 [dev-dependencies]
 nova-parser = { path = "../nova-parser" }
+roxmltree = "0.21.3"

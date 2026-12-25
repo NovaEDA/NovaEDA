@@ -1,20 +1,26 @@
 //! What a board is made from: pictures of its layers, places to drill, and the
 //! files that say both to a factory.
 
+mod assembly;
 mod drill;
 mod gerber;
+mod ipc2581;
 mod pack;
 mod picture;
 mod read;
+mod stamp;
 mod tables;
 
 use std::collections::{BTreeMap, HashMap};
+use std::time::SystemTime;
 
-use nova_core::{Footprint, Id, InkShape, Layer, Plane, Point, Project, Side};
+use nova_core::{Footprint, InkShape, Layer, Plane, Point, Project, Side};
 
 use crate::copper::Metal;
 use crate::letters::unknown_letters;
 use crate::{Bore, Island, Owner, fill};
+
+use picture::Parts;
 
 pub use pack::{PackError, pack, unpack};
 pub use picture::{Form, Picture, Piece, Role, Sheet};
@@ -63,7 +69,7 @@ pub struct Fabrication<'p> {
     /// How many layers of copper there are.
     layers: usize,
     /// The reference and the footprint of each part.
-    parts: HashMap<Id, (&'p str, Option<&'p Footprint>)>,
+    parts: Parts<'p>,
 }
 
 impl<'p> Fabrication<'p> {
@@ -164,6 +170,12 @@ impl<'p> Fabrication<'p> {
     /// The Excellon file of what is drilled at once.
     pub fn drill(&self, drilling: &Drilling) -> String {
         drill::drill(self, drilling)
+    }
+
+    /// All of the board in one file, in the format IPC-2581 (revision C). It
+    /// has to say when it was made.
+    pub fn ipc2581(&self, name: &str, made: SystemTime) -> String {
+        ipc2581::ipc2581(self, name, made)
     }
 
     /// What there can be files about, in the order in which they are made.
@@ -300,6 +312,28 @@ fn layer_number(layer: Layer, layers: usize) -> usize {
     }
 }
 
+/// The year, the month, the day, the hour, the minute and the second of a time
+/// in Greenwich. All before 1970 is the start of that.
+fn civil_time(time: SystemTime) -> [u64; 6] {
+    let seconds = time.duration_since(SystemTime::UNIX_EPOCH);
+    let seconds = seconds.map_or(0, |since| since.as_secs());
+    let (days, rest) = (seconds / 86_400, seconds % 86_400);
+    // Counted from the first of March of the year zero, so that the day that
+    // only some years have is the last one of them. Every 400 years are alike.
+    let days = days + 719_468;
+    let (ages, day) = (days / 146_097, days % 146_097);
+    let year = (day - day / 1_460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let day = day - (153 * month + 2) / 5 + 1;
+    let (year, month) = match month < 10 {
+        true => (year, month + 3),
+        false => (year + 1, month - 9),
+    };
+    let year = 400 * ages + year;
+    [year, month, day, rest / 3_600, rest / 60 % 60, rest % 60]
+}
+
 /// A length in millimeters without its unit, with at least so many places.
 fn decimal(length: i64, least: usize) -> String {
     let sign = if length < 0 { "-" } else { "" };
@@ -358,6 +392,20 @@ mod tests {
                 assert_eq!(is_inside(at(x, y), &far), wanted, "{x} {y}");
             }
         }
+    }
+
+    #[test]
+    fn days_are_counted_as_in_the_calendar() {
+        let of = |seconds| {
+            let since = std::time::Duration::from_secs(seconds);
+            civil_time(SystemTime::UNIX_EPOCH + since)
+        };
+        assert_eq!(of(0), [1970, 1, 1, 0, 0, 0]);
+        assert_eq!(of(951_782_400), [2000, 2, 29, 0, 0, 0]);
+        assert_eq!(of(951_868_799), [2000, 2, 29, 23, 59, 59]);
+        assert_eq!(of(951_868_800), [2000, 3, 1, 0, 0, 0]);
+        assert_eq!(of(1_798_761_599), [2026, 12, 31, 23, 59, 59]);
+        assert_eq!(of(4_107_542_400), [2100, 3, 1, 0, 0, 0]);
     }
 
     #[test]
