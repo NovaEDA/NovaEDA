@@ -39,6 +39,13 @@ pub enum By {
 }
 
 impl Demand {
+    /// Whether less is enough for the other one, or as much but it may be
+    /// more.
+    fn is_stricter(&self, other: &Demand) -> bool {
+        let most = |demand: &Demand| demand.most.unwrap_or(i64::MAX);
+        (self.least, -most(self)) > (other.least, -most(other))
+    }
+
     /// What is enough for both.
     pub(crate) fn and(self, other: Demand) -> Demand {
         let mosts = self.most.into_iter().chain(other.most);
@@ -46,7 +53,7 @@ impl Demand {
             least: self.least.max(other.least),
             usual: self.usual.max(other.usual),
             most: mosts.min(),
-            rule: match other.least > self.least {
+            rule: match other.is_stricter(&self) {
                 true => other.rule,
                 false => self.rule,
             },
@@ -59,6 +66,9 @@ impl Demand {
 pub(crate) struct Case {
     /// The sizes for its net.
     sizes: Sizes,
+    /// The number of the pair that its net is of, and whether it is the
+    /// positive one.
+    pair: Option<(u32, bool)>,
     /// A bit for each custom rule that is for it.
     one: Vec<u64>,
     /// A bit for each custom rule that measures distances to it.
@@ -79,6 +89,15 @@ struct Named {
     around: Area,
 }
 
+/// Two nets that carry a signal together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Pair {
+    /// The name of the signal.
+    pub(crate) name: String,
+    /// The numbers of the positive one and of the other one.
+    pub(crate) nets: [u32; 2],
+}
+
 /// The rules of a board, ready to be asked.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Demands {
@@ -89,11 +108,26 @@ pub(crate) struct Demands {
     about: BTreeMap<Quantity, Vec<usize>>,
     /// Whether some of them are only for single pads.
     is_about_pads: bool,
+    pairs: Vec<Pair>,
+    /// The number of the pair of a net, and whether it is the positive one.
+    pair_of: HashMap<String, (u32, bool)>,
 }
 
 impl Demands {
-    pub(crate) fn new(board: &Board) -> Self {
+    /// The rules of a board that has these nets.
+    pub(crate) fn new(board: &Board, nets: &[&str]) -> Self {
         let rules = &board.rules;
+        let numbers: HashMap<&str, u32> = nets.iter().copied().zip(0..).collect();
+        let (mut pairs, mut pair_of) = (Vec::new(), HashMap::new());
+        for (name, [positive, negative]) in nova_core::pairs(nets.iter().copied()) {
+            let number = pairs.len() as u32;
+            pair_of.insert(positive.to_string(), (number, true));
+            pair_of.insert(negative.to_string(), (number, false));
+            pairs.push(Pair {
+                name,
+                nets: [positive, negative].map(|net| numbers[net]),
+            });
+        }
         let mut about: BTreeMap<Quantity, Vec<usize>> = BTreeMap::new();
         for (number, rule) in rules.custom.iter().enumerate() {
             for quantity in rule.values.keys() {
@@ -122,6 +156,8 @@ impl Demands {
             rules: rules.clone(),
             layers: board.copper().collect(),
             about,
+            pairs,
+            pair_of,
         }
     }
 
@@ -152,9 +188,21 @@ impl Demands {
         names.collect()
     }
 
+    /// The nets that carry a signal together.
+    pub(crate) fn pairs(&self) -> &[Pair] {
+        &self.pairs
+    }
+
+    /// The signal that a net carries together with another one.
+    fn signal(&self, net: Option<&str>) -> Option<&str> {
+        let (number, _) = self.pair_of.get(net?)?;
+        Some(&self.pairs[*number as usize].name)
+    }
+
     /// Finds out what the rules ask about something.
     fn case(&self, thing: &Thing, class: Option<&NetClass>) -> Case {
         let mut case = Case {
+            pair: thing.net.and_then(|net| self.pair_of.get(net).copied()),
             sizes: class.map_or(self.rules.defaults, |class| class.sizes),
             ..Case::default()
         };
@@ -184,6 +232,7 @@ impl Demands {
         let thing = Thing {
             kind,
             net,
+            pair: self.signal(net),
             class: class.map(|class| &*class.name),
             part: None,
             pad: None,
@@ -217,12 +266,17 @@ impl Demands {
         if quantity != Quantity::Clearance || demand.least <= self.least(quantity) {
             return By::Limits;
         }
+        let signals = nets.map(|net| self.signal(net));
+        let is_pair = signals[0].is_some() && signals[0] == signals[1];
         let classes = nets
             .into_iter()
             .flatten()
             .map(|net| self.rules.class_of(net));
         let mut classes = classes.flatten();
-        let class = classes.find(|class| class.sizes.clearance == demand.least);
+        let class = classes.find(|class| {
+            let sizes = &class.sizes;
+            sizes.clearance == demand.least || is_pair && sizes.gap_in_pair() == demand.least
+        });
         class.map_or(By::Defaults, |class| By::Class(class.name.clone()))
     }
 
@@ -235,10 +289,40 @@ impl Demands {
         layers: Layers,
     ) -> Demand {
         let usual = self.usual(quantity, one, Some(two));
-        self.first(quantity, layers, usual, |rule| {
+        let demand = self.first(quantity, layers, usual, |rule| {
             let is_for = |a: &Case, b: &Case| has_bit(&a.one, rule) && has_bit(&b.other, rule);
             is_for(one, two) || is_for(two, one)
-        })
+        });
+        let is_pair = match (one.pair, two.pair) {
+            (Some((one, one_is)), Some((two, two_is))) => one == two && one_is != two_is,
+            _ => false,
+        };
+        if quantity != Quantity::Clearance || !is_pair {
+            return demand;
+        }
+        // The two nets of a pair may be as near as their gap wants it.
+        let [one, two] = [one, two].map(|case| self.of(Quantity::PairGap, case, layers));
+        let gap = one.and(two);
+        let is_said = gap.rule.is_some_and(|rule| {
+            let span = self.rules.custom[rule].values[&Quantity::PairGap];
+            span.least.is_some()
+        });
+        if gap.least >= demand.least || !(is_said || demand.rule.is_none()) {
+            return demand;
+        }
+        Demand {
+            least: gap.least,
+            usual: gap.least,
+            most: None,
+            rule: gap.rule.filter(|_| is_said),
+        }
+    }
+
+    /// What is wanted of a whole net.
+    pub(crate) fn of_net(&self, quantity: Quantity, net: &str) -> Demand {
+        let layers = Layers(u32::MAX);
+        let case = self.case_of(Kind::Track, Some(net), &[], layers);
+        self.of(quantity, &case, layers)
     }
 
     /// How the copper of a net is drawn.
@@ -254,7 +338,23 @@ impl Demands {
             width: demand(Quantity::Width).usual,
             via: via.most.map_or(enough, |most| enough.min(most)),
             drill,
+            pair_width: Some(self.in_pair(one, layers).usual),
+            pair_gap: Some(demand(Quantity::PairGap).usual),
         }
+    }
+
+    /// The width of the tracks of two nets that carry a signal together.
+    fn in_pair(&self, one: &Case, layers: Layers) -> Demand {
+        let limit = self.least(Quantity::Width);
+        let usual = Demand {
+            least: limit,
+            usual: one.sizes.width_in_pair().max(limit),
+            most: None,
+            rule: None,
+        };
+        self.first(Quantity::Width, layers, usual, |rule| {
+            has_bit(&one.one, rule)
+        })
     }
 
     /// How far copper has to stay from others by its class.
@@ -282,6 +382,8 @@ impl Demands {
             Quantity::HoleGap => limits.hole_gap,
             Quantity::HoleClearance => limits.hole_clearance,
             Quantity::EdgeClearance => limits.edge_clearance,
+            Quantity::PairGap => limits.clearance,
+            Quantity::Uncoupled | Quantity::Length | Quantity::Skew | Quantity::Spread => 0,
         }
     }
 
@@ -297,6 +399,10 @@ impl Demands {
             Quantity::Width => (limit, one.sizes.width.max(limit)),
             Quantity::Via => (limit, one.sizes.via.max(limit)),
             Quantity::Drill => (limit, one.sizes.drill.max(limit)),
+            Quantity::PairGap => {
+                let gap = one.sizes.gap_in_pair().max(limit);
+                (gap.min(one.sizes.clearance).max(limit), gap)
+            }
             _ => (limit, limit),
         };
         Demand {
@@ -445,6 +551,7 @@ impl<'p> Cases<'p> {
         let thing = Thing {
             kind: about.map_or(Kind::Track, |about| about.kind),
             net: net.map(|net| self.nets[net as usize]),
+            pair: (self.demands).signal(net.map(|net| self.nets[net as usize])),
             class: class.map(|class| &*class.name),
             part: part.map(|part| &*part.reference),
             pad: land.map(|land| &*land.number),

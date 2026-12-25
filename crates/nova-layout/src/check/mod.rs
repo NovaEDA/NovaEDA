@@ -5,8 +5,10 @@
 
 mod edges;
 mod ends;
+mod lengths;
 mod metal;
 mod names;
+mod pairs;
 mod parts;
 mod print;
 mod sizes;
@@ -50,6 +52,16 @@ pub enum Rule {
     Drill,
     /// There is enough copper around holes.
     Ring,
+    /// The tracks of a pair of nets are as far apart as they should be.
+    PairGap,
+    /// The tracks of a pair of nets are side by side.
+    Uncoupled,
+    /// Nets are as long as they should be.
+    Length,
+    /// The two nets of a pair are as long as each other.
+    Skew,
+    /// Nets that belong together are about as long.
+    Spread,
     /// Nothing is where it is kept out.
     Keepout,
     /// Parts do not overlap.
@@ -106,6 +118,11 @@ impl Rule {
             Rule::ViaSize,
             Rule::Drill,
             Rule::Ring,
+            Rule::PairGap,
+            Rule::Uncoupled,
+            Rule::Length,
+            Rule::Skew,
+            Rule::Spread,
             Rule::Keepout,
             Rule::Courtyard,
             Rule::Open,
@@ -138,6 +155,11 @@ impl Rule {
             | Rule::ViaSize
             | Rule::Drill
             | Rule::Ring
+            | Rule::PairGap
+            | Rule::Uncoupled
+            | Rule::Length
+            | Rule::Skew
+            | Rule::Spread
             | Rule::Keepout
             | Rule::Courtyard
             | Rule::Open
@@ -171,6 +193,11 @@ impl Rule {
             Rule::ViaSize => "via-size",
             Rule::Drill => "drill",
             Rule::Ring => "ring",
+            Rule::PairGap => "pair-gap",
+            Rule::Uncoupled => "uncoupled",
+            Rule::Length => "length",
+            Rule::Skew => "skew",
+            Rule::Spread => "spread",
             Rule::Keepout => "keepout",
             Rule::Courtyard => "courtyard",
             Rule::Open => "open",
@@ -269,7 +296,7 @@ impl Scene {
     /// As [`drc`], for a design whose board is already looked at.
     pub fn check(&self, project: &Project) -> Vec<Fault> {
         let check = Check::new(project, self);
-        let rules: [fn(&Check) -> Vec<Fault>; 20] = [
+        let rules: [fn(&Check) -> Vec<Fault>; 25] = [
             edges::outline,
             edges::outside,
             edges::clearance,
@@ -279,6 +306,11 @@ impl Scene {
             sizes::copper,
             sizes::holes,
             sizes::limits,
+            pairs::gaps,
+            pairs::uncoupled,
+            lengths::lengths,
+            lengths::skews,
+            lengths::spreads,
             names::unknown,
             parts::keepouts,
             parts::courtyards,

@@ -4,11 +4,13 @@ use nova_core::{NetClass, Which, is_name_like};
 
 use super::{Check, Fault, Rule};
 
-/// The nets, classes, parts and areas that custom rules name, but that the
+/// The nets, pairs, classes, parts and areas that custom rules name, but that the
 /// board does not have.
 pub(super) fn unknown(check: &Check) -> Vec<Fault> {
     let board = check.board;
     let nets: Vec<&str> = check.metal.nets.iter().map(|net| &**net).collect();
+    let pairs = check.metal.demands().pairs().iter();
+    let pairs: Vec<&str> = pairs.map(|pair| &*pair.name).collect();
     let classes = board.rules.classes.iter();
     let classes: Vec<&str> = classes.map(|NetClass { name, .. }| &**name).collect();
     let parts = board.parts.values();
@@ -19,6 +21,7 @@ pub(super) fn unknown(check: &Check) -> Vec<Fault> {
     for (number, rule) in board.rules.custom.iter().enumerate() {
         for Which {
             nets: of_nets,
+            pairs: of_pairs,
             classes: of_classes,
             parts: of_parts,
             areas: of_areas,
@@ -27,6 +30,7 @@ pub(super) fn unknown(check: &Check) -> Vec<Fault> {
         {
             for (what, wanted, known) in [
                 ("net", of_nets, &nets),
+                ("pair", of_pairs, &pairs),
                 ("class", of_classes, &classes),
                 ("part", of_parts, &parts),
                 ("area", of_areas, &areas),

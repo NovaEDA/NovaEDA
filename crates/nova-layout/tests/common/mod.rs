@@ -76,6 +76,7 @@ impl Bench {
             width: MM / 4,
             via: MM,
             drill: MM / 2,
+            ..Sizes::default()
         };
         let mut editor = BoardEditor::new(&project, 0);
         editor.set_mode(RouteMode::Stop);

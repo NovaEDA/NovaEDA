@@ -266,6 +266,7 @@ fn widths_come_from_the_rules_or_the_user() {
             width: MM / 2,
             via: 2 * MM,
             drill: MM,
+            ..Sizes::default()
         },
         nets: vec!["A".into()],
     };

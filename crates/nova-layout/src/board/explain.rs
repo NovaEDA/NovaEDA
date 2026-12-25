@@ -116,17 +116,28 @@ impl Scene {
     }
 
     fn alone(&self, project: &Project, quantity: Quantity, all: &[Piece]) -> Option<Explained> {
+        let is_of_net = matches!(
+            quantity,
+            Quantity::Uncoupled | Quantity::Length | Quantity::Skew | Quantity::Spread
+        );
         let mut found: Option<(Demand, By)> = None;
         let mut is: Option<i64> = None;
         for piece in all {
-            let now = match size_of(project, quantity, piece, all) {
+            let now = match self.size_of(project, quantity, piece, all) {
                 Size::None => continue,
                 Size::Unknown => None,
                 Size::Is(size) => Some(size),
             };
             is = is.into_iter().chain(now).min();
             let demands = self.metal.demands();
-            let demand = demands.of(quantity, piece.case, piece.layers);
+            let demand = match piece.net {
+                Some(net) if is_of_net => demands.of_net(quantity, &self.metal.nets[net as usize]),
+                _ => demands.of(quantity, piece.case, piece.layers),
+            };
+            // Only custom rules say something about whole nets.
+            if is_of_net && demand.rule.is_none() {
+                continue;
+            }
             let by = self.by(quantity, &demand, [piece.net, None]);
             // The strictest one of all pieces is told.
             found = Some(match found {
@@ -192,33 +203,47 @@ enum Size {
     Is(i64),
 }
 
-fn size_of(project: &Project, quantity: Quantity, piece: &Piece, all: &[Piece]) -> Size {
-    let board = &project.board;
-    let is_hole = piece.hole.is_some();
-    match (quantity, piece.owner, piece.form) {
-        (Quantity::Clearance, ..) if !is_hole => Size::Unknown,
-        // The copper around a hole is nearer to the edge.
-        (Quantity::EdgeClearance, ..) if piece.hole != Some(true) => Size::Unknown,
-        (Quantity::HoleGap | Quantity::HoleClearance, ..) if is_hole => Size::Unknown,
-        (Quantity::Width, Owner::Track(id), _) => Size::Is(board.tracks[&id].width),
-        (Quantity::Width, Owner::Drawing(id), _) => {
-            let ink = &board.drawings[&id].ink;
-            match ink.shape.is_filled() || matches!(ink.shape, InkShape::Text(_)) {
-                true => Size::None,
-                false => Size::Is(ink.width),
+impl Scene {
+    fn size_of(&self, project: &Project, quantity: Quantity, piece: &Piece, all: &[Piece]) -> Size {
+        let board = &project.board;
+        let is_hole = piece.hole.is_some();
+        let is_led = matches!(piece.owner, Owner::Track(_) | Owner::Via(_)) && !is_hole;
+        let pairs = self.metal.demands().pairs();
+        let is_in_pair = piece
+            .net
+            .is_some_and(|net| pairs.iter().any(|pair| pair.nets.contains(&net)));
+        match (quantity, piece.owner, piece.form) {
+            (Quantity::Clearance, ..) if !is_hole => Size::Unknown,
+            // The copper around a hole is nearer to the edge.
+            (Quantity::EdgeClearance, ..) if piece.hole != Some(true) => Size::Unknown,
+            (Quantity::HoleGap | Quantity::HoleClearance, ..) if is_hole => Size::Unknown,
+            (Quantity::Width, Owner::Track(id), _) => Size::Is(board.tracks[&id].width),
+            (Quantity::Width, Owner::Drawing(id), _) => {
+                let ink = &board.drawings[&id].ink;
+                match ink.shape.is_filled() || matches!(ink.shape, InkShape::Text(_)) {
+                    true => Size::None,
+                    false => Size::Is(ink.width),
+                }
             }
-        }
-        (Quantity::Width, Owner::Zone(id), _) => Size::Is(board.zones[&id].width),
-        (Quantity::Via, Owner::Via(id), _) if !is_hole => Size::Is(board.vias[&id].size),
-        (Quantity::Drill, _, Form::Blob(blob)) if is_hole => Size::Is(2 * blob.radius),
-        (Quantity::Ring, owner, Form::Blob(hole)) if piece.hole == Some(true) => {
-            let mut around = all.iter().filter(|one| one.hole.is_none());
-            let around = around.find(|one| one.owner == owner).map(|one| one.form);
-            match around {
-                Some(Form::Blob(around)) => Size::Is(around.margin(hole).round() as i64),
-                _ => Size::Unknown,
+            (Quantity::Width, Owner::Zone(id), _) => Size::Is(board.zones[&id].width),
+            (Quantity::Via, Owner::Via(id), _) if !is_hole => Size::Is(board.vias[&id].size),
+            (Quantity::Drill, _, Form::Blob(blob)) if is_hole => Size::Is(2 * blob.radius),
+            (Quantity::Ring, owner, Form::Blob(hole)) if piece.hole == Some(true) => {
+                let mut around = all.iter().filter(|one| one.hole.is_none());
+                let around = around.find(|one| one.owner == owner).map(|one| one.form);
+                match around {
+                    Some(Form::Blob(around)) => Size::Is(around.margin(hole).round() as i64),
+                    _ => Size::Unknown,
+                }
             }
+            (Quantity::PairGap, Owner::Track(_), _) if is_in_pair => Size::Unknown,
+            (Quantity::Length, ..) if is_led => {
+                let length = |net| self.metal.length(project, net).total();
+                piece.net.map_or(Size::None, |net| Size::Is(length(net)))
+            }
+            (Quantity::Uncoupled | Quantity::Skew, ..) if is_led && is_in_pair => Size::Unknown,
+            (Quantity::Spread, ..) if is_led && piece.net.is_some() => Size::Unknown,
+            _ => Size::None,
         }
-        _ => Size::None,
     }
 }

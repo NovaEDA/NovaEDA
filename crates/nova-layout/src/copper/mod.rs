@@ -4,6 +4,7 @@
 mod coast;
 mod demand;
 mod fill;
+mod lengths;
 mod links;
 
 use std::collections::{BTreeMap, HashMap};
@@ -20,9 +21,10 @@ use crate::{Blob, Figure, Place, drill, land as land_copper};
 pub(crate) use coast::Coast;
 use demand::Cases;
 pub use demand::{By, Demand};
-pub(crate) use demand::{Case, Demands};
+pub(crate) use demand::{Case, Demands, Pair};
 pub(crate) use fill::spokes_of;
 pub use fill::{Fill, Filler, fill};
+pub use lengths::{NetLength, net_lengths};
 pub use links::{Air, Links};
 
 /// Which layers of a board something is on.
@@ -331,7 +333,7 @@ impl Metal {
             .map(|(id, zone)| (*id, zone, nets.number(zone.net.as_ref())))
             .collect();
 
-        let demands = Demands::new(board);
+        let demands = Demands::new(board, &nets.names);
         let mut cases = Cases::new(&demands, project, &nets.names);
         let copper_cases = copper.iter().map(|copper: &Copper| {
             let Copper {
@@ -355,9 +357,9 @@ impl Metal {
         let zone_cases = zone_cases.collect();
         let cases = cases.all;
         let most_clearance = (cases.iter())
-            .fold(demands.most(Quantity::Clearance), |most, case| {
-                most.max(demands.clearance_of(case))
-            });
+            .map(|case| demands.clearance_of(case))
+            .chain([Quantity::Clearance, Quantity::PairGap].map(|quantity| demands.most(quantity)))
+            .fold(0, i64::max);
         let areas = |blobs: &mut dyn Iterator<Item = &Blob>| -> Vec<Area> {
             blobs.map(Blob::area).collect()
         };
