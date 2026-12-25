@@ -112,6 +112,11 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
             variant,
             output,
         }) => export::ipc2581(path, variant.as_deref(), output),
+        Command::Export(ExportCommand::Odb {
+            path,
+            variant,
+            output,
+        }) => export::odb(path, variant.as_deref(), output),
         Command::Lib(command) => lib_command(command),
     }
 }

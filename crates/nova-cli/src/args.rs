@@ -365,6 +365,22 @@ pub(crate) enum ExportCommand {
         #[arg(short, long, value_name = "FILE")]
         output: PathBuf,
     },
+
+    /// All of the board as a folder of the format ODB++, packed into one file.
+    ///
+    /// The exit code is 1 if the board has errors against its rules. The file
+    /// is written all the same.
+    Odb {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The variant that is built. It is the design itself if left out.
+        #[arg(long, value_name = "NAME")]
+        variant: Option<String>,
+        /// The file to write, such as `board.tgz`.
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]

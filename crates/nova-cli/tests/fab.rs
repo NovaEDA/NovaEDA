@@ -129,3 +129,43 @@ fn never_writes_over_a_nova_file() {
     assert_eq!(run.code, 2, "{}{}", run.stdout, run.stderr);
     assert_eq!(dir.read("blink/blink.nva_pcb"), before);
 }
+
+#[test]
+fn writes_all_of_a_board_into_a_packed_folder() {
+    let dir = project("");
+    let run = dir.nova(&["export", "odb", "blink", "-o", "blink.tgz"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("wrote blink.tgz: 0 parts, 1 net"),
+        "{}",
+        run.stdout
+    );
+    // Other programs can take it apart.
+    let tar = |arguments: &[&str]| {
+        let mut tar = std::process::Command::new("tar");
+        tar.args(arguments).arg("-f").arg(dir.path("blink.tgz"));
+        let run = tar.output().unwrap();
+        assert!(run.status.success(), "{run:?}");
+        String::from_utf8(run.stdout).unwrap()
+    };
+    let list = tar(&["-tz"]);
+    assert!(list.lines().all(|name| name.starts_with("blink/")));
+    for name in ["matrix/matrix", "steps/pcb/layers/top/features"] {
+        assert!(list.contains(&format!("blink/{name}\n")), "{list}");
+    }
+    // It is made now.
+    let info = tar(&["-xzO", "--include", "blink/misc/info"]);
+    let made = info.split("CREATION_DATE=").nth(1).unwrap();
+    let year: u32 = made[..4].parse().unwrap();
+    assert!(year > 2025, "{made}");
+
+    let json = dir.nova(&["export", "odb", "blink", "-o", "blink.tgz", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    assert_eq!(
+        (&json["file"], &json["errors"]),
+        (&"blink.tgz".into(), &0.into())
+    );
+    let near = project(NEAR);
+    let run = near.nova(&["export", "odb", "blink", "-o", "blink.tgz"]);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+}

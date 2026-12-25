@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use nova_core::units::{format_deg, format_mm};
 use nova_core::{Place, Project, Schematic, places, whole};
 use nova_layout::Level;
-use nova_layout::fab::{Content, Fabrication, bom_csv, pack, positions_csv};
+use nova_layout::fab::{Content, Fabrication, bom_csv, pack, pack_tar, positions_csv};
 use nova_parser::parser::netlist::{listed_nets, serialize_netlist};
 use nova_parser::utils::fs::write_replacing;
 use nova_schematic::{draw, to_pdf, to_svg};
@@ -303,10 +303,30 @@ pub(crate) fn ipc2581(
     variant: Option<&str>,
     output: &Path,
 ) -> Result<Outcome, String> {
+    into_one(path, variant, output, |fab, name| {
+        fab.ipc2581(name, SystemTime::now()).into_bytes()
+    })
+}
+
+/// Writes all of the board as a packed folder of the format ODB++.
+pub(crate) fn odb(path: &Path, variant: Option<&str>, output: &Path) -> Result<Outcome, String> {
+    into_one(path, variant, output, |fab, name| {
+        let now = SystemTime::now();
+        pack_tar(&fab.odb(name, now), now)
+    })
+}
+
+/// Writes a file that has all of the board in it.
+fn into_one(
+    path: &Path,
+    variant: Option<&str>,
+    output: &Path,
+    content: impl FnOnce(&Fabrication, &str) -> Vec<u8>,
+) -> Result<Outcome, String> {
     let project = open_in(path, variant)?;
     let fab = Fabrication::new(&project);
     let shown = output.display();
-    write_new_output(output, fab.ipc2581(&project.name, SystemTime::now()))?;
+    write_new_output(output, content(&fab, &project.name))?;
     let mut outcome = made(&project, &fab);
     outcome.json["file"] = shown.to_string().into();
     outcome.summary = format!("wrote {shown}: {}", size(&project, &fab));
