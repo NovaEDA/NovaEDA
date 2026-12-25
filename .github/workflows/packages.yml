@@ -1,0 +1,87 @@
+name: Packages
+
+# Started by hand, on the page of this workflow. The files are at the bottom of
+# the page of its run.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/packages.yml
+      - packaging/**
+      - crates/nova-app/icons/**
+      - crates/nova-app/src/main.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  # The same as in ci.yml.
+  RUSTUP_TOOLCHAIN: "1.100"
+  RUSTUP_MAX_RETRIES: 10
+  CARGO_NET_RETRY: 10
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      # What fails on one system says nothing about the others.
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-15
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+          - name: Windows
+            os: windows-2025
+            targets: x86_64-pc-windows-msvc
+          # An old one, as programs do not run where the C library is older
+          # than where they were built.
+          - name: Linux
+            os: ubuntu-22.04
+            targets: x86_64-unknown-linux-gnu
+    env:
+      TARGETS: ${{ matrix.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          rustup target add $TARGETS
+      - name: Build
+        run: packaging/build.sh $TARGETS
+      # Kept also if it does not pass the check, to find out why.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: target/packages/nova-*
+          # The file as it is, not inside a zip.
+          archive: false
+          if-no-files-found: error
+      - name: Install a screen
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            xvfb xauth libegl1 libgl1 libgl1-mesa-dri mesa-vulkan-drivers \
+            libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2
+      - name: Try it
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run --auto-servernum packaging/check.sh
+          else
+            packaging/check.sh
+          fi
