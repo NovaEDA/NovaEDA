@@ -7,6 +7,9 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::hash::{BuildHasherDefault, Hasher};
+use std::ops::Range;
 
 use nova_core::{Area, Point, parallel};
 
@@ -29,6 +32,10 @@ const ROUNDS: usize = 40;
 /// So many lines are compared with the others in one go. More are worth
 /// another thread.
 const MANY: usize = 4096;
+
+/// So many lines begin in a band that one level line goes over. More are worth
+/// another one, on another thread.
+const BAND: usize = 16_384;
 
 /// Copper in one piece, or another area without gaps.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -136,8 +143,15 @@ impl Clip {
         }
     }
 
+    /// Adds the lines of others.
+    pub(crate) fn extend(&mut self, others: impl IntoIterator<Item = Clip>) {
+        for other in others {
+            self.lines.extend(other.lines);
+        }
+    }
+
     /// All places for whose counts `keep` is true.
-    pub(crate) fn islands(self, keep: impl Fn(&Counts) -> bool) -> Vec<Island> {
+    pub(crate) fn islands(self, keep: impl Fn(&Counts) -> bool + Sync) -> Vec<Island> {
         self.islands_while(keep, |_| true).unwrap_or_default()
     }
 
@@ -158,7 +172,7 @@ impl Clip {
     /// were made or that take as long as making them.
     pub(crate) fn islands_while(
         self,
-        keep: impl Fn(&Counts) -> bool,
+        keep: impl Fn(&Counts) -> bool + Sync,
         goes_on: impl Fn(usize) -> bool + Sync,
     ) -> Option<Vec<Island>> {
         let lines = joined(cut(self.lines, goes_on)?);
@@ -194,40 +208,15 @@ const PAIRS: usize = 100;
 /// `goes_on` returns `false`.
 fn cut(mut lines: Vec<Line>, goes_on: impl Fn(usize) -> bool + Sync) -> Option<Vec<Line>> {
     for _ in 0..ROUNDS {
-        let ends: Vec<(Point, Point)> = lines.iter().map(|line| (line.from, line.to)).collect();
-        let cells = Cells::new(&ends);
-        let new: Vec<usize> = (0..lines.len()).filter(|&at| lines[at].is_new).collect();
-        let parts: Vec<&[usize]> = new.chunks(MANY).collect();
-        let cuts = parallel::map(&parts, usize::MAX, |part| {
-            let mut cuts: Vec<(u32, Point)> = Vec::new();
-            let (mut pairs, mut told) = (0, 0);
-            for &number in *part {
-                let much = pairs / PAIRS + cuts.len() - told;
-                if much > PAIRS {
-                    if !goes_on(much) {
-                        return None;
-                    }
-                    told += much;
-                }
-                cells.near(ends[number], |other| {
-                    pairs += 1;
-                    // Two new ones find each other, which is once too often.
-                    if other == number || (lines[other].is_new && other < number) {
-                        return;
-                    }
-                    let [own, others] = meeting(&lines[number], &lines[other]);
-                    let named = |number: usize, at: Option<Point>| Some((number as u32, at?));
-                    cuts.extend(own.into_iter().filter_map(|at| named(number, at)));
-                    cuts.extend(others.into_iter().filter_map(|at| named(other, at)));
-                });
-            }
-            Some(cuts)
-        });
-        let mut cuts = cuts.into_iter().collect::<Option<Vec<_>>>()?.concat();
+        let new: Vec<u32> = (0..lines.len() as u32)
+            .filter(|at| lines[*at as usize].is_new)
+            .collect();
+        let mut cuts = cuts(&lines, &new, &goes_on)?;
         if cuts.is_empty() {
             break;
         }
-        cuts.sort_unstable_by_key(|(number, at)| (*number, order(*at)));
+        let key = |(number, at): &(u32, Point)| (*number, order(*at));
+        parallel::sort_by(&mut cuts, |a, b| key(a).cmp(&key(b)));
         cuts.dedup();
         for line in &mut lines {
             line.is_new = false;
@@ -237,12 +226,11 @@ fn cut(mut lines: Vec<Line>, goes_on: impl Fn(usize) -> bool + Sync) -> Option<V
             let whole = lines[number];
             let ends = points.iter().map(|(_, at)| *at).chain([whole.to]);
             let mut from = whole.from;
-            let pieces = ends.filter_map(|to| {
+            let mut pieces = ends.filter_map(|to| {
                 let piece = piece(from, to, whole.change);
                 from = to;
                 piece
             });
-            let mut pieces = pieces.collect::<Vec<Line>>().into_iter();
             // There is at least one, as no cut is at an end of its line.
             if let Some(first) = pieces.next() {
                 lines[number] = first;
@@ -251,6 +239,55 @@ fn cut(mut lines: Vec<Line>, goes_on: impl Fn(usize) -> bool + Sync) -> Option<V
         }
     }
     Some(lines)
+}
+
+/// Where lines meet those that are new, each place with the number of the line
+/// to be cut there.
+fn cuts(
+    lines: &[Line],
+    new: &[u32],
+    goes_on: impl Fn(usize) -> bool + Sync,
+) -> Option<Vec<(u32, Point)>> {
+    let ends = |line: &Line| (line.from, line.to);
+    let new_ends: Vec<(Point, Point)> = (new.iter())
+        .map(|number| ends(&lines[*number as usize]))
+        .collect();
+    let cells = Cells::new(&new_ends);
+    let starts: Vec<usize> = (0..lines.len()).step_by(MANY).collect();
+    let cuts = parallel::map(&starts, usize::MAX, |&start| {
+        let mut cuts: Vec<(u32, Point)> = Vec::new();
+        let (mut pairs, mut told) = (0, 0);
+        for (number, line) in (start as u32..).zip(&lines[start..]).take(MANY) {
+            let much = pairs / PAIRS + cuts.len() - told;
+            if much > PAIRS {
+                if !goes_on(much) {
+                    return None;
+                }
+                told += much;
+            }
+            cells.near(ends(line), |other| {
+                pairs += 1;
+                let other = new[other];
+                // Two new ones find each other, which is once too often.
+                if other == number || (line.is_new && other < number) {
+                    return;
+                }
+                let of_other = &lines[other as usize];
+                // The new one is the first of the two, or the one before.
+                let [own, others] = match line.is_new {
+                    true => meeting(line, of_other),
+                    false => {
+                        let [others, own] = meeting(of_other, line);
+                        [own, others]
+                    }
+                };
+                cuts.extend(own.into_iter().flatten().map(|at| (number, at)));
+                cuts.extend(others.into_iter().flatten().map(|at| (other, at)));
+            });
+        }
+        Some(cuts)
+    });
+    Some(cuts.into_iter().collect::<Option<Vec<_>>>()?.concat())
 }
 
 /// A piece of a line that was cut. Rounding can turn a level one around.
@@ -312,7 +349,8 @@ fn meeting(a: &Line, b: &Line) -> [[Option<Point>; 2]; 2] {
 /// One line for all that are at the same place, without those that change
 /// nothing.
 fn joined(mut lines: Vec<Line>) -> Vec<Line> {
-    lines.sort_unstable_by_key(|line| (order(line.from), order(line.to)));
+    let key = |line: &Line| (order(line.from), order(line.to));
+    parallel::sort_by(&mut lines, |a, b| key(a).cmp(&key(b)));
     lines.dedup_by(|next, first| {
         let is_same = (next.from, next.to) == (first.from, first.to);
         if is_same {
@@ -342,22 +380,73 @@ struct Crossed {
     line: u32,
     /// The counts right of it.
     right: Counts,
-    /// The edge that it is, or the next one left of it.
+    /// The number of the line, if it is an edge, or of the next one left of it
+    /// that is.
     edge: Option<u32>,
 }
 
-/// The lines between what is to be kept and what is not.
-fn border(lines: &[Line], keep: impl Fn(&Counts) -> bool) -> Vec<Edge> {
-    let mut ends: Vec<Point> = lines.iter().map(|line| line.to).collect();
+/// The lines between what is to be kept and what is not. `lines` are in the
+/// order of their upper ends.
+fn border(lines: &[Line], keep: impl Fn(&Counts) -> bool + Sync) -> Vec<Edge> {
+    let bands = bands(lines);
+    let borders = parallel::map(&bands, usize::MAX, |band| {
+        border_in(band.clone(), lines, &keep)
+    });
+    // Only now is it known where among all edges those of a band are.
+    let mut number_of = vec![0; lines.len()];
+    for (number, (line, _)) in borders.iter().flatten().enumerate() {
+        number_of[*line as usize] = number as u32;
+    }
+    let edges = borders.into_iter().flatten().map(|(_, edge)| Edge {
+        left: edge.left.map(|line| number_of[line as usize]),
+        ..edge
+    });
+    edges.collect()
+}
+
+/// The lines that begin in each of some bands, from the top down. A band ends
+/// where the first line of the next one begins.
+fn bands(lines: &[Line]) -> Vec<Range<usize>> {
+    let mut bands = Vec::new();
+    let mut start = 0;
+    while start < lines.len() {
+        // All that begin at one point are in one band.
+        let last = (start + BAND).min(lines.len()) - 1;
+        let same = lines[last..].iter();
+        let end = last
+            + same
+                .take_while(|line| line.from == lines[last].from)
+                .count();
+        bands.push(start..end);
+        start = end;
+    }
+    bands
+}
+
+/// The edges in a band, each with the number of its line, which is also what
+/// they know the edges left of them by.
+fn border_in(
+    band: Range<usize>,
+    lines: &[Line],
+    keep: impl Fn(&Counts) -> bool,
+) -> Vec<(u32, Edge)> {
+    let top = order(lines[band.start].from);
+    let bottom = lines.get(band.end).map(|line| order(line.from));
+    let is_in =
+        |end: &Point| order(*end) >= top && bottom.is_none_or(|bottom| order(*end) < bottom);
+    let mut ends: Vec<Point> = (lines[..band.end].iter())
+        .map(|line| line.to)
+        .filter(is_in)
+        .collect();
     ends.sort_unstable_by_key(|point| order(*point));
     let mut ends = ends.into_iter().peekable();
-    let mut starts = lines.iter().enumerate().peekable();
+    let mut starts = lines[band.clone()].iter().zip(band.start..).peekable();
     let mut edges = Vec::new();
     // From left to right.
-    let mut crossed: Vec<Crossed> = Vec::new();
+    let mut crossed = crossed_at(band.start, lines, &keep);
     let mut fresh: Vec<Crossed> = Vec::new();
     loop {
-        let start = starts.peek().map(|(_, line)| line.from);
+        let start = starts.peek().map(|(line, _)| line.from);
         let next = [ends.peek().copied(), start].into_iter().flatten();
         let Some(at) = next.min_by_key(|point| order(*point)) else {
             break;
@@ -370,9 +459,8 @@ fn border(lines: &[Line], keep: impl Fn(&Counts) -> bool) -> Vec<Edge> {
             let line = lines[crossed.line as usize];
             cross(line.from, line.to, at) < 0
         });
-        let mut last = place.checked_sub(1).map(|left| crossed[left]);
         fresh.clear();
-        while let Some((number, line)) = starts.next_if(|(_, line)| line.from == at) {
+        while let Some((line, number)) = starts.next_if(|(line, _)| line.from == at) {
             fresh.push(Crossed {
                 line: number as u32,
                 right: line.change,
@@ -383,25 +471,10 @@ fn border(lines: &[Line], keep: impl Fn(&Counts) -> bool) -> Vec<Edge> {
             let [a, b] = [a, b].map(|crossed| lines[crossed.line as usize].to);
             cross(at, a, b).cmp(&0)
         });
+        let mut last = place.checked_sub(1).map(|left| crossed[left]);
         for new in &mut fresh {
-            let (left, edge) = last.map_or_else(Default::default, |last| (last.right, last.edge));
-            for (count, before) in new.right.iter_mut().zip(left) {
-                *count += before;
-            }
-            new.edge = edge;
-            let kept = keep(&new.right);
-            if keep(&left) != kept {
-                let line = lines[new.line as usize];
-                let (from, to) = match kept {
-                    true => (line.to, line.from),
-                    false => (line.from, line.to),
-                };
-                new.edge = Some(edges.len() as u32);
-                edges.push(Edge {
-                    from,
-                    to,
-                    left: edge,
-                });
+            if let Some(edge) = go_over(new, last, lines, &keep) {
+                edges.push((new.line, edge));
             }
             last = Some(*new);
         }
@@ -411,12 +484,120 @@ fn border(lines: &[Line], keep: impl Fn(&Counts) -> bool) -> Vec<Edge> {
     edges
 }
 
+/// The lines that the level line crosses just before it comes to one, from
+/// left to right.
+fn crossed_at(first: usize, lines: &[Line], keep: impl Fn(&Counts) -> bool) -> Vec<Crossed> {
+    let top = order(lines[first].from);
+    let mut numbers: Vec<u32> = Vec::new();
+    for (number, line) in lines[..first].iter().enumerate() {
+        if order(line.to) < top {
+            continue;
+        }
+        // Those before it began further up, or at the same point.
+        let place = numbers.partition_point(|other| {
+            let other = lines[*other as usize];
+            let side = match cross(other.from, other.to, line.from) {
+                0 => cross(line.from, other.to, line.to),
+                side => side,
+            };
+            side < 0
+        });
+        numbers.insert(place, number as u32);
+    }
+    let mut crossed: Vec<Crossed> = Vec::with_capacity(numbers.len());
+    for line in numbers {
+        let mut new = Crossed {
+            line,
+            right: lines[line as usize].change,
+            edge: None,
+        };
+        go_over(&mut new, crossed.last().copied(), lines, &keep);
+        crossed.push(new);
+    }
+    crossed
+}
+
+/// Finds out what is right of a line from what is known of the `last` one, left
+/// of it, and whether it is an edge.
+fn go_over(
+    new: &mut Crossed,
+    last: Option<Crossed>,
+    lines: &[Line],
+    keep: impl Fn(&Counts) -> bool,
+) -> Option<Edge> {
+    let (left, edge) = last.map_or_else(Default::default, |last| (last.right, last.edge));
+    for (count, before) in new.right.iter_mut().zip(left) {
+        *count += before;
+    }
+    new.edge = edge;
+    let is_kept = keep(&new.right);
+    if keep(&left) == is_kept {
+        return None;
+    }
+    new.edge = Some(new.line);
+    let Line { from, to, .. } = lines[new.line as usize];
+    let (from, to) = if is_kept { (to, from) } else { (from, to) };
+    Some(Edge {
+        from,
+        to,
+        left: edge,
+    })
+}
+
+/// Tells points apart faster than the usual way, which also has to stand up to
+/// those who choose them to be slow.
+#[derive(Debug, Default)]
+struct PointHasher(u64);
+
+impl Hasher for PointHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        bytes
+            .iter()
+            .for_each(|byte| self.write_i64(i64::from(*byte)));
+    }
+
+    fn write_i64(&mut self, number: i64) {
+        let mixed = (self.0.rotate_left(26) ^ number as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = mixed ^ (mixed >> 32);
+    }
+}
+
+/// The edges that begin at each point.
+struct Starts {
+    /// The last one at each point.
+    last: HashMap<Point, u32, BuildHasherDefault<PointHasher>>,
+    /// The one before each edge that begins at the same point.
+    before: Vec<Option<u32>>,
+}
+
+impl Starts {
+    fn new(edges: &[Edge]) -> Self {
+        let mut last = HashMap::with_capacity_and_hasher(edges.len(), Default::default());
+        let mut before = vec![None; edges.len()];
+        for (number, edge) in edges.iter().enumerate() {
+            match last.entry(edge.from) {
+                Entry::Vacant(entry) => {
+                    entry.insert(number as u32);
+                }
+                Entry::Occupied(mut entry) => before[number] = Some(entry.insert(number as u32)),
+            }
+        }
+        Starts { last, before }
+    }
+
+    fn at(&self, point: Point) -> impl Iterator<Item = u32> {
+        let last = self.last.get(&point).copied();
+        std::iter::successors(last, |number| self.before[*number as usize])
+    }
+}
+
 /// Puts edges together to closed lines, and those to islands.
 fn islands(edges: &[Edge]) -> Vec<Island> {
-    let mut starts: HashMap<Point, Vec<u32>> = HashMap::with_capacity(edges.len());
-    for (number, edge) in edges.iter().enumerate() {
-        starts.entry(edge.from).or_default().push(number as u32);
-    }
+    let starts = Starts::new(edges);
     const NONE: u32 = u32::MAX;
     let mut line_of = vec![NONE; edges.len()];
     let mut lines: Vec<(Vec<Point>, u32)> = Vec::new();
@@ -431,8 +612,7 @@ fn islands(edges: &[Edge]) -> Vec<Island> {
             line_of[at] = number;
             points.push(edges[at].from);
             let end = edges[at].to;
-            let next = (starts.get(&end).into_iter().flatten())
-                .copied()
+            let next = (starts.at(end))
                 .filter(|next| line_of[*next as usize] == NONE || *next as usize == first)
                 .reduce(|a, b| {
                     let [to_a, to_b] = [a, b].map(|next| edges[next as usize].to);
@@ -588,6 +768,37 @@ pub(crate) mod tests {
         let islands = joined_and_cut(&[rectangle(0, 0, 10, 10), rectangle(10, 10, 10, 10)], &[]);
         assert_eq!(islands.len(), 2);
         assert!(islands.iter().all(|island| island.outline.len() == 4));
+    }
+
+    #[test]
+    fn areas_go_on_from_one_band_into_the_next() {
+        // Frames with something in the hole of each, all in a larger frame.
+        const COUNT: i64 = 60;
+        let mut clip = Clip::default();
+        let mut frame = |x: i64, y: i64, size: i64| {
+            clip.add_around(0, &rectangle(x, y, size, size));
+            clip.add_around(1, &rectangle(x + 1, y + 1, size - 2, size - 2));
+        };
+        frame(-10, -10, COUNT * 10 + 20);
+        for at in 0..COUNT * COUNT {
+            frame(at % COUNT * 10, at / COUNT * 10, 9);
+        }
+        for at in 0..COUNT * COUNT {
+            clip.add_around(
+                2,
+                &rectangle(at % COUNT * 10 + 3, at / COUNT * 10 + 3, 2, 2),
+            );
+        }
+        assert!(clip.lines.len() > 2 * BAND);
+        let [frames, inner] = clip.parted([
+            // A small frame is in the hole of the large one.
+            |counts| matches!(counts, [1, 0, _] | [2, 1, _]),
+            |counts| counts[2] != 0,
+        ]);
+        assert_eq!(frames.len() as i64, COUNT * COUNT + 1);
+        assert!(frames.iter().all(|island| island.holes.len() == 1));
+        assert_eq!(inner.len() as i64, COUNT * COUNT);
+        assert!(inner.iter().all(|island| island.size() == 4.0));
     }
 
     #[test]

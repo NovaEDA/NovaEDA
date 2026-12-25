@@ -1,6 +1,8 @@
 //! Finding what is near a place without looking at everything.
 
-use nova_core::{Area, Point};
+use std::cell::Cell;
+
+use nova_core::{Area, Point, parallel};
 
 use super::grown;
 
@@ -20,18 +22,23 @@ pub(crate) struct Tree {
 impl Tree {
     /// A tree of these rectangles, which are numbered from zero.
     pub(crate) fn new(areas: &[Area]) -> Self {
-        let middle = |number: &u32| {
-            let Area { from, to } = areas[*number as usize];
-            (from.x / 2 + to.x / 2, from.y / 2 + to.y / 2)
-        };
-        let mut order: Vec<u32> = (0..areas.len() as u32).collect();
+        let mut order: Vec<(Point, u32)> = (areas.iter().zip(0..))
+            .map(|(Area { from, to }, number)| {
+                let middle = Point {
+                    x: from.x / 2 + to.x / 2,
+                    y: from.y / 2 + to.y / 2,
+                };
+                (middle, number)
+            })
+            .collect();
         // First into columns, then each of them from the top down.
-        order.sort_unstable_by_key(|number| middle(number).0);
+        parallel::sort_by(&mut order, |a, b| a.0.x.cmp(&b.0.x));
         let boxes = areas.len().div_ceil(FAN);
         let columns = (boxes as f64).sqrt().ceil().max(1.0) as usize;
         for column in order.chunks_mut((boxes.div_ceil(columns) * FAN).max(1)) {
-            column.sort_unstable_by_key(|number| middle(number).1);
+            column.sort_unstable_by_key(|(middle, _)| middle.y);
         }
+        let order: Vec<u32> = order.into_iter().map(|(_, number)| number).collect();
         let mut levels = vec![order.iter().map(|number| areas[*number as usize]).collect()];
         while let Some(last) = levels.last().filter(|last: &&Vec<Area>| last.len() > FAN) {
             let next = last.chunks(FAN).map(around).collect();
@@ -66,6 +73,20 @@ impl Tree {
             across.abs() <= most + width as f64 * y.abs() + height as f64 * x.abs()
         };
         self.search(|around| touches(around, &area) && is_by(around), found);
+    }
+
+    /// Goes from a point to the left, and calls `found` with the number of
+    /// every rectangle on the way. It says how far to go on from then, so that
+    /// what is further left is not looked at.
+    pub(crate) fn left_of(&self, point: Point, mut found: impl FnMut(usize) -> i64) {
+        let last = Cell::new(i64::MIN);
+        let is_on = |around: &Area| {
+            around.from.x <= point.x
+                && around.to.x >= last.get()
+                && around.from.y <= point.y
+                && point.y <= around.to.y
+        };
+        self.search(is_on, |number| last.set(found(number)));
     }
 
     fn search(&self, is_near: impl Fn(&Area) -> bool, mut found: impl FnMut(usize)) {
