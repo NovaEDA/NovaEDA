@@ -152,7 +152,7 @@ texts! {
         too_much,
     }
     scene: SceneTexts {
-        title, close, front, back, tilted, parts, size, boxes, hint, nothing, no_graphics,
+        title, close, front, back, tilted, parts, size, boxes, left_out, hint, nothing, no_graphics,
     }
     symbols: Symbols { title, search, nothing, footprint, standard, left_out }
     details: DetailTexts {

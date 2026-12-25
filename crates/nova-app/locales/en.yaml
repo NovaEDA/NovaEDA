@@ -461,6 +461,7 @@ scene:
   parts: Parts
   size: "{width} × {height} × {thickness} mm"
   boxes: "Parts without a 3D model, shown as boxes: {count}"
+  left_out: "faces that cannot be shown: {count}"
   hint: Drag to turn, drag with the right button to move, scroll to zoom
   nothing: There is nothing on the board yet
   no_graphics: 3D cannot be drawn on this computer

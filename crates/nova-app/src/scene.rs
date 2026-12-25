@@ -1,7 +1,6 @@
 //! Looking at the board in three dimensions.
 
-use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+mod models;
 
 use eframe::egui::emath::GuiRounding;
 use eframe::egui::{
@@ -10,17 +9,16 @@ use eframe::egui::{
 };
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
-use nova_core::{Area, Project, left_out_parts, parallel};
+use nova_core::{Area, left_out_parts};
 use nova_layout::{Bulk, Look};
-use nova_vision::{Bounds, Camera, Model, Renderer, Scene};
+use nova_vision::{Bounds, Camera, Renderer, Scene};
 
 use crate::app::{Action, NovaApp};
 use crate::canvas::BOARD;
 use crate::document::Document;
 use crate::language::Texts;
 
-/// The most bytes that a file with a model may have.
-const LARGEST: u64 = 1 << 26;
+use models::{Models, number_of};
 
 /// From where the board is looked at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,7 +65,7 @@ impl ScenePage {
         let editor = &document.editor;
         let project = &*editor.project().in_variant(editor.variant());
         let look = Look::new(project, &left_out_parts(project));
-        let models = Models::read(document, project, &look);
+        let models = Models::read(document, project, &look, &texts.scene.left_out);
         let mut notes = look.notes.clone();
         let is_box = |bulk: &&Bulk| models.of(project, bulk).is_none();
         match look.parts.iter().filter(is_box).count() {
@@ -183,83 +181,6 @@ impl ScenePage {
         graphics.picture = Some(id);
         Ok(id)
     }
-}
-
-/// The models of the parts on a board.
-#[derive(Debug, Default)]
-struct Models {
-    models: Vec<Model>,
-    /// Which of them each footprint has.
-    numbers: HashMap<String, usize>,
-    /// Why some cannot be shown.
-    problems: Vec<String>,
-}
-
-impl Models {
-    fn read(document: &Document, project: &Project, look: &Look) -> Self {
-        // The footprints that have each file, which is read once.
-        let mut files: BTreeMap<PathBuf, (String, Vec<String>)> = BTreeMap::new();
-        for bulk in &look.parts {
-            let Some(name) = footprint_of(project, bulk) else {
-                continue;
-            };
-            let footprint = project.libraries.footprint(name);
-            let Some(solid) = footprint.and_then(|footprint| footprint.solid.as_ref()) else {
-                continue;
-            };
-            let folder = document.footprint_folder(name).unwrap_or(Path::new(""));
-            let (_, names) = files
-                .entry(folder.join(solid))
-                .or_insert_with(|| (solid.clone(), Vec::new()));
-            if !names.iter().any(|known| known == name) {
-                names.push(name.to_string());
-            }
-        }
-        let files: Vec<_> = files.into_iter().collect();
-        let read = parallel::map(&files, usize::MAX, |(path, _)| read_model(path));
-        let mut models = Models::default();
-        for ((_, (solid, names)), read) in files.into_iter().zip(read) {
-            match read {
-                Ok(model) => {
-                    let number = models.models.len();
-                    models.models.push(model);
-                    let numbers = names.into_iter().map(|name| (name, number));
-                    models.numbers.extend(numbers);
-                }
-                Err(error) => models.problems.push(format!("{solid}: {error}")),
-            }
-        }
-        models
-    }
-
-    fn of(&self, project: &Project, bulk: &Bulk) -> Option<usize> {
-        number_of(&self.numbers, project, bulk)
-    }
-}
-
-fn footprint_of<'p>(project: &'p Project, bulk: &Bulk) -> Option<&'p str> {
-    project.board.parts.get(&bulk.part)?.footprint.as_deref()
-}
-
-fn number_of(numbers: &HashMap<String, usize>, project: &Project, bulk: &Bulk) -> Option<usize> {
-    numbers.get(footprint_of(project, bulk)?).copied()
-}
-
-fn read_model(path: &Path) -> Result<Model, String> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    // One that cannot be read anyway need not be there.
-    if let Err(error @ nova_vision::ModelError::Unknown(_)) = Model::read(&name, b"") {
-        return Err(error.to_string());
-    }
-    let about = std::fs::metadata(path).map_err(|error| error.to_string())?;
-    if !about.is_file() {
-        return Err("this is not a file".to_string());
-    }
-    if about.len() > LARGEST {
-        return Err(format!("it is larger than {} MB", LARGEST >> 20));
-    }
-    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-    Model::read(&name, &bytes).map_err(|error| error.to_string())
 }
 
 impl NovaApp {

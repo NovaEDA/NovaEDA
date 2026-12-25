@@ -32,6 +32,27 @@ facet normal 0 0 0 outer loop vertex -2 1 0 vertex -2 -1 0 vertex 0 0 3 endloop 
 endsolid pyramid
 ";
 
+/// A sheet of 4 by 2 millimeters, and a face on a surface that cannot be shown.
+const SHEET: &str = "ISO-10303-21;
+DATA;
+#1=CARTESIAN_POINT('',(-2.,-1.,1.));
+#2=CARTESIAN_POINT('',(2.,-1.,1.));
+#3=CARTESIAN_POINT('',(2.,1.,1.));
+#4=CARTESIAN_POINT('',(-2.,1.,1.));
+#5=POLY_LOOP('',(#1,#2,#3,#4));
+#6=FACE_OUTER_BOUND('',#5,.T.);
+#7=AXIS2_PLACEMENT_3D('',#1,$,$);
+#8=PLANE('',#7);
+#9=ADVANCED_FACE('',(#6),#8,.T.);
+#10=OFFSET_SURFACE('',#8,1.,.F.);
+#11=ADVANCED_FACE('',(#6),#10,.T.);
+#12=OPEN_SHELL('',(#9,#11));
+#13=SHELL_BASED_SURFACE_MODEL('',(#12));
+#14=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#13),$);
+ENDSEC;
+END-ISO-10303-21;
+";
+
 /// The program with a board of 40 by 30 millimeters, on which there is a part
 /// for each of `solids`, the models that their footprints name.
 fn design(dir: &TempDir, solids: &[Option<&str>]) -> NovaApp {
@@ -187,13 +208,17 @@ fn models_are_read_from_beside_the_footprints() {
         Some("models/pyramid.stl"),
         Some("models/missing.stl"),
         Some("models/broken.wrl"),
-        Some("models/chip.step"),
+        Some("models/chip.iges"),
         Some("models"),
         None,
+        Some("models/sheet.step"),
+        // This is a file that there is already.
+        Some("models/../models/pyramid.stl"),
     ];
     let app = design(&dir, &solids);
     dir.write("blink/lib/models/pyramid.stl", PYRAMID);
     dir.write("blink/lib/models/broken.wrl", "Shape {");
+    dir.write("blink/lib/models/sheet.step", SHEET);
     let mut window = window(app);
     show(&mut window);
     assert!(shows(&window, "shown as boxes: 5"));
@@ -201,7 +226,8 @@ fn models_are_read_from_beside_the_footprints() {
     for problem in [
         "models/missing.stl: ",
         "models/broken.wrl: ",
-        "models/chip.step: models in the format `step` cannot be shown yet",
+        "models/chip.iges: models in the format `iges` cannot be shown yet",
+        "models/sheet.step: faces that cannot be shown: 1",
     ] {
         assert!(shows(&window, problem), "{problem}");
     }
@@ -216,8 +242,9 @@ fn pictures_of_the_board() {
         return;
     };
     let dir = TempDir::new();
-    let app = design(&dir, &[Some("pyramid.stl"), None, Some("chip.step")]);
+    let app = design(&dir, &[Some("pyramid.stl"), None, Some("sheet.step")]);
     dir.write("blink/lib/pyramid.stl", PYRAMID);
+    dir.write("blink/lib/sheet.step", SHEET);
     let look = |app: NovaApp, name: &str| {
         let mut window: Window = Harness::builder()
             .with_size(Vec2::new(1280.0, 800.0))
