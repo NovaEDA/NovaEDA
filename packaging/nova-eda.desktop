@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Nova
+Comment=Draw schematics and lay out boards
+Exec=nova-app %f
+Icon=nova-eda
+Terminal=false
+Categories=Development;Electronics;Engineering;
