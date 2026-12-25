@@ -357,7 +357,9 @@ fn results_are_kept_and_written() {
     // They stay while the design is looked at, and it is said if they are of
     // another design.
     assert!(!shows(&bench.window, "changed since"));
+    assert_ne!(bench.window.state().message(), "");
     bench.open();
+    assert_eq!(bench.window.state().message(), "");
     let resistor = bench.resistor;
     bench.editor().set_values([resistor], "2k").unwrap();
     bench.open();

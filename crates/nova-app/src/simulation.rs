@@ -238,6 +238,8 @@ impl NovaApp {
 
     /// Goes back to the design. What is being worked out is stopped.
     fn leave_simulation(&mut self) {
+        // It was about the simulation.
+        self.message.clear();
         self.commit_fields();
         if let Some(page) = &mut self.simulation {
             page.is_shown = false;
