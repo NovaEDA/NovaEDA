@@ -150,6 +150,45 @@ fn a_module_is_taken_into_a_project() {
 }
 
 #[test]
+fn a_model_comes_along_with_its_footprint() {
+    let dir = TempDir::new();
+    // The module names its model, and the footprint has one beside it.
+    dir.write("std/Resistor/SMD/Chip/r_0603.step", "a resistor");
+    dir.write("std/Package/SO/Narrow/SO_8.step", "a chip");
+    let (shelf, project) = (dir.shelf(), dir.project());
+    let read = |name: &str| fs::read_to_string(project.join("lib").join(name)).unwrap();
+
+    shelf.take("R_0603", &project).unwrap();
+    shelf.take("SO_8", &project).unwrap();
+    let module = parse_mod(project.join("lib/R_0603.nva_mod")).unwrap();
+    let solid = module.modules[0].footprint.solid.as_deref();
+    assert_eq!(solid, Some("R_0603.step"));
+    assert_eq!(read("R_0603.step"), "a resistor");
+    let footprint = parse_fp(project.join("lib/SO_8.nva_fp")).unwrap();
+    assert_eq!(footprint.solid.as_deref(), Some("SO_8.step"));
+    assert_eq!(read("SO_8.step"), "a chip");
+}
+
+#[test]
+fn a_model_of_the_project_is_not_written_over() {
+    let dir = TempDir::new();
+    dir.write("std/Package/SO/Narrow/SO_8.step", "a chip");
+    let (shelf, project) = (dir.shelf(), dir.project());
+    dir.write("blink/lib/SO_8.step", "my own");
+    let taken = shelf.take("SO_8", &project).unwrap();
+    assert_eq!(taken.len(), 1);
+    let model = project.join("lib/SO_8.step");
+    assert_eq!(fs::read_to_string(&model).unwrap(), "my own");
+
+    // Nothing is left if the footprint cannot be written.
+    fs::remove_file(&model).unwrap();
+    fs::remove_file(project.join("lib/SO_8.nva_fp")).unwrap();
+    fs::create_dir(project.join("lib/SO_8.nva_fp")).unwrap();
+    shelf.take("SO_8", &project).unwrap_err();
+    assert!(!model.exists());
+}
+
+#[test]
 fn only_the_wanted_symbols_of_a_library_are_taken() {
     let dir = TempDir::new();
     let (shelf, project) = (dir.shelf(), dir.project());

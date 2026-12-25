@@ -23,6 +23,7 @@ use crate::parser::prj_parser::{
     self, ProjectDocuments, ProjectLibraries, ProjectManifest, ProjectVariant, parse_prj, save_prj,
 };
 use crate::parser::sch_parser::{parse_sch, serialize_sheet};
+use crate::parser::solid::find_solids;
 use crate::parser::sym_parser::parse_sym;
 use crate::utils::fs::{check_inside, write_replacing};
 
@@ -601,19 +602,23 @@ enum Content {
 /// Reads a document or a library file. The project file is not read here.
 fn read_file(kind: FileKind, file: &Path) -> Result<Content, Vec<Problem>> {
     let problems = |error| file_problems(file, error);
+    let library = |mut library| {
+        find_solids(file, &mut library);
+        Content::Library(library)
+    };
     match kind {
         FileKind::Schematic => parse_sch(file).map(Content::Schematic).map_err(problems),
         FileKind::Board => (parse_pcb(file).map(Box::new))
             .map(Content::Board)
             .map_err(problems),
         FileKind::SymbolLibrary => parse_sym(file)
-            .map(|library| Content::Library(Library::Symbols(library)))
+            .map(|symbols| library(Library::Symbols(symbols)))
             .map_err(problems),
         FileKind::Footprint => parse_fp(file)
-            .map(|footprint| Content::Library(Library::Footprint(footprint)))
+            .map(|footprint| library(Library::Footprint(footprint)))
             .map_err(problems),
         FileKind::Module => parse_mod(file)
-            .map(|library| Content::Library(Library::Modules(library.modules)))
+            .map(|modules| library(Library::Modules(modules.modules)))
             .map_err(|error| mod_problems(file, error)),
         FileKind::Project => Err(vec![Problem::new(file, "not a document or a library")]),
     }
