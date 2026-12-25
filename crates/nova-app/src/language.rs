@@ -120,9 +120,11 @@ texts! {
         ask, title, board, layers, limits, clearance, width, via, drill, ring, hole_gap,
         hole_clearance, edge_clearance, mask, defaults, add, remove, unnamed, name, nets,
         nets_hint, no_layers, used, no_name, taken, making, thickness, paste, open_vias,
+        pair_width, pair_gap, as_others,
     }
     rules: RulesTexts {
-        title, add, remove, up, down, first, one, other, in_column, kinds, classes, parts, areas,
+        title, add, remove, up, down, first, one, other, in_column, kinds, pairs, classes, parts, areas,
+        uncoupled, length, skew, spread, at_most,
         layers, drawing, all, names_hint, least, usual, most, no_length, not_in_order, counting,
         nothing, at_least, from_to, usually, it_is, by_rule, by_class, by_limits,
     }

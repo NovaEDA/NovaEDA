@@ -370,6 +370,14 @@ impl Reader<'_> {
         self.is_more(length)
     }
 
+    /// The same, or none if nothing is typed.
+    pub(crate) fn size_if_given(&mut self) -> Result<Option<i64>, String> {
+        let Some(text) = self.given() else {
+            return Ok(None);
+        };
+        self.is_more(read_length(&text, self.texts)?).map(Some)
+    }
+
     /// The length, if it is more than nothing.
     pub(crate) fn is_more(&self, length: i64) -> Result<i64, String> {
         match length > 0 {

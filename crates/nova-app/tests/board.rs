@@ -1027,13 +1027,19 @@ fn the_board_is_set_up() {
     // What was typed stays while others are looked at.
     button(&mut window, "All other nets");
     retype(&mut window, "Track width", "0.3");
+    retype(&mut window, "Gap in pairs", "0.15");
     button(&mut window, "Layers and limits");
     button(&mut window, "OK");
     assert!(!is_dialog_open(&window));
     let board = &project(&window).board;
     assert_eq!(board.layers, 4);
     assert_eq!(board.rules.limits.hole_gap, 400_000);
-    assert_eq!(board.rules.defaults.width, 300_000);
+    let defaults = board.rules.defaults;
+    assert_eq!(defaults.width, 300_000);
+    assert_eq!(
+        (defaults.pair_width, defaults.pair_gap),
+        (None, Some(150_000))
+    );
     assert_eq!(last_step(&window), Some("Set up the board"));
     button(&mut window, "Inner 1");
     assert_eq!(editor(&window).layer(), Layer::Inner(1));
@@ -1153,6 +1159,29 @@ fn rules_for_some_of_the_copper_are_written() {
     };
     expected.set(Quantity::Width, width);
     assert_eq!(project(&window).board.rules.custom, [expected]);
+}
+
+#[test]
+fn rules_for_pairs_and_lengths_are_written() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Board setup…");
+    button(&mut window, "New rule");
+    retype(&mut window, "Name", "usb");
+    retype(&mut window, "Pairs (For)", "USB*");
+    retype(&mut window, "Gap in pairs (Usual)", "0.15");
+    retype(&mut window, "Pair not side by side (Most)", "5");
+    retype(&mut window, "Length of net (Most)", "40");
+    retype(&mut window, "Difference in pair (Most)", "0.1");
+    button(&mut window, "OK");
+    assert!(!is_dialog_open(&window));
+    let rules = &project(&window).board.rules.custom;
+    assert_eq!(rules[0].one.pairs, ["USB*"]);
+    let most = |quantity| rules[0].values[&quantity].most;
+    assert_eq!(rules[0].values[&Quantity::PairGap].usual, Some(150_000));
+    assert_eq!(most(Quantity::Uncoupled), Some(5_000_000));
+    assert_eq!(most(Quantity::Length), Some(40_000_000));
+    assert_eq!(most(Quantity::Skew), Some(100_000));
 }
 
 #[test]

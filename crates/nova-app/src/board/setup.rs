@@ -1,6 +1,7 @@
 //! The popup with the layers and the rules of the board.
 
 use eframe::egui::{self, Button, Key, ScrollArea};
+use nova_core::units::format_mm;
 use nova_core::{Board, Command, CustomRule, Layer, Limits, Making, NetClass, Rules, Sizes};
 use nova_layout::Step;
 
@@ -380,6 +381,13 @@ fn put_sizes(rows: &mut Rows, sizes: &Sizes, words: &SetupTexts) {
     rows.length(&words.width, sizes.width);
     rows.length(&words.via, sizes.via);
     rows.length(&words.drill, sizes.drill);
+    for (title, size) in [
+        (&words.pair_width, sizes.pair_width),
+        (&words.pair_gap, sizes.pair_gap),
+    ] {
+        let size = size.map(format_mm).unwrap_or_default();
+        rows.hinted(title, size, &words.as_others);
+    }
 }
 
 fn read_sizes(form: &mut Reader, texts: &Texts) -> Result<Sizes, String> {
@@ -388,6 +396,8 @@ fn read_sizes(form: &mut Reader, texts: &Texts) -> Result<Sizes, String> {
         width: form.size()?,
         via: form.size()?,
         drill: form.size()?,
+        pair_width: form.size_if_given()?,
+        pair_gap: form.size_if_given()?,
     };
     match sizes.drill < sizes.via {
         true => Ok(sizes),

@@ -625,6 +625,11 @@ setup:
   hole_gap: Between holes
   hole_clearance: Hole to copper
   edge_clearance: Copper to edge
+  # The tracks of two nets that carry a signal together, such as D+ and D-.
+  pair_width: Track width in pairs
+  pair_gap: Gap in pairs
+  # What stands in an empty field: they are as the tracks of all other nets.
+  as_others: As others
   # How much larger than a pad the opening in the solder mask is.
   mask: Mask around pads
   defaults: All other nets
@@ -659,6 +664,7 @@ rules:
   # What a screen reader calls a field.
   in_column: "{row} ({column})"
   kinds: Kinds
+  pairs: Pairs
   classes: Classes
   parts: Parts
   areas: Areas
@@ -670,12 +676,20 @@ rules:
   least: Least
   usual: Usual
   most: Most
+  # How long the two nets of a pair are not side by side.
+  uncoupled: Pair not side by side
+  length: Length of net
+  # How much longer one net of a pair is than the other one.
+  skew: Difference in pair
+  # How much longer the longest of the nets is than the shortest.
+  spread: Difference of nets
   no_length: A rule needs a length
   not_in_order: "{name}: the least, the usual and the most have to go up"
   # The panel with what counts for what is selected.
   counting: Rules that count
   nothing: None
   at_least: "At least {least}"
+  at_most: "At most {most}"
   from_to: "{least} to {most}"
   usually: "usually {length}"
   it_is: "it is {length}"

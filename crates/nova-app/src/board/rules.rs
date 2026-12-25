@@ -11,7 +11,7 @@ use nova_layout::{By, Demand, Explained};
 use super::BoardPage;
 use super::fields::layer_name;
 use crate::app::NovaApp;
-use crate::language::{SetupTexts, Texts};
+use crate::language::Texts;
 use crate::panels::read_length;
 
 /// How wide the fields for the names are.
@@ -35,13 +35,20 @@ pub(super) struct RuleForm {
 #[derive(Debug)]
 struct WhichForm {
     kinds: BTreeSet<Kind>,
-    /// The names of nets, classes, parts and areas, with commas between them.
-    names: [String; 4],
+    /// The names of nets, pairs, classes, parts and areas, with commas between
+    /// them.
+    names: [String; 5],
 }
 
 impl WhichForm {
     fn new(which: &Which) -> Self {
-        let names = [&which.nets, &which.classes, &which.parts, &which.areas];
+        let names = [
+            &which.nets,
+            &which.pairs,
+            &which.classes,
+            &which.parts,
+            &which.areas,
+        ];
         WhichForm {
             kinds: which.kinds.clone(),
             names: names.map(|names| names.join(", ")),
@@ -49,7 +56,7 @@ impl WhichForm {
     }
 
     fn read(&self) -> Which {
-        let [nets, classes, parts, areas] = self.names.each_ref().map(|names| {
+        let [nets, pairs, classes, parts, areas] = self.names.each_ref().map(|names| {
             let names = names.split(',').map(str::trim);
             let names = names.filter(|name| !name.is_empty());
             names.map(String::from).collect()
@@ -57,6 +64,7 @@ impl WhichForm {
         Which {
             kinds: self.kinds.clone(),
             nets,
+            pairs,
             classes,
             parts,
             areas,
@@ -112,7 +120,7 @@ impl RuleForm {
                 most: read(most, false)?,
             };
             if !span.is_in_order() {
-                let name = quantity_name(quantity, &texts.setup);
+                let name = quantity_name(quantity, texts);
                 return Err(words.not_in_order.replace("{name}", name));
             }
             rule.set(quantity, span);
@@ -196,6 +204,7 @@ impl Fields<'_> {
             ui.end_row();
             let rows = [
                 &self.texts.setup.nets,
+                &words.pairs,
                 &words.classes,
                 &words.parts,
                 &words.areas,
@@ -242,9 +251,9 @@ impl Fields<'_> {
             }
             ui.end_row();
             for (quantity, lengths) in Quantity::ALL.into_iter().zip(values) {
-                let row = quantity_name(quantity, &self.texts.setup);
+                let row = quantity_name(quantity, self.texts);
                 ui.label(row);
-                let is_there = |number: usize| number == 0 || quantity.is_chosen();
+                let is_there = |number: usize| quantity.has()[number];
                 for (number, length) in lengths.iter_mut().enumerate() {
                     if is_there(number) {
                         let field = field(ui, length, "", LENGTH);
@@ -263,7 +272,8 @@ fn field(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) -> Respon
     ui.add_sized([width, height], TextEdit::singleline(text).hint_text(hint))
 }
 
-fn quantity_name(quantity: Quantity, words: &SetupTexts) -> &str {
+fn quantity_name(quantity: Quantity, texts: &Texts) -> &str {
+    let words = &texts.setup;
     match quantity {
         Quantity::Clearance => &words.clearance,
         Quantity::Width => &words.width,
@@ -273,6 +283,11 @@ fn quantity_name(quantity: Quantity, words: &SetupTexts) -> &str {
         Quantity::HoleGap => &words.hole_gap,
         Quantity::HoleClearance => &words.hole_clearance,
         Quantity::EdgeClearance => &words.edge_clearance,
+        Quantity::PairGap => &words.pair_gap,
+        Quantity::Uncoupled => &texts.rules.uncoupled,
+        Quantity::Length => &texts.rules.length,
+        Quantity::Skew => &texts.rules.skew,
+        Quantity::Spread => &texts.rules.spread,
     }
 }
 
@@ -330,7 +345,7 @@ impl NovaApp {
             }
             let is_pair = selection.len() == 2;
             for one in all {
-                ui.label(quantity_name(one.quantity, &texts.setup));
+                ui.label(quantity_name(one.quantity, texts));
                 ui.indent(one.quantity, |ui| {
                     let mut text = demand_text(one.quantity, &one.demand, texts);
                     if let Some(is) = one.is.filter(|_| is_pair) {
@@ -366,13 +381,15 @@ fn is_kept(one: &Explained) -> bool {
 fn demand_text(quantity: Quantity, demand: &Demand, texts: &Texts) -> String {
     let words = &texts.rules;
     let least = format_mm(demand.least);
+    let [has_least, has_usual, _] = quantity.has();
     let span = match demand.most {
+        Some(most) if !has_least => words.at_most.replace("{most}", &format_mm(most)),
         Some(most) => (words.from_to)
             .replace("{least}", &least)
             .replace("{most}", &format_mm(most)),
         None => words.at_least.replace("{least}", &least),
     };
-    if !quantity.is_chosen() {
+    if !has_usual {
         return span;
     }
     let usual = words.usually.replace("{length}", &format_mm(demand.usual));
