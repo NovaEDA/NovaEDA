@@ -161,50 +161,7 @@ fn name_links(
     let added: HashSet<Id> = links.iter().map(|(id, _)| *id).collect();
     let labels = &project.schematic.labels;
 
-    // The best label on each sheet that is on these nets, and of each net.
-    let mut here: HashMap<(Id, Vec<usize>), (u8, &str)> = HashMap::new();
-    let mut best: HashMap<usize, Rank> = HashMap::new();
-    let mut global: HashMap<&str, usize> = HashMap::new();
-    for (id, label) in labels.iter().filter(|(id, _)| !added.contains(id)) {
-        let on = found.nets(*id, label, room)?;
-        let kind = rank(label.kind);
-        for (net, number) in on.iter().zip(&found.uses[&label.sheet]) {
-            let own = match kind {
-                0 => (kind, 0, 0, label.name.as_str()),
-                _ => {
-                    let depth = whole.places[*number].path.len();
-                    (kind, depth, *number, label.name.as_str())
-                }
-            };
-            let known = best.entry(*net).or_insert(own);
-            *known = own.min(*known);
-            if kind == 0 {
-                global.insert(&label.name, *net);
-            }
-        }
-        let own = (kind, label.name.as_str());
-        let known = here.entry((label.sheet, on)).or_insert(own);
-        *known = own.min(*known);
-    }
-    // Nets whose only names are of links have the first of them.
-    let mut across: BTreeMap<usize, &str> = BTreeMap::new();
-    for (id, _) in links.iter().filter(|(_, link)| *link == Link::Across) {
-        let label = &labels[id];
-        for net in found.nets(*id, label, room)? {
-            let known = across.entry(net).or_insert(&label.name);
-            *known = (*known).min(&label.name);
-        }
-    }
-
-    let full_name = |net: usize| {
-        let &(kind, _, number, name) = best.get(&net)?;
-        let sheet = whole.schematic.sheets.get(number)?;
-        Some(match kind {
-            0 => name.to_string(),
-            _ if number == 0 => name.to_string(),
-            _ => format!("{}/{name}", sheet.title()),
-        })
-    };
+    let known = Known::new(&found, labels, &added, links, room)?;
     let mut names: HashMap<Id, Option<(String, LabelKind)>> = HashMap::new();
     for (id, link) in links {
         let label = &labels[id];
@@ -212,30 +169,28 @@ fn name_links(
         let first = on.first().copied();
         // A name for all sheets must not be that of another net.
         let is_free = |name: &String| {
-            let net = global.get(name.as_str()).copied();
+            let net = known.global.get(name.as_str()).copied();
             net.is_none() || net == first
         };
+        let full_name = first.and_then(|net| known.full_name(net, &whole));
+        let full_name = full_name.filter(is_free);
         let new = match link {
-            Link::Here => here.get(&(label.sheet, on)).map(|(kind, name)| {
+            Link::Here => known.here.get(&(label.sheet, on)).map(|(kind, name)| {
                 let kind = match kind {
                     0 => LabelKind::Global,
                     _ => LabelKind::Signal,
                 };
                 (name.to_string(), kind)
             }),
-            Link::Across => {
-                let name = first.and_then(full_name).filter(is_free);
-                name.map(|name| (name, LabelKind::Global))
-            }
+            Link::Across => full_name.map(|name| (name, LabelKind::Global)),
             Link::Supply if on.iter().any(|net| Some(*net) != first) => {
                 notes.left_out(FLAG);
                 names.insert(*id, None);
                 continue;
             }
             Link::Supply => {
-                let own = first.and_then(|net| across.get(&net));
-                let name = first.and_then(full_name).filter(is_free);
-                let name = name.or(own.map(|name| name.to_string()));
+                let own = first.and_then(|net| known.across.get(&net));
+                let name = full_name.or(own.map(|name| name.to_string()));
                 let name = name.unwrap_or_else(|| label.name.clone());
                 let kind = supply_kind(&name);
                 Some((name, kind))
@@ -246,19 +201,93 @@ fn name_links(
             names.insert(*id, Some((name, kind)));
         }
     }
+    rename(&mut project.schematic.labels, links, &added, names);
+    Ok(())
+}
 
-    let labels = &mut project.schematic.labels;
-    let kept = labels.iter().filter(|(id, _)| !added.contains(id));
-    let mut seen: HashSet<_> = kept
-        .map(|(_, label)| {
-            (
-                label.sheet,
-                label.at,
-                label.name.clone(),
-                rank(label.kind) == 0,
-            )
+/// The names that nets have without the labels that are not in the file.
+struct Known<'a> {
+    /// The best label on each sheet that is on these nets.
+    here: HashMap<(Id, Vec<usize>), (u8, &'a str)>,
+    /// The best label of each net.
+    best: HashMap<usize, Rank<'a>>,
+    /// The net of each name for all sheets.
+    global: HashMap<&'a str, usize>,
+    /// The first name of nets whose only names are of links.
+    across: BTreeMap<usize, &'a str>,
+}
+
+impl<'a> Known<'a> {
+    fn new(
+        found: &Found,
+        labels: &'a BTreeMap<Id, Label>,
+        added: &HashSet<Id>,
+        links: &[(Id, Link)],
+        room: &mut Room,
+    ) -> Result<Self, &'static str> {
+        let mut names = Known {
+            here: HashMap::new(),
+            best: HashMap::new(),
+            global: HashMap::new(),
+            across: BTreeMap::new(),
+        };
+        for (id, label) in labels.iter().filter(|(id, _)| !added.contains(id)) {
+            let on = found.nets(*id, label, room)?;
+            let kind = rank(label.kind);
+            for (net, number) in on.iter().zip(&found.uses[&label.sheet]) {
+                let own = match kind {
+                    0 => (kind, 0, 0, label.name.as_str()),
+                    _ => {
+                        let depth = found.whole.places[*number].path.len();
+                        (kind, depth, *number, label.name.as_str())
+                    }
+                };
+                let known = names.best.entry(*net).or_insert(own);
+                *known = own.min(*known);
+                if kind == 0 {
+                    names.global.insert(&label.name, *net);
+                }
+            }
+            let own = (kind, label.name.as_str());
+            let known = names.here.entry((label.sheet, on)).or_insert(own);
+            *known = own.min(*known);
+        }
+        for (id, _) in links.iter().filter(|(_, link)| *link == Link::Across) {
+            let label = &labels[id];
+            for net in found.nets(*id, label, room)? {
+                let known = names.across.entry(net).or_insert(&label.name);
+                *known = (*known).min(&label.name);
+            }
+        }
+        Ok(names)
+    }
+
+    /// The name of a net in the whole design.
+    fn full_name(&self, net: usize, whole: &Whole) -> Option<String> {
+        let &(kind, _, number, name) = self.best.get(&net)?;
+        let sheet = whole.schematic.sheets.get(number)?;
+        Some(match kind {
+            0 => name.to_string(),
+            _ if number == 0 => name.to_string(),
+            _ => format!("{}/{name}", sheet.title()),
         })
-        .collect();
+    }
+}
+
+/// Gives the labels of links their names, and removes those without one and
+/// those that say the same as another at their place.
+fn rename(
+    labels: &mut BTreeMap<Id, Label>,
+    links: &[(Id, Link)],
+    added: &HashSet<Id>,
+    mut names: HashMap<Id, Option<(String, LabelKind)>>,
+) {
+    let saying = |label: &Label| {
+        let is_global = rank(label.kind) == 0;
+        (label.sheet, label.at, label.name.clone(), is_global)
+    };
+    let kept = labels.iter().filter(|(id, _)| !added.contains(id));
+    let mut seen: HashSet<_> = kept.map(|(_, label)| saying(label)).collect();
     for (id, link) in links {
         match names.remove(id) {
             Some(None) => {
@@ -272,17 +301,9 @@ fn name_links(
             }
             None => {}
         }
-        let label = &labels[id];
-        let place = (
-            label.sheet,
-            label.at,
-            label.name.clone(),
-            rank(label.kind) == 0,
-        );
         // One that says that there is a supply does so also beside others.
-        if !seen.insert(place) && *link != Link::Supply {
+        if !seen.insert(saying(&labels[id])) && *link != Link::Supply {
             labels.remove(id);
         }
     }
-    Ok(())
 }
