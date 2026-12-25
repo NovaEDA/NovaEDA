@@ -2185,6 +2185,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova-vision"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "nova-core",
+ "nova-layout",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
