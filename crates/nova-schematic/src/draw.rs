@@ -53,6 +53,8 @@ pub enum Layer {
     NoConnect,
     /// A text or a figure for the reader.
     Sketch,
+    /// The cross over what is not put on the board.
+    LeftOut,
 }
 
 impl Layer {
@@ -68,6 +70,7 @@ impl Layer {
             Layer::Label => [0x00, 0x00, 0x00],
             Layer::NoConnect => [0x1d, 0x4e, 0xd8],
             Layer::Sketch => [0x5b, 0x4b, 0x8a],
+            Layer::LeftOut => [0xd0, 0x3a, 0x3a],
         }
     }
 }
@@ -349,6 +352,9 @@ pub(crate) fn block_items(id: Option<Id>, block: &Block, title: &str, items: &mu
         filled: false,
     };
     push(items, id, Layer::Block, outline);
+    if block.build.is_left_out {
+        cross(from, to, id, items);
+    }
     let gap = MM / 2;
     for (y, text, layer) in [
         (-gap, block.name.as_str(), Layer::Reference),
@@ -564,6 +570,13 @@ pub fn symbol_items(
             push(&mut texts, id, Layer::PinText, name);
         }
     }
+    if symbol.build.is_left_out {
+        let lines = items[first..].iter();
+        let body = around(lines.filter(|item| item.layer == Layer::Symbol));
+        if let Some((from, to)) = body.or(around(items[first..].iter())) {
+            cross(from, to, id, items);
+        }
+    }
     // The reference and value are put clear of the lines.
     let body = around(items[first..].iter());
     items.append(&mut texts);
@@ -667,6 +680,17 @@ fn outline(corners: [Point; 4], id: Option<Id>, items: &mut Vec<Item>) {
             to: corners[(index + 1) % 4],
         };
         push(items, id, Layer::Symbol, figure);
+    }
+}
+
+/// Crosses out what is within a rectangle.
+fn cross(from: Point, to: Point, id: Option<Id>, items: &mut Vec<Item>) {
+    let ends = [
+        (from, to),
+        (Point { x: from.x, y: to.y }, Point { x: to.x, y: from.y }),
+    ];
+    for (from, to) in ends {
+        push(items, id, Layer::LeftOut, Figure::Line { from, to });
     }
 }
 

@@ -35,6 +35,7 @@ impl Editor {
             at,
             turn: turn % FULL_TURN,
             flip,
+            build: Default::default(),
         };
         let id = Id::new_v4();
         self.execute_numbered(name, vec![Command::Add(id, Object::Symbol(symbol))])?;

@@ -541,6 +541,7 @@ impl SymbolEditor {
             at: Point::default(),
             turn: 0,
             flip: false,
+            build: Default::default(),
         }
     }
 }

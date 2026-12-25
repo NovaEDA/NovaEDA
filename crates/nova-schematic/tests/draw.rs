@@ -46,6 +46,7 @@ fn place(project: &mut Project, number: u128, lib: &str, turn: u32, flip: bool) 
         at: at(10, 10),
         turn,
         flip,
+        build: Default::default(),
     };
     project
         .schematic

@@ -161,6 +161,7 @@ impl Editor {
             size,
             pins: Vec::new(),
             references: BTreeMap::new(),
+            build: Default::default(),
         };
         self.fit_pins(&mut block, sheet.id);
         let title = match block.name.as_str() {

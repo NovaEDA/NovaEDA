@@ -7,6 +7,7 @@ mod clipboard;
 mod properties;
 mod sheets;
 mod transform;
+mod variants;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -53,6 +54,9 @@ pub enum EditError {
     /// Another block on the sheet has the name.
     #[error("another block is called {0:?}")]
     BlockName(String),
+    /// Another variant has the name.
+    #[error("another variant is called {0:?}")]
+    VariantName(String),
     /// The object to change is not there.
     #[error("there is no such object")]
     Missing,
@@ -76,7 +80,10 @@ pub struct Editor {
     place: Place,
     /// All of them with their titles.
     places: Vec<(Place, String)>,
-    /// What is on the shown sheet.
+    /// The name of the variant that is shown and changed, or `None` for the
+    /// design itself.
+    variant: Option<String>,
+    /// What is on the shown sheet, as the variant has it.
     pub(crate) page: Schematic,
     selection: BTreeSet<Id>,
     clipboard: Vec<Object>,
@@ -106,6 +113,7 @@ impl Editor {
             places: nova_core::places(&project.schematic),
             project,
             history,
+            variant: None,
             page,
             selection: BTreeSet::new(),
             clipboard: Vec::new(),
@@ -233,7 +241,10 @@ impl Editor {
         }
         let of = |symbol: &PlacedSymbol| match how {
             Alike::Footprint => symbol.footprint.clone(),
-            _ => Some(symbol.value.clone()).filter(|value| !value.is_empty()),
+            _ => {
+                let value = symbol.value_in(self.variant());
+                Some(value.to_string()).filter(|value| !value.is_empty())
+            }
         };
         let selected = self.selection.iter();
         let selected = selected.filter_map(|id| of(schematic.symbols.get(id)?));
@@ -281,7 +292,11 @@ impl Editor {
             let found = same.or(around).cloned();
             self.place = found.unwrap_or_default();
         }
-        self.page = schematic.page_at(&self.place);
+        let variants = &schematic.variants;
+        self.variant = (self.variant.take())
+            .filter(|name| variants.iter().any(|variant| variant.name == *name));
+        let built = schematic.in_variant(self.variant.as_deref());
+        self.page = built.page_at(&self.place);
         self.drawing = draw_page(&self.project.libraries, &self.page, &schematic.sheets);
         self.index = Index::new(&self.project.libraries, &self.page, &self.drawing);
     }

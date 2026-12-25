@@ -261,6 +261,7 @@ impl Editor {
                         size,
                         pins: Vec::new(),
                         references: Default::default(),
+                        build: Default::default(),
                     };
                     block_items(None, &block, sheet.title(), &mut items);
                 }
@@ -277,6 +278,7 @@ impl Editor {
                     at: snap(cursor, GRID),
                     turn: *turn,
                     flip: *flip,
+                    build: Default::default(),
                 };
                 symbol_items(info.as_ref(), &symbol, None, &mut items);
             }
