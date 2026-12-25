@@ -189,6 +189,28 @@ fn a_model_of_the_project_is_not_written_over() {
 }
 
 #[test]
+fn only_models_of_the_library_come_along() {
+    let dir = TempDir::new();
+    dir.write("private.step", "a secret");
+    let named = FOOTPRINT.replace("(format 1)", "(format 1)\n  (solid \"../../private.step\")");
+    dir.write("std/Other/named.nva_fp", &named.replace("SO_8", "NAMED"));
+    dir.write(
+        "std/Other/LINKED.nva_fp",
+        &FOOTPRINT.replace("SO_8", "LINKED"),
+    );
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        dir.0.join("private.step"),
+        dir.0.join("std/Other/LINKED.step"),
+    )
+    .unwrap();
+    let (shelf, project) = (dir.shelf(), dir.project());
+    shelf.take("NAMED", &project).unwrap();
+    shelf.take("LINKED", &project).unwrap();
+    assert_eq!(files(&project), ["LINKED.nva_fp", "NAMED.nva_fp"]);
+}
+
+#[test]
 fn only_the_wanted_symbols_of_a_library_are_taken() {
     let dir = TempDir::new();
     let (shelf, project) = (dir.shelf(), dir.project());

@@ -210,6 +210,7 @@ impl Shelf {
             root: folders.root,
             symbols: folders.symbols,
             footprints: folders.footprints,
+            shelf: self.folder.clone(),
             known,
         };
         let mut taken = Vec::new();
@@ -266,6 +267,8 @@ struct Receiver {
     symbols: Option<PathBuf>,
     /// Where new footprints go.
     footprints: Option<PathBuf>,
+    /// What the parts come from.
+    shelf: PathBuf,
     known: Vec<LibraryFile>,
 }
 
@@ -344,8 +347,10 @@ impl Receiver {
     ) -> Result<Option<PathBuf>, String> {
         let beside = from.parent().unwrap_or(Path::new(""));
         let solid = footprint.solid.as_ref().map(|solid| beside.join(solid));
-        // One that is not there is named as before.
-        let Some(solid) = solid.filter(|solid| solid.is_file()) else {
+        // One that is not there is named as before. So is one somewhere else, as
+        // a library must not bring any file of the computer into a project.
+        let is_here = |solid: &PathBuf| solid.is_file() && check_inside(solid, &self.shelf).is_ok();
+        let Some(solid) = solid.filter(is_here) else {
             return Ok(None);
         };
         let ending = solid.extension().unwrap_or_default().to_string_lossy();
