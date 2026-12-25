@@ -67,23 +67,28 @@ impl Links {
             });
             touching.collect::<Vec<_>>()
         });
+        let on_fills: Vec<(usize, &[usize])> = (fills.iter().enumerate())
+            .filter_map(|(at, fill)| Some((at, of_net.get(fill.net? as usize)?)))
+            .flat_map(|(at, same)| same.chunks(MANY).map(move |some| (at, some)))
+            .collect();
+        let filled = parallel::map(&on_fills, usize::MAX, |&(at, some)| {
+            let layer = metal.layer_number(fills[at].layer);
+            let some = (some.iter()).filter(|number| copper[**number].layers.has(layer));
+            let joined = some.flat_map(|&number| {
+                let touched = fills[at].coast.touched(&copper[number].blob).into_iter();
+                let first = firsts[at];
+                touched.map(move |island| (number, first + island as usize))
+            });
+            joined.collect::<Vec<_>>()
+        });
+        // Zones of one net can be side by side.
         let numbers: Vec<usize> = (0..fills.len()).collect();
-        let filled = parallel::map(&numbers, usize::MAX, |&at| {
-            let (fill, first) = (&fills[at], firsts[at]);
-            let layer = metal.layer_number(fill.layer);
+        let beside = parallel::map(&numbers, usize::MAX, |&at| {
             let mut joined = Vec::new();
-            let same = fill.net.and_then(|net| of_net.get(net as usize));
-            for &number in same.into_iter().flatten() {
-                if copper[number].layers.has(layer) {
-                    let touched = fill.coast.touched(&copper[number].blob).into_iter();
-                    joined.extend(touched.map(|island| (number, first + island as usize)));
-                }
-            }
-            // Zones of one net can be side by side.
             for (other, before) in fills[..at].iter().zip(&firsts) {
-                if other.layer == fill.layer && is_same_net(fill.net, other.net) {
-                    fill.coast.meet(&other.coast, |own, other| {
-                        joined.push((first + own as usize, before + other as usize));
+                if other.layer == fills[at].layer && is_same_net(fills[at].net, other.net) {
+                    fills[at].coast.meet(&other.coast, |own, other| {
+                        joined.push((firsts[at] + own as usize, before + other as usize));
                     });
                 }
             }
@@ -91,7 +96,7 @@ impl Links {
         });
 
         let mut groups = Groups::new(count);
-        for (one, other) in touching.into_iter().chain(filled).flatten() {
+        for (one, other) in touching.into_iter().chain(filled).chain(beside).flatten() {
             groups.join(one, other);
         }
         Links {

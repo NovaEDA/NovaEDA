@@ -61,13 +61,13 @@ impl Coast {
     pub(crate) fn touched(&self, blob: &Blob) -> Vec<u32> {
         let inside = blob.core.first().and_then(|point| self.island_at(*point));
         let mut found: Vec<u32> = inside.into_iter().collect();
-        self.sides_near(blob, 0, |island, gap| {
-            if gap <= 0.0 {
+        self.tree.near(&blob.area(), |side| {
+            let (from, to, island) = self.sides[side];
+            if !found.contains(&island) && Blob::line(from, to, 0).gap(blob).width <= 0.0 {
                 found.push(island);
             }
         });
         found.sort_unstable();
-        found.dedup();
         found
     }
 
