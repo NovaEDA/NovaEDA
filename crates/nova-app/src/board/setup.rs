@@ -410,7 +410,7 @@ fn put_sizes(rows: &mut Rows, sizes: &Sizes, words: &SetupTexts) {
         (&words.pair_width, sizes.pair_width),
         (&words.pair_gap, sizes.pair_gap),
     ] {
-        let size = size.map(format_mm).unwrap_or_default();
+        let size = size.map_or_default(format_mm);
         rows.hinted(title, size, &words.as_others);
     }
 }

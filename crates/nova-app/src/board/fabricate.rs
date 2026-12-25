@@ -244,7 +244,7 @@ impl NovaApp {
             Fabricated::Nothing => return,
             Fabricated::Preview => {
                 let files = asking.files(&shown(&document.editor));
-                self.show_plots(files);
+                self.show_plots(&files);
                 return;
             }
             Fabricated::Open => None,

@@ -100,7 +100,7 @@ impl Details {
         let placement = vec![
             row(&texts.position, at),
             row(&texts.rotation, format!("{turn}°")),
-            row(&texts.mirrored, mirrored.to_string()),
+            row(&texts.mirrored, mirrored.clone()),
         ];
 
         let mut library = Vec::new();

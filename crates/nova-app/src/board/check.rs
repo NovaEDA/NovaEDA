@@ -127,9 +127,7 @@ fn color_of(level: Level) -> Color32 {
 fn title(rule: Rule) -> String {
     let name = rule.name().replace('-', " ");
     let mut letters = name.chars();
-    (letters.next())
-        .map(|first| first.to_uppercase().chain(letters).collect())
-        .unwrap_or_default()
+    (letters.next()).map_or_default(|first| first.to_uppercase().chain(letters).collect())
 }
 
 impl BoardPage {

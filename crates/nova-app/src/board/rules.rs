@@ -77,7 +77,7 @@ impl RuleForm {
         let values = Quantity::ALL.map(|quantity| {
             let span = rule.values.get(&quantity).copied().unwrap_or_default();
             let lengths = [span.least, span.usual, span.most];
-            lengths.map(|length| length.map(format_mm).unwrap_or_default())
+            lengths.map(|length| length.map_or_default(format_mm))
         });
         RuleForm {
             name: rule.name.clone(),
