@@ -64,6 +64,23 @@ fn crossing(one: (Point, u8), two: (Point, u8)) -> Option<Point> {
     (turn != 0).then(|| moved(one.0, way, across(delta(one.0, two.0), other) / turn))
 }
 
+/// The same way without points on it that are no corners.
+pub(super) fn straightened(line: Vec<Point>) -> Vec<Point> {
+    let mut corners: Vec<Point> = Vec::new();
+    for point in line {
+        if corners.last() == Some(&point) {
+            continue;
+        }
+        while let [.., before, last] = corners[..]
+            && heading(before, last) == heading(last, point)
+        {
+            corners.pop();
+        }
+        corners.push(point);
+    }
+    corners
+}
+
 /// Both lines next to a way.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Beside {

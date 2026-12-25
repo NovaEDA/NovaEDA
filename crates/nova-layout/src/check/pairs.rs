@@ -11,6 +11,10 @@ use crate::copper::{Demand, Pair};
 /// Lines are side by side if the sine of the angle between them is less.
 const PARALLEL: f64 = 0.02;
 
+/// How far the outer one of two lines goes on around a corner of 45 degrees
+/// where the inner one has turned, for each millimeter between them.
+const CORNER: f64 = 0.4143;
+
 /// Two tracks of a pair that are side by side.
 struct Beside {
     /// Which copper they are, the positive one first.
@@ -25,7 +29,8 @@ struct Beside {
 }
 
 /// Where a track is next to another one, measured along it, and how far their
-/// middles are apart there. Tracks that are not parallel are nowhere.
+/// middles are apart there. Tracks that are not parallel are nowhere. A little
+/// past the end of the other one it still is, so that corners count.
 fn along(one: &Track, two: &Track) -> Option<((f64, f64), f64)> {
     let of = |point: Point| {
         let (x, y) = (point.x - one.from.x, point.y - one.from.y);
@@ -52,7 +57,10 @@ fn along(one: &Track, two: &Track) -> Option<((f64, f64), f64)> {
     // They can be a little askew, so what is at the middle counts.
     let share = ((first + last) / 2.0 - from.0) / (to.0 - from.0);
     let apart = from.1 + share * (to.1 - from.1);
-    Some(((first, last), apart.abs()))
+    let apart = apart.abs();
+    let around = apart * CORNER;
+    let on = ((first - around).max(0.0), (last + around).min(length));
+    Some((on, apart))
 }
 
 impl Check<'_> {

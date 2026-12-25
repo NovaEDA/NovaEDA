@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use nova_core::{Barred, Point, Project, Track, Via};
+use nova_core::{Barred, Point, Project, Track, Via, distance};
 
 use super::room::{Form, Ground, Moved, Planned, Whom};
 use super::route::delta;
@@ -111,6 +111,17 @@ impl Line {
             far if far >= link.long() => link.track.to,
             far => along(link.track.from, link.track.to, far),
         }
+    }
+
+    /// How far along it is the nearest to a point.
+    pub(super) fn nearest(&self, at: Point) -> i64 {
+        let places = self.links.iter().map(|link| {
+            let Track { from, to, .. } = link.track;
+            let nearest = Blob::line(from, to, 0).nearest_of_line(at);
+            (distance(nearest, at), link.start + long(from, nearest))
+        });
+        let nearest = places.min_by(|a, b| a.0.total_cmp(&b.0));
+        nearest.map_or(0, |(_, far)| far)
     }
 
     pub(super) fn pieces(&self) -> impl Iterator<Item = Piece> {

@@ -2,9 +2,11 @@
 
 mod drag;
 mod explain;
+mod goals;
 mod item;
 mod lanes;
 mod line;
+mod meander;
 mod net;
 mod pair;
 mod push;
@@ -13,6 +15,7 @@ mod route;
 pub(crate) mod scene;
 mod tool;
 mod trail;
+mod tune;
 mod twins;
 mod walk;
 
@@ -31,6 +34,7 @@ use item::Change;
 
 pub use drag::Dragged;
 pub use explain::Explained;
+pub use goals::{LengthGoal, NetRow, Standing};
 pub use item::{BoardItem, object_of};
 pub use pair::PairRoute;
 pub use route::{Route, RouteMode};
@@ -38,6 +42,7 @@ pub use scene::{BoardMark, Scene, films_of};
 use tool::Asked;
 pub use tool::{BoardTool, DrawnAs, Preview};
 pub use trail::Trails;
+pub use tune::Tuning;
 pub use twins::{Twin, copy_layout, twins};
 
 /// The grid that a new editor puts things on, `0.1mm`.

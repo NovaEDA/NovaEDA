@@ -7,12 +7,13 @@ use nova_core::{
     Barred, Command, Id, Kind, Layer, Object, Point, Project, Quantity, Track, Via, distance,
 };
 
-use super::lanes::{Gate, Lanes, gates, sides};
+use super::lanes::{Gate, Lanes, gates, sides, straightened};
 use super::push::{ALL_TRIES, Shoved};
 use super::room::{Form, Ground, Loose, Moved, Planned, Whom};
 use super::route::{MOST_ROUNDS, RouteMode, bend, hurdles_of, via_marks};
 use super::walk::{Hurdle, Leg, Walk, corners_of, heading, length};
 use super::{BoardEditor, Step};
+use crate::check::SLACK;
 use crate::{Blob, Layers, Mark, Owner, track_mark};
 
 /// So many ways are looked at from a beginning to an end.
@@ -103,23 +104,6 @@ impl Stretch {
     }
 }
 
-/// The same way without points on it that are no corners.
-fn straightened(line: Vec<Point>) -> Vec<Point> {
-    let mut corners: Vec<Point> = Vec::new();
-    for point in line {
-        if corners.last() == Some(&point) {
-            continue;
-        }
-        while let [.., before, last] = corners[..]
-            && heading(before, last) == heading(last, point)
-        {
-            corners.pop();
-        }
-        corners.push(point);
-    }
-    corners
-}
-
 impl State {
     fn last(&self) -> &Stretch {
         &self.stretches[self.stretches.len() - 1]
@@ -197,7 +181,7 @@ struct Candidate {
 
 impl BoardEditor {
     /// The number of a net of a pair, the pair and which of its nets it is.
-    fn pair_at(&self, net: u32) -> Option<(&str, [u32; 2], usize)> {
+    pub(super) fn pair_at(&self, net: u32) -> Option<(&str, [u32; 2], usize)> {
         let mut pairs = self.scene.metal.demands().pairs().iter();
         pairs.find_map(|pair| {
             let side = pair.nets.iter().position(|own| *own == net)?;
@@ -225,7 +209,7 @@ impl BoardEditor {
     }
 
     /// How wide the tracks of a pair are, and how they go side by side.
-    fn lanes_of(&self, project: &Project, net: &str, layer: Layer) -> (i64, Lanes) {
+    pub(super) fn lanes_of(&self, project: &Project, net: &str, layer: Layer) -> (i64, Lanes) {
         let layers = Layers::only(&project.board, layer);
         let sizes = self.sizes(Kind::Track, Some(net), &[], layers);
         let width = self.width.unwrap_or(sizes.width_in_pair());
@@ -391,7 +375,9 @@ impl BoardEditor {
         from: [Point; 2],
         only: Option<u8>,
     ) -> Vec<Gate> {
-        let least = self.least_between(project, route, stretch.layer);
+        let layers = Layers::only(&project.board, stretch.layer);
+        let least =
+            self.least_between(route.nets.each_ref().map(String::as_str), layers) as f64 - SLACK;
         let has_room = |gate: &Gate| {
             let new =
                 [0, 1].map(|net| self.planned(project, route, stretch, net, &gate.lines[net]));
@@ -415,14 +401,12 @@ impl BoardEditor {
         found
     }
 
-    /// How near the tracks of both nets may be, less what is lost by rounding.
-    fn least_between(&self, project: &Project, route: &PairRoute, layer: Layer) -> f64 {
-        let layers = Layers::only(&project.board, layer);
+    /// How near tracks of two nets may be.
+    pub(super) fn least_between(&self, nets: [&str; 2], layers: Layers) -> i64 {
         let demands = self.scene.metal.demands();
-        let [one, two] =
-            (route.nets.each_ref()).map(|net| demands.case_of(Kind::Track, Some(net), &[], layers));
+        let [one, two] = nets.map(|net| demands.case_of(Kind::Track, Some(net), &[], layers));
         let wanted = demands.between(Quantity::Clearance, &one, &two, layers);
-        wanted.least as f64 - crate::check::SLACK
+        wanted.least
     }
 
     /// The lines of one net of a stretch as copper that is not there yet.

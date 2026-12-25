@@ -11,6 +11,7 @@ use super::pair::PairRoute;
 use super::push::Shoved;
 use super::route::{Route, RouteMode, via_marks};
 use super::scene::drawn_mark;
+use super::tune::Tuning;
 use super::{BoardEditor, BoardItem, Step};
 use crate::draw::{THIN, hole_mark, ink_figure};
 use crate::{Blob, Film, Layers, Mark, Place};
@@ -38,6 +39,14 @@ pub enum BoardTool {
     Route(Option<Route>),
     /// Leads the two nets of a pair side by side, with those that are begun.
     Pair(Option<PairRoute>),
+    /// Bends tracks, so that a net is as long as it should be: a click on the
+    /// track where that begins, and one where it ends.
+    Tune {
+        /// How they are bent.
+        how: Tuning,
+        /// The track where it was begun, and the point there.
+        from: Option<(Id, Point)>,
+    },
     /// Places vias.
     Via,
     /// Places holes without copper.
@@ -93,6 +102,8 @@ pub struct Preview {
     pub marks: Vec<Mark>,
     /// Why it cannot be there, if it cannot.
     pub clash: Option<String>,
+    /// What else there is to say about it, such as how long a net is then.
+    pub note: Option<String>,
     /// The tracks and vias that are pushed aside, and are not where they were.
     pub gone: BTreeSet<Id>,
     /// How those look then.
@@ -104,6 +115,7 @@ pub struct Preview {
 enum Begun {
     One(Route),
     Pair(PairRoute),
+    Bends(Tuning, Option<(Id, Point)>),
 }
 
 /// All that the way of a route depends on, besides the board.
@@ -268,6 +280,18 @@ impl BoardEditor {
                 }
                 self.tool = BoardTool::Pair(Some(led));
                 Ok(is_end.then(|| self.finish(project)).flatten())
+            }
+            BoardTool::Tune { how, from } => {
+                let (how, from) = (*how, *from);
+                let (from, step) = match from {
+                    None => {
+                        let from = self.begin_tuning(project, &how, at, reach)?;
+                        (Some(from), None)
+                    }
+                    Some(from) => (None, Some(self.tune(project, &how, from, at)?)),
+                };
+                self.tool = BoardTool::Tune { how, from };
+                Ok(step)
             }
             BoardTool::Via => {
                 let (at, net) = self.via_at(project, at, reach);
@@ -500,6 +524,10 @@ impl BoardEditor {
                 let begun = Begun::Pair(route.clone());
                 return self.preview_of(project, begun, cursor, reach);
             }
+            BoardTool::Tune { how, from } => {
+                let begun = Begun::Bends(*how, *from);
+                return self.preview_of(project, begun, cursor, reach);
+            }
             BoardTool::Via => {
                 let (at, net) = self.via_at(project, cursor, reach);
                 let planned = self.planned_via(project, at, net.as_deref());
@@ -564,6 +592,7 @@ impl BoardEditor {
             clash,
             gone: shoved.gone().collect(),
             instead: self.shoved_marks(project, shoved),
+            ..Preview::default()
         };
         let preview = match &asked.route {
             Begun::One(route) => {
@@ -574,6 +603,7 @@ impl BoardEditor {
                 let (led, _, clash) = self.pair_led(project, route, cursor, reach);
                 of(self.pair_marks(project, &led), clash, led.shoved())
             }
+            Begun::Bends(how, from) => self.tuning_shown(project, how, *from, cursor, reach),
         };
         *shown = Some((asked, preview.clone()));
         preview
@@ -585,6 +615,7 @@ impl BoardEditor {
         let layer = match &mut self.tool {
             BoardTool::Route(Some(route)) => route.step_back(),
             BoardTool::Pair(Some(route)) => route.step_back(),
+            BoardTool::Tune { from, .. } => return from.take().is_some(),
             _ => return false,
         };
         match (layer, &mut self.tool) {
@@ -601,6 +632,7 @@ impl BoardEditor {
         let had_begun = match &mut self.tool {
             BoardTool::Route(route) => route.take().is_some(),
             BoardTool::Pair(route) => route.take().is_some(),
+            BoardTool::Tune { from, .. } => from.take().is_some(),
             BoardTool::Draw { pen, .. } => pen.cancel(),
             BoardTool::Measure { points, .. } => !std::mem::take(points).is_empty(),
             _ => false,
