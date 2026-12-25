@@ -21,6 +21,8 @@ pub(crate) enum Place {
     Footprint,
     /// Files for a factory.
     Plots,
+    /// The board in three dimensions.
+    Scene,
 }
 
 const EVERYWHERE: &[Place] = &[
@@ -29,8 +31,10 @@ const EVERYWHERE: &[Place] = &[
     Place::Symbol,
     Place::Footprint,
     Place::Plots,
+    Place::Scene,
 ];
 const DESIGN: &[Place] = &[Place::Sheet, Place::Board];
+const DESIGN_AND_SCENE: &[Place] = &[Place::Sheet, Place::Board, Place::Scene];
 const DRAWN: &[Place] = &[Place::Board, Place::Symbol, Place::Footprint];
 const ALL_DRAWN: &[Place] = &[Place::Sheet, Place::Board, Place::Symbol, Place::Footprint];
 
@@ -121,6 +125,7 @@ deeds! {
     Find: Design, DESIGN, ["Ctrl+F"];
     ShowBoard: Design, DESIGN, ["Ctrl+B"];
     ShowBoth: Design, DESIGN, ["Ctrl+Shift+B"];
+    ShowScene: Design, DESIGN_AND_SCENE, ["Alt+3"];
     UpdateBoard: Design, DESIGN, ["F8"];
     Check: Design, DESIGN, [];
     Fabricate: Design, DESIGN, [];
@@ -211,6 +216,7 @@ impl Deed {
             Action::Find => Deed::Find,
             Action::ToggleBoard => Deed::ShowBoard,
             Action::ToggleSplit => Deed::ShowBoth,
+            Action::ToggleScene => Deed::ShowScene,
             Action::UpdateBoard => Deed::UpdateBoard,
             Action::Check => Deed::Check,
             Action::Fabricate => Deed::Fabricate,
@@ -254,6 +260,7 @@ impl Deed {
             Deed::Find => &texts.find.ask,
             Deed::ShowBoard => &board.show_board,
             Deed::ShowBoth => &board.show_both,
+            Deed::ShowScene => &texts.scene.title,
             Deed::UpdateBoard => &texts.update.ask,
             Deed::Check => &menu.check,
             Deed::Fabricate => &texts.fab.ask,
@@ -499,6 +506,9 @@ impl NovaApp {
         if self.plots.is_some() {
             return Some(Place::Plots);
         }
+        if self.scene.is_some() {
+            return Some(Place::Scene);
+        }
         self.document.as_ref()?;
         Some(match &self.page {
             Some(Page::Symbol(_)) => Place::Symbol,
@@ -565,6 +575,7 @@ impl NovaApp {
             Deed::Find => Action::Find,
             Deed::ShowBoard => Action::ToggleBoard,
             Deed::ShowBoth => Action::ToggleSplit,
+            Deed::ShowScene => Action::ToggleScene,
             Deed::UpdateBoard => Action::UpdateBoard,
             Deed::Check => Action::Check,
             Deed::Fabricate => Action::Fabricate,

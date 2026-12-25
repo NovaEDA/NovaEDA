@@ -230,7 +230,7 @@ impl NovaApp {
 
     /// Shows the window for finding something, if it is open.
     pub(crate) fn find(&mut self, ctx: &egui::Context) {
-        let is_covered = self.page.is_some() || self.plots.is_some() || self.dialog.is_some();
+        let is_covered = self.is_covered() || self.dialog.is_some();
         let Some(mut finder) = self.finder.take() else {
             return;
         };

@@ -2121,6 +2121,7 @@ dependencies = [
  "nova-layout",
  "nova-parser",
  "nova-schematic",
+ "nova-vision",
  "rfd",
  "serde",
  "serde_yaml_ng",

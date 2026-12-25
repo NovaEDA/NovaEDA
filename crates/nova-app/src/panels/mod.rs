@@ -38,6 +38,9 @@ impl NovaApp {
         if self.plots.is_some() {
             return self.plot_panels(ui, actions);
         }
+        if self.scene.is_some() {
+            return self.scene_panels(ui, actions);
+        }
         if self.document.is_none() {
             egui::CentralPanel::default().show(ui, |ui| self.welcome(ui, actions));
             return;
@@ -98,7 +101,8 @@ impl NovaApp {
     fn menu(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         // What is behind files that are looked at is out of reach.
         let on_plots = self.plots.is_some();
-        let open = self.document.is_some() && !on_plots;
+        let on_scene = self.scene.is_some();
+        let open = self.document.is_some() && !on_plots && !on_scene;
         // The sheet is out of sight while something is drawn in its place.
         let on_board = self.board_page().is_some();
         let on_sheet = self.page.is_none() && !on_board;
@@ -144,6 +148,10 @@ impl NovaApp {
                 if on_plots {
                     self.entry(ui, actions, &plots.close, Action::ClosePage);
                 }
+                if on_scene {
+                    let close = &self.texts.scene.close;
+                    self.entry(ui, actions, close, Action::ClosePage);
+                }
                 ui.separator();
                 let settings = &self.texts.settings;
                 self.entry(ui, actions, &settings.ask, Action::Settings);
@@ -159,7 +167,7 @@ impl NovaApp {
                 self.entry(ui, actions, &texts.zoom_out, Action::ZoomOut);
                 self.entry(ui, actions, &texts.zoom_to_fit, Action::ZoomToFit);
             };
-            if on_plots {
+            if on_plots || on_scene {
                 ui.menu_button(&texts.view, |ui| zoom(ui, actions));
             }
             if !open {
@@ -216,6 +224,8 @@ impl NovaApp {
                         false => &self.texts.board.show_both,
                     };
                     self.entry(ui, actions, split, Action::ToggleSplit);
+                    let scene = &self.texts.scene.title;
+                    self.entry(ui, actions, scene, Action::ToggleScene);
                     let update = &self.texts.update.ask;
                     self.entry(ui, actions, update, Action::UpdateBoard);
                 }

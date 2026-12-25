@@ -151,6 +151,9 @@ texts! {
         open, open_folder, close, title, all, none, only, plated, unplated, holes, other, nothing,
         too_much,
     }
+    scene: SceneTexts {
+        title, close, front, back, tilted, parts, size, boxes, hint, nothing, no_graphics,
+    }
     symbols: Symbols { title, search, nothing, footprint, standard, left_out }
     details: DetailTexts {
         ask, position, rotation, mirrored, yes, no, library_symbol, no_library_symbol,

@@ -17,6 +17,7 @@ mod language;
 mod panels;
 mod plots;
 mod ruler;
+mod scene;
 mod settings;
 mod symbol;
 

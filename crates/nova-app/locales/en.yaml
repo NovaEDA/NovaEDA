@@ -451,6 +451,20 @@ plots:
   nothing: There is no Gerber or drill file
   too_much: There is too much in it to be shown
 
+# The board in three dimensions.
+scene:
+  title: 3D view
+  close: Close 3D view
+  front: Front
+  back: Back
+  tilted: Tilted
+  parts: Parts
+  size: "{width} × {height} × {thickness} mm"
+  boxes: "Parts without a 3D model, shown as boxes: {count}"
+  hint: Drag to turn, drag with the right button to move, scroll to zoom
+  nothing: There is nothing on the board yet
+  no_graphics: 3D cannot be drawn on this computer
+
 # The popup in which a symbol is chosen.
 symbols:
   title: Choose a symbol
