@@ -11,12 +11,13 @@
 //!
 //! [`units`], [`reference`](mod@reference) and [`parallel`] are helpers that all
 //! of them use.
-//! [`check_design`] finds mistakes in a design, [`nets()`] says what the
-//! schematic connects, [`whole()`] uses each sheet as often as blocks show it,
-//! [`erc()`] checks its electrical rules and [`annotate()`] numbers its parts. [`bom()`] and [`positions()`] list them for those who buy
-//! and place them. [`diff_schematics`] and [`merge_schematics`] compare
-//! designs and put the changes of two people together. [`arrange()`] lines
-//! things up.
+//!
+//! [`whole()`] uses each sheet as often as blocks show it, and [`nets()`] says
+//! what the schematic connects. [`check_design`] finds mistakes in a design,
+//! [`erc()`] checks its electrical rules and [`annotate()`] numbers its parts.
+//! [`bom()`] and [`positions()`] list them for those who buy and place them.
+//! [`diff_schematics`] and [`merge_schematics`] compare designs and put the
+//! changes of two people together. [`arrange()`] lines things up.
 
 mod annotate;
 mod arrange;

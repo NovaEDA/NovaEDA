@@ -346,144 +346,99 @@ fn label(object: &Object) -> String {
     }
 }
 
+/// Whether `new` is what comes out when `take` takes something of it over into
+/// `old`.
+fn differs_in<T: Clone + PartialEq>(old: &T, new: &T, take: impl FnOnce(&mut T, &T)) -> bool {
+    let mut changed = old.clone();
+    take(&mut changed, new);
+    changed == *new
+}
+
 /// The name of a change from `old` to `new`. It says what differs, if that is
-/// one thing: `new` is then equal to `old` with that one thing taken over.
+/// one thing.
 fn change_name(old: &Object, new: &Object) -> String {
-    let edit = || format!("Edit {}", label(old));
-    match (old, new) {
-        (Object::Symbol(a), Object::Symbol(b)) => {
-            let reference = || match a.reference.as_str() {
-                "" => "symbol",
-                reference => reference,
-            };
-            if (PlacedSymbol {
-                at: b.at,
-                ..a.clone()
-            }) == *b
-            {
-                format!("Move {}", label(old))
-            } else if (PlacedSymbol {
-                at: b.at,
-                turn: b.turn,
-                ..a.clone()
-            }) == *b
-            {
-                format!("Rotate {}", label(old))
-            } else if (PlacedSymbol {
-                at: b.at,
-                turn: b.turn,
-                flip: b.flip,
-                ..a.clone()
-            }) == *b
-            {
-                format!("Flip {}", label(old))
-            } else if (PlacedSymbol {
-                footprint: b.footprint.clone(),
-                ..a.clone()
-            }) == *b
-            {
-                format!("Change footprint of {}", reference())
-            } else if (PlacedSymbol {
-                value: b.value.clone(),
-                ..a.clone()
-            }) == *b
-            {
-                format!("Change value of {}", reference())
-            } else if (PlacedSymbol {
-                reference: b.reference.clone(),
-                ..a.clone()
-            }) == *b
-            {
-                format!("Rename {} to {}", reference(), b.reference)
-            } else {
-                edit()
-            }
-        }
-        (Object::Part(a), Object::Part(b)) => {
-            let reference = || match a.reference.as_str() {
-                "" => "part",
-                reference => reference,
-            };
-            let (at, turn, side) = (b.at, b.turn, b.side);
-            if (Part { at, ..a.clone() }) == *b {
-                format!("Move {}", label(old))
-            } else if (Part {
-                at,
-                turn,
-                ..a.clone()
-            }) == *b
-            {
-                format!("Rotate {}", label(old))
-            } else if (Part {
-                at,
-                turn,
-                side,
-                ..a.clone()
-            }) == *b
-            {
-                format!("Flip {}", label(old))
-            } else if (Part {
-                footprint: b.footprint.clone(),
-                ..a.clone()
-            }) == *b
-            {
-                format!("Change footprint of {}", reference())
-            } else if (Part {
-                reference: b.reference.clone(),
-                ..a.clone()
-            }) == *b
-            {
-                format!("Rename {} to {}", reference(), b.reference)
-            } else {
-                edit()
-            }
-        }
-        (Object::Wire(_), Object::Wire(_)) => "Move wire".into(),
-        (Object::Bus(_), Object::Bus(_)) => "Move bus".into(),
+    let name = match (old, new) {
+        (Object::Symbol(a), Object::Symbol(b)) => symbol_change(a, b, &label(old)),
+        (Object::Part(a), Object::Part(b)) => part_change(a, b, &label(old)),
+        (Object::Wire(_), Object::Wire(_)) => Some("Move wire".into()),
+        (Object::Bus(_), Object::Bus(_)) => Some("Move bus".into()),
         (Object::Block(a), Object::Block(b)) => {
-            if a.clone().moved_to(b.at) == *b {
-                format!("Move {}", label(old))
-            } else {
-                edit()
-            }
+            let is_moved = a.clone().moved_to(b.at) == *b;
+            is_moved.then(|| format!("Move {}", label(old)))
         }
         (Object::Label(a), Object::Label(b)) => {
             if a.name == b.name && a.kind == b.kind {
-                format!("Move {}", label(old))
+                Some(format!("Move {}", label(old)))
             } else if a.at == b.at && a.name != b.name {
-                format!("Rename label {} to {}", a.name, b.name)
+                Some(format!("Rename label {} to {}", a.name, b.name))
             } else {
-                edit()
+                None
             }
         }
-        (Object::NoConnect(_), Object::NoConnect(_)) => "Move no-connect mark".into(),
+        (Object::NoConnect(_), Object::NoConnect(_)) => Some("Move no-connect mark".into()),
         (Object::Track(a), Object::Track(b)) => {
-            if (Track {
-                width: b.width,
-                ..a.clone()
-            }) == *b
-            {
-                "Change track width".into()
-            } else if (Track {
-                from: b.from,
-                to: b.to,
-                ..a.clone()
-            }) == *b
-            {
-                "Move track".into()
+            if differs_in(a, b, |old, new| old.width = new.width) {
+                Some("Change track width".into())
+            } else if differs_in(a, b, |old, new| (old.from, old.to) = (new.from, new.to)) {
+                Some("Move track".into())
             } else {
-                edit()
+                None
             }
         }
-        (Object::Via(a), Object::Via(b))
-            if (Via {
-                at: b.at,
-                ..a.clone()
-            }) == *b =>
-        {
-            "Move via".into()
+        (Object::Via(a), Object::Via(b)) => {
+            differs_in(a, b, |old, new| old.at = new.at).then(|| "Move via".into())
         }
-        (Object::Hole(a), Object::Hole(b)) if (Hole { at: b.at, ..*a }) == *b => "Move hole".into(),
-        _ => edit(),
+        (Object::Hole(a), Object::Hole(b)) => {
+            differs_in(a, b, |old, new| old.at = new.at).then(|| "Move hole".into())
+        }
+        _ => None,
+    };
+    name.unwrap_or_else(|| format!("Edit {}", label(old)))
+}
+
+/// The name of a change of a symbol that is called `label`, if one thing
+/// differs.
+fn symbol_change(old: &PlacedSymbol, new: &PlacedSymbol, label: &str) -> Option<String> {
+    let is_in = |take: fn(&mut PlacedSymbol, &PlacedSymbol)| differs_in(old, new, take);
+    let reference = match old.reference.as_str() {
+        "" => "symbol",
+        reference => reference,
+    };
+    if is_in(|old, new| old.at = new.at) {
+        Some(format!("Move {label}"))
+    } else if is_in(|old, new| (old.at, old.turn) = (new.at, new.turn)) {
+        Some(format!("Rotate {label}"))
+    } else if is_in(|old, new| (old.at, old.turn, old.flip) = (new.at, new.turn, new.flip)) {
+        Some(format!("Flip {label}"))
+    } else if is_in(|old, new| old.footprint.clone_from(&new.footprint)) {
+        Some(format!("Change footprint of {reference}"))
+    } else if is_in(|old, new| old.value.clone_from(&new.value)) {
+        Some(format!("Change value of {reference}"))
+    } else if is_in(|old, new| old.reference.clone_from(&new.reference)) {
+        Some(format!("Rename {reference} to {}", new.reference))
+    } else {
+        None
+    }
+}
+
+/// The name of a change of a part that is called `label`, if one thing differs.
+fn part_change(old: &Part, new: &Part, label: &str) -> Option<String> {
+    let is_in = |take: fn(&mut Part, &Part)| differs_in(old, new, take);
+    let reference = match old.reference.as_str() {
+        "" => "part",
+        reference => reference,
+    };
+    if is_in(|old, new| old.at = new.at) {
+        Some(format!("Move {label}"))
+    } else if is_in(|old, new| (old.at, old.turn) = (new.at, new.turn)) {
+        Some(format!("Rotate {label}"))
+    } else if is_in(|old, new| (old.at, old.turn, old.side) = (new.at, new.turn, new.side)) {
+        Some(format!("Flip {label}"))
+    } else if is_in(|old, new| old.footprint.clone_from(&new.footprint)) {
+        Some(format!("Change footprint of {reference}"))
+    } else if is_in(|old, new| old.reference.clone_from(&new.reference)) {
+        Some(format!("Rename {reference} to {}", new.reference))
+    } else {
+        None
     }
 }
