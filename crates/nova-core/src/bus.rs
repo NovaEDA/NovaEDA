@@ -1,10 +1,10 @@
 //! Buses: what their names stand for, and what is on them.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::whole::Whole;
-use crate::{Groups, Id, Label, LabelKind, Point, PointIndex, Wire};
+use crate::{Groups, Id, Label, LabelKind, Point, PointIndex, Schematic, Wire};
 
 /// The most nets that one name stands for.
 const MOST_MEMBERS: usize = 4096;
@@ -248,20 +248,24 @@ pub(crate) struct Buses {
     pub(crate) singles: Vec<Id>,
 }
 
-impl Buses {
-    /// Finds the buses of a design.
-    pub(crate) fn of(whole: &Whole) -> Self {
+/// What is on a sheet that matters for its buses.
+#[derive(Default)]
+struct Page {
+    /// The lines that stand for buses.
+    lines: Vec<(Id, Wire)>,
+    wires: Vec<(Id, Wire)>,
+    /// The labels for one net.
+    singles: Vec<(Id, Point)>,
+    /// Those for several nets, and such pins of blocks.
+    names: Vec<(Point, BusName)>,
+}
+
+impl Page {
+    /// All sheets with a bus, by their IDs, and whether there are too many nets
+    /// on them.
+    fn all(whole: &Whole) -> (BTreeMap<Id, Page>, bool) {
         let schematic = &*whole.schematic;
-        // What is on each sheet, by kind.
-        #[derive(Default)]
-        struct Page {
-            lines: Vec<(Id, Wire)>,
-            wires: Vec<(Id, Wire)>,
-            singles: Vec<(Id, Point)>,
-            names: Vec<(Point, BusName)>,
-        }
         let mut pages: BTreeMap<Id, Page> = BTreeMap::new();
-        let mut found = Buses::default();
         let mut known = Members {
             known: HashMap::new(),
             room: ROOM_OF_ALL,
@@ -300,7 +304,6 @@ impl Buses {
             let page = pages.entry(line.sheet).or_default();
             page.lines.push((*id, *line));
         }
-        found.is_cut = known.room == 0;
         // Without lines there is nothing for the wires to be on.
         pages.retain(|_, page| !page.lines.is_empty() || !page.names.is_empty());
         for (id, wire) in &schematic.wires {
@@ -308,85 +311,105 @@ impl Buses {
                 page.wires.push((*id, *wire));
             }
         }
-        for page in pages.into_values() {
-            let first = found.buses.len();
-            // The lines are numbered first, then the names.
-            let count = page.lines.len();
-            let mut groups = Groups::new(count + page.names.len());
-            let lines: Vec<(usize, Wire)> = (page.lines.iter().enumerate())
-                .map(|(number, (_, line))| (number, *line))
-                .collect();
-            let names = page.names.iter().enumerate();
-            groups.join_touching(&lines, names.map(|(number, (at, _))| (*at, count + number)));
-            let mut numbers: HashMap<usize, usize> = HashMap::new();
-            let mut bus_of = Vec::with_capacity(count);
-            for (number, (id, _)) in page.lines.iter().enumerate() {
-                let bus = *numbers.entry(groups.of(number)).or_insert_with(|| {
-                    found.buses.push(Bus::default());
-                    found.buses.len() - 1
-                });
-                found.buses[bus].lines.push(*id);
-                bus_of.push(bus - first);
-            }
-            // Names can touch each other without a line.
-            let mut alone: BTreeMap<usize, Vec<BusName>> = BTreeMap::new();
-            for (number, (_, name)) in page.names.into_iter().enumerate() {
-                let group = groups.of(count + number);
-                match numbers.get(&group) {
-                    Some(bus) => found.buses[*bus].names.push(name),
-                    None => alone.entry(group).or_default().push(name),
-                }
-            }
-            for names in alone.into_values() {
-                let is_label = |name: &&BusName| schematic.labels.contains_key(&name.id);
-                if names.iter().all(|name| is_label(&name)) {
-                    found.strays.extend(names.iter().map(|name| name.id));
-                }
-                // A port leads to the blocks also without a line.
-                if names.len() > 1 || names.iter().any(|name| name.scopes.len() > 1) {
-                    found.buses.push(Bus {
-                        names,
-                        ..Bus::default()
-                    });
-                }
-            }
+        (pages, known.room == 0)
+    }
 
-            let singles = page.singles.iter().map(|(id, at)| (*at, *id));
-            let labels = PointIndex::new(singles);
-            // The labels of each wire, by what touches.
-            let count = page.wires.len();
-            let mut groups = Groups::new(count + page.singles.len());
-            let wires: Vec<(usize, Wire)> = (page.wires.iter().enumerate())
-                .map(|(number, (_, wire))| (number, *wire))
-                .collect();
-            let singles = page.singles.iter().enumerate();
-            let singles = singles.map(|(number, (_, at))| (*at, count + number));
-            let lines: Vec<Wire> = page.lines.iter().map(|(_, line)| *line).collect();
-            groups.join_beside(&wires, &lines, singles);
-            let mut names_of: HashMap<usize, Vec<Id>> = HashMap::new();
-            for (number, (id, _)) in page.singles.iter().enumerate() {
-                let group = names_of.entry(groups.of(count + number)).or_default();
-                group.push(*id);
+    /// Makes buses of the lines, as far as they touch, and gives them their
+    /// names. Returns the number of the bus of each line.
+    fn buses(&mut self, schematic: &Schematic, found: &mut Buses) -> Vec<usize> {
+        // The lines are numbered first, then the names.
+        let count = self.lines.len();
+        let mut groups = Groups::new(count + self.names.len());
+        let lines: Vec<(usize, Wire)> = (self.lines.iter().enumerate())
+            .map(|(number, (_, line))| (number, *line))
+            .collect();
+        let names = self.names.iter().enumerate();
+        groups.join_touching(&lines, names.map(|(number, (at, _))| (*at, count + number)));
+        let mut numbers: HashMap<usize, usize> = HashMap::new();
+        let mut bus_of = Vec::with_capacity(count);
+        for (number, (id, _)) in self.lines.iter().enumerate() {
+            let bus = *numbers.entry(groups.of(number)).or_insert_with(|| {
+                found.buses.push(Bus::default());
+                found.buses.len() - 1
+            });
+            found.buses[bus].lines.push(*id);
+            bus_of.push(bus);
+        }
+        // Names can touch each other without a line.
+        let mut alone: BTreeMap<usize, Vec<BusName>> = BTreeMap::new();
+        for (number, (_, name)) in self.names.drain(..).enumerate() {
+            let group = groups.of(count + number);
+            match numbers.get(&group) {
+                Some(bus) => found.buses[*bus].names.push(name),
+                None => alone.entry(group).or_default().push(name),
             }
-            let ends = (wires.iter()).flat_map(|(at, wire)| [(wire.from, *at), (wire.to, *at)]);
-            let ends = PointIndex::new(ends);
-            let mut on_bus: Vec<Vec<usize>> = vec![Vec::new(); found.buses.len() - first];
-            for (number, (_, line)) in page.lines.iter().enumerate() {
-                on_bus[bus_of[number]].extend(ends.on(line).map(|(_, wire)| wire));
-                found
-                    .singles
-                    .extend(labels.on(line).map(|(_, label)| label));
+        }
+        for names in alone.into_values() {
+            let is_label = |name: &BusName| schematic.labels.contains_key(&name.id);
+            if names.iter().all(is_label) {
+                found.strays.extend(names.iter().map(|name| name.id));
             }
-            for (bus, mut wires) in on_bus.into_iter().enumerate() {
-                wires.sort_unstable();
-                wires.dedup();
-                found.buses[first + bus].wires = (wires.into_iter())
-                    .map(|wire| {
-                        let labels = names_of.get(&groups.of(wire)).cloned();
-                        (page.wires[wire].0, labels.unwrap_or_default())
-                    })
-                    .collect();
+            // A port leads to the blocks also without a line.
+            if names.len() > 1 || names.iter().any(|name| name.scopes.len() > 1) {
+                found.buses.push(Bus {
+                    names,
+                    ..Bus::default()
+                });
             }
+        }
+        bus_of
+    }
+
+    /// Finds the wires that end on each bus, with their labels. `bus_of` is the
+    /// number of the bus of each line.
+    fn wires(&self, bus_of: &[usize], found: &mut Buses) {
+        // The labels of each wire, by what touches.
+        let count = self.wires.len();
+        let mut groups = Groups::new(count + self.singles.len());
+        let wires: Vec<(usize, Wire)> = (self.wires.iter().enumerate())
+            .map(|(number, (_, wire))| (number, *wire))
+            .collect();
+        let singles = self.singles.iter().enumerate();
+        let singles = singles.map(|(number, (_, at))| (*at, count + number));
+        let lines: Vec<Wire> = self.lines.iter().map(|(_, line)| *line).collect();
+        groups.join_beside(&wires, &lines, singles);
+        let mut names_of: HashMap<usize, Vec<Id>> = HashMap::new();
+        for (number, (id, _)) in self.singles.iter().enumerate() {
+            let group = names_of.entry(groups.of(count + number)).or_default();
+            group.push(*id);
+        }
+
+        let ends = (wires.iter()).flat_map(|(at, wire)| [(wire.from, *at), (wire.to, *at)]);
+        let ends = PointIndex::new(ends);
+        let labels = PointIndex::new(self.singles.iter().map(|(id, at)| (*at, *id)));
+        let mut on_bus: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+        for ((_, line), bus) in self.lines.iter().zip(bus_of) {
+            let on_line = ends.on(line).map(|(_, wire)| wire);
+            on_bus.entry(*bus).or_default().extend(on_line);
+            let on_line = labels.on(line).map(|(_, label)| label);
+            found.singles.extend(on_line);
+        }
+        for (bus, wires) in on_bus {
+            let wires = wires.into_iter().map(|wire| {
+                let labels = names_of.get(&groups.of(wire)).cloned();
+                (self.wires[wire].0, labels.unwrap_or_default())
+            });
+            found.buses[bus].wires = wires.collect();
+        }
+    }
+}
+
+impl Buses {
+    /// Finds the buses of a design.
+    pub(crate) fn of(whole: &Whole) -> Self {
+        let (pages, is_cut) = Page::all(whole);
+        let mut found = Buses {
+            is_cut,
+            ..Buses::default()
+        };
+        for mut page in pages.into_values() {
+            let bus_of = page.buses(&whole.schematic, &mut found);
+            page.wires(&bus_of, &mut found);
         }
         found.singles.sort_unstable();
         found.singles.dedup();

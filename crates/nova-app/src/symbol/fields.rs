@@ -7,6 +7,7 @@ use nova_schematic::SymbolEditor;
 use crate::details::{PIN_KINDS, type_name};
 use crate::language::Texts;
 use crate::panels::{Reader, Rows, Values};
+use crate::spice;
 
 pub(super) const DIRECTIONS: [Direction; 4] = [
     Direction::Right,
@@ -78,6 +79,7 @@ fn rows_of_symbol(symbol: &SymbolInfo, inherited: &SymbolInfo, texts: &Texts) ->
     rows.hinted(title, data_sheet(symbol), data_sheet(inherited));
     rows.text(&words.maker, order.map_or("", |order| &order.maker));
     rows.text(&words.order_code, order.map_or("", |order| &order.code));
+    spice::add_rows(&mut rows, &symbol.spice, &inherited.spice, texts);
     rows
 }
 
@@ -111,6 +113,7 @@ fn read_symbol(form: &mut Reader, known: &SymbolInfo) -> Result<SymbolInfo, Stri
         maker: maker.unwrap_or_default(),
         code: code.unwrap_or_default(),
     });
+    symbol.spice = spice::read(form);
     // What a file cannot hold is said now, and not when it is saved.
     let library = SymbolLibrary {
         name: symbol.name.clone(),

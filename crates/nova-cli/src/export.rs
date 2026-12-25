@@ -18,7 +18,7 @@ use crate::{Outcome, count, open};
 
 /// Opens a design as it is built in a variant, whatever the case of its name,
 /// or without one as it is.
-fn open_in(path: &Path, variant: Option<&str>) -> Result<Project, String> {
+pub(crate) fn open_in(path: &Path, variant: Option<&str>) -> Result<Project, String> {
     let project = open(path)?;
     let Some(wanted) = variant else {
         return Ok(project);
@@ -226,7 +226,7 @@ fn optional(text: &str) -> Option<&str> {
 
 /// Writes a table to `output`, or prints it if no file is named. `wrote` says
 /// what was written.
-fn emit(
+pub(crate) fn emit(
     table: &str,
     output: Option<&Path>,
     wrote: &str,

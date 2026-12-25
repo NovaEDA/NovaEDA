@@ -11,6 +11,8 @@ pub(crate) use blob::grown;
 pub use blob::{Blob, Gap};
 pub use clip::Island;
 pub(crate) use clip::common;
+#[cfg(test)]
+pub(crate) use clip::tests;
 pub(crate) use clip::{Clip, doubled_size};
 pub(crate) use grow::grow;
 pub(crate) use tree::{Tree, touches};

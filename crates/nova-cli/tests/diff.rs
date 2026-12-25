@@ -28,6 +28,23 @@ fn shows_what_changed_since_the_last_commit() {
 }
 
 #[test]
+fn shows_what_changed_in_the_lists_of_the_project_file() {
+    let repository = Repository::with_resistor();
+    let file = repository.dir.path("blink/blink.nva_prj");
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text += "\n[[variants]]\nname = \"Lite\"\n";
+    text += "\n[[simulations]]\nname = \"Rest\"\nanalysis = \"point\"\n";
+    std::fs::write(&file, text).unwrap();
+    let run = repository.nova(&["diff"]);
+    assert_eq!(
+        run.stdout,
+        "schematic:\n  + variant Lite\n  + simulation Rest: analysis point\n2 changes\n",
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
 fn compares_with_and_between_revisions() {
     let repository = Repository::with_resistor();
     repository.replace("330", "470");

@@ -47,6 +47,7 @@ fn symbol(reference: &str, x: i64) -> PlacedSymbol {
         turn: 0,
         flip: false,
         build: Default::default(),
+        spice: Default::default(),
     }
 }
 

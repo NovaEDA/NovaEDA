@@ -23,6 +23,9 @@ use crate::shape::{Clip, Island, grow, grown, touches};
 /// How far straight pieces may be from the curves they stand for.
 const ERROR: f64 = 5_000.0;
 
+/// So many things are cut out in one go. More are worth another thread.
+const MANY: usize = 512;
+
 /// The copper of a zone on one layer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fill {
@@ -418,9 +421,12 @@ impl Plan {
         for line in &self.edges {
             clip.add(EDGE, line);
         }
-        for cut in &self.cuts {
-            cut_blob(&mut clip, cut);
-        }
+        let cuts: Vec<&[Blob]> = self.cuts.chunks(MANY).collect();
+        clip.extend(parallel::map(&cuts, usize::MAX, |cuts| {
+            let mut clip = Clip::default();
+            cuts.iter().for_each(|cut| cut_blob(&mut clip, cut));
+            clip
+        }));
         for (islands, away) in &self.others {
             for island in moved(islands, (away + self.half) as f64 + ERROR) {
                 island.lines().for_each(|line| clip.add(CUT, line));
@@ -450,12 +456,14 @@ impl Plan {
         for line in grow(lines, self.half as f64, ERROR) {
             clip.add(ZONE, &line);
         }
-        let coast = Coast::new(&small);
-        for spoke in &self.spokes {
-            let end = spoke.core.last().copied();
-            if end.is_some_and(|end| coast.island_at(end).is_some()) {
-                for line in spoke.outlines(ERROR, false) {
-                    clip.add_around(CUT, &line);
+        if !self.spokes.is_empty() {
+            let coast = Coast::new(&small);
+            for spoke in &self.spokes {
+                let end = spoke.core.last().copied();
+                if end.is_some_and(|end| coast.island_at(end).is_some()) {
+                    for line in spoke.outlines(ERROR, false) {
+                        clip.add_around(CUT, &line);
+                    }
                 }
             }
         }
@@ -465,10 +473,17 @@ impl Plan {
             return (islands, coast);
         };
         let mut is_connected = vec![false; islands.len()];
-        for island in own.iter().flat_map(|copper| coast.touched(copper)) {
-            is_connected[island as usize] = true;
+        let mut left = islands.len();
+        for copper in own {
+            if left == 0 {
+                return (islands, coast);
+            }
+            for island in coast.touched(copper) {
+                left -= usize::from(!is_connected[island as usize]);
+                is_connected[island as usize] = true;
+            }
         }
-        if is_connected.iter().all(|is| *is) {
+        if left == 0 {
             return (islands, coast);
         }
         let mut is_connected = is_connected.into_iter();

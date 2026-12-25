@@ -768,6 +768,7 @@ fn symbol() -> PlacedSymbol {
         turn: 0,
         flip: false,
         build: Default::default(),
+        spice: Default::default(),
     }
 }
 

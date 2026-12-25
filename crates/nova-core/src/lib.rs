@@ -11,12 +11,13 @@
 //!
 //! [`units`], [`reference`](mod@reference) and [`parallel`] are helpers that all
 //! of them use.
-//! [`check_design`] finds mistakes in a design, [`nets()`] says what the
-//! schematic connects, [`whole()`] uses each sheet as often as blocks show it,
-//! [`erc()`] checks its electrical rules and [`annotate()`] numbers its parts. [`bom()`] and [`positions()`] list them for those who buy
-//! and place them. [`diff_schematics`] and [`merge_schematics`] compare
-//! designs and put the changes of two people together. [`arrange()`] lines
-//! things up.
+//!
+//! [`whole()`] uses each sheet as often as blocks show it, and [`nets()`] says
+//! what the schematic connects. [`check_design`] finds mistakes in a design,
+//! [`erc()`] checks its electrical rules and [`annotate()`] numbers its parts.
+//! [`bom()`] and [`positions()`] list them for those who buy and place them.
+//! [`diff_schematics`] and [`merge_schematics`] compare designs and put the
+//! changes of two people together. [`arrange()`] lines things up.
 
 mod annotate;
 mod arrange;
@@ -62,11 +63,11 @@ pub use library::{
 pub use lists::{BomLine, Position, bom, left_out_parts, positions};
 pub use measure::{distance, distance_to_line, is_inside, snap};
 pub use model::{
-    Barred, Block, BlockPin, Board, Build, Caption, CustomRule, Dimension, Drawing, FIRST_SHEET,
-    Joint, Keepout, Kind, Label, LabelKind, Layer, Libraries, Limits, Making, Measure, NetClass,
-    NoConnect, Part, PlacedSymbol, Plane, Project, Quantity, Rules, Schematic, Sheet, Side, Sizes,
-    Sketch, Span, Teardrops, Thing, Track, Variant, Variation, Via, Which, Wire, Zone,
-    is_name_like, variant_commands,
+    Analysis, Barred, Block, BlockPin, Board, Build, Caption, CustomRule, Dimension, Drawing,
+    FIRST_SHEET, Joint, Keepout, Kind, Label, LabelKind, Layer, Libraries, Limits, Making, Measure,
+    NetClass, NoConnect, Part, PlacedSymbol, Plain, Plane, Project, Quantity, Role, Rules,
+    Schematic, Sheet, Side, Simulation, Sizes, Sketch, Source, Span, Spice, Teardrops, Thing,
+    Track, Variant, Variation, Via, Which, Wire, Zone, is_name_like, variant_commands,
 };
 pub use nets::{Net, NetPin, nets, nets_of};
 pub use pairs::{pair_of, pairs};

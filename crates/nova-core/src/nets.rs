@@ -60,8 +60,8 @@ pub struct Net {
 /// - What is at a pin of a block is joined to the ports of its name on the
 ///   sheet that the block shows.
 /// - A wire that ends on a bus is joined to the net of the bus that its label
-///   names, but not to other wires that end there. If a bus has several names, their nets are joined by name, or else
-///   by their place.
+///   names, but not to other wires that end there. If a bus has several names,
+///   their nets are joined by name, or else by their place.
 /// - Wires that only cross are not joined, nor is what is on different sheets.
 ///
 /// Pins are placed as by [`PlacedSymbol::place`](crate::PlacedSymbol::place).
@@ -92,184 +92,268 @@ pub fn nets(project: &Project) -> Vec<Net> {
 /// Works out the nets of a design that was made whole already, as [`nets`].
 pub fn nets_of(whole: &Whole, libraries: &Libraries) -> Vec<Net> {
     let schematic = &*whole.schematic;
-    let wires: Vec<Wire> = schematic.wires.values().copied().collect();
-    let labels: Vec<(&Id, &Label)> = (schematic.labels.iter())
-        .filter(|(_, label)| !is_bus_name(&label.name))
-        .collect();
-    // The pins of blocks, with their sheet and the one that the block shows.
-    let doors: Vec<(Id, Point, Id, &str)> = (schematic.blocks.iter())
-        .filter_map(|(id, block)| Some((block, whole.shown_by(*id)?)))
-        .flat_map(|(block, shown)| {
-            let pins = block.pins.iter();
-            pins.map(move |pin| (block.sheet, pin.at, shown, pin.name.as_str()))
-        })
-        .filter(|(.., name)| !is_bus_name(name))
-        .collect();
-    let pins = placed_pins(schematic, libraries);
-    // The wires are numbered first, then the labels, then the pins of symbols
-    // and those of blocks.
-    let first_pin = wires.len() + labels.len();
-    let first_door = first_pin + pins.len();
-    let mut groups = Groups::new(first_door + doors.len());
-    // What is on each sheet: its wires, its buses, and the ends of all else.
-    type OnSheet = (Vec<(usize, Wire)>, Vec<Wire>, Vec<(Point, usize)>);
-    let mut sheets: BTreeMap<Id, OnSheet> = BTreeMap::new();
-    for (number, wire) in wires.iter().enumerate() {
-        let (wires, ..) = sheets.entry(wire.sheet).or_default();
-        wires.push((number, *wire));
-    }
-    for bus in schematic.buses.values() {
-        let (_, buses, _) = sheets.entry(bus.sheet).or_default();
-        buses.push(*bus);
-    }
-    for (number, (_, label)) in labels.iter().enumerate() {
-        let (.., ends) = sheets.entry(label.sheet).or_default();
-        ends.push((label.at, wires.len() + number));
-    }
-    for (number, placed) in pins.iter().enumerate() {
-        if let Some(at) = placed.at {
-            let (.., ends) = sheets.entry(placed.sheet).or_default();
-            ends.push((at, first_pin + number));
-        }
-    }
-    for (number, (sheet, at, ..)) in doors.iter().enumerate() {
-        let (.., ends) = sheets.entry(*sheet).or_default();
-        ends.push((*at, first_door + number));
-    }
-    for (wires, buses, ends) in sheets.into_values() {
-        groups.join_beside(&wires, &buses, ends);
-    }
-
-    // The first thing of each name.
-    let mut named: HashMap<(Scope, &str), usize> = HashMap::new();
-    for (number, (_, label)) in labels.iter().enumerate() {
-        let item = wires.len() + number;
-        for scope in Scope::of(label) {
-            let first = *named.entry((scope, &label.name)).or_insert(item);
-            groups.join(first, item);
-        }
-    }
-    for (number, (_, _, shown, name)) in doors.iter().enumerate() {
-        let item = first_door + number;
-        let first = *named.entry((Scope::Port(*shown), name)).or_insert(item);
-        groups.join(first, item);
-    }
+    let things = Things::of(whole, libraries);
     // Without lines, buses are where pins of blocks touch something.
     let has_buses = !(schematic.buses.is_empty() && schematic.blocks.is_empty());
     let buses = match has_buses {
         true => Buses::of(whole),
         false => Buses::default(),
     };
-    let own_labels: HashMap<Id, usize> = match buses.buses.is_empty() {
-        true => HashMap::new(),
-        false => (labels.iter().enumerate())
+    let mut joined = Joined::by_place(&things);
+    joined.by_name(&things);
+    joined.by_bus(&things, &buses);
+    joined.into_nets(things, whole)
+}
+
+/// A pin of a block.
+struct Door<'w> {
+    /// The sheet that it is on.
+    sheet: Id,
+    at: Point,
+    /// The sheet that the block shows.
+    shown: Id,
+    name: &'w str,
+}
+
+/// All that nets are made of. The wires are numbered first, then the labels,
+/// then the pins of symbols and those of blocks.
+struct Things<'w> {
+    schematic: &'w Schematic,
+    wires: Vec<Wire>,
+    /// The labels that are for one net.
+    labels: Vec<(&'w Id, &'w Label)>,
+    pins: Vec<PlacedPin>,
+    doors: Vec<Door<'w>>,
+}
+
+impl<'w> Things<'w> {
+    fn of(whole: &'w Whole, libraries: &Libraries) -> Self {
+        let schematic = &*whole.schematic;
+        let labels = schematic.labels.iter();
+        let blocks = schematic.blocks.iter();
+        let doors = blocks
+            .filter_map(|(id, block)| Some((block, whole.shown_by(*id)?)))
+            .flat_map(|(block, shown)| {
+                block.pins.iter().map(move |pin| Door {
+                    sheet: block.sheet,
+                    at: pin.at,
+                    shown,
+                    name: &pin.name,
+                })
+            });
+        Things {
+            schematic,
+            wires: schematic.wires.values().copied().collect(),
+            labels: labels
+                .filter(|(_, label)| !is_bus_name(&label.name))
+                .collect(),
+            pins: placed_pins(schematic, libraries),
+            doors: doors.filter(|door| !is_bus_name(door.name)).collect(),
+        }
+    }
+
+    fn first_label(&self) -> usize {
+        self.wires.len()
+    }
+
+    fn first_pin(&self) -> usize {
+        self.first_label() + self.labels.len()
+    }
+
+    fn first_door(&self) -> usize {
+        self.first_pin() + self.pins.len()
+    }
+
+    fn count(&self) -> usize {
+        self.first_door() + self.doors.len()
+    }
+
+    /// Where each thing but wires joins others: its sheet, the place and its
+    /// number.
+    fn ends(&self) -> impl Iterator<Item = (Id, Point, usize)> {
+        let labels = (self.labels.iter()).map(|(_, label)| (label.sheet, Some(label.at)));
+        let pins = self.pins.iter().map(|pin| (pin.sheet, pin.at));
+        let doors = self.doors.iter().map(|door| (door.sheet, Some(door.at)));
+        let all = labels.chain(pins).chain(doors).zip(self.first_label()..);
+        all.filter_map(|((sheet, at), number)| Some((sheet, at?, number)))
+    }
+}
+
+/// Which things are joined.
+struct Joined<'w> {
+    groups: Groups,
+    /// The first thing of each name.
+    named: HashMap<(Scope, &'w str), usize>,
+    /// Names for all sheets that nets have from a bus.
+    from_bus: Vec<(usize, &'w str)>,
+}
+
+impl<'w> Joined<'w> {
+    /// Joins what touches.
+    fn by_place(things: &Things) -> Self {
+        // What is on each sheet: its wires, its buses, and the ends of all
+        // else.
+        type OnSheet = (Vec<(usize, Wire)>, Vec<Wire>, Vec<(Point, usize)>);
+        let mut sheets: BTreeMap<Id, OnSheet> = BTreeMap::new();
+        for (number, wire) in things.wires.iter().enumerate() {
+            let (wires, ..) = sheets.entry(wire.sheet).or_default();
+            wires.push((number, *wire));
+        }
+        for bus in things.schematic.buses.values() {
+            let (_, buses, _) = sheets.entry(bus.sheet).or_default();
+            buses.push(*bus);
+        }
+        for (sheet, at, number) in things.ends() {
+            let (.., ends) = sheets.entry(sheet).or_default();
+            ends.push((at, number));
+        }
+        let mut groups = Groups::new(things.count());
+        for (wires, buses, ends) in sheets.into_values() {
+            groups.join_beside(&wires, &buses, ends);
+        }
+        Joined {
+            groups,
+            named: HashMap::new(),
+            from_bus: Vec::new(),
+        }
+    }
+
+    /// Joins labels and pins of blocks that have the same name where that
+    /// counts.
+    fn by_name(&mut self, things: &Things<'w>) {
+        let labels = (things.labels.iter()).zip(things.first_label()..);
+        let labels = labels.flat_map(|((_, label), item)| {
+            let scopes = Scope::of(label).into_iter();
+            scopes.map(move |scope| (scope, label.name.as_str(), item))
+        });
+        let doors = (things.doors.iter()).zip(things.first_door()..);
+        let doors = doors.map(|(door, item)| (Scope::Port(door.shown), door.name, item));
+        for (scope, name, item) in labels.chain(doors) {
+            let first = *self.named.entry((scope, name)).or_insert(item);
+            self.groups.join(first, item);
+        }
+    }
+
+    /// The net of a name in all places where it counts, which are then joined.
+    fn item_of(&mut self, scopes: &[Scope], name: &'w str) -> Option<usize> {
+        let mut first = None;
+        for scope in scopes {
+            let new = || self.groups.add();
+            let item = *self.named.entry((*scope, name)).or_insert_with(new);
+            if *scope == Scope::All {
+                self.from_bus.push((item, name));
+            }
+            match first {
+                None => first = Some(item),
+                Some(first) => self.groups.join(first, item),
+            }
+        }
+        first
+    }
+
+    /// Joins the nets of buses.
+    fn by_bus(&mut self, things: &Things<'w>, buses: &'w Buses) {
+        if buses.buses.is_empty() {
+            return;
+        }
+        let label_of: HashMap<Id, usize> = (things.labels.iter().enumerate())
             .map(|(number, (id, _))| (**id, number))
-            .collect(),
-    };
-    // Names for all sheets that nets have from a bus.
-    let mut from_bus: Vec<(usize, &str)> = Vec::new();
-    for bus in &buses.buses {
-        // Each net of a name of the bus, in all places where the name counts.
-        let mut item_of = |scopes: &[Scope], name| {
-            let mut first = None;
-            for scope in scopes {
-                let item = *(named.entry((*scope, name))).or_insert_with(|| groups.add());
-                if *scope == Scope::All {
-                    from_bus.push((item, name));
-                }
-                match first {
-                    None => first = Some(item),
-                    Some(first) => groups.join(first, item),
+            .collect();
+        for bus in &buses.buses {
+            for name in bus.names.iter().filter(|name| name.scopes.len() > 1) {
+                for member in name.members.iter() {
+                    self.item_of(&name.scopes, member);
                 }
             }
-            first
-        };
-        for name in bus.names.iter().filter(|name| name.scopes.len() > 1) {
-            for member in name.members.iter() {
-                item_of(&name.scopes, member);
-            }
-        }
-        let mut joined = Vec::new();
-        if let Some(first) = bus.names.first() {
-            for same in bus.pairs() {
-                for (own, others) in same.nets {
-                    let other = item_of(&same.other.scopes, others);
-                    joined.push((item_of(&first.scopes, own), other));
+            let mut same = Vec::new();
+            if let Some(first) = bus.names.first() {
+                for pair in bus.pairs() {
+                    for (own, others) in pair.nets {
+                        let other = self.item_of(&pair.other.scopes, others);
+                        same.push((self.item_of(&first.scopes, own), other));
+                    }
                 }
             }
-        }
-        let known: Vec<(&str, &[Scope])> = (bus.names.iter())
-            .flat_map(|name| {
+            // The first name that has a net tells where it counts.
+            let known = (bus.names.iter()).flat_map(|name| {
                 let members = name.members.iter();
                 members.map(|member| (member.as_str(), name.scopes.as_slice()))
-            })
-            .collect();
-        let known: HashMap<&str, &[Scope]> = known.into_iter().rev().collect();
-        for (_, on_wire) in &bus.wires {
-            for label in on_wire.iter().filter_map(|id| own_labels.get(id)) {
-                if let Some(scopes) = known.get(labels[*label].1.name.as_str()) {
-                    let name = labels[*label].1.name.as_str();
-                    joined.push((Some(wires.len() + label), item_of(scopes, name)));
+            });
+            let known: Vec<(&str, &[Scope])> = known.collect();
+            let known: HashMap<&str, &[Scope]> = known.into_iter().rev().collect();
+            for (_, on_wire) in &bus.wires {
+                for number in on_wire.iter().filter_map(|id| label_of.get(id)) {
+                    let name = things.labels[*number].1.name.as_str();
+                    if let Some(scopes) = known.get(name) {
+                        let item = things.first_label() + number;
+                        same.push((Some(item), self.item_of(scopes, name)));
+                    }
                 }
             }
-        }
-        for (a, b) in joined {
-            if let (Some(a), Some(b)) = (a, b) {
-                groups.join(a, b);
+            for (a, b) in same {
+                if let (Some(a), Some(b)) = (a, b) {
+                    self.groups.join(a, b);
+                }
             }
         }
     }
 
-    let mut nets: Vec<Net> = Vec::new();
-    let mut numbers: HashMap<usize, usize> = HashMap::new();
-    let mut net_of = |item: usize, nets: &mut Vec<Net>| {
-        let number = *numbers.entry(groups.of(item)).or_insert(nets.len());
-        if number == nets.len() {
-            nets.push(Net::default());
+    /// Makes nets of what is joined.
+    fn into_nets(mut self, things: Things, whole: &Whole) -> Vec<Net> {
+        let schematic = things.schematic;
+        let (first_label, first_pin) = (things.first_label(), things.first_pin());
+        let mut nets: Vec<Net> = Vec::new();
+        let mut numbers: HashMap<usize, usize> = HashMap::new();
+        let mut net_of = |item: usize, nets: &mut Vec<Net>| {
+            let number = *(numbers.entry(self.groups.of(item))).or_insert(nets.len());
+            if number == nets.len() {
+                nets.push(Net::default());
+            }
+            number
+        };
+        // The pins are in the order they are listed in, so this orders the
+        // nets.
+        for (placed, item) in things.pins.into_iter().zip(first_pin..) {
+            let net = net_of(item, &mut nets);
+            nets[net].pins.push(placed.pin);
         }
-        number
-    };
-    // The pins are in the order they are listed in, so this orders the nets.
-    for (number, placed) in pins.into_iter().enumerate() {
-        let net = net_of(first_pin + number, &mut nets);
-        nets[net].pins.push(placed.pin);
-    }
-    for (item, id) in schematic.wires.keys().enumerate() {
-        let net = net_of(item, &mut nets);
-        nets[net].wires.push(*id);
-    }
-    let places: HashMap<Id, (usize, usize)> = (whole.places.iter().zip(&schematic.sheets))
-        .enumerate()
-        .map(|(number, (place, sheet))| (sheet.id, (place.path.len(), number)))
-        .collect();
-    // The best label of each net: how good it is, and which.
-    let mut best: Vec<Option<(LabelRank<'_>, usize)>> = vec![None; nets.len()];
-    for (number, (id, label)) in labels.iter().enumerate() {
-        let net = net_of(wires.len() + number, &mut nets);
-        best.resize(nets.len(), None);
-        nets[net].labels.push(**id);
-        let rank = LabelRank::of(label, places.get(&label.sheet).copied());
-        if best[net].is_none_or(|(known, _)| rank < known) {
-            best[net] = Some((rank, number));
+        for (item, id) in schematic.wires.keys().enumerate() {
+            let net = net_of(item, &mut nets);
+            nets[net].wires.push(*id);
         }
-    }
-    let mut found: Vec<Option<&Label>> = Vec::with_capacity(nets.len());
-    for (net, best) in nets.iter_mut().zip(best) {
-        let label = best.map(|(_, number)| labels[number].1);
-        if let Some(label) = label.filter(|label| label.kind.is_global()) {
-            net.name.clone_from(&label.name);
+        let places: HashMap<Id, (usize, usize)> = (whole.places.iter().zip(&schematic.sheets))
+            .enumerate()
+            .map(|(number, (place, sheet))| (sheet.id, (place.path.len(), number)))
+            .collect();
+        // The best label of each net: how good it is, and which.
+        let mut best: Vec<Option<(LabelRank, &Label)>> = vec![None; nets.len()];
+        for ((id, label), item) in things.labels.iter().zip(first_label..) {
+            let net = net_of(item, &mut nets);
+            best.resize(nets.len(), None);
+            nets[net].labels.push(**id);
+            let rank = LabelRank::of(label, places.get(&label.sheet).copied());
+            if best[net].is_none_or(|(known, _)| rank < known) {
+                best[net] = Some((rank, label));
+            }
         }
-        found.push(label);
-    }
-    for (item, name) in from_bus {
-        if let Some(net) = numbers.get(&groups.of(item))
-            && nets[*net].name.is_empty()
-        {
-            nets[*net].name = name.to_string();
+        let best: Vec<Option<&Label>> = (best.into_iter())
+            .map(|best| best.map(|(_, label)| label))
+            .collect();
+        for (net, label) in nets.iter_mut().zip(&best) {
+            if let Some(label) = label.filter(|label| label.kind.is_global()) {
+                net.name.clone_from(&label.name);
+            }
         }
+        for (item, name) in self.from_bus {
+            if let Some(net) = numbers.get(&self.groups.of(item))
+                && nets[*net].name.is_empty()
+            {
+                nets[*net].name = name.to_string();
+            }
+        }
+        name_others(schematic, &best, &mut nets);
+        nets
     }
-    name_others(schematic, &found, &mut nets);
-    nets
 }
 
 /// Which label gives its name to a net: the least one.

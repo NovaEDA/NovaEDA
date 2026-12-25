@@ -139,7 +139,7 @@ texts! {
     }
     settings: SettingsTexts {
         ask, ask_keys, title, general, colors, keys, files, drawing, theme, system, light, dark,
-        grid_note, autosave, never, one_minute, minutes, trailing, in_the_way, dark_sheet, air, press, no_key,
+        grid_note, autosave, never, one_minute, minutes, trailing, in_the_way, ngspice, found, choose, dark_sheet, air, press, no_key,
         taken, fixed, reset, reset_all,
     }
     fab: FabTexts {
@@ -153,6 +153,17 @@ texts! {
     }
     scene: SceneTexts {
         title, close, front, back, tilted, parts, size, boxes, left_out, hint, nothing, no_graphics,
+    }
+    simulation: SimulationTexts {
+        title, close, save, run, stop, running, stopped, failed, done, hint, results, curves,
+        add, none, not_run, no_engine, old, notes, place, distance, extremes, kind, point, sweep,
+        frequency, time, source, from, to, step, points, until, longest_step, by_itself, ground,
+        by_label, probes, all_nets, choose, sources, sources_about, add_source, voltage, current,
+        plus, minus, drive, steady, signal, sine, pulse, exponential, points_of_wave,
+    }
+    spice: SpiceTexts {
+        title, role, automatic, nothing, resistor, capacitor, inductor, voltage, current, model,
+        value, pins, by_name,
     }
     symbols: Symbols { title, search, nothing, footprint, standard, left_out }
     details: DetailTexts {

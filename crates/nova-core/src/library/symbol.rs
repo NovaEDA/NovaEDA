@@ -4,6 +4,7 @@
 //! shared parts into every symbol. To get a symbol with what it takes over from
 //! its groups filled in, use [`SymbolLibrary::resolve`].
 
+use crate::Spice;
 use crate::geometry::{Contour, Text, arc_points};
 use crate::units::Point;
 
@@ -98,6 +99,8 @@ pub struct SymbolInfo {
     pub links: Vec<Link>,
     /// What to order.
     pub order: Option<Order>,
+    /// What it is in a simulation.
+    pub spice: Spice,
     /// Properties the user defines, with unique names.
     pub fields: Vec<Field>,
     /// The drawing and the pins, in drawing order.
@@ -523,10 +526,10 @@ fn inherit(groups: &[&SymbolInfo], symbol: &SymbolInfo) -> SymbolInfo {
         tags,
         links,
         order: symbol.order.clone(),
+        spice: nearest_first().fold(Spice::default(), |spice, info| spice.or(&info.spice)),
         fields,
         shapes: nearest_first()
             .find(|info| !info.shapes.is_empty())
-            .map(|info| info.shapes.clone())
-            .unwrap_or_default(),
+            .map_or_default(|info| info.shapes.clone()),
     }
 }

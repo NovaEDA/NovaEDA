@@ -826,6 +826,7 @@ fn the_board_is_as_the_schematic_says() {
         turn: 0,
         flip: false,
         build: Default::default(),
+        spice: Default::default(),
     };
     let symbols = [
         (id(21), symbol("R1", "PINS")),

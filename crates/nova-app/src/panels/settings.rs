@@ -12,6 +12,7 @@ use crate::board::{film_name, modes};
 use crate::canvas::Colors;
 use crate::keys::{Deed, Section, pressed, shown};
 use crate::language::Texts;
+use crate::popup::popup;
 use crate::settings::Settings;
 
 /// After how many minutes a copy of changes can be made.
@@ -63,8 +64,7 @@ impl Changing {
     pub(crate) fn show(&mut self, ctx: &egui::Context, texts: &Texts) -> Changed {
         self.take_key(ctx, texts);
         let words = &texts.settings;
-        let modal = egui::Modal::new(egui::Id::unique("settings"));
-        let shown = modal.show(ctx, |ui| {
+        let shown = popup(ctx, "settings", |ui| {
             ui.set_width(520.0);
             ui.heading(&words.title);
             ui.add_space(4.0);
@@ -188,6 +188,16 @@ impl Changing {
             let title = ui.label(&words.in_the_way).id;
             let list = ComboBox::from_id_salt("mode");
             modes(ui, list, title, &mut settings.mode, &texts.board);
+        });
+        ui.horizontal(|ui| {
+            let title = ui.label(&words.ngspice).id;
+            let field = TextEdit::singleline(&mut settings.ngspice).hint_text(&words.found);
+            ui.add(field.desired_width(260.0)).labelled_by(title);
+            if ui.button(&words.choose).clicked()
+                && let Some(program) = rfd::FileDialog::new().pick_file()
+            {
+                settings.ngspice = program.display().to_string();
+            }
         });
     }
 

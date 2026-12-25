@@ -275,6 +275,7 @@ pub fn bought() -> Project {
                 is_left_out,
                 ..Build::default()
             },
+            spice: Default::default(),
         };
         project.schematic.symbols.insert(id(100 + number), symbol);
         let part = part(

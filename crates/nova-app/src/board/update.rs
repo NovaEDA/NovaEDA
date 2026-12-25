@@ -6,6 +6,7 @@ use nova_layout::{BoardItem, BoardUpdate, UpdateOptions, update_board};
 
 use crate::app::{Dialog, NovaApp};
 use crate::language::Texts;
+use crate::popup::popup;
 
 /// What is to be done, and how the user wants it.
 #[derive(Debug)]
@@ -44,8 +45,7 @@ impl Updating {
         project: &Project,
     ) -> Updated {
         let words = &texts.update;
-        let modal = egui::Modal::new(egui::Id::unique("update"));
-        let shown = modal.show(ctx, |ui| {
+        let shown = popup(ctx, "update", |ui| {
             ui.set_width(520.0);
             ui.heading(&words.title);
             ui.add_space(4.0);

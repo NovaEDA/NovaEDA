@@ -1,5 +1,6 @@
 use std::fs;
 
+use nova_core::{Plain, Role, Spice};
 use nova_parser::parser::sch_parser::{
     Schematic, parse_sch, parse_sch_str, save_sch, serialize_sch,
 };
@@ -13,6 +14,7 @@ const EXAMPLE: &str = concat!(
 );
 const ID1: &str = "11111111-1111-4111-8111-111111111111";
 const ID2: &str = "22222222-2222-4222-8222-222222222222";
+const ID3: &str = "33333333-3333-4333-8333-333333333333";
 
 fn id(text: &str) -> Uuid {
     text.parse().unwrap()
@@ -188,5 +190,53 @@ fn says_what_is_built_in_variants() {
             .unwrap_err()
             .to_string();
         assert!(error.contains(expected), "{new}: {error}");
+    }
+}
+
+#[test]
+fn says_what_symbols_are_in_a_simulation() {
+    let part = |id: &str, rest: &str| {
+        format!("(symbol \"{id}\" :ref \"D1\" :value \"x\" :at 0mm 0mm :turn 0deg\n    {rest})")
+    };
+    let text = format!(
+        "(schematic\n  (format 1)\n  {}\n  {}\n  {})\n",
+        part(
+            ID1,
+            "(spice :model \"1N4148\" :value \"area=2\" :pins \"2\" \"1\")\n    \
+             (variant \"Lite\" :fit no)"
+        ),
+        part(ID2, "(spice :as none)"),
+        part(ID3, "(spice :as resistor :value \"10k\")"),
+    );
+    let read = parse_sch_str(&text).unwrap();
+    let spice = |of: &str| read.symbols[&id(of)].spice.clone();
+    let expected = Spice {
+        role: Role::Model("1N4148".into()),
+        value: Some("area=2".into()),
+        pins: vec!["2".into(), "1".into()],
+    };
+    assert_eq!(spice(ID1), expected);
+    assert_eq!(
+        spice(ID1).to_string(),
+        "model 1N4148, value area=2, pins 2 1"
+    );
+    assert_eq!(spice(ID2).role, Role::Nothing);
+    assert_eq!(spice(ID3).role, Role::Plain(Plain::Resistor));
+    assert_eq!(read.symbols[&id(ID1)].build.variants.len(), 1);
+    assert_eq!(serialize_sch(&read).unwrap(), text);
+
+    for (wrong, says) in [
+        ("(spice)", "says nothing"),
+        ("(spice :as lamp)", "is one of resistor"),
+        ("(spice :as none :model \"x\")", "do not go together"),
+        ("(spice :model \"\")", "must not be empty"),
+        ("(spice :pins)", "needs the numbers"),
+        ("(spice :pins \"\")", "must not be empty"),
+        ("(spice :as none) (spice :as none)", "only once"),
+        ("(spice :as none :lamp 1)", ":lamp"),
+    ] {
+        let text = schematic(&part(ID1, wrong));
+        let error = parse_sch_str(&text).unwrap_err().to_string();
+        assert!(error.contains(says), "{wrong}: {error}");
     }
 }

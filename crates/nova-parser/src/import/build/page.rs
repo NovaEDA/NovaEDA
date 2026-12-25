@@ -37,6 +37,7 @@ impl Place {
             turn: self.turn,
             flip: self.flip,
             build: Default::default(),
+            spice: Default::default(),
         };
         symbol.place(point).unwrap_or(self.at)
     }

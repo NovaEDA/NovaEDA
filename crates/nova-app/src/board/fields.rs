@@ -350,7 +350,7 @@ fn read(
             to: form.point()?,
         }),
         Some(Object::Via(_)) => Object::Via(read_via(form, &layers, texts)?),
-        Some(Object::Zone(zone)) => Object::Zone(read_zone(form, zone, &layers, texts)?),
+        Some(Object::Zone(zone)) => Object::Zone(read_zone(form, &zone, &layers, texts)?),
         Some(Object::Keepout(known)) => {
             let keepout = Keepout {
                 name: form.text().to_string(),
@@ -433,7 +433,7 @@ fn read_via(form: &mut Reader, layers: &[Layer], texts: &Texts) -> Result<Via, S
 
 fn read_zone(
     form: &mut Reader,
-    known: Zone,
+    known: &Zone,
     layers: &[Layer],
     texts: &Texts,
 ) -> Result<Zone, String> {

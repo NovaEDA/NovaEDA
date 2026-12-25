@@ -6,6 +6,7 @@ mod buses;
 mod clipboard;
 mod properties;
 mod sheets;
+mod simulations;
 mod transform;
 mod variants;
 
@@ -23,6 +24,7 @@ use crate::{Drawing, Highlight, Tool};
 pub(crate) use add::path;
 pub use blocks::PinStep;
 pub(crate) use blocks::rectangle;
+pub use simulations::SIMULATIONS_STEP;
 
 /// The grid that pins, wires and labels are on, `1.27mm`.
 pub const GRID: i64 = 1_270_000;
@@ -57,6 +59,9 @@ pub enum EditError {
     /// Another variant has the name.
     #[error("another variant is called {0:?}")]
     VariantName(String),
+    /// Another simulation has the name.
+    #[error("another simulation is called {0:?}")]
+    SimulationName(String),
     /// The object to change is not there.
     #[error("there is no such object")]
     Missing,

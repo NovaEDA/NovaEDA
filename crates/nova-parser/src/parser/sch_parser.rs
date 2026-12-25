@@ -31,6 +31,9 @@
 //! the project file lists: `(variant "Lite" :fit no)`, and for a symbol also
 //! `:value "…"` and `:lib "…"`.
 //!
+//! What a symbol is in a simulation can be said in it, as in
+//! `(spice :model "1N4148" :pins "2" "1")` or `(spice :as none)`.
+//!
 //! A drawing is a text or a figure for the reader. It is written as on a board,
 //! but its `:width` can be left out, for a line like the others.
 //!
@@ -51,7 +54,8 @@ use std::path::Path;
 use uuid::Uuid;
 
 use crate::parser::figures::{plain_ink, plain_ink_parts};
-use crate::parser::sexpr::{self, FileError, Form, Node, ParseError, check_written};
+use crate::parser::sexpr::{self, FileError, Form, Node, ParseError, check_written, set_once};
+use crate::parser::spice::{read_spice, spice_node};
 use crate::utils::fs::write_replacing;
 
 pub use nova_core::{
@@ -133,95 +137,104 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
         if !used.insert(id) {
             return Err(id_node.error(format!("the ID {id} is used twice")).into());
         }
+        let sheet = FIRST_SHEET;
         match name {
             "symbol" => {
-                let lib = item.optional_string(":lib")?;
-                let reference = item.required_string(":ref")?;
-                let value = item.required_string(":value")?;
-                let footprint = item.optional_string(":footprint")?;
-                let at = item.point(":at")?;
-                let [turn] = item.required(":turn")?;
-                let flip = match item.optional::<1>(":flip")? {
-                    Some([word]) if word.as_atom()? == "yes" => true,
-                    Some([word]) => return Err(word.error("`:flip` is only ever `yes`").into()),
-                    None => false,
-                };
-                let turn = turn.as_angle()?;
-                let is_left_out = left_out(&mut item)?;
-                let symbol = PlacedSymbol {
-                    sheet: FIRST_SHEET,
-                    lib,
-                    reference,
-                    value,
-                    footprint,
-                    at,
-                    turn,
-                    flip,
-                    build: read_build(is_left_out, item.finish()?, true)?,
-                };
-                schematic.symbols.insert(id, symbol);
-                continue;
-            }
-            "wire" | "bus" => {
-                let wire = Wire {
-                    sheet: FIRST_SHEET,
-                    from: item.point(":from")?,
-                    to: item.point(":to")?,
-                };
-                let lines = match name {
-                    "bus" => &mut schematic.buses,
-                    _ => &mut schematic.wires,
-                };
-                lines.insert(id, wire);
+                schematic.symbols.insert(id, read_symbol(item)?);
             }
             "block" => {
-                let block = read_block(item)?;
-                schematic.blocks.insert(id, block);
-                continue;
+                schematic.blocks.insert(id, read_block(item)?);
+            }
+            "wire" => {
+                schematic.wires.insert(id, read_line(item)?);
+            }
+            "bus" => {
+                schematic.buses.insert(id, read_line(item)?);
             }
             "label" => {
-                let [name] = item.required(":name")?;
-                let text = name.as_string()?;
-                if text.is_empty() {
-                    return Err(name.error("the name of a label must not be empty").into());
-                }
-                let kind = match item.optional::<1>(":kind")? {
-                    Some([word]) => label_kind(word)?,
-                    None => LabelKind::Signal,
-                };
-                let at = item.point(":at")?;
-                let label = Label {
-                    sheet: FIRST_SHEET,
-                    name: text,
-                    kind,
-                    at,
-                };
-                schematic.labels.insert(id, label);
+                schematic.labels.insert(id, read_label(item)?);
             }
             "nc" => {
                 let at = item.point(":at")?;
-                schematic.no_connects.insert(
-                    id,
-                    NoConnect {
-                        sheet: FIRST_SHEET,
-                        at,
-                    },
-                );
+                item.end()?;
+                schematic.no_connects.insert(id, NoConnect { sheet, at });
             }
             _ => {
                 let ink = plain_ink(&mut item)?;
-                schematic.sketches.insert(
-                    id,
-                    Sketch {
-                        sheet: FIRST_SHEET,
-                        ink,
-                    },
-                );
+                item.end()?;
+                schematic.sketches.insert(id, Sketch { sheet, ink });
             }
         }
-        item.end()?;
     }
     Ok(schematic)
+}
+
+fn read_symbol(mut item: Form) -> Result<PlacedSymbol, ParseError> {
+    let lib = item.optional_string(":lib")?;
+    let reference = item.required_string(":ref")?;
+    let value = item.required_string(":value")?;
+    let footprint = item.optional_string(":footprint")?;
+    let at = item.point(":at")?;
+    let [turn] = item.required(":turn")?;
+    let flip = match item.optional::<1>(":flip")? {
+        Some([word]) if word.as_atom()? == "yes" => true,
+        Some([word]) => return Err(word.error("`:flip` is only ever `yes`")),
+        None => false,
+    };
+    let turn = turn.as_angle()?;
+    let is_left_out = left_out(&mut item)?;
+    let mut spice = None;
+    let mut variants = Vec::new();
+    for node in item.finish()? {
+        let item = Form::new(node)?;
+        match item.name() {
+            "spice" => set_once(&mut spice, read_spice(node, item)?, node)?,
+            _ => variants.push(node),
+        }
+    }
+    Ok(PlacedSymbol {
+        sheet: FIRST_SHEET,
+        lib,
+        reference,
+        value,
+        footprint,
+        at,
+        turn,
+        flip,
+        build: read_build(is_left_out, variants, true)?,
+        spice: spice.unwrap_or_default(),
+    })
+}
+
+/// Reads a wire or a bus.
+fn read_line(mut item: Form) -> Result<Wire, ParseError> {
+    let wire = Wire {
+        sheet: FIRST_SHEET,
+        from: item.point(":from")?,
+        to: item.point(":to")?,
+    };
+    item.end()?;
+    Ok(wire)
+}
+
+fn read_label(mut item: Form) -> Result<Label, ParseError> {
+    let [name] = item.required(":name")?;
+    let text = name.as_string()?;
+    if text.is_empty() {
+        return Err(name.error("the name of a label must not be empty"));
+    }
+    let kind = match item.optional::<1>(":kind")? {
+        Some([word]) => label_kind(word)?,
+        None => LabelKind::Signal,
+    };
+    let at = item.point(":at")?;
+    item.end()?;
+    Ok(Label {
+        sheet: FIRST_SHEET,
+        name: text,
+        kind,
+        at,
+    })
 }
 
 /// Reads `:fit no`, if it is there.
@@ -438,6 +451,7 @@ fn symbol_node<'a>(id: &Uuid, symbol: &'a PlacedSymbol) -> Node<'a> {
         parts.extend([Node::atom(":flip"), Node::atom("yes")]);
     }
     parts.extend(left_out_parts(&symbol.build));
+    parts.extend(spice_node(&symbol.spice));
     parts.extend(variant_nodes(&symbol.build));
     Node::list("symbol", parts)
 }

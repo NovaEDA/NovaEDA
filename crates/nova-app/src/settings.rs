@@ -32,6 +32,8 @@ pub(crate) struct Settings {
     pub is_trailing: bool,
     /// What tracks do where something is in their way.
     pub mode: RouteMode,
+    /// The program that simulates. Empty if it is found by itself.
+    pub ngspice: String,
     pub keys: Keymap,
     pub colors: Colors,
 }
@@ -44,6 +46,7 @@ impl Default for Settings {
             grid: GRID,
             is_trailing: true,
             mode: RouteMode::default(),
+            ngspice: String::new(),
             keys: Keymap::default(),
             colors: Colors::default(),
         }
@@ -66,6 +69,8 @@ struct Written {
     tracks_follow: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     in_the_way: Option<InTheWay>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    ngspice: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     keys: BTreeMap<Deed, Vec<String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -154,6 +159,7 @@ impl Settings {
                 Some(InTheWay::Around) => RouteMode::Around,
                 Some(InTheWay::Push) => RouteMode::Push,
             },
+            ngspice: written.ngspice,
             keys: Keymap::read(written.keys)?,
             colors,
         })
@@ -187,6 +193,7 @@ impl Settings {
                     RouteMode::Around => InTheWay::Around,
                     RouteMode::Push => InTheWay::Push,
                 }),
+            ngspice: self.ngspice.trim().to_string(),
             keys: self.keys.written(),
             colors: colors.collect(),
         };
@@ -235,6 +242,7 @@ mod tests {
         settings.grid = 50_000;
         settings.is_trailing = false;
         settings.mode = RouteMode::Push;
+        settings.ngspice = "/opt/ngspice".to_string();
         settings
             .colors
             .set(Film::Note, Color32::from_rgb(1, 2, 0xff));

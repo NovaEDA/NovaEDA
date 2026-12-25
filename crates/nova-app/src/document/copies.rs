@@ -12,7 +12,7 @@ use std::time::SystemTime;
 use nova_core::{Command, Id, Project, Schematic};
 use nova_parser::parser::pcb_parser::{parse_pcb, serialize_pcb};
 use nova_parser::parser::prj_parser::{parse_prj_str, serialize_prj};
-use nova_parser::parser::project::{join_sheets, list_schematic, listed_variants, sheet_files};
+use nova_parser::parser::project::{join_sheets, list_schematic, sheet_files, take_lists};
 use nova_parser::parser::sch_parser::{parse_sch, serialize_sheet};
 use nova_parser::utils::fs::{check_inside, write_replacing};
 
@@ -185,6 +185,7 @@ impl Document {
             let copy = parse_prj_str(&text).ok()?;
             manifest.documents.schematics = copy.documents.schematics;
             manifest.variants = copy.variants;
+            manifest.simulations = copy.simulations;
             copies.insert(list);
         }
 
@@ -211,7 +212,7 @@ impl Document {
             }
         }
         let (mut schematic, wrong) = join_sheets(pages);
-        schematic.variants = listed_variants(&manifest);
+        take_lists(&mut schematic, &manifest);
         if !wrong.is_empty() {
             return None;
         }

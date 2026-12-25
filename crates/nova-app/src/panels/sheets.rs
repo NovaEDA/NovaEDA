@@ -8,6 +8,7 @@ use nova_core::{FIRST_SHEET, Id};
 
 use crate::app::{Action, NovaApp};
 use crate::language::Texts;
+use crate::popup::popup;
 
 /// What a sheet is to be called, as far as it was typed.
 #[derive(Debug)]
@@ -59,8 +60,7 @@ impl Naming {
             Some(_) => (&texts.sheet.rename, &texts.buttons.ok),
             None => (&texts.sheet.new, &texts.buttons.create),
         };
-        let modal = egui::Modal::new(egui::Id::unique("sheet name"));
-        let shown = modal.show(ctx, |ui| {
+        let shown = popup(ctx, "sheet name", |ui| {
             ui.set_width(300.0);
             ui.heading(title.trim_end_matches('…'));
             ui.add_space(4.0);

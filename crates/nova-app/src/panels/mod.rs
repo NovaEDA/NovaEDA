@@ -5,6 +5,7 @@ mod context;
 mod dialogs;
 mod form;
 mod inspector;
+mod menu;
 mod page;
 mod repeat;
 mod settings;
@@ -21,15 +22,15 @@ pub(crate) use repeat::{Repeat, Repeated};
 pub(crate) use settings::{Changed, Changing, Part};
 pub(crate) use sheets::{Named, Naming};
 pub(crate) use target::{Target, Targeted};
-pub(crate) use variants::{Listed, Listing, is_fitted};
+pub(crate) use variants::{Listed, Listing, call, is_fitted};
 
 use std::rc::Rc;
 
 use eframe::egui::{self, Button, Response};
-use nova_core::{Arrangement, LabelKind, Sheet};
+use nova_core::{LabelKind, Sheet};
 use nova_schematic::Tool;
 
-use crate::app::{Action, Export, NovaApp, Page};
+use crate::app::{Action, NovaApp};
 use crate::keys::{Deed, SHEET_PENS};
 
 impl NovaApp {
@@ -40,6 +41,9 @@ impl NovaApp {
         }
         if self.scene.is_some() {
             return self.scene_panels(ui, actions);
+        }
+        if self.is_simulating() {
+            return self.simulation_panels(ui, actions);
         }
         if self.document.is_none() {
             egui::CentralPanel::default().show(ui, |ui| self.welcome(ui, actions));
@@ -96,209 +100,6 @@ impl NovaApp {
         };
         show(left, false);
         show(right, true);
-    }
-
-    fn menu(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        // What is behind files that are looked at is out of reach.
-        let on_plots = self.plots.is_some();
-        let on_scene = self.scene.is_some();
-        let open = self.document.is_some() && !on_plots && !on_scene;
-        // The sheet is out of sight while something is drawn in its place.
-        let on_board = self.board_page().is_some();
-        let on_sheet = self.page.is_none() && !on_board;
-        let texts = &self.texts.menu;
-        egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button(&texts.file, |ui| {
-                self.entry(ui, actions, &texts.new, Action::New);
-                self.entry(ui, actions, &texts.open, Action::Open);
-                self.entry(ui, actions, &texts.import, Action::Import);
-                ui.menu_button(&texts.recent, |ui| {
-                    for path in self.recent.paths() {
-                        if ui.button(path.display().to_string()).clicked() {
-                            actions.push(Action::OpenPath(path.clone()));
-                        }
-                    }
-                });
-                if open {
-                    ui.separator();
-                    self.entry(ui, actions, &texts.save, Action::Save);
-                }
-                if let Some(page) = self.page.as_ref().filter(|_| open) {
-                    let (save_as, close) = match page {
-                        Page::Symbol(_) => (&texts.save_symbol_as, &texts.close_symbol),
-                        Page::Footprint(_) => (&texts.save_footprint_as, &texts.close_footprint),
-                    };
-                    self.entry(ui, actions, save_as, Action::SaveAs);
-                    self.entry(ui, actions, close, Action::ClosePage);
-                }
-                if open && on_sheet {
-                    let export = Action::Export;
-                    self.entry(ui, actions, &texts.export_svg, export(Export::Svg));
-                    self.entry(ui, actions, &texts.export_pdf, export(Export::Pdf));
-                    let netlist = &texts.export_netlist;
-                    self.entry(ui, actions, netlist, export(Export::Netlist));
-                }
-                if open && self.page.is_none() {
-                    self.entry(ui, actions, &self.texts.fab.ask, Action::Fabricate);
-                }
-                ui.separator();
-                let plots = &self.texts.plots;
-                self.entry(ui, actions, &plots.open, Action::OpenPlots);
-                self.entry(ui, actions, &plots.open_folder, Action::OpenPlotFolder);
-                if on_plots {
-                    self.entry(ui, actions, &plots.close, Action::ClosePage);
-                }
-                if on_scene {
-                    let close = &self.texts.scene.close;
-                    self.entry(ui, actions, close, Action::ClosePage);
-                }
-                ui.separator();
-                let settings = &self.texts.settings;
-                self.entry(ui, actions, &settings.ask, Action::Settings);
-                self.entry(ui, actions, &settings.ask_keys, Action::ListKeys);
-                ui.separator();
-                if open {
-                    self.entry(ui, actions, &texts.close, Action::CloseProject);
-                }
-                self.entry(ui, actions, &texts.quit, Action::Quit);
-            });
-            let zoom = |ui: &mut egui::Ui, actions: &mut Vec<Action>| {
-                self.entry(ui, actions, &texts.zoom_in, Action::ZoomIn);
-                self.entry(ui, actions, &texts.zoom_out, Action::ZoomOut);
-                self.entry(ui, actions, &texts.zoom_to_fit, Action::ZoomToFit);
-            };
-            if on_plots || on_scene {
-                ui.menu_button(&texts.view, |ui| zoom(ui, actions));
-            }
-            if !open {
-                return;
-            }
-            let (steps, position) = self.steps();
-            let undo = position.checked_sub(1).map(|last| steps[last]);
-            let redo = steps.get(position);
-            ui.menu_button(&texts.edit, |ui| {
-                let undo = match undo {
-                    Some(step) => &texts.undo_step.replace("{step}", step),
-                    None => &texts.undo,
-                };
-                self.entry(ui, actions, undo, Action::Undo);
-                let redo = match redo {
-                    Some(step) => &texts.redo_step.replace("{step}", step),
-                    None => &texts.redo,
-                };
-                self.entry(ui, actions, redo, Action::Redo);
-                ui.separator();
-                if on_sheet {
-                    self.entry(ui, actions, &texts.cut, Action::Cut);
-                    self.entry(ui, actions, &texts.copy, Action::Copy);
-                    self.entry(ui, actions, &texts.paste, Action::Paste);
-                }
-                if !on_board {
-                    self.entry(ui, actions, &texts.duplicate, Action::Duplicate);
-                }
-                self.entry(ui, actions, &texts.delete, Action::Delete);
-                self.entry(ui, actions, &texts.select_all, Action::SelectAll);
-                if on_sheet || on_board {
-                    self.entry(ui, actions, &self.texts.find.ask, Action::Find);
-                }
-                ui.separator();
-                self.entry(ui, actions, &texts.rotate, Action::Rotate);
-                self.entry(ui, actions, &texts.flip, Action::Flip);
-                self.arrange_menu(ui, actions);
-                if on_board {
-                    let lock = &self.texts.board.lock;
-                    self.entry(ui, actions, lock, Action::Lock);
-                }
-                ui.separator();
-                let measure = &self.texts.ruler.measure;
-                self.entry(ui, actions, measure, Action::Measure);
-            });
-            ui.menu_button(&texts.view, |ui| {
-                zoom(ui, actions);
-                if on_sheet || on_board {
-                    ui.separator();
-                    let name = self.other_side();
-                    self.entry(ui, actions, name, Action::ToggleBoard);
-                    let split = match self.is_split {
-                        true => &self.texts.board.show_one,
-                        false => &self.texts.board.show_both,
-                    };
-                    self.entry(ui, actions, split, Action::ToggleSplit);
-                    let scene = &self.texts.scene.title;
-                    self.entry(ui, actions, scene, Action::ToggleScene);
-                    let update = &self.texts.update.ask;
-                    self.entry(ui, actions, update, Action::UpdateBoard);
-                }
-            });
-            if on_board {
-                ui.menu_button(&texts.design, |ui| {
-                    self.entry(ui, actions, &texts.check, Action::Check);
-                    let lengths = &self.texts.lengths.title;
-                    self.entry(ui, actions, lengths, Action::ListLengths);
-                    self.entry(ui, actions, &self.texts.setup.ask, Action::SetUpBoard);
-                    let variants = &self.texts.variants.ask;
-                    self.entry(ui, actions, variants, Action::ListVariants);
-                });
-            }
-            if !on_sheet {
-                return;
-            }
-            let selected = self.selected_lib();
-            ui.menu_button(&texts.design, |ui| {
-                self.entry(ui, actions, &texts.number, Action::Annotate);
-                self.entry(ui, actions, &texts.check, Action::Check);
-                let variants = &self.texts.variants.ask;
-                self.entry(ui, actions, variants, Action::ListVariants);
-                ui.separator();
-                self.entry(ui, actions, &self.texts.sheet.new, Action::NewSheet);
-                let beside = Action::SheetBeside;
-                self.entry(ui, actions, &self.texts.sheet.next, beside(false));
-                self.entry(ui, actions, &self.texts.sheet.before, beside(true));
-                ui.separator();
-                let block = &self.texts.block;
-                self.entry(ui, actions, &block.new, Action::NewBlock);
-                self.entry(ui, actions, &block.go_in, Action::GoIn);
-                self.entry(ui, actions, &block.go_out, Action::GoOut);
-                ui.separator();
-                self.entry(ui, actions, &texts.new_symbol, Action::NewSymbol);
-                ui.add_enabled_ui(selected.is_some(), |ui| {
-                    let action = Action::EditSymbol(selected.unwrap_or_default());
-                    self.entry(ui, actions, &texts.edit_symbol, action);
-                });
-                ui.separator();
-                self.entry(ui, actions, &texts.new_footprint, Action::NewFootprint);
-                let action = Action::GenerateFootprint;
-                self.entry(ui, actions, &texts.generate_footprint, action);
-                let action = Action::ChooseFootprint;
-                self.entry(ui, actions, &texts.edit_footprint, action);
-            });
-        });
-    }
-
-    /// The ways to line up what is selected.
-    pub(crate) fn arrange_menu(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let texts = &self.texts.arrange;
-        ui.menu_button(&texts.title, |ui| {
-            for how in Arrangement::ALL {
-                if how == Arrangement::Top || how == Arrangement::Across {
-                    ui.separator();
-                }
-                let name = match how {
-                    Arrangement::Left => &texts.left,
-                    Arrangement::Center => &texts.center,
-                    Arrangement::Right => &texts.right,
-                    Arrangement::Top => &texts.top,
-                    Arrangement::Middle => &texts.middle,
-                    Arrangement::Bottom => &texts.bottom,
-                    Arrangement::Across => &texts.across,
-                    Arrangement::Down => &texts.down,
-                };
-                let is_enough = self.selected_count() >= how.least();
-                ui.add_enabled_ui(is_enough, |ui| {
-                    self.entry(ui, actions, name, Action::Arrange(how));
-                });
-            }
-        });
     }
 
     /// How many things are selected of what is worked on.

@@ -252,16 +252,7 @@ impl BoardEditor {
             }
             BoardTool::Route(Some(route)) => {
                 let route = route.clone();
-                let (led, is_end, clash) = self.led(project, &route, at, reach);
-                if led.end() == route.end() {
-                    // A second click in one place ends it there.
-                    return Ok(self.finish(project));
-                }
-                if let Some(clash) = clash {
-                    return Err(clash);
-                }
-                self.set_route(led);
-                Ok(is_end.then(|| self.finish(project)).flatten())
+                self.click_route(project, &route, at, reach)
             }
             BoardTool::Pair(None) => {
                 let route = self.begin_pair(project, at, reach)?;
@@ -293,26 +284,7 @@ impl BoardEditor {
                 self.tool = BoardTool::Tune { how, from };
                 Ok(step)
             }
-            BoardTool::Via => {
-                let (at, net) = self.via_at(project, at, reach);
-                let planned = self.planned_via(project, at, net.as_deref());
-                if let Some(clash) = self.scene.clash(project, &planned) {
-                    return Err(clash);
-                }
-                let sizes = self.via_sizes(project, net.as_deref(), at);
-                let name = match &net {
-                    Some(net) => format!("Place via {net}"),
-                    None => "Place via".to_string(),
-                };
-                let via = Via {
-                    at,
-                    size: sizes.via,
-                    drill: sizes.drill,
-                    net,
-                    ..Via::default()
-                };
-                Ok(Some(self.added(name, Object::Via(via))))
-            }
+            BoardTool::Via => self.click_via(project, at, reach).map(Some),
             BoardTool::Hole => {
                 let hole = Object::Hole(next_hole(project, on_grid));
                 Ok(Some(self.added("Place hole".to_string(), hole)))
@@ -343,6 +315,47 @@ impl BoardEditor {
                 }))
             }
         }
+    }
+
+    /// Leads a track to a point, which can end it.
+    fn click_route(
+        &mut self,
+        project: &Project,
+        route: &Route,
+        at: Point,
+        reach: i64,
+    ) -> Result<Option<Step>, String> {
+        let (led, is_end, clash) = self.led(project, route, at, reach);
+        if led.end() == route.end() {
+            // A second click in one place ends it there.
+            return Ok(self.finish(project));
+        }
+        if let Some(clash) = clash {
+            return Err(clash);
+        }
+        self.set_route(led);
+        Ok(is_end.then(|| self.finish(project)).flatten())
+    }
+
+    fn click_via(&mut self, project: &Project, at: Point, reach: i64) -> Result<Step, String> {
+        let (at, net) = self.via_at(project, at, reach);
+        let planned = self.planned_via(project, at, net.as_deref());
+        if let Some(clash) = self.scene.clash(project, &planned) {
+            return Err(clash);
+        }
+        let sizes = self.via_sizes(project, net.as_deref(), at);
+        let name = match &net {
+            Some(net) => format!("Place via {net}"),
+            None => "Place via".to_string(),
+        };
+        let via = Via {
+            at,
+            size: sizes.via,
+            drill: sizes.drill,
+            net,
+            ..Via::default()
+        };
+        Ok(self.added(name, Object::Via(via)))
     }
 
     /// Where a click puts a via, and its net.

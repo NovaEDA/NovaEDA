@@ -99,7 +99,7 @@ impl NovaApp {
     }
 
     /// Goes to the board or back to the sheet.
-    fn show_board(&mut self, is_shown: bool) {
+    pub(crate) fn show_board(&mut self, is_shown: bool) {
         if self.document.is_none() {
             return;
         }

@@ -146,11 +146,11 @@ impl NovaApp {
                 return;
             }
         }
-        self.show_plots(files);
+        self.show_plots(&files);
     }
 
     /// Shows files, given by their names and what is in them.
-    pub(crate) fn show_plots(&mut self, files: Vec<(String, String)>) {
+    pub(crate) fn show_plots(&mut self, files: &[(String, String)]) {
         let texts = &*self.texts;
         let allowances = Allowances {
             drawing: Allowance::default(),
@@ -161,7 +161,7 @@ impl NovaApp {
             let plot = read_plot_within(name, text, &allowances.drawing);
             plot.map(|plot| Shown::new(name.clone(), &plot, texts, &allowances))
         };
-        let read = parallel::map(&files, usize::MAX, read);
+        let read = parallel::map(files, usize::MAX, read);
         let mut plots = Vec::new();
         let mut errors = Vec::new();
         for ((name, text), read) in files.iter().zip(read) {
@@ -203,15 +203,7 @@ impl NovaApp {
             return false;
         };
         match action {
-            Action::New
-            | Action::Open
-            | Action::Import
-            | Action::OpenPath(_)
-            | Action::Save
-            | Action::CloseProject
-            | Action::Quit
-            | Action::OpenPlots
-            | Action::OpenPlotFolder => return false,
+            action if action.is_of_program() => return false,
             Action::ZoomIn => page.view.zoom(1.25),
             Action::ZoomOut => page.view.zoom(0.8),
             Action::ZoomToFit => page.view.fit_pending = true,

@@ -2,10 +2,12 @@
 
 use nova_core::{Area, Point};
 
+use super::tree::touches;
+
 /// Squares side by side, each with the numbers of the lines through it.
 pub(super) struct Cells {
-    /// The corner of the first one.
-    from: Point,
+    /// All of the lines are in here. The first square is at its first corner.
+    area: Area,
     /// How long their sides are.
     size: f64,
     columns: usize,
@@ -27,7 +29,7 @@ impl Cells {
         let size = size.max(width.max(height) / count).max(1.0);
         let along = |length: f64| (length / size) as usize + 1;
         let mut cells = Cells {
-            from,
+            area: Area { from, to },
             size,
             columns: along(width),
             rows: along(height),
@@ -57,6 +59,10 @@ impl Cells {
     /// Calls `found` with the lines that share a square with this one, which
     /// can be several times with the same one.
     pub(super) fn near(&self, line: (Point, Point), mut found: impl FnMut(usize)) {
+        let area = Area::around([line.0, line.1]);
+        if !area.is_some_and(|area| touches(&area, &self.area)) {
+            return;
+        }
         self.on(line, |cell| {
             let lines = self.starts[cell] as usize..self.starts[cell + 1] as usize;
             for other in &self.lines[lines] {
@@ -68,7 +74,7 @@ impl Cells {
     /// Calls `found` with every square that a line goes through.
     fn on(&self, (from, to): (Point, Point), mut found: impl FnMut(usize)) {
         let place = |point: Point| {
-            let (x, y) = (point.x - self.from.x, point.y - self.from.y);
+            let (x, y) = (point.x - self.area.from.x, point.y - self.area.from.y);
             (x as f64, y as f64)
         };
         let (a, b) = (place(from), place(to));

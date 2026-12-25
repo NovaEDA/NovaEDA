@@ -1,7 +1,5 @@
 //! Which of many islands something is on.
 
-use std::collections::BTreeMap;
-
 use nova_core::{Area, Point};
 
 use crate::Blob;
@@ -35,41 +33,41 @@ impl Coast {
 
     /// The island that a point is on.
     pub(crate) fn island_at(&self, point: Point) -> Option<u32> {
-        let ray = Area {
-            from: Point {
-                x: i64::MIN,
-                y: point.y,
-            },
-            to: point,
-        };
-        // A line from the outside to the point crosses the edge of the island
-        // that it is on an odd number of times.
-        let mut crossed: BTreeMap<u32, bool> = BTreeMap::new();
-        self.tree.near(&ray, |side| {
-            let (a, b, island) = self.sides[side];
-            if (a.y > point.y) == (b.y > point.y) {
-                return;
-            }
+        // The next line to the left tells, as an island is always on the same
+        // side of the way that its lines go.
+        let mut next: Option<(f64, &(Point, Point, u32))> = None;
+        self.tree.left_of(point, |side| {
+            let side = &self.sides[side];
+            let (a, b, _) = side;
+            let is_across = (a.y > point.y) != (b.y > point.y);
             let part = (point.y - a.y) as f64 / (b.y - a.y) as f64;
-            if a.x as f64 + (b.x - a.x) as f64 * part <= point.x as f64 {
-                *crossed.entry(island).or_default() ^= true;
+            let x = a.x as f64 + (b.x - a.x) as f64 * part;
+            if is_across && x <= point.x as f64 {
+                let is_next = next.is_none_or(|(last, other)| {
+                    // Lines that meet there go apart below.
+                    x > last || (x == last && leans_right(other, side))
+                });
+                if is_next {
+                    next = Some((x, side));
+                }
             }
+            next.map_or(i64::MIN, |(x, _)| x.floor() as i64)
         });
-        let found = crossed.into_iter().find(|(_, is_odd)| *is_odd);
-        found.map(|(island, _)| island)
+        let (_, (from, to, island)) = next?;
+        (to.y < from.y).then_some(*island)
     }
 
     /// The islands that a blob touches, in their order.
     pub(crate) fn touched(&self, blob: &Blob) -> Vec<u32> {
         let inside = blob.core.first().and_then(|point| self.island_at(*point));
         let mut found: Vec<u32> = inside.into_iter().collect();
-        self.sides_near(blob, 0, |island, gap| {
-            if gap <= 0.0 {
+        self.tree.near(&blob.area(), |side| {
+            let (from, to, island) = self.sides[side];
+            if !found.contains(&island) && Blob::line(from, to, 0).gap(blob).width <= 0.0 {
                 found.push(island);
             }
         });
         found.sort_unstable();
-        found.dedup();
         found
     }
 
@@ -152,5 +150,46 @@ impl Coast {
             let (from, to, island) = self.sides[side];
             found(island, Blob::line(from, to, 0).gap(blob).width);
         });
+    }
+}
+
+/// Whether the second of two lines, neither of which is level, goes further to
+/// the right on its way down than the first.
+fn leans_right(first: &(Point, Point, u32), second: &(Point, Point, u32)) -> bool {
+    let way = |(a, b, _): &(Point, Point, u32)| {
+        let (x, y) = (i128::from(b.x - a.x), i128::from(b.y - a.y));
+        if y < 0 { (-x, -y) } else { (x, y) }
+    };
+    let ((ax, ay), (bx, by)) = (way(first), way(second));
+    ax * by < bx * ay
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shape::Clip;
+    use crate::shape::tests::{Dice, at, is_on};
+
+    #[test]
+    fn the_island_at_each_point_is_found() {
+        let mut dice = Dice(5);
+        for _ in 0..40 {
+            let mut clip = Clip::default();
+            for group in [0, 0, 0, 0, 0, 0, 1, 1, 1, 1] {
+                let mut point = || at(dice.roll(30), dice.roll(30));
+                clip.add_around(group, &[point(), point(), point()]);
+            }
+            // Many of these touch at their corners.
+            let islands = clip.islands(|counts| counts[0] == 1 && counts[1] == 0);
+            let coast = Coast::new(&islands);
+            for number in 0..31 * 31 {
+                let point = at(number % 31, number / 31);
+                let found = coast.island_at(point);
+                assert_eq!(found.is_some(), is_on(&islands, point), "{point:?}");
+                if let Some(island) = found {
+                    assert!(is_on(&islands[island as usize..][..1], point), "{point:?}");
+                }
+            }
+        }
     }
 }

@@ -34,6 +34,7 @@ pub(super) fn read(text: &str) -> Result<Mesh, ModelError> {
         known: HashMap::new(),
         depth: 0,
         made: 0,
+        cut: 0,
     };
     let mut mesh = Mesh::default();
     while reader.words.peek().is_some() {
@@ -95,6 +96,9 @@ struct Reader<'t> {
     /// How many triangles were copied so far, as the same can be used again
     /// and again in itself.
     made: usize,
+    /// How many triangles all faces were cut into so far, also those of nodes
+    /// that are passed over.
+    cut: usize,
 }
 
 impl<'t> Reader<'t> {
@@ -384,6 +388,10 @@ impl<'t> Reader<'t> {
             let [first, rest @ ..] = &corners[..] else {
                 continue;
             };
+            self.cut += rest.len().saturating_sub(1);
+            if self.cut > super::MOST {
+                return Err(ModelError::TooLarge);
+            }
             for pair in rest.windows(2) {
                 add(&mut mesh, [*first, pair[0], pair[1]], PLAIN)?;
             }

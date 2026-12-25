@@ -7,12 +7,13 @@ use nova_schematic::Tool;
 
 use crate::app::{Action, Dialog, NovaApp};
 use crate::board::{Fabricated, SetUp, Updated};
-use crate::chooser::{Chosen, Purpose, Stock};
-use crate::details::Answer;
+use crate::chooser::{Chooser, Chosen, Purpose, Stock};
+use crate::details::{Answer, Details};
 use crate::footprint::Made;
 use crate::language::Texts;
 
-use super::{BlockAsked, Changed, Listed, Named, Repeated, Targeted};
+use super::{BlockAsked, Changed, Listed, Named, Repeated, Target, Targeted};
+use crate::popup::popup;
 use crate::symbol::Typed;
 
 impl NovaApp {
@@ -35,103 +36,9 @@ impl NovaApp {
             }
             Dialog::Unsaved(action) => self.ask_to_save(ctx, action),
             Dialog::Lost => self.ask_about_lost(ctx, &texts),
-            Dialog::Symbol(mut details) => {
-                let answer = details.show(ctx, &texts);
-                let draws = answer == Answer::Draw;
-                let done = match answer {
-                    Answer::Open => Ok(false),
-                    Answer::Cancel => Ok(true),
-                    Answer::OpenLink(target) => {
-                        let lib = details.lib.as_deref().unwrap_or_default();
-                        self.open_link(lib, &target, ctx).map(|()| false)
-                    }
-                    Answer::Change | Answer::Draw => self.editor_mut().map_or(Ok(true), |editor| {
-                        let (id, footprint) = (details.id, Some(details.footprint.clone()));
-                        editor
-                            .set_properties(id, &details.reference, &details.value, footprint)
-                            .and_then(|()| editor.set_fitted([id], details.is_fitted))
-                            .map(|()| true)
-                            .map_err(|error| error.to_string())
-                    }),
-                };
-                match done {
-                    Ok(true) => {
-                        if let Some(lib) = details.lib.filter(|_| draws) {
-                            self.edit_symbol(&lib);
-                        }
-                        return;
-                    }
-                    Ok(false) => {}
-                    Err(error) => details.error = Some(error),
-                }
-                self.dialog = Some(Dialog::Symbol(details));
-            }
-            Dialog::Choose(mut chooser) => {
-                let Some(document) = &self.document else {
-                    return;
-                };
-                let libraries = &document.editor.project().libraries;
-                let purpose = chooser.purpose();
-                let of_footprints = purpose.is_of_footprints();
-                let colors = &self.settings.colors;
-                let stock = Stock::new(libraries, self.standard.shelf());
-                match chooser.show(ctx, &texts, &stock, colors) {
-                    Chosen::Open => self.dialog = Some(Dialog::Choose(chooser)),
-                    Chosen::Nothing => {}
-                    Chosen::This(name) if purpose == Purpose::TakeFootprint => {
-                        if self.bring_footprint(&name) {
-                            self.take_footprint(&name);
-                        }
-                    }
-                    Chosen::This(lib) if purpose == Purpose::TakeSymbol => {
-                        if self.bring_symbol(&lib) {
-                            self.take_symbol(&lib);
-                        }
-                    }
-                    Chosen::New if of_footprints => self.ask_for_new_footprint(),
-                    Chosen::This(name) | Chosen::Draw(name) if of_footprints => {
-                        if !self.is_fixed(&name) && self.bring_footprint(&name) {
-                            self.edit_footprint(&name);
-                        }
-                    }
-                    Chosen::This(lib) => {
-                        if !self.bring_symbol(&lib) {
-                            return;
-                        }
-                        self.last_symbol = Some(lib.clone());
-                        let tool = Tool::Place {
-                            lib,
-                            turn: 0,
-                            flip: false,
-                        };
-                        self.perform(Action::Tool(tool), ctx);
-                    }
-                    Chosen::Draw(lib) => {
-                        if !self.is_fixed(&lib) && self.bring_symbol(&lib) {
-                            self.edit_symbol(&lib);
-                        }
-                    }
-                    Chosen::New => self.ask_for_new_symbol(),
-                }
-            }
-            Dialog::Target(mut target) => {
-                let Some(document) = &self.document else {
-                    return;
-                };
-                let libraries = &document.editor.project().libraries.symbols;
-                let libraries: Vec<_> = (document.symbol_libraries())
-                    .filter_map(|name| libraries.iter().find(|library| library.name == name))
-                    .collect();
-                match target.show(ctx, &texts, &libraries) {
-                    Targeted::Open => {}
-                    Targeted::Nothing => return,
-                    Targeted::There => match self.go_to_target(&target) {
-                        Ok(()) => return,
-                        Err(error) => target.error = Some(error),
-                    },
-                }
-                self.dialog = Some(Dialog::Target(target));
-            }
+            Dialog::Symbol(details) => self.details_dialog(ctx, &texts, details),
+            Dialog::Choose(chooser) => self.chooser_dialog(ctx, &texts, chooser),
+            Dialog::Target(target) => self.target_dialog(ctx, &texts, target),
             Dialog::Update(mut updating) => {
                 let Some(document) = &self.document else {
                     return;
@@ -224,6 +131,110 @@ impl NovaApp {
         }
     }
 
+    /// Shows everything about a symbol, and changes it as answered.
+    fn details_dialog(&mut self, ctx: &egui::Context, texts: &Texts, mut details: Box<Details>) {
+        let answer = details.show(ctx, texts);
+        let draws = answer == Answer::Draw;
+        let done = match answer {
+            Answer::Open => Ok(false),
+            Answer::Cancel => Ok(true),
+            Answer::OpenLink(target) => {
+                let lib = details.lib.as_deref().unwrap_or_default();
+                self.open_link(lib, &target, ctx).map(|()| false)
+            }
+            Answer::Change | Answer::Draw => self.editor_mut().map_or(Ok(true), |editor| {
+                let (id, footprint) = (details.id, Some(details.footprint.clone()));
+                editor
+                    .set_properties(id, &details.reference, &details.value, footprint)
+                    .and_then(|()| editor.set_fitted([id], details.is_fitted))
+                    .and_then(|()| editor.set_spice(id, details.spice(texts)))
+                    .map(|()| true)
+                    .map_err(|error| error.to_string())
+            }),
+        };
+        match done {
+            Ok(true) => {
+                if let Some(lib) = details.lib.filter(|_| draws) {
+                    self.edit_symbol(&lib);
+                }
+                return;
+            }
+            Ok(false) => {}
+            Err(error) => details.error = Some(error),
+        }
+        self.dialog = Some(Dialog::Symbol(details));
+    }
+
+    /// Lets something of a library be chosen, and does what it is chosen for.
+    fn chooser_dialog(&mut self, ctx: &egui::Context, texts: &Texts, mut chooser: Chooser) {
+        let Some(document) = &self.document else {
+            return;
+        };
+        let libraries = &document.editor.project().libraries;
+        let purpose = chooser.purpose();
+        let of_footprints = purpose.is_of_footprints();
+        let colors = &self.settings.colors;
+        let stock = Stock::new(libraries, self.standard.shelf());
+        match chooser.show(ctx, texts, &stock, colors) {
+            Chosen::Open => self.dialog = Some(Dialog::Choose(chooser)),
+            Chosen::Nothing => {}
+            Chosen::This(name) if purpose == Purpose::TakeFootprint => {
+                if self.bring_footprint(&name) {
+                    self.take_footprint(&name);
+                }
+            }
+            Chosen::This(lib) if purpose == Purpose::TakeSymbol => {
+                if self.bring_symbol(&lib) {
+                    self.take_symbol(&lib);
+                }
+            }
+            Chosen::New if of_footprints => self.ask_for_new_footprint(),
+            Chosen::This(name) | Chosen::Draw(name) if of_footprints => {
+                if !self.is_fixed(&name) && self.bring_footprint(&name) {
+                    self.edit_footprint(&name);
+                }
+            }
+            Chosen::This(lib) => {
+                if !self.bring_symbol(&lib) {
+                    return;
+                }
+                self.last_symbol = Some(lib.clone());
+                let tool = Tool::Place {
+                    lib,
+                    turn: 0,
+                    flip: false,
+                };
+                self.perform(Action::Tool(tool), ctx);
+            }
+            Chosen::Draw(lib) => {
+                if !self.is_fixed(&lib) && self.bring_symbol(&lib) {
+                    self.edit_symbol(&lib);
+                }
+            }
+            Chosen::New => self.ask_for_new_symbol(),
+        }
+    }
+
+    /// Asks where a symbol or a footprint that is drawn goes.
+    fn target_dialog(&mut self, ctx: &egui::Context, texts: &Texts, mut target: Target) {
+        let Some(document) = &self.document else {
+            return;
+        };
+        let libraries = &document.editor.project().libraries.symbols;
+        let libraries: Vec<_> = (document.symbol_libraries())
+            .filter_map(|name| libraries.iter().find(|library| library.name == name))
+            .collect();
+        match target.show(ctx, texts, &libraries) {
+            Targeted::Open => {}
+            Targeted::Nothing => return,
+            Targeted::There => match self.go_to_target(&target) {
+                Ok(()) => return,
+                Err(error) => target.error = Some(error),
+            },
+        }
+        self.dialog = Some(Dialog::Target(target));
+    }
+
     fn ask_to_save(&mut self, ctx: &egui::Context, action: Action) {
         // What is in the place of the sheet first, then the design.
         let of_page = self.is_page_changed();
@@ -233,7 +244,7 @@ impl NovaApp {
         };
         let question = self.texts.files.save_changes.replace("{name}", &name);
         let buttons = &self.texts.buttons;
-        let shown = egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
+        let shown = popup(ctx, "unsaved", |ui| {
             ui.label(question);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -260,7 +271,7 @@ impl NovaApp {
 
 /// Shows a message. Returns whether the user closed it.
 fn is_read(ctx: &egui::Context, texts: &Texts, heading: Option<&str>, message: &str) -> bool {
-    let shown = egui::Modal::new(egui::Id::unique("message")).show(ctx, |ui| {
+    let shown = popup(ctx, "message", |ui| {
         ui.set_max_width(480.0);
         if let Some(heading) = heading {
             ui.heading(heading);

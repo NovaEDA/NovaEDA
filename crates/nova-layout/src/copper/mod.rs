@@ -11,7 +11,8 @@ mod links;
 use std::collections::{BTreeMap, HashMap};
 
 use nova_core::{
-    Area, Board, Contour, Footprint, Id, Ink, Joint, LandKind, Layer, Plane, Project, Quantity,
+    Area, Board, Contour, Footprint, Id, Ink, Joint, LandKind, Layer, Part, Plane, Project,
+    Quantity,
 };
 
 use crate::draw::ink_figure;
@@ -218,6 +219,7 @@ pub struct Metal {
 }
 
 /// Nets by their names, as they are met.
+#[derive(Default)]
 struct Nets<'p> {
     names: Vec<&'p str>,
     numbers: HashMap<&'p str, u32>,
@@ -235,16 +237,27 @@ impl<'p> Nets<'p> {
     }
 }
 
-impl Metal {
-    /// The copper and the holes of the board of a design. Parts whose
-    /// footprint no library has bring none.
-    pub fn new(project: &Project) -> Self {
+/// The copper and the holes of a board, as they are found.
+#[derive(Default)]
+struct Found<'p> {
+    nets: Nets<'p>,
+    copper: Vec<Copper>,
+    bores: Vec<Bore>,
+}
+
+impl<'p> Found<'p> {
+    fn of(project: &'p Project) -> Self {
+        let mut found = Found::default();
+        found.add_parts(project);
+        found.add_tracks(&project.board);
+        found.add_vias(&project.board);
+        found.add_drawings(&project.board);
+        found.add_holes(&project.board);
+        found
+    }
+
+    fn add_parts(&mut self, project: &'p Project) {
         let board = &project.board;
-        let mut nets = Nets {
-            names: Vec::new(),
-            numbers: HashMap::new(),
-        };
-        let (mut copper, mut bores) = (Vec::new(), Vec::new());
         // Many parts share a footprint, which is then looked up once.
         let mut known: HashMap<&str, Option<&Footprint>> = HashMap::new();
         for (id, part) in &board.parts {
@@ -254,60 +267,69 @@ impl Metal {
             let footprint = known
                 .entry(name)
                 .or_insert_with(|| project.libraries.footprint(name));
-            let Some(footprint) = footprint else {
-                continue;
-            };
-            let place = Place::from(part);
-            for (number, land) in footprint.lands.iter().enumerate() {
-                let owner = Owner::Land(*id, number);
-                let net = nets.number(part.nets.get(&land.number));
-                let layers = match land.kind {
-                    LandKind::Smd => Layers::only(board, part.side.into()),
-                    LandKind::Back => Layers::only(board, part.side.other().into()),
-                    LandKind::Thru => Layers::all(board),
-                };
-                copper.push(Copper {
-                    owner,
-                    layers,
-                    net,
-                    blob: land_copper(land, &place),
-                });
-                bores.extend(land.drill.map(|size| Bore {
-                    owner,
-                    layers: Layers::all(board),
-                    is_plated: true,
-                    net,
-                    blob: drill(land.at, land.turn, size, &place),
-                }));
-            }
-            for (number, hole) in footprint.holes.iter().enumerate() {
-                bores.push(Bore {
-                    owner: Owner::PartHole(*id, number),
-                    layers: Layers::all(board),
-                    is_plated: false,
-                    net: None,
-                    blob: drill(hole.at, hole.turn, hole.drill, &place),
-                });
+            if let Some(footprint) = footprint {
+                self.add_part(board, *id, part, footprint);
             }
         }
+    }
+
+    fn add_part(&mut self, board: &Board, id: Id, part: &'p Part, footprint: &Footprint) {
+        let place = Place::from(part);
+        for (number, land) in footprint.lands.iter().enumerate() {
+            let owner = Owner::Land(id, number);
+            let net = self.nets.number(part.nets.get(&land.number));
+            let layers = match land.kind {
+                LandKind::Smd => Layers::only(board, part.side.into()),
+                LandKind::Back => Layers::only(board, part.side.other().into()),
+                LandKind::Thru => Layers::all(board),
+            };
+            self.copper.push(Copper {
+                owner,
+                layers,
+                net,
+                blob: land_copper(land, &place),
+            });
+            self.bores.extend(land.drill.map(|size| Bore {
+                owner,
+                layers: Layers::all(board),
+                is_plated: true,
+                net,
+                blob: drill(land.at, land.turn, size, &place),
+            }));
+        }
+        for (number, hole) in footprint.holes.iter().enumerate() {
+            self.bores.push(Bore {
+                owner: Owner::PartHole(id, number),
+                layers: Layers::all(board),
+                is_plated: false,
+                net: None,
+                blob: drill(hole.at, hole.turn, hole.drill, &place),
+            });
+        }
+    }
+
+    fn add_tracks(&mut self, board: &'p Board) {
         for (id, track) in &board.tracks {
-            copper.push(Copper {
+            self.copper.push(Copper {
                 owner: Owner::Track(*id),
                 layers: Layers::only(board, track.layer),
-                net: nets.number(track.net.as_ref()),
+                net: self.nets.number(track.net.as_ref()),
                 blob: Blob::line(track.from, track.to, track.width),
             });
         }
+    }
+
+    fn add_vias(&mut self, board: &'p Board) {
         for (id, via) in &board.vias {
-            let (owner, net) = (Owner::Via(*id), nets.number(via.net.as_ref()));
+            let (owner, net) = (Owner::Via(*id), self.nets.number(via.net.as_ref()));
             let layers = Layers::between(board, via.from, via.to);
-            copper.push(Copper {
+            self.copper.push(Copper {
                 owner,
                 layers,
                 net,
                 blob: Blob::dot(via.at, via.size / 2),
             });
-            bores.push(Bore {
+            self.bores.push(Bore {
                 owner,
                 layers,
                 is_plated: true,
@@ -315,20 +337,27 @@ impl Metal {
                 blob: Blob::dot(via.at, via.drill / 2),
             });
         }
+    }
+
+    fn add_drawings(&mut self, board: &'p Board) {
         for (id, drawing) in &board.drawings {
             let Plane::Copper(layer) = drawing.plane else {
                 continue;
             };
-            let net = nets.number(drawing.net.as_ref());
-            copper.extend(ink_copper(&drawing.ink, layer).map(|blob| Copper {
+            let net = self.nets.number(drawing.net.as_ref());
+            let blobs = ink_copper(&drawing.ink, layer);
+            self.copper.extend(blobs.map(|blob| Copper {
                 owner: Owner::Drawing(*id),
                 layers: Layers::only(board, layer),
                 net,
                 blob,
             }));
         }
+    }
+
+    fn add_holes(&mut self, board: &Board) {
         for (id, hole) in &board.holes {
-            bores.push(Bore {
+            self.bores.push(Bore {
                 owner: Owner::Hole(*id),
                 layers: Layers::all(board),
                 is_plated: false,
@@ -336,26 +365,37 @@ impl Metal {
                 blob: drill(hole.at, hole.turn, hole.drill, &Place::LIBRARY),
             });
         }
+    }
+}
+
+/// A tree of the areas of these forms.
+fn tree_of<'b>(blobs: impl Iterator<Item = &'b Blob>) -> Tree {
+    let areas: Vec<Area> = blobs.map(Blob::area).collect();
+    Tree::new(&areas)
+}
+
+impl Metal {
+    /// The copper and the holes of the board of a design. Parts whose
+    /// footprint no library has bring none.
+    pub fn new(project: &Project) -> Self {
+        let board = &project.board;
+        let Found {
+            mut nets,
+            copper,
+            bores,
+        } = Found::of(project);
         let zones: Vec<_> = (board.zones.iter())
             .map(|(id, zone)| (*id, zone, nets.number(zone.net.as_ref())))
             .collect();
 
         let demands = Demands::new(board, &nets.names);
         let mut cases = Cases::new(&demands, project, &nets.names);
-        let copper_cases = copper.iter().map(|copper: &Copper| {
-            let Copper {
-                owner,
-                layers,
-                net,
-                blob,
-            } = copper;
-            cases.number(*owner, *net, blob, *layers)
-        });
-        let copper_cases = copper_cases.collect();
-        let bore_cases = bores
-            .iter()
-            .map(|bore: &Bore| cases.number(bore.owner, bore.net, &bore.blob, bore.layers));
-        let bore_cases = bore_cases.collect();
+        let copper_cases = (copper.iter())
+            .map(|copper| cases.number(copper.owner, copper.net, &copper.blob, copper.layers))
+            .collect();
+        let bore_cases = (bores.iter())
+            .map(|bore| cases.number(bore.owner, bore.net, &bore.blob, bore.layers))
+            .collect();
         let zone_cases = zones.into_iter().map(|(id, zone, net)| {
             let (around, layers) = (zone.contour.points(), Layers::of(board, &zone.layers));
             let case = cases.number(Owner::Zone(id), net, &Blob::polygon(around), layers);
@@ -367,9 +407,6 @@ impl Metal {
             .map(|case| demands.clearance_of(case))
             .chain([Quantity::Clearance, Quantity::PairGap].map(|quantity| demands.most(quantity)))
             .fold(0, i64::max);
-        let areas = |blobs: &mut dyn Iterator<Item = &Blob>| -> Vec<Area> {
-            blobs.map(Blob::area).collect()
-        };
         let mut metal = Metal {
             cases,
             copper_cases,
@@ -379,8 +416,8 @@ impl Metal {
             demands,
             layers: board.copper().collect(),
             nets: nets.names.into_iter().map(String::from).collect(),
-            copper_tree: Tree::new(&areas(&mut copper.iter().map(|copper| &copper.blob))),
-            bore_tree: Tree::new(&areas(&mut bores.iter().map(|bore| &bore.blob))),
+            copper_tree: tree_of(copper.iter().map(|copper| &copper.blob)),
+            bore_tree: tree_of(bores.iter().map(|bore| &bore.blob)),
             copper,
             bores,
             drops: Vec::new(),

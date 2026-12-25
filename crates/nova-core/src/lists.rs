@@ -91,6 +91,12 @@ pub struct Position {
 /// The parts of the board that nothing is put on, as their symbols are left
 /// out.
 pub fn left_out_parts(project: &Project) -> BTreeSet<Id> {
+    let (symbols, blocks) = (&project.schematic.symbols, &project.schematic.blocks);
+    let mut builds = (symbols.values().map(|symbol| &symbol.build))
+        .chain(blocks.values().map(|block| &block.build));
+    if !builds.any(|build| build.is_left_out) {
+        return BTreeSet::new();
+    }
     let whole = whole(&project.schematic);
     let is_left_out = |id: Id| {
         let symbol = whole.schematic.symbols.get(&id);

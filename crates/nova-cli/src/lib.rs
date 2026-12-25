@@ -17,6 +17,7 @@ mod new;
 mod output;
 mod pcb;
 mod sch;
+mod sim;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -26,6 +27,7 @@ use nova_parser::parser::project::open_project;
 
 use args::{
     Cli, Command, ExportCommand, GitCommand, HookCommand, LibCommand, PcbCommand, SchCommand,
+    SimCommand,
 };
 use output::{Outcome, cell, count, labeled, point_json, point_text, print, printable, table};
 
@@ -71,6 +73,7 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Erc { path } => sch::erc(path),
         Command::Drc { path, errors } => pcb::drc(path, *errors),
         Command::Pcb(PcbCommand::List { path }) => pcb::list(path),
+        Command::Sim(command) => sim_command(command),
         Command::Export(ExportCommand::Svg {
             path,
             sheet,
@@ -133,6 +136,32 @@ fn git_command(command: &GitCommand, verbose: bool) -> Result<Outcome, String> {
             name,
         } => git::merge::run(base, ours, theirs, name.as_deref().unwrap_or(ours)),
         GitCommand::Hook(HookCommand::PreCommit) => git::hook::pre_commit(),
+    }
+}
+
+fn sim_command(command: &SimCommand) -> Result<Outcome, String> {
+    match command {
+        SimCommand::List { path } => sim::list(path),
+        SimCommand::Models { path } => sim::models(path),
+        SimCommand::Run {
+            path,
+            name,
+            variant,
+            output,
+            limit,
+        } => sim::run(
+            path,
+            name.as_deref(),
+            variant.as_deref(),
+            output.as_deref(),
+            *limit,
+        ),
+        SimCommand::Netlist {
+            path,
+            name,
+            variant,
+            output,
+        } => sim::netlist(path, name.as_deref(), variant.as_deref(), output.as_deref()),
     }
 }
 

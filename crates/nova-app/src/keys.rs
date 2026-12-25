@@ -23,6 +23,8 @@ pub(crate) enum Place {
     Plots,
     /// The board in three dimensions.
     Scene,
+    /// The simulations of the design.
+    Simulation,
 }
 
 const EVERYWHERE: &[Place] = &[
@@ -32,9 +34,11 @@ const EVERYWHERE: &[Place] = &[
     Place::Footprint,
     Place::Plots,
     Place::Scene,
+    Place::Simulation,
 ];
 const DESIGN: &[Place] = &[Place::Sheet, Place::Board];
 const DESIGN_AND_SCENE: &[Place] = &[Place::Sheet, Place::Board, Place::Scene];
+const DESIGN_AND_SIMULATION: &[Place] = &[Place::Sheet, Place::Board, Place::Simulation];
 const DRAWN: &[Place] = &[Place::Board, Place::Symbol, Place::Footprint];
 const ALL_DRAWN: &[Place] = &[Place::Sheet, Place::Board, Place::Symbol, Place::Footprint];
 
@@ -126,6 +130,8 @@ deeds! {
     ShowBoard: Design, DESIGN, ["Ctrl+B"];
     ShowBoth: Design, DESIGN, ["Ctrl+Shift+B"];
     ShowScene: Design, DESIGN_AND_SCENE, ["Alt+3"];
+    ShowSimulation: Design, DESIGN_AND_SIMULATION, ["Alt+4"];
+    Simulate: Design, &[Place::Simulation], ["F5"];
     UpdateBoard: Design, DESIGN, ["F8"];
     Check: Design, DESIGN, [];
     Fabricate: Design, DESIGN, [];
@@ -217,6 +223,8 @@ impl Deed {
             Action::ToggleBoard => Deed::ShowBoard,
             Action::ToggleSplit => Deed::ShowBoth,
             Action::ToggleScene => Deed::ShowScene,
+            Action::ToggleSimulation => Deed::ShowSimulation,
+            Action::Simulate => Deed::Simulate,
             Action::UpdateBoard => Deed::UpdateBoard,
             Action::Check => Deed::Check,
             Action::Fabricate => Deed::Fabricate,
@@ -261,6 +269,8 @@ impl Deed {
             Deed::ShowBoard => &board.show_board,
             Deed::ShowBoth => &board.show_both,
             Deed::ShowScene => &texts.scene.title,
+            Deed::ShowSimulation => &texts.simulation.title,
+            Deed::Simulate => &texts.simulation.run,
             Deed::UpdateBoard => &texts.update.ask,
             Deed::Check => &menu.check,
             Deed::Fabricate => &texts.fab.ask,
@@ -509,6 +519,9 @@ impl NovaApp {
         if self.scene.is_some() {
             return Some(Place::Scene);
         }
+        if self.is_simulating() {
+            return Some(Place::Simulation);
+        }
         self.document.as_ref()?;
         Some(match &self.page {
             Some(Page::Symbol(_)) => Place::Symbol,
@@ -576,6 +589,8 @@ impl NovaApp {
             Deed::ShowBoard => Action::ToggleBoard,
             Deed::ShowBoth => Action::ToggleSplit,
             Deed::ShowScene => Action::ToggleScene,
+            Deed::ShowSimulation => Action::ToggleSimulation,
+            Deed::Simulate => Action::Simulate,
             Deed::UpdateBoard => Action::UpdateBoard,
             Deed::Check => Action::Check,
             Deed::Fabricate => Action::Fabricate,

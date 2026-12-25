@@ -6,6 +6,7 @@ mod dimension;
 mod project;
 mod rules;
 mod schematic;
+mod simulation;
 mod variant;
 
 pub use board::{
@@ -20,4 +21,5 @@ pub use schematic::{
     Block, BlockPin, FIRST_SHEET, Label, LabelKind, NoConnect, PlacedSymbol, Schematic, Sheet,
     Sketch, Wire,
 };
+pub use simulation::{Analysis, Plain, Role, Simulation, Source, Spice};
 pub use variant::{Build, Variant, Variation, variant_commands};

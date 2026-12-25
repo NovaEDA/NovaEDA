@@ -19,6 +19,7 @@ use nova_schematic::{Drawing, GRID, symbol_items};
 use crate::canvas::{BOARD, Colors, View, is_double_click, paint_drawing, paint_marks};
 use crate::footprint::UNIT;
 use crate::language::Texts;
+use crate::popup::popup;
 
 /// How much further in the contents of a group are.
 const INDENT: f32 = 14.0;
@@ -427,8 +428,7 @@ impl Chooser {
         };
         let mut taken = false;
         let (mut draw, mut new) = (false, false);
-        let modal = egui::Modal::new(egui::Id::unique("choose symbol"));
-        let shown = modal.show(ctx, |ui| {
+        let shown = popup(ctx, "choose symbol", |ui| {
             // As large as is useful, but never larger than the window.
             let room = ui.ctx().content_rect().size() - Vec2::splat(80.0);
             let size = Vec2::new(room.x.min(720.0), room.y.min(480.0));
@@ -665,6 +665,7 @@ fn drawing_of(lib: &str, info: &SymbolInfo) -> Drawing {
         turn: 0,
         flip: false,
         build: Default::default(),
+        spice: Default::default(),
     };
     let mut items = Vec::new();
     symbol_items(Some(info), &symbol, None, &mut items);

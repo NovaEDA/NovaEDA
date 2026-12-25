@@ -1,5 +1,6 @@
 //! Doing independent work on several processors.
 
+use std::cmp::Ordering as Order;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{panic, thread};
@@ -56,4 +57,37 @@ pub fn map<T: Sync, R: Send>(items: &[T], most: usize, f: impl Fn(&T) -> R + Syn
     });
     done.sort_unstable_by_key(|(index, _)| *index);
     done.into_iter().map(|(_, result)| result).collect()
+}
+
+/// Sorts like [`slice::sort_by`], on several threads if there is much to sort.
+///
+/// # Examples
+///
+/// ```
+/// use nova_core::parallel;
+///
+/// let mut numbers: Vec<u32> = (0..100_000).map(|number| number * 7 % 1000).collect();
+/// parallel::sort_by(&mut numbers, |a, b| a.cmp(b));
+/// assert!(numbers.is_sorted());
+/// ```
+pub fn sort_by<T: Send>(items: &mut [T], order: impl Fn(&T, &T) -> Order + Sync) {
+    /// So many items are worth another thread.
+    const MANY: usize = 16_384;
+    let most = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let parts = (items.len() / MANY).min(most);
+    if parts > 1 {
+        let order = &order;
+        thread::scope(|scope| {
+            let mut parts = items.chunks_mut(items.len().div_ceil(parts));
+            let own = parts.next();
+            for part in parts {
+                scope.spawn(move || part.sort_by(order));
+            }
+            if let Some(own) = own {
+                own.sort_by(order);
+            }
+        });
+    }
+    // Sorted parts one after the other are only put together.
+    items.sort_by(order);
 }

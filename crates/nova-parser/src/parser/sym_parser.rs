@@ -11,6 +11,9 @@
 //!     (symbol "0603" :footprint "R_0603")))
 //! ```
 //!
+//! What a symbol is in a simulation can be said too, as in
+//! `(spice :model "1N4148" :pins "2" "1")`.
+//!
 //! The types here hold exactly what the file says, so that saving a library
 //! does not copy shared parts into every symbol. To get a symbol with what it
 //! takes over from its groups filled in, use [`SymbolLibrary::resolve`].
@@ -28,6 +31,7 @@ use crate::parser::figures::{
 use crate::parser::sexpr::{
     self, FileError, Form, Keyword, Node, ParseError, check_written, keywords, set_once,
 };
+use crate::parser::spice::{read_spice, spice_node};
 use crate::utils::fs::write_replacing;
 use crate::utils::path::{check_stored_path, is_url};
 
@@ -110,8 +114,8 @@ pub fn parse_sym_str(text: &str) -> Result<SymbolLibrary, FileError> {
 
 /// Writes a library as `.nva_sym` text, in the fixed order and layout.
 ///
-/// Within a symbol or group the order is: tags, links, order, fields, shapes,
-/// and then the members of a group.
+/// Within a symbol or group the order is: tags, links, order, simulation,
+/// fields, shapes, and then the members of a group.
 ///
 /// # Errors
 ///
@@ -183,9 +187,14 @@ fn definition(mut form: Form, is_group: bool) -> Result<Group, ParseError> {
     let mut pins = HashSet::new();
     let mut fields = HashSet::new();
     let mut tags = None;
+    let mut spice = None;
     for node in form.finish()? {
         let mut item = Form::new(node)?;
         match item.name() {
+            "spice" => {
+                set_once(&mut spice, read_spice(node, item)?, node)?;
+                continue;
+            }
             "group" | "symbol" if is_group => {
                 entries.push(entry(node, &mut names)?);
                 continue;
@@ -250,6 +259,7 @@ fn definition(mut form: Form, is_group: bool) -> Result<Group, ParseError> {
         item.end()?;
     }
     info.tags = tags.unwrap_or_default();
+    info.spice = spice.unwrap_or_default();
     Ok(Group { info, entries })
 }
 
@@ -335,6 +345,7 @@ fn definition_node<'a>(word: &'a str, info: &'a SymbolInfo, entries: &'a [Entry]
             ],
         ));
     }
+    items.extend(spice_node(&info.spice));
     for field in &info.fields {
         let parts = [Node::string(&field.name), Node::string(&field.value)];
         items.push(Node::list("field", parts));

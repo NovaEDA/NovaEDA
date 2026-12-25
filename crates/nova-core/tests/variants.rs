@@ -4,9 +4,9 @@ mod common;
 
 use common::Design;
 use nova_core::{
-    Command, Entry, FindingKind, Id, Object, Part, PlacedSymbol, Shape, Variant, Variation, bom,
-    check_design, diff_schematics, id_in, left_out_parts, merge_schematics, positions,
-    variant_commands, whole,
+    Command, Entry, FindingKind, Id, Object, Part, PlacedSymbol, Role, Shape, Simulation, Variant,
+    Variation, bom, check_design, diff_schematics, id_in, left_out_parts, merge_schematics,
+    positions, variant_commands, whole,
 };
 
 fn variant(name: &str) -> Variant {
@@ -302,4 +302,52 @@ fn a_symbol_keeps_its_variants_when_it_is_replaced() {
     assert_eq!(command.name(&design.project), "Rotate symbol R1");
     command.apply(&mut design.project).unwrap();
     assert_eq!(bought(&design, Some("Pro")), ["R1 10k", "R2 2k"]);
+}
+
+#[test]
+fn the_list_of_simulations_can_be_undone_and_merged() {
+    let (mut design, _) = design();
+    let old = design.project.clone();
+    let simulation = |name: &str| Simulation {
+        name: name.into(),
+        ..Simulation::default()
+    };
+    let command = Command::SetSimulations(vec![simulation("Rest")]);
+    assert_eq!(command.name(&design.project), "Change the simulations");
+    let back = command.apply(&mut design.project).unwrap();
+    assert_eq!(design.project.schematic.simulations, [simulation("Rest")]);
+    assert_eq!(Command::between(&design.project, &old), [back]);
+
+    let (base, ours) = (&old.schematic, &design.project.schematic);
+    let merged = merge_schematics(base, ours, base);
+    assert!(merged.conflicts.is_empty());
+    assert_eq!(merged.design.simulations, ours.simulations);
+    let mut theirs = base.clone();
+    theirs.simulations = vec![simulation("Step")];
+    assert_eq!(merge_schematics(base, ours, &theirs).conflicts.len(), 1);
+}
+
+#[test]
+fn what_a_symbol_is_in_a_simulation_is_told_and_merged() {
+    let (base, [first, _]) = design();
+    let base = base.project.schematic;
+    let with = |role| {
+        let mut schematic = base.clone();
+        schematic.symbols.get_mut(&first).unwrap().spice.role = role;
+        schematic
+    };
+    let ours = with(Role::Nothing);
+    let changes = diff_schematics(&base, &ours);
+    assert_eq!(
+        changes[0].to_string(),
+        "~ symbol R1: simulation none -> nothing"
+    );
+    let merged = merge_schematics(&base, &base, &ours);
+    assert_eq!(merged.design, ours);
+    let theirs = with(Role::Model("LDR".into()));
+    let merged = merge_schematics(&base, &ours, &theirs);
+    assert_eq!(
+        merged.conflicts[0].message,
+        "symbol R1: simulation is nothing in ours and model LDR in theirs, was none"
+    );
 }

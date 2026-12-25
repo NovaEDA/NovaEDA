@@ -67,6 +67,7 @@ fn project() -> Project {
             turn: 0,
             flip: false,
             build: Default::default(),
+            spice: Default::default(),
         };
         schematic.symbols.insert(id(number), symbol);
         let label = Label {

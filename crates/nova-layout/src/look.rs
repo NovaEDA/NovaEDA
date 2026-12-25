@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use nova_core::{Area, Footprint, Id, LandKind, Point, Project, Side};
+use nova_core::{Area, Footprint, Id, LandKind, Point, Project, Side, parallel};
 
 use crate::fab::{Fabrication, Form, Picture, Sheet};
 use crate::shape::{Clip, Tree, grown};
@@ -89,20 +89,20 @@ impl Look {
         };
         let bores = seen_bores(project, &fabrication);
         let body = body(project, &fabrication, &bores);
-        let side = |side: Side| {
-            let copper = picture(Sheet::Copper(side.into()));
+        let mut sides = parallel::map(&[Side::Top, Side::Bottom], 2, |&side| {
             covers(
                 &body,
-                copper,
+                picture(Sheet::Copper(side.into())),
                 picture(Sheet::Mask(side)),
                 picture(Sheet::Ink(side)),
             )
-        };
+        })
+        .into_iter();
         Look {
             thickness: project.board.rules.making.thickness,
             walls: walls(&body, &bores),
-            top: side(Side::Top),
-            bottom: side(Side::Bottom),
+            top: sides.next().unwrap_or_default(),
+            bottom: sides.next().unwrap_or_default(),
             parts: bulks(project, left_out),
             notes: fabrication.notes.clone(),
             body,

@@ -6,8 +6,10 @@
 //! of the design get both changes.
 
 mod diff;
+mod lists;
 mod merge;
 mod objects;
+mod on_board;
 
 pub use diff::{Change, ChangeKind, PropertyChange, diff_boards, diff_schematics};
 pub use merge::{Conflict, Merged, merge_boards, merge_schematics};

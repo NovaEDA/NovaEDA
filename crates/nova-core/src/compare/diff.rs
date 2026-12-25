@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use super::objects::{Bus, Compared, Outline, Property, Setup};
+use super::objects::{Bus, Compared, Property};
+use super::on_board::{Outline, Setup};
 use crate::reference::natural_cmp;
 use crate::{Board, Id, Schematic, Sheet};
 
@@ -25,7 +26,8 @@ pub enum ChangeKind {
 pub struct Change {
     /// What happened to it.
     pub kind: ChangeKind,
-    /// The object, or `None` for the outline and the set-up of the board.
+    /// The object, or `None` for what has no ID: the outline and the set-up of
+    /// the board, variants and simulations.
     pub id: Option<Id>,
     /// What to call it, such as `symbol R1`. A renamed object has its old
     /// name.
@@ -70,7 +72,8 @@ impl fmt::Display for Change {
 }
 
 /// Finds what differs between two schematics: sheets first, then symbols,
-/// wires, buses, labels, no-connect marks, blocks and drawings, each by name.
+/// wires, buses, labels, no-connect marks, blocks, drawings, variants and
+/// simulations, each by name.
 pub fn diff_schematics(old: &Schematic, new: &Schematic) -> Vec<Change> {
     let sheets = |schematic: &Schematic| -> BTreeMap<Id, Sheet> {
         let sheets = schematic.sheets.iter();
@@ -86,6 +89,8 @@ pub fn diff_schematics(old: &Schematic, new: &Schematic) -> Vec<Change> {
     diff_maps(&old.no_connects, &new.no_connects, &mut changes);
     diff_maps(&old.blocks, &new.blocks, &mut changes);
     diff_maps(&old.sketches, &new.sketches, &mut changes);
+    diff_named(&old.variants, &new.variants, &mut changes);
+    diff_named(&old.simulations, &new.simulations, &mut changes);
     changes
 }
 
@@ -118,6 +123,20 @@ fn diff_maps<T: Compared>(old: &BTreeMap<Id, T>, new: &BTreeMap<Id, T>, changes:
     changes.append(&mut found);
 }
 
+/// Compares what has no ID and is known by its name.
+fn diff_named<T: Compared>(old: &[T], new: &[T], changes: &mut Vec<Change>) {
+    let by_name = |list: &[T]| -> BTreeMap<String, T> {
+        list.iter().map(|one| (one.name(), one.clone())).collect()
+    };
+    let (old, new) = (by_name(old), by_name(new));
+    let names: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
+    let mut found: Vec<Change> = (names.into_iter())
+        .filter_map(|name| change(None, old.get(name), new.get(name)))
+        .collect();
+    found.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+    changes.append(&mut found);
+}
+
 fn change<T: Compared>(id: Option<Id>, old: Option<&T>, new: Option<&T>) -> Option<Change> {
     let kind = match (old, new) {
         (None, Some(_)) => ChangeKind::Added,
@@ -125,7 +144,7 @@ fn change<T: Compared>(id: Option<Id>, old: Option<&T>, new: Option<&T>) -> Opti
         (Some(old), Some(new)) if old != new => ChangeKind::Changed,
         _ => return None,
     };
-    let properties = |object: Option<&T>| object.map(T::properties).unwrap_or_default();
+    let properties = |object: Option<&T>| object.map_or_default(T::properties);
     let (before, after) = (properties(old), properties(new));
     let count = before.len().max(after.len());
     let value = |list: &[Property], index: usize| list.get(index).and_then(|(_, v)| v.clone());

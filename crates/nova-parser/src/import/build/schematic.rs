@@ -222,6 +222,7 @@ pub(super) fn lay_out(
             turn: place.turn,
             flip: place.flip,
             build: part.build,
+            spice: Default::default(),
         };
         schematic.symbols.insert(part.id, symbol);
     }

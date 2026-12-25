@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::reference::{FreeReferences, split_reference};
-use crate::{Block, Build, Command, FIRST_SHEET, Id, Object, Project, Schematic, Sheet};
+use crate::{Block, Build, Command, FIRST_SHEET, Id, Object, Project, Role, Schematic, Sheet};
 
 /// How many sheets are looked at. Sheets that are in one another several times
 /// can stand for more than anyone could.
@@ -252,6 +252,7 @@ pub fn whole(schematic: &Schematic) -> Whole<'_> {
     let mut all = Schematic {
         sheets: Vec::with_capacity(places.len()),
         variants: schematic.variants.clone(),
+        simulations: schematic.simulations.clone(),
         ..Schematic::default()
     };
     let mut origins = HashMap::new();
@@ -323,7 +324,13 @@ fn bytes_of(page: &Schematic) -> usize {
         let texts = [&symbol.reference, &symbol.value];
         let named = [&symbol.lib, &symbol.footprint].into_iter().flatten();
         let texts = texts.into_iter().chain(named).map(String::len);
-        build(&symbol.build) + texts.sum::<usize>()
+        let pins = symbol.spice.pins.iter().map(|pin| OBJECT + pin.len());
+        let spice = match &symbol.spice.role {
+            Role::Model(name) => name.len(),
+            _ => 0,
+        };
+        let value = symbol.spice.value.as_ref().map_or(0, String::len);
+        build(&symbol.build) + texts.chain(pins).sum::<usize>() + spice + value
     });
     let labels = page.labels.values().map(|label| label.name.len());
     let blocks = page.blocks.values().map(|block| {

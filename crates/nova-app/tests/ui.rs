@@ -1147,6 +1147,8 @@ fn pictures_of_the_window() {
     window.event(egui::Event::Text("2 V, 20 mA".into()));
     window.run();
     write(&mut window, "drawn.png");
+    // Letters go into the field until it is left.
+    press(&mut window, Key::Escape);
     press(&mut window, Key::P);
     press(&mut window, Key::ArrowDown);
     write(&mut window, "choose.png");

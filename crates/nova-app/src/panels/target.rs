@@ -4,6 +4,7 @@ use eframe::egui::{self, Grid, Key, Popup, ScrollArea, TextEdit};
 use nova_core::{Entry, SymbolLibrary};
 
 use crate::language::Texts;
+use crate::popup::popup;
 
 use super::arrow_button;
 
@@ -79,8 +80,7 @@ impl Target {
         let cancel = &texts.buttons.cancel;
         // Escape closes an open list first.
         let is_picking = Popup::is_any_open(ctx);
-        let modal = egui::Modal::new(egui::Id::unique("target"));
-        let shown = modal.show(ctx, |ui| {
+        let shown = popup(ctx, "target", |ui| {
             ui.set_width(360.0);
             ui.heading(title);
             ui.add_space(4.0);
