@@ -2,7 +2,6 @@
 
 use std::cell::Cell;
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use nova_core::{
@@ -452,7 +451,7 @@ impl BoardEditor {
                 };
             };
             let new = self.forms(project, &led);
-            match self.shoved(project, new, route.shoved(), &moved.stuck, &left) {
+            match self.shoved(project, new, &moved, &left) {
                 Ok(shoved) => {
                     led.push_aside(shoved);
                     return Pushed::Aside(led);
@@ -711,7 +710,7 @@ impl BoardEditor {
         }
         let new = self.forms(project, route);
         let left = Cell::new(ALL_TRIES);
-        match self.shoved(project, new, before, &BTreeSet::new(), &left) {
+        match self.shoved(project, new, &self.moved(project, before), &left) {
             Ok(shoved) => {
                 route.push_aside(shoved);
                 Ok(())
@@ -744,7 +743,7 @@ impl BoardEditor {
         let tracks = tracks.map(|track| track_mark(&track));
         let vias = route.vias().flat_map(|at| {
             let planned = self.planned_via(project, at, route.net());
-            via_marks(planned)
+            via_marks(planned.blob, planned.drill)
         });
         tracks.chain(vias).collect()
     }
@@ -754,15 +753,18 @@ impl BoardEditor {
         let Shoved { tracks, vias } = route.shoved();
         let tracks = tracks.values().flatten().map(track_mark);
         let vias = vias.values();
-        let vias = vias.flat_map(|via| via_marks(self.scene.planned_via(project, via)));
+        let vias = vias.flat_map(|via| {
+            let planned = self.scene.planned_via(project, via);
+            via_marks(planned.blob, planned.drill)
+        });
         tracks.chain(vias).collect()
     }
 }
 
-/// What is shown of a via that is planned.
-pub(super) fn via_marks(planned: Planned) -> impl Iterator<Item = Mark> {
-    let drill = planned.drill.map(|drill| (Film::Drill, drill));
-    let blobs = [(Film::Thru, planned.blob)].into_iter().chain(drill);
+/// What is shown of a via.
+pub(super) fn via_marks(copper: Blob, drill: Option<Blob>) -> impl Iterator<Item = Mark> {
+    let drill = drill.map(|drill| (Film::Drill, drill));
+    let blobs = [(Film::Thru, copper)].into_iter().chain(drill);
     blobs.map(|(film, blob)| Mark {
         film,
         figure: Figure::Blob(blob),

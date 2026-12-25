@@ -16,8 +16,8 @@ mod shape;
 mod update;
 
 pub use board::{
-    BoardEditor, BoardItem, BoardMark, BoardTool, DrawnAs, Explained, Preview, Route, RouteMode,
-    Scene, Step, Trails, Twin, copy_layout, films_of, object_of, twins,
+    BoardEditor, BoardItem, BoardMark, BoardTool, Dragged, DrawnAs, Explained, Preview, Route,
+    RouteMode, Scene, Step, Trails, Twin, copy_layout, films_of, object_of, twins,
 };
 pub use check::{Fault, Level, Rule, drc};
 pub use copper::{Air, Bore, By, Copper, Demand, Fill, Filler, Layers, Links, Metal, Owner, fill};

@@ -4,7 +4,7 @@
 
 use nova_core::{
     Command, Contour, Footprint, History, Id, Land, LandKind, Layer, Object, Part, Point, Project,
-    Rules, Size, Sizes, Track,
+    Rules, Size, Sizes, Track, Via,
 };
 use nova_layout::{Blob, BoardEditor, BoardTool, Owner, RouteMode, Step};
 
@@ -271,4 +271,25 @@ pub fn is_led(bench: &Bench, net: &str, from: Point, to: Point) -> bool {
         }
     }
     false
+}
+
+/// A narrow track on the front.
+pub fn track(net: &str, from: Point, to: Point) -> Object {
+    Object::Track(Track {
+        from,
+        to,
+        width: MM / 4,
+        layer: Layer::Top,
+        net: Some(net.into()),
+    })
+}
+
+pub fn via(net: &str, at: Point) -> Object {
+    Object::Via(Via {
+        at,
+        size: MM,
+        drill: MM / 2,
+        net: Some(net.into()),
+        ..Via::default()
+    })
 }

@@ -482,7 +482,7 @@ impl BoardEditor {
                 let planned = self.planned_via(project, at, net.as_deref());
                 let clash = self.scene.clash(project, &planned);
                 return Preview {
-                    marks: via_marks(planned).collect(),
+                    marks: via_marks(planned.blob, planned.drill).collect(),
                     clash,
                     ..Preview::default()
                 };

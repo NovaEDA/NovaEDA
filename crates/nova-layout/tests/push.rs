@@ -7,27 +7,6 @@ use nova_layout::{RouteMode, Step};
 
 use common::*;
 
-/// A narrow track on the front.
-fn track(net: &str, from: Point, to: Point) -> Object {
-    Object::Track(Track {
-        from,
-        to,
-        width: MM / 4,
-        layer: Layer::Top,
-        net: Some(net.into()),
-    })
-}
-
-fn via(net: &str, at: Point) -> Object {
-    Object::Via(Via {
-        at,
-        size: MM,
-        drill: MM / 2,
-        net: Some(net.into()),
-        ..Via::default()
-    })
-}
-
 /// A board with this copper on it, where new tracks push it aside.
 fn pushing(objects: Vec<Object>) -> Bench {
     let mut bench = Bench::around(objects);
@@ -255,10 +234,14 @@ fn nothing_that_was_pushed_is_too_near_or_apart() {
             }
             ends.push((net, from, to));
         }
+        // A route can also begin at something that others could push.
+        objects.push(via("A", mm(12, 26)));
         let mut bench = pushing(objects);
         for _ in 0..3 {
             bench.route();
-            let start = [mm(8, 10), mm(12, 10), mm(10, 14)][random(&mut seed, 3) as usize];
+            let starts = [mm(8, 10), mm(12, 10), mm(10, 14), mm(12, 26)];
+            let start = starts[random(&mut seed, 4) as usize];
+            let open = bench.open("A");
             bench.click(start).unwrap();
             for _ in 0..3 {
                 let at = Point {
@@ -276,6 +259,7 @@ fn nothing_that_was_pushed_is_too_near_or_apart() {
                 bench.take(step);
             }
             bench.check();
+            assert!(bench.open("A") <= open, "{:?}", bench.of("A"));
             for (net, from, to) in &ends {
                 assert!(
                     is_led(&bench, net, *from, *to),
