@@ -273,6 +273,13 @@ impl Document {
         place.file.parent()
     }
 
+    /// The folder of the footprint with this name, which the path of its model
+    /// is relative to.
+    pub fn footprint_folder(&self, name: &str) -> Option<&Path> {
+        let place = self.places(false).find(|place| place.name == name)?;
+        place.file.parent()
+    }
+
     /// Puts a symbol into a symbol library of the project, in the group named
     /// by the path `group`, and writes the library. One that is not there is
     /// made. The parts on the sheet are then shown as the library says now.

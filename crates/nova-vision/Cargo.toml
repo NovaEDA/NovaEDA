@@ -1,0 +1,16 @@
+[package]
+name = "nova-vision"
+version = "0.1.0"
+edition.workspace = true
+license-file.workspace = true
+
+[dependencies]
+nova-core = { path = "../nova-core" }
+nova-layout = { path = "../nova-layout" }
+bytemuck = { version = "1.25.2", features = ["derive"] }
+# The window brings what it needs to draw on each system.
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl"] }
+
+[dev-dependencies]
+pollster = "1.0.3"
+wgpu = "30.0.2"

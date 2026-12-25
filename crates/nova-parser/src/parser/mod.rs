@@ -8,6 +8,7 @@ pub mod project;
 pub mod sch_parser;
 pub mod sexpr;
 pub mod shelf;
+pub mod solid;
 pub mod sym_parser;
 
 mod custom_rules;

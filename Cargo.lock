@@ -2121,6 +2121,7 @@ dependencies = [
  "nova-layout",
  "nova-parser",
  "nova-schematic",
+ "nova-vision",
  "rfd",
  "serde",
  "serde_yaml_ng",
@@ -2182,6 +2183,17 @@ dependencies = [
  "nova-parser",
  "thiserror 2.0.22",
  "uuid",
+]
+
+[[package]]
+name = "nova-vision"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "nova-core",
+ "nova-layout",
+ "pollster",
+ "wgpu",
 ]
 
 [[package]]

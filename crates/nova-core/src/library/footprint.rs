@@ -27,6 +27,9 @@ pub enum LandShape {
     Polygon,
 }
 
+/// How the names of files with a 3D model end, in lower case.
+pub const SOLID_ENDINGS: [&str; 5] = ["step", "stp", "stl", "wrl", "vrml"];
+
 /// The contents of one `.nva_fp` file.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Footprint {

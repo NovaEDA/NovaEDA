@@ -117,7 +117,7 @@ impl NovaApp {
     /// Works on the other one of the sheet and the board, while both are
     /// shown, once it is clicked.
     pub(crate) fn change_sides(&mut self, ctx: &egui::Context) {
-        let is_covered = self.page.is_some() || self.plots.is_some() || self.dialog.is_some();
+        let is_covered = self.is_covered() || self.dialog.is_some();
         if !self.is_split || is_covered || Popup::is_any_open(ctx) {
             return;
         }

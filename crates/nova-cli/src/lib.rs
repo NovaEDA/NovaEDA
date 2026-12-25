@@ -145,6 +145,15 @@ fn lib_command(command: &LibCommand) -> Result<Outcome, String> {
         LibCommand::Datasheet { name, path, print } => {
             datasheet::run(name, path.as_deref(), *print)
         }
+        LibCommand::Model {
+            file,
+            model,
+            name,
+            remove,
+        } => match (model, remove) {
+            (None, false) => library::model::show(file, name.as_deref()),
+            (model, _) => library::model::link(file, name.as_deref(), model.as_deref()),
+        },
         LibCommand::Add { names } => library::add::run(names),
         LibCommand::Check { path } => library::check::run(path),
         LibCommand::New { kind, name } => library::make::run(*kind, name),

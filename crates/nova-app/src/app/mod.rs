@@ -29,6 +29,7 @@ use crate::footprint::Making;
 use crate::panels::{Changing, Listing, Naming, NetPins, NewBlock, Part, Repeat, Target, Values};
 use crate::plots::PlotPage;
 use crate::ruler::Ruler;
+use crate::scene::{Graphics, ScenePage};
 use crate::settings::Settings;
 use crate::symbol::PinTable;
 use crate::{Document, Recent, Texts};
@@ -122,6 +123,10 @@ pub struct NovaApp {
     pub(crate) page: Option<Page>,
     /// Files for a factory that are looked at, in front of all the rest.
     pub(crate) plots: Option<PlotPage>,
+    /// The board in three dimensions, in front of all the rest too.
+    pub(crate) scene: Option<ScenePage>,
+    /// What draws that, once the window is there.
+    pub(crate) graphics: Option<Graphics>,
     pub(crate) recent: Recent,
     /// What the user chose for the window.
     pub(crate) settings: Settings,
@@ -187,6 +192,8 @@ impl NovaApp {
             board: None,
             page: None,
             plots: None,
+            scene: None,
+            graphics: None,
             recent: Recent::load(recent),
             texts: Rc::default(),
             view: View::default(),
@@ -282,6 +289,11 @@ impl NovaApp {
             .board_page()
             .or(self.board.as_ref().filter(|_| is_seen))?;
         Some(page.view.to_screen(point))
+    }
+
+    /// Whether the sheet and the board are out of sight.
+    pub(crate) fn is_covered(&self) -> bool {
+        self.page.is_some() || self.plots.is_some() || self.scene.is_some()
     }
 
     fn is_changed(&self) -> bool {
@@ -409,8 +421,9 @@ impl NovaApp {
 }
 
 impl eframe::App for NovaApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.know_graphics(frame.wgpu_render_state());
         ctx.set_theme(self.settings.theme);
         self.watch_window(&ctx);
         self.shortcuts(&ctx);

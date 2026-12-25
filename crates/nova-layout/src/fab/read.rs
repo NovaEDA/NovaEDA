@@ -110,7 +110,7 @@ impl Plot {
     pub fn islands_within(&self, allowance: &Allowance) -> Option<Vec<Island>> {
         let pieces = self.pieces.iter();
         together(
-            pieces.map(|piece| (!piece.is_clear, piece.form.lines())),
+            pieces.map(|piece| (!piece.is_clear, piece.form.lines(1_000.0))),
             allowance,
         )
     }

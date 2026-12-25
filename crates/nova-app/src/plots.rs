@@ -185,6 +185,7 @@ impl NovaApp {
         let mut view = View::new(GRID / 4);
         view.fit_pending = true;
         self.cursor = None;
+        self.scene = None;
         self.plots = Some(PlotPage { plots, view });
     }
 

@@ -41,6 +41,7 @@ impl NovaApp {
     pub(super) fn close_document(&mut self) {
         self.leave_page();
         self.plots = None;
+        self.scene = None;
         self.board = None;
         if let Some(mut document) = self.document.take() {
             document.let_go();

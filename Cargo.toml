@@ -5,6 +5,7 @@ members = [
     "crates/nova-core",
     "crates/nova-schematic",
     "crates/nova-layout",
+    "crates/nova-vision",
     "crates/nova-cli",
     "crates/nova-app",
 ]
@@ -21,4 +22,7 @@ opt-level = 1
 opt-level = 1
 
 [profile.dev.package.nova-layout]
+opt-level = 1
+
+[profile.dev.package.nova-vision]
 opt-level = 1

@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use nova_core::{Footprint, Module, ModuleLibrary, SymbolInfo, SymbolLibrary};
+use nova_core::{Footprint, Module, ModuleLibrary, SOLID_ENDINGS, SymbolInfo, SymbolLibrary};
 
 use crate::parser::check_parse::Problem;
 use crate::parser::fp_parser::serialize_fp;
@@ -142,7 +142,7 @@ impl Shelf {
         let (name, path) = lib.split_once('/')?;
         match self.library(name)? {
             Found::Symbols(library) => library.resolve(path),
-            Found::Module(module) => module.symbols.resolve(path),
+            Found::Module(module, _) => module.symbols.resolve(path),
         }
     }
 
@@ -161,7 +161,9 @@ impl Shelf {
         let (at, nth) = *self.libraries.get(name)?;
         match &self.files[at].library {
             Library::Symbols(library) => Some(Found::Symbols(library)),
-            Library::Modules(modules) => modules.get(nth).map(Found::Module),
+            Library::Modules(modules) => {
+                (modules.get(nth)).map(|module| Found::Module(module, &self.files[at].path))
+            }
             Library::Footprint(_) => None,
         }
     }
@@ -170,7 +172,7 @@ impl Shelf {
     /// it by, is a part of a module.
     pub fn is_in_module(&self, name: &str) -> bool {
         match name.split_once('/') {
-            Some((library, _)) => matches!(self.library(library), Some(Found::Module(_))),
+            Some((library, _)) => matches!(self.library(library), Some(Found::Module(..))),
             None => self.module_of(name).is_some(),
         }
     }
@@ -190,8 +192,8 @@ impl Shelf {
     ///
     /// A symbol of a symbol library is taken alone, into a library of the same
     /// name, and one of a module with the module. The footprint that a symbol
-    /// names comes along if the shelf has it. What the project has already is
-    /// left as it is.
+    /// names comes along if the shelf has it, and the 3D model of a footprint
+    /// as a file beside it. What the project has already is left as it is.
     ///
     /// `project` is a folder or a `.nva_prj` file. Lock it first if another
     /// program could have it open.
@@ -208,6 +210,7 @@ impl Shelf {
             root: folders.root,
             symbols: folders.symbols,
             footprints: folders.footprints,
+            shelf: self.folder.clone(),
             known,
         };
         let mut taken = Vec::new();
@@ -232,14 +235,16 @@ impl Shelf {
     fn take_one(&self, name: &str, receiver: &mut Receiver) -> Result<LibraryFile, String> {
         let missing = || format!("no part or footprint named {name:?} in the standard library");
         let Some((library, path)) = name.split_once('/') else {
+            let (at, _) = *self.footprints.get(name).ok_or_else(missing)?;
             if let Some(module) = self.module_of(name) {
-                return receiver.add_module(module);
+                return receiver.add_module(module, &self.files[at].path);
             }
-            return receiver.add_footprint(self.footprint(name).ok_or_else(missing)?);
+            let footprint = self.footprint(name).ok_or_else(missing)?;
+            return receiver.add_footprint(footprint, &self.files[at].path);
         };
         let symbol = self.symbol(name).ok_or_else(missing)?;
         match self.library(library).ok_or_else(missing)? {
-            Found::Module(module) => receiver.add_module(module),
+            Found::Module(module, file) => receiver.add_module(module, file),
             Found::Symbols(_) => {
                 let group = path.rsplit_once('/').map_or("", |(group, _)| group);
                 receiver.add_symbol(library, group, symbol)
@@ -251,7 +256,8 @@ impl Shelf {
 /// What has symbols.
 enum Found<'a> {
     Symbols(&'a SymbolLibrary),
-    Module(&'a Module),
+    /// A module and the file it is in.
+    Module(&'a Module, &'a Path),
 }
 
 /// A project that parts are copied into.
@@ -261,6 +267,8 @@ struct Receiver {
     symbols: Option<PathBuf>,
     /// Where new footprints go.
     footprints: Option<PathBuf>,
+    /// What the parts come from.
+    shelf: PathBuf,
     known: Vec<LibraryFile>,
 }
 
@@ -295,25 +303,71 @@ impl Receiver {
         }
     }
 
-    fn add_module(&self, module: &Module) -> Result<LibraryFile, String> {
+    /// Adds a module of the file `from`.
+    fn add_module(&self, module: &Module, from: &Path) -> Result<LibraryFile, String> {
         self.check_free(&module.name)?;
-        let modules = ModuleLibrary {
-            modules: vec![module.clone()],
-        };
-        let text = serialize_mod(&modules).map_err(|error| error.to_string())?;
+        let mut module = module.clone();
+        let name = module.name.clone();
         let folder = self.symbols.as_ref().or(self.footprints.as_ref());
-        let path = self.write(folder, &module.name, "nva_mod", &text)?;
+        let solid = self.add_solid(&mut module.footprint, from, folder)?;
+        let modules = ModuleLibrary {
+            modules: vec![module],
+        };
+        let path = serialize_mod(&modules)
+            .map_err(|error| error.to_string())
+            .and_then(|text| self.write(folder, &name, "nva_mod", &text));
+        let path = path.inspect_err(|_| remove(solid))?;
         let library = Library::Modules(modules.modules);
         Ok(LibraryFile { path, library })
     }
 
-    fn add_footprint(&self, footprint: &Footprint) -> Result<LibraryFile, String> {
+    /// Adds a footprint of the file `from`.
+    fn add_footprint(&self, footprint: &Footprint, from: &Path) -> Result<LibraryFile, String> {
         self.check_free(&footprint.name)?;
-        let text = serialize_fp(footprint).map_err(|error| error.to_string())?;
+        let mut footprint = footprint.clone();
         let folder = self.footprints.as_ref();
-        let path = self.write(folder, &footprint.name, "nva_fp", &text)?;
-        let library = Library::Footprint(footprint.clone());
+        let solid = self.add_solid(&mut footprint, from, folder)?;
+        let path = serialize_fp(&footprint)
+            .map_err(|error| error.to_string())
+            .and_then(|text| self.write(folder, &footprint.name, "nva_fp", &text));
+        let path = path.inspect_err(|_| remove(solid))?;
+        let library = Library::Footprint(footprint);
         Ok(LibraryFile { path, library })
+    }
+
+    /// Copies the 3D model of a footprint, which is of the file `from`, into the
+    /// folder that the footprint goes to, and lets the footprint name it there.
+    /// A model of the project that has its name is taken in its place. Returns
+    /// the file that was made.
+    fn add_solid(
+        &self,
+        footprint: &mut Footprint,
+        from: &Path,
+        folder: Option<&PathBuf>,
+    ) -> Result<Option<PathBuf>, String> {
+        let beside = from.parent().unwrap_or(Path::new(""));
+        let solid = footprint.solid.as_ref().map(|solid| beside.join(solid));
+        // One that is not there is named as before. So is one somewhere else, as
+        // a library must not bring any file of the computer into a project.
+        let is_here = |solid: &PathBuf| solid.is_file() && check_inside(solid, &self.shelf).is_ok();
+        let Some(solid) = solid.filter(is_here) else {
+            return Ok(None);
+        };
+        let ending = solid.extension().unwrap_or_default().to_string_lossy();
+        let is_known = SOLID_ENDINGS.contains(&&*ending.to_lowercase());
+        if !is_known || !is_valid_file_name(&footprint.name) {
+            return Ok(None);
+        }
+        let name = format!("{}.{ending}", footprint.name);
+        let made = if folder.is_some_and(|folder| folder.join(&name).is_file()) {
+            None
+        } else {
+            let bytes = std::fs::read(&solid);
+            let bytes = bytes.map_err(|error| format!("{}: {error}", solid.display()))?;
+            Some(self.write(folder, &footprint.name, &ending, bytes)?)
+        };
+        footprint.solid = Some(name);
+        Ok(made)
     }
 
     /// Adds a symbol to the library of this name, or to a new one.
@@ -352,7 +406,7 @@ impl Receiver {
         folder: Option<&PathBuf>,
         name: &str,
         extension: &str,
-        text: &str,
+        text: impl AsRef<[u8]>,
     ) -> Result<PathBuf, String> {
         if !is_valid_file_name(name) {
             return Err(format!("{name:?} cannot be the name of a file"));
@@ -364,6 +418,14 @@ impl Receiver {
             .and_then(|()| write_new(&path, text))
             .map_err(|error| format!("{}: {error}", path.display()))?;
         Ok(path)
+    }
+}
+
+/// Removes a file that was made for something that could not be written.
+fn remove(made: Option<PathBuf>) {
+    if let Some(made) = made {
+        // The first error is the useful one; a failed cleanup is ignored.
+        let _ = std::fs::remove_file(made);
     }
 }
 

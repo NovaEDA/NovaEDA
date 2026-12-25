@@ -14,6 +14,7 @@ use crate::canvas::Gesture;
 use crate::chooser::{Chooser, Purpose};
 use crate::keys::Place;
 use crate::panels::Part;
+use crate::scene::Angle;
 
 /// Something the user asked for, by a menu, a button or a key.
 #[derive(Debug, Clone, PartialEq)]
@@ -135,6 +136,12 @@ pub(crate) enum Action {
     ToggleBoard,
     /// Shows the sheet and the board side by side, or one at a time.
     ToggleSplit,
+    /// Shows the board in three dimensions, or goes back from there.
+    ToggleScene,
+    /// Looks at the board from somewhere else.
+    LookFrom(Angle),
+    /// Shows or hides the parts on the board in three dimensions.
+    ShowParts(bool),
     /// Asks whether to bring the board up to date with the schematic.
     UpdateBoard,
     /// Asks for the layers and the rules of the board.
@@ -195,7 +202,8 @@ impl NovaApp {
                 | Action::CloseProject
                 | Action::Quit
         );
-        if discards || (action == Action::ClosePage && self.plots.is_none()) {
+        let is_in_front = self.plots.is_some() || self.scene.is_some();
+        if discards || (action == Action::ClosePage && !is_in_front) {
             self.commit_fields();
             if !self.commit_page() {
                 return;
@@ -209,11 +217,11 @@ impl NovaApp {
     }
 
     pub(crate) fn perform(&mut self, action: Action, ctx: &egui::Context) {
-        let is_covered = self.page.is_some() || self.plots.is_some();
-        if action == Action::Cancel && !is_covered && self.finder.take().is_some() {
+        if action == Action::Cancel && !self.is_covered() && self.finder.take().is_some() {
             return;
         }
-        if self.perform_on_ruler(&action)
+        if self.perform_on_scene(&action)
+            || self.perform_on_ruler(&action)
             || self.perform_on_plots(&action)
             || self.perform_on_page(&action)
             || self.perform_on_sheets(&action)
@@ -477,7 +485,10 @@ impl NovaApp {
             | Action::Repeat
             | Action::ShowPlot(..)
             | Action::ShowPlots(_)
-            | Action::ShowOnlyPlot(_) => {}
+            | Action::ShowOnlyPlot(_)
+            | Action::ToggleScene
+            | Action::LookFrom(_)
+            | Action::ShowParts(_) => {}
         }
     }
 
