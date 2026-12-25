@@ -83,9 +83,10 @@ impl Form {
         Area::around(points).map(|area| grown(area, by))
     }
 
-    /// Lines that go around all of it. They can overlap.
-    pub(super) fn lines(&self) -> Box<dyn Iterator<Item = Vec<Point>> + '_> {
-        let around = |blob: &Blob| blob.outlines(1_000.0, false).into_iter();
+    /// Lines that go around all of it, no further than `error` from what is
+    /// round. They can overlap.
+    pub(crate) fn lines(&self, error: f64) -> Box<dyn Iterator<Item = Vec<Point>> + '_> {
+        let around = move |blob: &Blob| blob.outlines(error, false).into_iter();
         // One after the other, as all of them together can be very many.
         let drawn = |points, width| strokes(points, width).flat_map(move |blob| around(&blob));
         match self {

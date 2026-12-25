@@ -11,6 +11,7 @@ mod draw;
 pub mod fab;
 mod footprint;
 mod letters;
+mod look;
 pub mod packages;
 mod shape;
 mod update;
@@ -28,5 +29,6 @@ pub use copper::{
 pub use draw::{Figure, Film, Mark, Place, area_of, drill, footprint_marks, land, track_mark};
 pub use footprint::{FootprintEditor, FootprintError, FootprintTool, Piece, PieceId};
 pub use letters::{letters, letters_on};
+pub use look::{Bulk, Cover, Look, Wall};
 pub use shape::{Blob, Gap, Island};
 pub use update::{BoardUpdate, Change, UpdateOptions, caption_of, update_board};

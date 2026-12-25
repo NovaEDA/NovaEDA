@@ -141,6 +141,18 @@ impl Clip {
         self.islands_while(keep, |_| true).unwrap_or_default()
     }
 
+    /// The places for whose counts each of `keeps` is true. This is faster than
+    /// one after the other, as the lines are cut only once.
+    pub(crate) fn parted<const N: usize>(
+        self,
+        keeps: [fn(&Counts) -> bool; N],
+    ) -> [Vec<Island>; N] {
+        let lines = joined(cut(self.lines, |_| true).unwrap_or_default());
+        let parted = parallel::map(&keeps, usize::MAX, |keep| islands(&border(&lines, keep)));
+        let mut parted = parted.into_iter();
+        keeps.map(|_| parted.next().unwrap_or_default())
+    }
+
     /// The same, given up as soon as `goes_on` returns `false`. It is told
     /// again and again how much was done since the last time, in points that
     /// were made or that take as long as making them.
