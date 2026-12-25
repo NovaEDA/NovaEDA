@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Bench, MM, is_led, is_neat, length, mm, random, track, via, wall};
-use nova_core::{CustomRule, Object, Point, Quantity, Span, Track, Which};
+use nova_core::{CustomRule, Layer, Object, Point, Quantity, Span, Track, Which};
 use nova_layout::{BoardTool, NetRow, Rule, Standing, Tuning, drc};
 
 /// Adds a rule for nets, or for the pairs with that name.
@@ -410,4 +410,38 @@ fn bends_keep_to_the_rules_wherever_they_are() {
         done += usize::from(long > 49.999);
     }
     assert!(done >= 50, "{done} of 60");
+}
+
+#[test]
+fn what_touches_a_track_from_the_side_stays_connected() {
+    // It ends beside the middle of the track, and between two bends.
+    let wide = |from, to, width| {
+        Object::Track(Track {
+            from,
+            to,
+            width,
+            layer: Layer::Top,
+            net: Some("CLK".into()),
+        })
+    };
+    let at = |x: i64, y: i64| Point {
+        x: x * MM / 100,
+        y: y * MM / 100,
+    };
+    let mut bench = Bench::around(vec![
+        wide(mm(10, 30), mm(50, 30), MM),
+        wide(at(1304, 3055), at(1304, 3400), MM / 5),
+    ]);
+    let open = bench.editor.scene().air.len();
+    let how = Tuning {
+        target: Some(60 * MM),
+        gap: Some(3 * MM / 10),
+        is_one_sided: true,
+        ..Tuning::default()
+    };
+    tune(&mut bench, how);
+    bench.click(mm(12, 30)).unwrap();
+    let step = bench.click(mm(48, 30)).unwrap();
+    assert_eq!(step.as_deref(), Some("Match length of CLK"));
+    assert_eq!(bench.editor.scene().air.len(), open);
 }
