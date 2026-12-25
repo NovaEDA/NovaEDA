@@ -423,6 +423,29 @@ pub(crate) enum LibCommand {
         print: bool,
     },
 
+    /// Link footprints to the 3D models of their parts, or show the links.
+    ///
+    /// A model with the name of the footprint or of its file, such as
+    /// `r_0603.step` beside `r_0603.nva_mod`, is used without a link.
+    ///
+    /// STEP, STL and VRML files can be linked. The path is kept relative to the
+    /// library file, so both have to be moved together.
+    ///
+    /// The exit code is 1 if a model that is shown is not there.
+    Model {
+        /// A `.nva_mod` or `.nva_fp` file.
+        file: PathBuf,
+        /// The model to link, such as `r_0603.step`.
+        #[arg(conflicts_with = "remove")]
+        model: Option<PathBuf>,
+        /// The footprint or module, if the file has several.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+        /// Take the link away. The model itself is kept.
+        #[arg(long)]
+        remove: bool,
+    },
+
     /// Copy parts of the standard library into the project.
     ///
     /// A symbol comes with its footprint. Without names, whatever the design

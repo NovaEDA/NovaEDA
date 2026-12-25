@@ -3,10 +3,11 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use nova_core::{Entry, Module, ModuleLibrary};
+use nova_core::{Entry, Footprint, Module, ModuleLibrary};
 use nova_parser::parser::check_parse::FileKind;
 use nova_parser::parser::fp_parser::{parse_fp, serialize_fp};
 use nova_parser::parser::mod_parser::{parse_mod, serialize_mod};
+use nova_parser::parser::solid::solid_beside;
 use nova_parser::parser::sym_parser::{parse_sym, serialize_sym};
 use nova_parser::utils::fs::{write_new, write_replacing};
 use nova_parser::utils::path::{is_url, is_valid_file_name, relative_path};
@@ -25,9 +26,7 @@ pub(crate) fn pack(symbols: &Path, footprint: &Path, output: &Path) -> Result<Ou
     let mut land = parse_fp(footprint).map_err(|error| at(footprint, error))?;
     let to = folder_of(output);
     rebase_links(&mut library.entries, folder_of(symbols), to)?;
-    if let Some(solid) = &mut land.solid {
-        *solid = rebase(solid, folder_of(footprint), to)?;
-    }
+    rebase_solid(&mut land, footprint, true, to)?;
 
     let exists = output.try_exists().map_err(|error| at(output, error))?;
     let mut modules = match exists {
@@ -85,9 +84,7 @@ pub(crate) fn unpack(file: &Path, output: &Path) -> Result<Outcome, String> {
         symbols.name.clone_from(name);
         rebase_links(&mut symbols.entries, from, output)?;
         let mut footprint = module.footprint.clone();
-        if let Some(solid) = &mut footprint.solid {
-            *solid = rebase(solid, from, output)?;
-        }
+        rebase_solid(&mut footprint, file, modules.len() == 1, output)?;
         let symbols = serialize_sym(&symbols).map_err(|error| error.to_string())?;
         let footprint = serialize_fp(&footprint).map_err(|error| error.to_string())?;
         files.push((output.join(format!("{name}.nva_sym")), symbols));
@@ -137,6 +134,22 @@ fn rebase(path: &str, from: &Path, to: &Path) -> Result<String, String> {
     let target = absolute(&from.join(path))?;
     relative_path(&target, &absolute(to)?)
         .ok_or_else(|| format!("{path}: there is no relative path from {}", to.display()))
+}
+
+/// Rebases the path of the 3D model of a footprint in the file `file`, which can
+/// also be one that lies beside the file.
+fn rebase_solid(
+    footprint: &mut Footprint,
+    file: &Path,
+    is_only: bool,
+    to: &Path,
+) -> Result<(), String> {
+    let solid = footprint.solid.take();
+    let solid = solid.or_else(|| solid_beside(file, &footprint.name, is_only));
+    footprint.solid = solid
+        .map(|solid| rebase(&solid, folder_of(file), to))
+        .transpose()?;
+    Ok(())
 }
 
 /// Rebases the file links of every symbol and group.
