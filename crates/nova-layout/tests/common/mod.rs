@@ -87,6 +87,15 @@ impl Bench {
         }
     }
 
+    /// Any other design.
+    pub fn of_project(project: Project) -> Self {
+        Bench {
+            editor: BoardEditor::new(&project, 0),
+            project,
+            revision: 0,
+        }
+    }
+
     /// The same, with other copper on it, where tracks go around that.
     pub fn around(objects: Vec<Object>) -> Self {
         let mut bench = Bench::new();

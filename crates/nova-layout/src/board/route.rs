@@ -12,7 +12,7 @@ use nova_core::{
 use super::push::{ALL_TRIES, Shoved};
 use super::room::{Form, Ground, Planned, Whom};
 use super::walk::{Hurdle, Leg, MOST_HURDLES, Walk, heading};
-use super::{BoardEditor, Step};
+use super::{BoardEditor, BoardTool, Step};
 use crate::{Blob, Copper, Figure, Film, Layers, Mark, Owner, track_mark};
 
 /// What a track does where something is in its way.
@@ -39,7 +39,7 @@ enum Pushed {
 }
 
 /// How often a track is led anew after something could not be pushed aside.
-const MOST_ROUNDS: usize = 12;
+pub(super) const MOST_ROUNDS: usize = 12;
 
 /// A track that is being led from place to place, with the vias on its way.
 #[derive(Debug, Clone, PartialEq)]
@@ -155,8 +155,14 @@ pub(super) fn lines(points: &[Point]) -> Vec<Blob> {
 }
 
 /// The corners around what is in the way of planned copper and nearest to a
-/// point, the nearest first.
-pub(super) fn hurdles_of(ground: &Ground, planned: &[Planned], at: Point) -> Vec<Hurdle> {
+/// point, the nearest first. They are farther away by `more` than they have to
+/// be.
+pub(super) fn hurdles_of(
+    ground: &Ground,
+    planned: &[Planned],
+    at: Point,
+    more: i64,
+) -> Vec<Hurdle> {
     let blockers = planned.iter().flat_map(|planned| {
         let blockers = ground.blockers(planned).into_iter();
         blockers.map(move |blocker| (blocker.blob.distance(at), blocker, planned))
@@ -165,7 +171,7 @@ pub(super) fn hurdles_of(ground: &Ground, planned: &[Planned], at: Point) -> Vec
     blockers.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut found = Vec::new();
     for (_, blocker, planned) in blockers {
-        let mut hurdles: Vec<(f64, Hurdle)> = (blocker.hurdles(planned))
+        let mut hurdles: Vec<(f64, Hurdle)> = (blocker.hurdles(planned, more))
             .map(|(blob, hurdle)| (blob.distance(at), hurdle))
             .collect();
         hurdles.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -548,7 +554,7 @@ impl BoardEditor {
                 layers,
                 net,
             });
-            hurdles_of(ground, &planned.collect::<Vec<_>>(), points[0])
+            hurdles_of(ground, &planned.collect::<Vec<_>>(), points[0], 0)
         };
         let mut walk = Walk::new(&probe);
         walk.most = walk.most.min(left.get());
@@ -652,6 +658,14 @@ impl BoardEditor {
         reach: i64,
         layer: Layer,
     ) -> Result<(), String> {
+        if let BoardTool::Pair(Some(route)) = &self.tool {
+            if self.layers.contains(&layer) && route.layer() != layer {
+                let led = self.pair_to_layer(project, route, at, reach, layer)?;
+                self.tool = BoardTool::Pair(Some(led));
+                self.set_layer(layer);
+            }
+            return Ok(());
+        }
         let Some(route) = self.route() else {
             self.set_layer(layer);
             return Ok(());
@@ -722,6 +736,10 @@ impl BoardEditor {
     /// Ends the route where it is and returns what puts it on the board, if
     /// there is anything of it.
     pub fn finish(&mut self, project: &Project) -> Option<Step> {
+        if let BoardTool::Pair(route) = &mut self.tool {
+            let route = route.take()?;
+            return self.pair_step(project, &route);
+        }
         let route = self.take_route()?;
         let tracks = route.tracks().into_iter().map(Object::Track);
         let vias = self.vias_of(project, &route).into_iter().map(Object::Via);
@@ -749,8 +767,8 @@ impl BoardEditor {
     }
 
     /// What is shown in the place of what was pushed aside for a route.
-    pub(super) fn shoved_marks(&self, project: &Project, route: &Route) -> Vec<Mark> {
-        let Shoved { tracks, vias } = route.shoved();
+    pub(super) fn shoved_marks(&self, project: &Project, shoved: &Shoved) -> Vec<Mark> {
+        let Shoved { tracks, vias } = shoved;
         let tracks = tracks.values().flatten().map(track_mark);
         let vias = vias.values();
         let vias = vias.flat_map(|via| {

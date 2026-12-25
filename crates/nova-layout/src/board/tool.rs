@@ -7,6 +7,8 @@ use nova_core::{
     Layer, Measure, Object, Pen, PenKind, Plane, Point, Project, Size, Via, Zone, is_inside, snap,
 };
 
+use super::pair::PairRoute;
+use super::push::Shoved;
 use super::route::{Route, RouteMode, via_marks};
 use super::scene::drawn_mark;
 use super::{BoardEditor, BoardItem, Step};
@@ -34,6 +36,8 @@ pub enum BoardTool {
     Select,
     /// Leads tracks from place to place, with the one that is begun.
     Route(Option<Route>),
+    /// Leads the two nets of a pair side by side, with those that are begun.
+    Pair(Option<PairRoute>),
     /// Places vias.
     Via,
     /// Places holes without copper.
@@ -95,12 +99,19 @@ pub struct Preview {
     pub instead: Vec<Mark>,
 }
 
+/// What is being led.
+#[derive(Debug, Clone, PartialEq)]
+enum Begun {
+    One(Route),
+    Pair(PairRoute),
+}
+
 /// All that the way of a route depends on, besides the board.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Asked {
     cursor: Point,
     reach: i64,
-    route: Route,
+    route: Begun,
     width: Option<i64>,
     grid: i64,
     layer: Layer,
@@ -175,9 +186,17 @@ impl BoardEditor {
         }
     }
 
-    /// Whether a route is begun.
+    /// Whether a route is begun, of one net or of a pair.
     pub fn is_routing(&self) -> bool {
-        self.route().is_some()
+        self.led_to().is_some()
+    }
+
+    /// Where the route that is begun goes on from.
+    pub fn led_to(&self) -> Option<Point> {
+        match &self.tool {
+            BoardTool::Pair(route) => route.as_ref().map(PairRoute::end),
+            _ => self.route().map(Route::end),
+        }
     }
 
     pub(super) fn set_route(&mut self, route: Route) {
@@ -230,6 +249,24 @@ impl BoardEditor {
                     return Err(clash);
                 }
                 self.set_route(led);
+                Ok(is_end.then(|| self.finish(project)).flatten())
+            }
+            BoardTool::Pair(None) => {
+                let route = self.begin_pair(project, at, reach)?;
+                self.tool = BoardTool::Pair(Some(route));
+                Ok(None)
+            }
+            BoardTool::Pair(Some(route)) => {
+                let route = route.clone();
+                let (led, is_end, clash) = self.pair_led(project, &route, at, reach);
+                if let Some(clash) = clash {
+                    return Err(clash);
+                }
+                if led == route {
+                    // A second click in one place ends it there.
+                    return Ok(self.finish(project));
+                }
+                self.tool = BoardTool::Pair(Some(led));
                 Ok(is_end.then(|| self.finish(project)).flatten())
             }
             BoardTool::Via => {
@@ -451,31 +488,17 @@ impl BoardEditor {
     pub fn preview(&self, project: &Project, cursor: Point, reach: i64) -> Preview {
         let on_grid = snap(cursor, self.grid);
         let marks = match &self.tool {
-            BoardTool::Select | BoardTool::Highlight | BoardTool::Route(None) => Vec::new(),
+            BoardTool::Select
+            | BoardTool::Highlight
+            | BoardTool::Route(None)
+            | BoardTool::Pair(None) => Vec::new(),
             BoardTool::Route(Some(route)) => {
-                let asked = Asked {
-                    cursor,
-                    reach,
-                    route: route.clone(),
-                    width: self.width,
-                    grid: self.grid,
-                    layer: self.layer,
-                    straight_first: self.straight_first,
-                    mode: self.mode,
-                };
-                let mut shown = self.shown.borrow_mut();
-                if let Some((_, preview)) = shown.as_ref().filter(|(known, _)| *known == asked) {
-                    return preview.clone();
-                }
-                let (led, _, clash) = self.led(project, route, cursor, reach);
-                let preview = Preview {
-                    marks: self.route_marks(project, &led),
-                    clash,
-                    gone: led.shoved().gone().collect(),
-                    instead: self.shoved_marks(project, &led),
-                };
-                *shown = Some((asked, preview.clone()));
-                return preview;
+                let begun = Begun::One(route.clone());
+                return self.preview_of(project, begun, cursor, reach);
+            }
+            BoardTool::Pair(Some(route)) => {
+                let begun = Begun::Pair(route.clone());
+                return self.preview_of(project, begun, cursor, reach);
             }
             BoardTool::Via => {
                 let (at, net) = self.via_at(project, cursor, reach);
@@ -519,16 +542,55 @@ impl BoardEditor {
         }
     }
 
+    /// What is shown of a route that is led to the cursor. It is only looked for
+    /// once.
+    fn preview_of(&self, project: &Project, route: Begun, cursor: Point, reach: i64) -> Preview {
+        let asked = Asked {
+            cursor,
+            reach,
+            route,
+            width: self.width,
+            grid: self.grid,
+            layer: self.layer,
+            straight_first: self.straight_first,
+            mode: self.mode,
+        };
+        let mut shown = self.shown.borrow_mut();
+        if let Some((_, preview)) = shown.as_ref().filter(|(known, _)| *known == asked) {
+            return preview.clone();
+        }
+        let of = |marks, clash, shoved: &Shoved| Preview {
+            marks,
+            clash,
+            gone: shoved.gone().collect(),
+            instead: self.shoved_marks(project, shoved),
+        };
+        let preview = match &asked.route {
+            Begun::One(route) => {
+                let (led, _, clash) = self.led(project, route, cursor, reach);
+                of(self.route_marks(project, &led), clash, led.shoved())
+            }
+            Begun::Pair(route) => {
+                let (led, _, clash) = self.pair_led(project, route, cursor, reach);
+                of(self.pair_marks(project, &led), clash, led.shoved())
+            }
+        };
+        *shown = Some((asked, preview.clone()));
+        preview
+    }
+
     /// Takes back the last place that was fixed. Returns whether there was
     /// one.
     pub fn step_back(&mut self) -> bool {
         let layer = match &mut self.tool {
             BoardTool::Route(Some(route)) => route.step_back(),
+            BoardTool::Pair(Some(route)) => route.step_back(),
             _ => return false,
         };
-        match layer {
-            Some(layer) => self.set_layer(layer),
-            None => self.tool = BoardTool::Route(None),
+        match (layer, &mut self.tool) {
+            (Some(layer), _) => self.set_layer(layer),
+            (None, BoardTool::Pair(route)) => *route = None,
+            (None, tool) => *tool = BoardTool::Route(None),
         }
         true
     }
@@ -538,6 +600,7 @@ impl BoardEditor {
     pub fn cancel(&mut self) {
         let had_begun = match &mut self.tool {
             BoardTool::Route(route) => route.take().is_some(),
+            BoardTool::Pair(route) => route.take().is_some(),
             BoardTool::Draw { pen, .. } => pen.cancel(),
             BoardTool::Measure { points, .. } => !std::mem::take(points).is_empty(),
             _ => false,

@@ -104,7 +104,7 @@ pub(super) struct Leg {
 }
 
 /// How long the way to a point is along the grid and halfway between.
-fn length(from: Point, to: Point) -> i64 {
+pub(super) fn length(from: Point, to: Point) -> i64 {
     let Point { x, y } = delta(from, to);
     let (long, short) = (x.abs().max(y.abs()), x.abs().min(y.abs()));
     long + (short as f64 * (std::f64::consts::SQRT_2 - 1.0)) as i64
@@ -126,13 +126,18 @@ pub(super) fn heading(from: Point, to: Point) -> Option<u8> {
     })
 }
 
+/// How far apart two directions are, in eighths of a turn.
+pub(super) fn turned(before: u8, after: u8) -> u8 {
+    let turned = before.abs_diff(after);
+    turned.min(8 - turned)
+}
+
 /// What it counts to go on in another direction.
-fn turn(before: Option<u8>, after: Option<u8>) -> i64 {
+pub(super) fn corners_of(before: Option<u8>, after: Option<u8>) -> i64 {
     let (Some(before), Some(after)) = (before, after) else {
         return 0;
     };
-    let turned = before.abs_diff(after);
-    TURNS[usize::from(turned.min(8 - turned))] * CORNER
+    TURNS[usize::from(turned(before, after))] * CORNER
 }
 
 /// What the corners of a leg count, and the direction in which it ends.
@@ -140,7 +145,7 @@ fn corners(from: Point, leg: Leg, before: Option<u8>) -> (i64, Option<u8>) {
     let corner = leg.bend.unwrap_or(leg.to);
     let first = heading(from, corner);
     let last = heading(corner, leg.to).or(first);
-    (turn(before, first) + turn(first, last), last)
+    (corners_of(before, first) + corners_of(first, last), last)
 }
 
 /// A place that can be reached.
@@ -199,7 +204,7 @@ impl<'p> Walk<'p> {
             .map(|bend| {
                 let leg = Leg { bend, to };
                 let (cost, heading) = corners(from, leg, before);
-                (cost + turn(heading, after), leg, heading)
+                (cost + corners_of(heading, after), leg, heading)
             })
             .collect();
         legs.sort_by_key(|(cost, ..)| *cost);
@@ -324,7 +329,7 @@ impl<'p> Walk<'p> {
                 cost += length(at, leg.to) + corners;
                 (at, before) = (leg.to, heading);
             }
-            cost + turn(before, ending)
+            cost + corners_of(before, ending)
         };
         let straight_first = self.straight_first;
         let mut first = 0;

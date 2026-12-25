@@ -155,9 +155,14 @@ impl Blocker<'_> {
         }
     }
 
-    /// The pieces of it that are in the way, and the corners around each. One
-    /// that is hollow has a piece on every side.
-    pub(super) fn hurdles(&self, planned: &Planned) -> impl Iterator<Item = (Blob, Hurdle)> {
+    /// The pieces of it that are in the way, and the corners around each, which
+    /// are farther away by `more` than they have to be. One that is hollow has a
+    /// piece on every side.
+    pub(super) fn hurdles(
+        &self,
+        planned: &Planned,
+        more: i64,
+    ) -> impl Iterator<Item = (Blob, Hurdle)> {
         let pieces = match self.blob.is_convex() {
             true => vec![self.blob.clone()],
             false => {
@@ -172,7 +177,7 @@ impl Blocker<'_> {
                     .collect()
             }
         };
-        let away = self.away;
+        let away = self.away.saturating_add(more);
         pieces.into_iter().map(move |piece| {
             let corners = corners_around(&piece, away);
             (piece, corners)
@@ -349,6 +354,11 @@ impl<'b> Ground<'b> {
             }
         }
         found
+    }
+
+    /// Whether nothing is in the way of planned copper.
+    pub(super) fn has_room(&self, planned: &Planned) -> bool {
+        self.blockers(planned).is_empty()
     }
 
     /// Why planned copper cannot be on the board, if it cannot.

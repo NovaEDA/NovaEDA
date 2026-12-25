@@ -181,7 +181,7 @@ impl Shove<'_> {
                 .scene
                 .planned_track(self.yard.project, &link.track);
             for blocker in ground.blockers(&planned) {
-                for (_, hurdle) in blocker.hurdles(&planned) {
+                for (_, hurdle) in blocker.hurdles(&planned, 0) {
                     let Some((first, last)) = span_in(&hurdle, from, to) else {
                         continue;
                     };
@@ -283,7 +283,7 @@ impl Shove<'_> {
                     .editor
                     .scene
                     .planned_via(self.yard.project, &at(points[0]));
-                hurdles_of(&ground, &[planned], points[0])
+                hurdles_of(&ground, &[planned], points[0], 0)
             };
             Walk::new(&probe).nearest(via.at)
         };
@@ -352,7 +352,7 @@ impl Shove<'_> {
                         .scene
                         .planned_track(self.yard.project, &like)
                 });
-                hurdles_of(&ground, &planned.collect::<Vec<_>>(), points[0])
+                hurdles_of(&ground, &planned.collect::<Vec<_>>(), points[0], 0)
             };
             let mut walk = Walk::new(&probe);
             walk.most = MOST_TRIES.min(self.left.get());

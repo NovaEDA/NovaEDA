@@ -3,8 +3,10 @@
 mod drag;
 mod explain;
 mod item;
+mod lanes;
 mod line;
 mod net;
+mod pair;
 mod push;
 mod room;
 mod route;
@@ -30,6 +32,7 @@ use item::Change;
 pub use drag::Dragged;
 pub use explain::Explained;
 pub use item::{BoardItem, object_of};
+pub use pair::PairRoute;
 pub use route::{Route, RouteMode};
 pub use scene::{BoardMark, Scene, films_of};
 use tool::Asked;
