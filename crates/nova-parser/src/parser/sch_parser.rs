@@ -1,38 +1,69 @@
-//! Reading and saving `.nva_sch` schematics.
+//! Reading and saving `.nva_sch` files, each of which is one sheet of a
+//! schematic.
 //!
 //! ```text
 //! (schematic
 //!   (format 1)
+//!   (name "Power")
 //!   (symbol "1111…" :lib "R_0603/Resistor/0603" :ref "R1" :value "330" :at 25.4mm 25.4mm :turn 0deg)
 //!   (wire "3333…" :from 25.4mm 29.21mm :to 25.4mm 36.83mm)
 //!   (label "4444…" :name "VCC" :kind power :at 25.4mm 21.59mm)
-//!   (nc "5555…" :at 25.4mm 44.45mm))
+//!   (nc "5555…" :at 25.4mm 44.45mm)
+//!   (bus "7777…" :from 50.8mm 25.4mm :to 50.8mm 50.8mm)
+//!   (block "8888…" :name "Left" :sheet "sheets/Channel.nva_sch" :at 63.5mm 25.4mm :size 25.4mm 25.4mm
+//!     (pin "D[0..7]" :at 63.5mm 30.48mm)
+//!     (ref "R7" "9999…"))
+//!   (drawing "6666…" :text "Status light" :at 12.7mm 12.7mm :size 2mm))
 //! ```
 //!
-//! A symbol may also have `:footprint "…"` and, if it is mirrored, `:flip yes`.
-//! The kind of a label is `signal`, `power` or `ground`; `signal` is left out.
+//! The name is that of the sheet and can be left out. A symbol may also have
+//! `:footprint "…"` and, if it is mirrored, `:flip yes`. The kind of a label is
+//! `signal`, `global`, `port`, `power` or `ground`; `signal` is left out.
+//!
+//! A `bus` stands for several nets, which a label on it names. A `block` shows
+//! another sheet of the project, given by its file; the name can be left out.
+//! Its pins lead to the ports of that sheet. A `ref` is the reference that a
+//! symbol has when it is reached through the block, with the IDs of the blocks
+//! inside that lead there and of the symbol.
+//!
+//! What is not put on the board has `:fit no`. In a symbol or a block, a
+//! `variant` says what is different in one of the variants of the design, which
+//! the project file lists: `(variant "Lite" :fit no)`, and for a symbol also
+//! `:value "…"` and `:lib "…"`.
+//!
+//! A drawing is a text or a figure for the reader. It is written as on a board,
+//! but its `:width` can be left out, for a line like the others.
 //!
 //! Every object has a UUID, which stays the same when the object is moved or
-//! renamed. A file is saved with the symbols first, then the wires, the labels
-//! and the no-connect marks, each in ID order, so that editing one object
-//! changes one line.
+//! renamed. A file is saved with the symbols first, then the wires, the buses,
+//! the labels, the no-connect marks, the blocks and the drawings, each in ID
+//! order, so that editing one object changes one line.
 //!
-//! [`parse_sch`] reads a file and [`save_sch`] writes one. See [`sexpr`] for
-//! the text rules.
+//! [`parse_sch`] reads a file and [`save_sch`] writes one. Which files belong
+//! to a design is in its project file, see [`project`]. See [`sexpr`] for the
+//! text rules.
+//!
+//! [`project`]: crate::parser::project
 
 use std::collections::HashSet;
 use std::path::Path;
 
 use uuid::Uuid;
 
-use crate::parser::sexpr::{self, FileError, Form, Node, check_written};
+use crate::parser::figures::{plain_ink, plain_ink_parts};
+use crate::parser::sexpr::{self, FileError, Form, Node, ParseError, check_written};
 use crate::utils::fs::write_replacing;
 
-pub use nova_core::{Label, LabelKind, NoConnect, PlacedSymbol, Schematic, Wire};
+pub use nova_core::{
+    Block, BlockPin, Build, FIRST_SHEET, Label, LabelKind, NoConnect, PlacedSymbol, Schematic,
+    Sheet, Size, Sketch, Variation, Wire,
+};
 
 /// The words for the kinds of labels.
-const LABEL_KINDS: [(LabelKind, &str); 3] = [
+const LABEL_KINDS: [(LabelKind, &str); 5] = [
     (LabelKind::Signal, "signal"),
+    (LabelKind::Global, "global"),
+    (LabelKind::Port, "port"),
     (LabelKind::Power, "power"),
     (LabelKind::Ground, "ground"),
 ];
@@ -47,7 +78,7 @@ pub fn parse_sch(path: impl AsRef<Path>) -> Result<Schematic, FileError> {
     parse_sch_str(&std::fs::read_to_string(path)?)
 }
 
-/// Reads a schematic from text.
+/// Reads a schematic from text. All of it is on the first sheet.
 ///
 /// # Errors
 ///
@@ -71,10 +102,30 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
 
     let mut schematic = Schematic::default();
     let mut used = HashSet::new();
+    let mut is_named = false;
     for node in lists {
         let mut item = Form::new(node)?;
         let name = item.name();
-        if !matches!(name, "symbol" | "wire" | "label" | "nc") {
+        if name == "name" {
+            if std::mem::replace(&mut is_named, true) {
+                return Err(node.error("`name` is there twice").into());
+            }
+            let value = item.value("the name of the sheet")?;
+            let text = value.as_string()?;
+            if text.is_empty() {
+                return Err(value.error("the name of a sheet must not be empty").into());
+            }
+            for sheet in &mut schematic.sheets {
+                sheet.name.clone_from(&text);
+            }
+            item.end()?;
+            continue;
+        }
+        let is_known = matches!(
+            name,
+            "symbol" | "wire" | "bus" | "label" | "nc" | "block" | "drawing"
+        );
+        if !is_known {
             return Err(node.error(format!("unknown entry `{name}`")).into());
         }
         let id_node = item.value("an ID")?;
@@ -95,23 +146,38 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
                     Some([word]) => return Err(word.error("`:flip` is only ever `yes`").into()),
                     None => false,
                 };
+                let turn = turn.as_angle()?;
+                let is_left_out = left_out(&mut item)?;
                 let symbol = PlacedSymbol {
+                    sheet: FIRST_SHEET,
                     lib,
                     reference,
                     value,
                     footprint,
                     at,
-                    turn: turn.as_angle()?,
+                    turn,
                     flip,
+                    build: read_build(is_left_out, item.finish()?, true)?,
                 };
                 schematic.symbols.insert(id, symbol);
+                continue;
             }
-            "wire" => {
+            "wire" | "bus" => {
                 let wire = Wire {
+                    sheet: FIRST_SHEET,
                     from: item.point(":from")?,
                     to: item.point(":to")?,
                 };
-                schematic.wires.insert(id, wire);
+                let lines = match name {
+                    "bus" => &mut schematic.buses,
+                    _ => &mut schematic.wires,
+                };
+                lines.insert(id, wire);
+            }
+            "block" => {
+                let block = read_block(item)?;
+                schematic.blocks.insert(id, block);
+                continue;
             }
             "label" => {
                 let [name] = item.required(":name")?;
@@ -125,15 +191,32 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
                 };
                 let at = item.point(":at")?;
                 let label = Label {
+                    sheet: FIRST_SHEET,
                     name: text,
                     kind,
                     at,
                 };
                 schematic.labels.insert(id, label);
             }
-            _ => {
+            "nc" => {
                 let at = item.point(":at")?;
-                schematic.no_connects.insert(id, NoConnect { at });
+                schematic.no_connects.insert(
+                    id,
+                    NoConnect {
+                        sheet: FIRST_SHEET,
+                        at,
+                    },
+                );
+            }
+            _ => {
+                let ink = plain_ink(&mut item)?;
+                schematic.sketches.insert(
+                    id,
+                    Sketch {
+                        sheet: FIRST_SHEET,
+                        ink,
+                    },
+                );
             }
         }
         item.end()?;
@@ -141,24 +224,198 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
     Ok(schematic)
 }
 
-/// Writes a schematic as `.nva_sch` text.
+/// Reads `:fit no`, if it is there.
+fn left_out(item: &mut Form) -> Result<bool, ParseError> {
+    match item.optional::<1>(":fit")? {
+        Some([word]) if word.as_atom()? == "no" => Ok(true),
+        Some([word]) => Err(word.error("`:fit` is only ever `no` here")),
+        None => Ok(false),
+    }
+}
+
+/// Reads what is different in variants. Only a part can have another value or
+/// be another one.
+fn read_build<'a>(
+    is_left_out: bool,
+    variants: impl IntoIterator<Item = &'a Node<'a>>,
+    is_part: bool,
+) -> Result<Build, ParseError> {
+    let mut build = Build {
+        is_left_out,
+        ..Build::default()
+    };
+    for node in variants {
+        let mut item = Form::new(node)?;
+        if item.name() != "variant" {
+            return Err(node.error(format!("unknown entry `{}`", item.name())));
+        }
+        let name_node = item.value("the name of the variant")?;
+        let name = name_node.as_string()?;
+        if name.is_empty() {
+            return Err(name_node.error("the name of a variant must not be empty"));
+        }
+        let is_fitted = match item.optional::<1>(":fit")? {
+            Some([word]) => match word.as_atom()? {
+                "yes" => Some(true),
+                "no" => Some(false),
+                _ => return Err(word.error("`:fit` is `yes` or `no`")),
+            },
+            None => None,
+        };
+        let mut variation = Variation {
+            is_fitted,
+            ..Variation::default()
+        };
+        if is_part {
+            variation.value = item.optional_string(":value")?;
+            variation.lib = item.optional_string(":lib")?;
+        }
+        item.end()?;
+        if variation.is_empty() {
+            return Err(node.error("nothing is different in the variant"));
+        }
+        if build.variants.insert(name, variation).is_some() {
+            return Err(name_node.error("this variant is there twice"));
+        }
+    }
+    Ok(build)
+}
+
+/// Writes what [`left_out`] reads.
+fn left_out_parts(build: &Build) -> Vec<Node<'static>> {
+    match build.is_left_out {
+        true => vec![Node::atom(":fit"), Node::atom("no")],
+        false => Vec::new(),
+    }
+}
+
+/// Writes what [`read_build`] reads.
+fn variant_nodes(build: &Build) -> impl Iterator<Item = Node<'_>> {
+    build.variants.iter().map(|(name, variation)| {
+        let mut parts = vec![Node::string(name)];
+        if let Some(is_fitted) = variation.is_fitted {
+            let word = if is_fitted { "yes" } else { "no" };
+            parts.extend([Node::atom(":fit"), Node::atom(word)]);
+        }
+        for (label, text) in [(":value", &variation.value), (":lib", &variation.lib)] {
+            if let Some(text) = text {
+                parts.extend([Node::atom(label), Node::string(text)]);
+            }
+        }
+        Node::list("variant", parts)
+    })
+}
+
+/// Reads a block after its ID.
+fn read_block(mut item: Form) -> Result<Block, ParseError> {
+    let not_empty = |node: &Node, what: &str| match node.as_string()? {
+        text if text.is_empty() => Err(node.error(format!("{what} must not be empty"))),
+        text => Ok(text),
+    };
+    let [file] = item.required(":sheet")?;
+    let [width, height] = item.required(":size")?;
+    let mut block = Block {
+        sheet: FIRST_SHEET,
+        file: not_empty(file, "the file of a sheet")?,
+        name: item.optional_string(":name")?.unwrap_or_default(),
+        at: item.point(":at")?,
+        size: Size {
+            width: width.as_positive_length()?,
+            height: height.as_positive_length()?,
+        },
+        pins: Vec::new(),
+        references: Default::default(),
+        build: Default::default(),
+    };
+    let is_left_out = left_out(&mut item)?;
+    let mut variants = Vec::new();
+    for node in item.finish()? {
+        let mut item = Form::new(node)?;
+        match item.name() {
+            "variant" => {
+                variants.push(node);
+                continue;
+            }
+            "pin" => {
+                let name = not_empty(item.value("a name")?, "the name of a pin")?;
+                let at = item.point(":at")?;
+                block.pins.push(BlockPin { name, at });
+            }
+            "ref" => {
+                let reference = item.value("a reference")?.as_string()?;
+                let path = item.rest().iter().map(Node::as_id);
+                let path = path.collect::<Result<Vec<_>, _>>()?;
+                if path.is_empty() {
+                    return Err(node.error("a reference needs the ID of its symbol"));
+                }
+                if block.references.insert(path, reference).is_some() {
+                    return Err(node.error("this symbol is there twice"));
+                }
+            }
+            name => return Err(node.error(format!("unknown entry `{name}` in a block"))),
+        }
+        item.end()?;
+    }
+    block.build = read_build(is_left_out, variants, false)?;
+    Ok(block)
+}
+
+/// Writes a schematic of one sheet as `.nva_sch` text.
 ///
 /// # Errors
 ///
 /// Returns [`FileError::Invalid`] if the text could not be read back as the
-/// same schematic, for example if a wire and a symbol share an ID.
+/// same schematic, for example if a wire and a symbol share an ID, or if it
+/// has several sheets.
 pub fn serialize_sch(schematic: &Schematic) -> Result<String, FileError> {
+    let [sheet] = &schematic.sheets[..] else {
+        return Err(FileError::Invalid("a file holds one sheet".into()));
+    };
     let symbols: Vec<_> = schematic.symbols.iter().collect();
     let wires: Vec<_> = schematic.wires.iter().collect();
+    let buses: Vec<_> = schematic.buses.iter().collect();
     let labels: Vec<_> = schematic.labels.iter().collect();
+    let blocks: Vec<_> = schematic.blocks.iter().collect();
     let marks: Vec<_> = schematic.no_connects.iter().collect();
+    let sketches: Vec<_> = schematic.sketches.iter().collect();
     let mut text = sexpr::document_start("schematic");
+    if !sheet.name.is_empty() {
+        let name = Node::list("name", vec![Node::string(&sheet.name)]);
+        sexpr::write_line(&name, &mut text);
+    }
     sexpr::write_lines(&symbols, |&(id, symbol)| symbol_node(id, symbol), &mut text);
-    sexpr::write_lines(&wires, |&(id, wire)| wire_node(id, wire), &mut text);
+    sexpr::write_lines(&wires, |&(id, wire)| wire_node("wire", id, wire), &mut text);
+    sexpr::write_lines(&buses, |&(id, bus)| wire_node("bus", id, bus), &mut text);
     sexpr::write_lines(&labels, |&(id, label)| label_node(id, label), &mut text);
     sexpr::write_lines(&marks, |&(id, mark)| mark_node(id, mark), &mut text);
+    sexpr::write_lines(&blocks, |&(id, block)| block_node(id, block), &mut text);
+    sexpr::write_lines(
+        &sketches,
+        |&(id, sketch)| sketch_node(id, sketch),
+        &mut text,
+    );
     text.push_str(")\n");
-    check_written(text, schematic, parse_sch_str)
+    check_written(text, schematic, |text| {
+        let mut read = parse_sch_str(text)?;
+        // Where the text is kept is not written in it.
+        read.sheets[0].file.clone_from(&sheet.file);
+        Ok(read)
+    })
+}
+
+/// Writes one sheet of a schematic as `.nva_sch` text.
+///
+/// # Errors
+///
+/// Returns [`FileError::Invalid`] if there is no such sheet, and as
+/// [`serialize_sch`] does.
+pub fn serialize_sheet(schematic: &Schematic, sheet: Uuid) -> Result<String, FileError> {
+    let known = (schematic.sheet(sheet))
+        .ok_or_else(|| FileError::Invalid(format!("there is no sheet {sheet}")))?;
+    let mut alone = Schematic::default();
+    alone.sheets[0].name.clone_from(&known.name);
+    alone.add_page(FIRST_SHEET, schematic.page(sheet));
+    serialize_sch(&alone)
 }
 
 fn symbol_node<'a>(id: &Uuid, symbol: &'a PlacedSymbol) -> Node<'a> {
@@ -180,6 +437,8 @@ fn symbol_node<'a>(id: &Uuid, symbol: &'a PlacedSymbol) -> Node<'a> {
     if symbol.flip {
         parts.extend([Node::atom(":flip"), Node::atom("yes")]);
     }
+    parts.extend(left_out_parts(&symbol.build));
+    parts.extend(variant_nodes(&symbol.build));
     Node::list("symbol", parts)
 }
 
@@ -188,7 +447,7 @@ fn label_kind(word: &Node) -> Result<LabelKind, sexpr::ParseError> {
     (LABEL_KINDS.iter())
         .find(|(_, name)| *name == text)
         .map(|(kind, _)| *kind)
-        .ok_or_else(|| word.error("`:kind` is one of signal, power, ground"))
+        .ok_or_else(|| word.error("`:kind` is one of signal, global, port, power, ground"))
 }
 
 fn label_node<'a>(id: &Uuid, label: &'a Label) -> Node<'a> {
@@ -208,14 +467,47 @@ fn mark_node(id: &Uuid, mark: &NoConnect) -> Node<'static> {
     Node::list("nc", parts)
 }
 
-fn wire_node(id: &Uuid, wire: &Wire) -> Node<'static> {
+fn sketch_node<'a>(id: &Uuid, sketch: &'a Sketch) -> Node<'a> {
+    let mut parts = vec![Node::string(id.to_string())];
+    parts.extend(plain_ink_parts(&sketch.ink));
+    Node::list("drawing", parts)
+}
+
+fn block_node<'a>(id: &Uuid, block: &'a Block) -> Node<'a> {
+    let mut parts = vec![Node::string(id.to_string())];
+    if !block.name.is_empty() {
+        parts.extend([Node::atom(":name"), Node::string(&block.name)]);
+    }
+    parts.extend([Node::atom(":sheet"), Node::string(&block.file)]);
+    parts.extend(Node::point(":at", block.at));
+    let Size { width, height } = block.size;
+    parts.extend([
+        Node::atom(":size"),
+        Node::length(width),
+        Node::length(height),
+    ]);
+    parts.extend(left_out_parts(&block.build));
+    parts.extend(block.pins.iter().map(|pin| {
+        let [label, x, y] = Node::point(":at", pin.at);
+        Node::list("pin", [Node::string(&pin.name), label, x, y])
+    }));
+    parts.extend(block.references.iter().map(|(path, reference)| {
+        let path = path.iter().map(|id| Node::string(id.to_string()));
+        Node::list("ref", [Node::string(reference)].into_iter().chain(path))
+    }));
+    parts.extend(variant_nodes(&block.build));
+    Node::list("block", parts)
+}
+
+/// A wire or a bus.
+fn wire_node(name: &'static str, id: &Uuid, wire: &Wire) -> Node<'static> {
     let mut parts = vec![Node::string(id.to_string())];
     parts.extend(Node::point(":from", wire.from));
     parts.extend(Node::point(":to", wire.to));
-    Node::list("wire", parts)
+    Node::list(name, parts)
 }
 
-/// Saves a schematic, replacing the file in one step.
+/// Saves a schematic of one sheet, replacing the file in one step.
 ///
 /// # Errors
 ///

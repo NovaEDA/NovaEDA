@@ -135,13 +135,6 @@ fn refuses_a_library_or_footprint_name_used_twice() {
 #[test]
 fn refuses_what_it_cannot_open() {
     let dir = TempDir::project();
-    dir.edit(
-        "blink.nva_prj",
-        "schematics = []",
-        "schematics = [\"./more.nva_sch\"]",
-    );
-    assert!(problems(&dir.0)[0].contains("several schematic sheets"));
-
     dir.edit("blink.nva_prj", "[project]", "[project");
     assert!(problems(&dir.0)[0].contains("blink.nva_prj:"));
 

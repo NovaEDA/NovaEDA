@@ -3,10 +3,11 @@
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Caption, Command, Contour, Drawing, Footprint, History, Id, Ink, InkShape, Keepout, Land,
-    LandKind, LandShape, Layer, Part, Plane, Point, Project, Side, Size, Text, Track, Via, Zone,
+    Alike, Arrangement, Caption, Command, Contour, Drawing, FIRST_SHEET, Footprint, History, Id,
+    Ink, InkShape, Keepout, Land, LandKind, LandShape, Layer, Part, PlacedSymbol, Plane, Point,
+    Project, Side, Size, Text, Track, Via, Zone,
 };
-use nova_layout::{BoardEditor, BoardItem, Figure, Film, Place, Step, films_of};
+use nova_layout::{BoardEditor, BoardItem, BoardTool, Figure, Film, Place, Step, films_of};
 
 const MM: i64 = 1_000_000;
 
@@ -172,7 +173,7 @@ impl Desk {
 fn texts_on(desk: &Desk, film: Film) -> Vec<String> {
     let marks = desk.editor.scene().on(film).iter();
     let texts = marks.filter_map(|mark| match &mark.mark.figure {
-        Figure::Text(text) => Some(text.text.clone()),
+        Figure::Text(text) | Figure::Letters { text, .. } => Some(text.text.clone()),
         _ => None,
     });
     texts.collect()
@@ -439,7 +440,7 @@ fn a_reference_goes_where_it_is_moved_to() {
         let turn = |desk: &Desk| {
             let marks = desk.editor.scene().on(Film::Ink(side)).iter();
             let mut text = marks.filter_map(|mark| match &mark.mark.figure {
-                Figure::Text(text) => Some(text.clone()),
+                Figure::Letters { text, .. } => Some(text.clone()),
                 _ => None,
             });
             let Text { turn, .. } = text.next_back().unwrap();
@@ -507,4 +508,312 @@ fn the_values_of_an_item_are_set_in_a_step() {
     (History::default().execute_group(&mut project, step.name, step.commands)).unwrap();
     assert_eq!(project.board.tracks[&id(TRACK)].width, MM);
     assert_eq!(editor.set(&project, item(999), command), None);
+}
+
+#[test]
+fn a_net_is_shown_apart_from_the_others() {
+    let mut project = project();
+    let part = project.board.parts.get_mut(&id(PART)).unwrap();
+    part.symbol = Some(id(77));
+    part.nets = [("1".to_string(), "IN".to_string())].into();
+    let mut editor = BoardEditor::new(&project, 0);
+    let pad = part_of(&project).at;
+    let one = Point {
+        x: pad.x - 2 * MM,
+        ..pad
+    };
+    assert_eq!(editor.net_at(&project, one, MM / 10).as_deref(), Some("IN"));
+    assert_eq!(
+        editor.pad_at(&project, one, MM / 10),
+        Some((id(PART), "1".to_string()))
+    );
+    assert_eq!(
+        editor.pad_area(&project, id(PART), "1").unwrap().from.x,
+        one.x - MM / 2
+    );
+    assert_eq!(editor.pad_at(&project, pad, MM / 10), None);
+    assert_eq!(editor.pad_area(&project, id(PART), "9"), None);
+
+    editor.set_tool(BoardTool::Highlight);
+    editor.click(&project, one, MM / 10, false).unwrap();
+    assert_eq!(editor.highlight(), Some("IN"));
+    assert!(editor.selection().is_empty());
+    // It stays through changes, and goes once nothing else is to be put away.
+    editor.follow(&project, 1);
+    editor.cancel();
+    assert_eq!(
+        (editor.tool(), editor.highlight()),
+        (&BoardTool::Select, Some("IN"))
+    );
+    editor.cancel();
+    assert_eq!(editor.highlight(), None);
+}
+
+/// The board of [`project`] with two more parts beside `R1`.
+fn three_parts() -> Desk {
+    let mut project = project();
+    let first = project.board.parts[&id(PART)].clone();
+    for (number, reference, at) in [(11, "R2", mm(9, 12)), (12, "R3", mm(33, 14))] {
+        let part = Part {
+            reference: reference.into(),
+            at,
+            ..first.clone()
+        };
+        project.board.parts.insert(id(number), part);
+    }
+    Desk::new(project)
+}
+
+fn places(desk: &Desk) -> [Point; 3] {
+    [PART, 11, 12].map(|number| desk.project.board.parts[&id(number)].at)
+}
+
+#[test]
+fn parts_are_lined_up_and_spread() {
+    let mut desk = three_parts();
+    desk.editor.select([item(PART), item(11), item(12)]);
+    let name = desk.take(|editor, project| editor.arrange(project, Arrangement::Top));
+    assert_eq!(name, "Align 3 items");
+    assert_eq!(places(&desk), [mm(20, 12), mm(9, 12), mm(33, 12)]);
+    let name = desk.take(|editor, project| editor.arrange(project, Arrangement::Across));
+    assert_eq!(name, "Spread 3 items");
+    assert_eq!(places(&desk), [mm(21, 12), mm(9, 12), mm(33, 12)]);
+    let again = desk.editor.arrange(&desk.project, Arrangement::Across);
+    assert_eq!(again, None);
+}
+
+#[test]
+fn a_locked_part_stays_where_it_is() {
+    let mut desk = three_parts();
+    desk.editor.select([item(PART), item(11)]);
+    assert_eq!(
+        desk.take(|editor, project| editor.toggle_lock(project)),
+        "Lock 2 parts"
+    );
+    desk.editor.select([item(11)]);
+    assert_eq!(
+        desk.take(|editor, project| editor.toggle_lock(project)),
+        "Unlock R2"
+    );
+    // One of two is locked, so both are after that.
+    desk.editor.select([item(PART), item(11)]);
+    let both = desk.editor.toggle_lock(&desk.project).unwrap();
+    assert_eq!(
+        (both.name.as_str(), both.commands.len()),
+        ("Lock 2 parts", 1)
+    );
+
+    assert!(!desk.editor.is_all_held());
+    desk.take(|editor, project| editor.move_selection(project, mm(1, 1)));
+    assert_eq!(places(&desk), [mm(20, 20), mm(10, 13), mm(33, 14)]);
+    desk.editor.select([item(PART)]);
+    assert!(desk.editor.is_all_held());
+    let editor = &mut desk.editor;
+    assert_eq!(editor.move_selection(&desk.project, mm(1, 1)), None);
+    assert_eq!(editor.rotate(&desk.project), None);
+    assert_eq!(editor.flip(&desk.project), None);
+    assert_eq!(editor.delete_selection(&desk.project), None);
+    // Its reference can still be moved.
+    editor.select([BoardItem::Caption(id(PART))]);
+    assert!(editor.move_selection(&desk.project, mm(1, 1)).is_some());
+}
+
+#[test]
+fn others_are_lined_up_with_a_part_that_is_locked() {
+    let mut desk = three_parts();
+    desk.editor.select([item(PART)]);
+    desk.take(|editor, project| editor.toggle_lock(project));
+    desk.editor.select([item(PART), item(11), item(12)]);
+    desk.take(|editor, project| editor.arrange(project, Arrangement::Left));
+    assert_eq!(places(&desk), [mm(20, 20), mm(20, 12), mm(20, 14)]);
+}
+
+/// The part `R1` with a track from its first pad, on the net of that, to 10,
+/// 20 and from there on to 10, 30, and one from its second pad down to 22, 30.
+fn wired() -> Desk {
+    let mut project = project();
+    let track = |from, to, net: &str| Track {
+        from,
+        to,
+        width: MM / 4,
+        layer: Layer::Top,
+        net: Some(net.into()),
+    };
+    let tracks = [
+        (id(20), track(mm(18, 20), mm(10, 20), "/amp/IN")),
+        (id(21), track(mm(10, 20), mm(10, 30), "/amp/IN")),
+        (id(22), track(mm(22, 30), mm(22, 20), "GND")),
+    ];
+    project.board.tracks.extend(tracks);
+    Desk::new(project)
+}
+
+/// The ends of all tracks that are not of the net `SDA`, the left or upper
+/// one of each first, in tenths of a millimeter.
+fn ways(desk: &Desk) -> BTreeSet<[(i64, i64); 2]> {
+    let tracks = desk.project.board.tracks.values();
+    let tracks = tracks.filter(|track| track.net.as_deref() != Some("SDA"));
+    let ends = tracks.map(|track| {
+        let mut ends = [track.from, track.to].map(|at| (at.x / 100_000, at.y / 100_000));
+        ends.sort_unstable();
+        ends
+    });
+    ends.collect()
+}
+
+#[test]
+fn tracks_go_along_with_the_part_that_they_end_at() {
+    let mut desk = wired();
+    desk.editor.select([item(PART)]);
+    let name = desk.take(|editor, project| editor.move_selection(project, mm(2, 3)));
+    assert_eq!(name, "Move R1");
+    // They go on from where they came, and bend where they have to.
+    let expected = [
+        [(100, 200), (170, 200)],
+        [(170, 200), (200, 230)],
+        [(100, 200), (100, 300)],
+        [(220, 250), (220, 300)],
+        [(220, 250), (240, 230)],
+    ];
+    assert_eq!(ways(&desk), expected.into());
+    let tracks = &desk.project.board.tracks;
+    assert!(tracks.contains_key(&id(20)) && tracks.contains_key(&id(22)));
+    assert!(tracks.values().all(|track| track.width == MM / 4));
+    // One step takes all of it back.
+    desk.history.undo(&mut desk.project).unwrap();
+    assert_eq!(desk.project, wired().project);
+}
+
+#[test]
+fn tracks_go_along_with_a_turned_part_and_a_moved_via() {
+    let mut desk = wired();
+    desk.editor.select([item(PART)]);
+    desk.take(BoardEditor::rotate);
+    // The first pad is below the part now, and the second one above.
+    assert!(ways(&desk).iter().any(|[_, to]| *to == (200, 220)));
+    assert!(ways(&desk).iter().any(|[from, _]| *from == (200, 180)));
+
+    let mut desk = Desk::new(project());
+    desk.editor.select([item(VIA)]);
+    desk.take(|editor, project| editor.move_selection(project, mm(5, 0)));
+    let track = &desk.project.board.tracks[&id(TRACK)];
+    assert_eq!((track.from, track.to), (mm(5, 5), mm(15, 5)));
+    assert_eq!(desk.project.board.tracks.len(), 2);
+}
+
+#[test]
+fn a_track_between_two_things_that_move_goes_with_them() {
+    let mut desk = wired();
+    let via = Via {
+        at: mm(10, 20),
+        size: MM,
+        drill: MM / 2,
+        net: Some("/amp/IN".into()),
+        ..Via::default()
+    };
+    desk.project.board.vias.insert(id(30), via);
+    desk.editor = BoardEditor::new(&desk.project, 0);
+    desk.editor.select([item(PART), item(30)]);
+    let trails = desk.editor.trails(&desk.project, mm(1, 0));
+    assert_eq!(trails[&id(20)].len(), 1);
+    let track = &trails[&id(20)][0];
+    assert_eq!((track.from, track.to), (mm(19, 20), mm(11, 20)));
+    // A track that nothing is left of is taken away.
+    desk.editor.select([item(PART)]);
+    let trails = desk.editor.trails(&desk.project, mm(-8, 0));
+    assert!(trails[&id(20)].is_empty());
+
+    desk.editor.set_trailing(false);
+    assert!(desk.editor.trails(&desk.project, mm(1, 0)).is_empty());
+    desk.take(|editor, project| editor.move_selection(project, mm(1, 0)));
+    assert_eq!(ways(&desk), ways(&wired()));
+}
+
+#[test]
+fn all_that_is_alike_is_selected() {
+    let mut desk = three_parts();
+    for (number, value) in [(PART, "10k"), (11, "10k"), (12, "1k")] {
+        let symbol = PlacedSymbol {
+            value: value.into(),
+            ..symbol()
+        };
+        (desk.project.schematic.symbols).insert(id(100 + number), symbol);
+        let part = desk.project.board.parts.get_mut(&id(number)).unwrap();
+        part.symbol = Some(id(100 + number));
+    }
+    let other = desk.project.board.parts.get_mut(&id(11)).unwrap();
+    other.footprint = None;
+    desk.editor = BoardEditor::new(&desk.project, 0);
+    desk.editor.select([item(PART)]);
+    desk.editor.select_alike(&desk.project, Alike::Value);
+    assert_eq!(*desk.editor.selection(), [item(PART), item(11)].into());
+    desk.editor.select([item(PART)]);
+    desk.editor.select_alike(&desk.project, Alike::Footprint);
+    assert_eq!(*desk.editor.selection(), [item(PART), item(12)].into());
+
+    desk.editor.select([item(TRACK)]);
+    desk.editor.select_alike(&desk.project, Alike::Net);
+    let net = [item(TRACK), item(VIA), item(BACK_TRACK)];
+    assert_eq!(*desk.editor.selection(), net.into());
+}
+
+fn symbol() -> PlacedSymbol {
+    PlacedSymbol {
+        sheet: FIRST_SHEET,
+        lib: None,
+        reference: "R1".into(),
+        value: String::new(),
+        footprint: None,
+        at: Point::default(),
+        turn: 0,
+        flip: false,
+        build: Default::default(),
+    }
+}
+
+#[test]
+fn a_ruler_finds_middles_ends_and_corners() {
+    let desk = Desk::new(project());
+    let near = |x, y| Point {
+        x: x * MM + 230_000,
+        y: y * MM - 170_000,
+    };
+    for place in [
+        mm(18, 20),
+        mm(22, 20),
+        mm(5, 5),
+        mm(10, 5),
+        mm(0, 0),
+        mm(40, 40),
+    ] {
+        let at = near(place.x / MM, place.y / MM);
+        assert_eq!(desk.editor.spot(&desk.project, at, MM / 2), place);
+    }
+    let nothing = near(15, 30);
+    let on_grid = Point {
+        x: 15_200_000,
+        y: 29_800_000,
+    };
+    assert_eq!(desk.editor.spot(&desk.project, nothing, MM / 2), on_grid);
+}
+
+fn part_of(project: &Project) -> &Part {
+    &project.board.parts[&id(PART)]
+}
+
+#[test]
+fn a_change_beside_the_board_does_not_look_at_it_again() {
+    let mut project = project();
+    let mut editor = BoardEditor::new(&project, 0);
+    let place = |editor: &BoardEditor| std::ptr::from_ref(&editor.scene().marks()[0]);
+    let before = place(&editor);
+    project.name = "other".into();
+    editor.follow(&project, 1);
+    assert_eq!(editor.revision(), 1);
+    assert_eq!(place(&editor), before);
+    // A footprint that it uses is a part of it.
+    project.libraries.footprints[0].lands.pop();
+    let count = editor.scene().marks().len();
+    editor.follow(&project, 2);
+    assert!(editor.scene().marks().len() < count);
 }

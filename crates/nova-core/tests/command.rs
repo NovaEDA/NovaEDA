@@ -13,6 +13,7 @@ fn at(x: i64, y: i64) -> Point {
 
 fn resistor(reference: &str) -> PlacedSymbol {
     PlacedSymbol {
+        sheet: Id::nil(),
         flip: false,
         footprint: None,
         lib: None,
@@ -20,6 +21,7 @@ fn resistor(reference: &str) -> PlacedSymbol {
         value: "1k".into(),
         at: at(0, 0),
         turn: 0,
+        build: Default::default(),
     }
 }
 
@@ -39,6 +41,7 @@ fn change_symbol(
 
 fn wire() -> Object {
     Object::Wire(Wire {
+        sheet: Id::nil(),
         from: at(0, 0),
         to: at(1, 0),
     })
@@ -376,4 +379,32 @@ fn a_failed_undo_keeps_the_step() {
         Err(CommandError::NotFound(id(1)))
     );
     assert_eq!(history.position(), 3);
+}
+
+#[test]
+fn one_design_becomes_another_by_the_commands_between_them() {
+    let (from, _) = three_steps();
+    let mut to = from.clone();
+    for command in [
+        Command::Remove(id(1)),
+        // The ID is taken by something else then.
+        Command::Add(id(1), wire()),
+        change_symbol(&from, 2, |symbol| symbol.value = "2k".into()),
+        add_symbol(3, "R3"),
+        Command::Add(id(4), Object::Hole(hole(3))),
+        Command::SetLayers(4),
+        Command::SetOutline(Some(Contour::rectangle(at(0, 0), at(9, 9)))),
+    ] {
+        command.apply(&mut to).unwrap();
+    }
+    for (from, to) in [(&from, &to), (&to, &from)] {
+        let mut project = from.clone();
+        let commands = Command::between(from, to);
+        assert_eq!(commands.len(), 7);
+        for command in commands {
+            command.apply(&mut project).unwrap();
+        }
+        assert_eq!(project, *to);
+    }
+    assert!(Command::between(&from, &from).is_empty());
 }

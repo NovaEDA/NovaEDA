@@ -6,12 +6,13 @@ use eframe::egui::{self, ScrollArea};
 use nova_schematic::Tool;
 
 use crate::app::{Action, Dialog, NovaApp};
-use crate::board::{SetUp, Updated};
-use crate::chooser::{Chosen, Purpose};
+use crate::board::{Fabricated, SetUp, Updated};
+use crate::chooser::{Chosen, Purpose, Stock};
 use crate::details::Answer;
+use crate::footprint::Made;
 use crate::language::Texts;
 
-use super::{Repeated, Targeted};
+use super::{BlockAsked, Changed, Listed, Named, Repeated, Targeted};
 use crate::symbol::Typed;
 
 impl NovaApp {
@@ -33,6 +34,7 @@ impl NovaApp {
                 }
             }
             Dialog::Unsaved(action) => self.ask_to_save(ctx, action),
+            Dialog::Lost => self.ask_about_lost(ctx, &texts),
             Dialog::Symbol(mut details) => {
                 let answer = details.show(ctx, &texts);
                 let draws = answer == Answer::Draw;
@@ -44,14 +46,10 @@ impl NovaApp {
                         self.open_link(lib, &target, ctx).map(|()| false)
                     }
                     Answer::Change | Answer::Draw => self.editor_mut().map_or(Ok(true), |editor| {
-                        let footprint = Some(details.footprint.clone());
+                        let (id, footprint) = (details.id, Some(details.footprint.clone()));
                         editor
-                            .set_properties(
-                                details.id,
-                                &details.reference,
-                                &details.value,
-                                footprint,
-                            )
+                            .set_properties(id, &details.reference, &details.value, footprint)
+                            .and_then(|()| editor.set_fitted([id], details.is_fitted))
                             .map(|()| true)
                             .map_err(|error| error.to_string())
                     }),
@@ -74,18 +72,32 @@ impl NovaApp {
                 };
                 let libraries = &document.editor.project().libraries;
                 let purpose = chooser.purpose();
-                let of_footprints = purpose != Purpose::Place;
-                match chooser.show(ctx, &texts, libraries) {
+                let of_footprints = purpose.is_of_footprints();
+                let colors = &self.settings.colors;
+                let stock = Stock::new(libraries, self.standard.shelf());
+                match chooser.show(ctx, &texts, &stock, colors) {
                     Chosen::Open => self.dialog = Some(Dialog::Choose(chooser)),
                     Chosen::Nothing => {}
                     Chosen::This(name) if purpose == Purpose::TakeFootprint => {
-                        self.take_footprint(&name);
+                        if self.bring_footprint(&name) {
+                            self.take_footprint(&name);
+                        }
+                    }
+                    Chosen::This(lib) if purpose == Purpose::TakeSymbol => {
+                        if self.bring_symbol(&lib) {
+                            self.take_symbol(&lib);
+                        }
                     }
                     Chosen::New if of_footprints => self.ask_for_new_footprint(),
                     Chosen::This(name) | Chosen::Draw(name) if of_footprints => {
-                        self.edit_footprint(&name);
+                        if !self.is_fixed(&name) && self.bring_footprint(&name) {
+                            self.edit_footprint(&name);
+                        }
                     }
                     Chosen::This(lib) => {
+                        if !self.bring_symbol(&lib) {
+                            return;
+                        }
                         self.last_symbol = Some(lib.clone());
                         let tool = Tool::Place {
                             lib,
@@ -94,7 +106,11 @@ impl NovaApp {
                         };
                         self.perform(Action::Tool(tool), ctx);
                     }
-                    Chosen::Draw(lib) => self.edit_symbol(&lib),
+                    Chosen::Draw(lib) => {
+                        if !self.is_fixed(&lib) && self.bring_symbol(&lib) {
+                            self.edit_symbol(&lib);
+                        }
+                    }
                     Chosen::New => self.ask_for_new_symbol(),
                 }
             }
@@ -136,6 +152,30 @@ impl NovaApp {
                     SetUp::So => self.set_up(*setup),
                 }
             }
+            Dialog::Fabrication(mut asking) => match asking.show(ctx, &texts) {
+                Fabricated::Open => self.dialog = Some(Dialog::Fabrication(asking)),
+                answer => self.fabricate(asking, answer),
+            },
+            Dialog::Sheet(mut naming) => match naming.show(ctx, &texts) {
+                Named::Open => self.dialog = Some(Dialog::Sheet(naming)),
+                Named::Nothing => {}
+                Named::So => {
+                    if let Err(error) = self.name_sheet(&naming) {
+                        naming.error = Some(error);
+                        self.dialog = Some(Dialog::Sheet(naming));
+                    }
+                }
+            },
+            Dialog::Block(mut asking) => match asking.show(ctx, &texts) {
+                BlockAsked::Open => self.dialog = Some(Dialog::Block(asking)),
+                BlockAsked::Nothing => {}
+                BlockAsked::So => {
+                    if let Err(error) = self.draw_block(&asking) {
+                        asking.error = Some(error);
+                        self.dialog = Some(Dialog::Block(asking));
+                    }
+                }
+            },
             Dialog::Pins(mut table) => match table.show(ctx, &texts) {
                 Typed::Open => self.dialog = Some(Dialog::Pins(table)),
                 Typed::Nothing => {}
@@ -145,6 +185,31 @@ impl NovaApp {
                         self.dialog = Some(Dialog::Pins(table));
                     }
                 }
+            },
+            Dialog::Make(mut making) => match making.show(ctx, &texts, &self.settings.colors) {
+                Made::Open => self.dialog = Some(Dialog::Make(making)),
+                Made::Nothing => {}
+                Made::So => {
+                    if let Err(error) = self.make_footprint(&making) {
+                        making.error = Some(error);
+                        self.dialog = Some(Dialog::Make(making));
+                    }
+                }
+            },
+            Dialog::Variants(mut listing) => match listing.show(ctx, &texts) {
+                Listed::Open => self.dialog = Some(Dialog::Variants(listing)),
+                Listed::Nothing => {}
+                Listed::So => {
+                    if let Err(error) = self.set_variants(&listing) {
+                        listing.error = Some(error);
+                        self.dialog = Some(Dialog::Variants(listing));
+                    }
+                }
+            },
+            Dialog::Settings(mut changing) => match changing.show(ctx, &texts) {
+                Changed::Open => self.dialog = Some(Dialog::Settings(changing)),
+                Changed::Nothing => {}
+                Changed::So => self.change_settings(changing.settings),
             },
             Dialog::Repeat(mut repeat) => match repeat.show(ctx, &texts) {
                 Repeated::Open => self.dialog = Some(Dialog::Repeat(repeat)),

@@ -71,19 +71,52 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Erc { path } => sch::erc(path),
         Command::Drc { path, errors } => pcb::drc(path, *errors),
         Command::Pcb(PcbCommand::List { path }) => pcb::list(path),
-        Command::Export(ExportCommand::Svg { path, output }) => {
-            export::svg(path, output.as_deref())
-        }
-        Command::Export(ExportCommand::Pdf { path, output }) => export::pdf(path, output),
+        Command::Export(ExportCommand::Svg {
+            path,
+            sheet,
+            variant,
+            output,
+        }) => export::svg(
+            path,
+            sheet.as_deref(),
+            variant.as_deref(),
+            output.as_deref(),
+        ),
+        Command::Export(ExportCommand::Pdf {
+            path,
+            variant,
+            output,
+        }) => export::pdf(path, variant.as_deref(), output),
         Command::Export(ExportCommand::Netlist { path, output }) => {
             export::netlist(path, output.as_deref())
         }
-        Command::Export(ExportCommand::Bom { path, output }) => {
-            export::bom(path, output.as_deref())
-        }
-        Command::Export(ExportCommand::Pos { path, output }) => {
-            export::pos(path, output.as_deref())
-        }
+        Command::Export(ExportCommand::Bom {
+            path,
+            variant,
+            output,
+        }) => export::bom(path, variant.as_deref(), output.as_deref()),
+        Command::Export(ExportCommand::Pos {
+            path,
+            variant,
+            output,
+        }) => export::pos(path, variant.as_deref(), output.as_deref()),
+        Command::Export(ExportCommand::Gerber { path, output }) => export::gerber(path, output),
+        Command::Export(ExportCommand::Drill { path, output }) => export::drill(path, output),
+        Command::Export(ExportCommand::Fab {
+            path,
+            variant,
+            output,
+        }) => export::fab(path, variant.as_deref(), output),
+        Command::Export(ExportCommand::Ipc2581 {
+            path,
+            variant,
+            output,
+        }) => export::ipc2581(path, variant.as_deref(), output),
+        Command::Export(ExportCommand::Odb {
+            path,
+            variant,
+            output,
+        }) => export::odb(path, variant.as_deref(), output),
         Command::Lib(command) => lib_command(command),
     }
 }
@@ -107,9 +140,12 @@ fn lib_command(command: &LibCommand) -> Result<Outcome, String> {
     use library::{datasheet, view};
     match command {
         LibCommand::List { path } => view::list(path),
-        LibCommand::Search { query, path } => view::search(query, path),
-        LibCommand::Show { name, path } => view::show(name, path),
-        LibCommand::Datasheet { name, path, print } => datasheet::run(name, path, *print),
+        LibCommand::Search { query, path } => view::search(query, path.as_deref()),
+        LibCommand::Show { name, path } => view::show(name, path.as_deref()),
+        LibCommand::Datasheet { name, path, print } => {
+            datasheet::run(name, path.as_deref(), *print)
+        }
+        LibCommand::Add { names } => library::add::run(names),
         LibCommand::Check { path } => library::check::run(path),
         LibCommand::New { kind, name } => library::make::run(*kind, name),
         LibCommand::Import { file, output } => library::import::run(file, output),

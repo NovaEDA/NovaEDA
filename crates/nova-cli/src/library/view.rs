@@ -22,31 +22,50 @@ pub(crate) fn list(path: &Path) -> Result<Outcome, String> {
 }
 
 /// Lists the parts and footprints that have `query` in their name, which
-/// includes their groups, in their description or in a tag.
-pub(crate) fn search(query: &str, path: &Path) -> Result<Outcome, String> {
-    let mut catalog = Catalog::load(path)?;
+/// includes their groups, in their description or in a tag. Without a path,
+/// those of the standard library follow those of the current folder.
+pub(crate) fn search(query: &str, path: Option<&Path>) -> Result<Outcome, String> {
+    let mut catalog = Catalog::load(path.unwrap_or(Path::new(".")))?;
+    let mut standard = match path {
+        Some(_) => Catalog::default(),
+        None => catalog.beyond(),
+    };
     let query = query.to_lowercase();
     let matches = |text: &str| text.to_lowercase().contains(&query);
-    catalog.parts.retain(|part| {
-        matches(&part.name)
-            || part.info.about.as_deref().is_some_and(matches)
-            || part.info.tags.iter().any(|tag| matches(tag))
-    });
-    catalog.footprints.retain(|(_, footprint)| {
-        matches(&footprint.name) || footprint.about.as_deref().is_some_and(matches)
-    });
-    let found = catalog.parts.len() + catalog.footprints.len();
-    Ok(rows(&catalog, count(found, "result")))
+    for catalog in [&mut catalog, &mut standard] {
+        catalog.parts.retain(|part| {
+            matches(&part.name)
+                || part.info.about.as_deref().is_some_and(matches)
+                || part.info.tags.iter().any(|tag| matches(tag))
+        });
+        catalog.footprints.retain(|(_, footprint)| {
+            matches(&footprint.name) || footprint.about.as_deref().is_some_and(matches)
+        });
+    }
+    let of_standard = standard.parts.len() + standard.footprints.len();
+    catalog.parts.append(&mut standard.parts);
+    catalog.footprints.append(&mut standard.footprints);
+    let mut summary = count(catalog.parts.len() + catalog.footprints.len(), "result");
+    if of_standard > 0 {
+        summary.push_str(&format!(", {of_standard} of them in the standard library"));
+    }
+    Ok(rows(&catalog, summary))
 }
 
-/// Shows all about the parts and footprints called `name`.
-pub(crate) fn show(name: &str, path: &Path) -> Result<Outcome, String> {
-    let mut catalog = Catalog::load(path)?;
-    catalog.parts.retain(|part| part.name == name);
-    catalog
-        .footprints
-        .retain(|(_, footprint)| footprint.name == name);
-    if catalog.parts.is_empty() && catalog.footprints.is_empty() {
+/// Shows all about the parts and footprints called `name`. Without a path,
+/// what is not in the current folder is looked for in the standard library.
+pub(crate) fn show(name: &str, path: Option<&Path>) -> Result<Outcome, String> {
+    let keep = |mut catalog: Catalog| {
+        catalog.parts.retain(|part| part.name == name);
+        (catalog.footprints).retain(|(_, footprint)| footprint.name == name);
+        catalog
+    };
+    let is_empty = |catalog: &Catalog| catalog.parts.is_empty() && catalog.footprints.is_empty();
+    let mut catalog = keep(Catalog::load(path.unwrap_or(Path::new(".")))?);
+    if is_empty(&catalog) && path.is_none() {
+        catalog = keep(catalog.beyond());
+    }
+    if is_empty(&catalog) {
         return Err(format!("no part or footprint named {name:?}"));
     }
 

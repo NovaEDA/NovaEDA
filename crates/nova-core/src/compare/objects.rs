@@ -1,12 +1,13 @@
 //! How the objects of a design are compared and merged, each kind by its
 //! properties.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::units::{Point, format_deg, format_mm};
 use crate::{
-    Barred, Board, Caption, Contour, Drawing, Hole, InkShape, Joint, Keepout, Label, LabelKind,
-    NoConnect, Part, PlacedSymbol, Plane, Rules, Side, Size, Track, Via, Wire, Zone,
+    Barred, Block, BlockPin, Board, Build, Caption, Contour, CustomRule, Dimension, Drawing, Hole,
+    Ink, InkShape, Joint, Keepout, Label, LabelKind, NoConnect, Part, PlacedSymbol, Plane, Rules,
+    Sheet, Side, Size, Sketch, Teardrops, Track, Variation, Via, Wire, Zone,
 };
 
 /// The name of a property and its value, if it has one.
@@ -98,8 +99,10 @@ fn optional_text(text: &Option<String>) -> String {
 fn kind_text(kind: LabelKind) -> &'static str {
     match kind {
         LabelKind::Signal => "signal",
+        LabelKind::Global => "global",
         LabelKind::Power => "power",
         LabelKind::Ground => "ground",
+        LabelKind::Port => "port",
     }
 }
 
@@ -107,6 +110,86 @@ fn side_text(side: Side) -> &'static str {
     match side {
         Side::Top => "top",
         Side::Bottom => "bottom",
+    }
+}
+
+fn fitted_text(is_left_out: bool) -> &'static str {
+    match is_left_out {
+        true => "not fitted",
+        false => "fitted",
+    }
+}
+
+fn fitted_property(build: &Build) -> Property {
+    ("fitted", build.is_left_out.then(|| "no".to_string()))
+}
+
+/// What is different in a variant, such as `not fitted` or `value 10k`.
+fn variation_text(variation: Option<&Variation>) -> String {
+    let Some(variation) = variation else {
+        return "as in the design".to_string();
+    };
+    let is_fitted = variation.is_fitted;
+    let fitted = is_fitted.map(|is_fitted| fitted_text(!is_fitted).to_string());
+    let value = (variation.value.as_ref()).map(|value| format!("value {value}"));
+    let lib = (variation.lib.as_ref()).map(|lib| format!("library {lib}"));
+    let texts = [fitted, value, lib].into_iter().flatten();
+    texts.collect::<Vec<_>>().join(", ")
+}
+
+fn variants_property(build: &Build) -> Property {
+    let variants = build.variants.iter();
+    let texts =
+        variants.map(|(name, variation)| format!("{name}: {}", variation_text(Some(variation))));
+    let text = texts.collect::<Vec<_>>().join("; ");
+    ("variants", Some(text).filter(|text| !text.is_empty()))
+}
+
+/// Merges what is built. Each variant is a property of its own.
+fn merge_build(
+    base: Option<&Build>,
+    ours: &Build,
+    theirs: &Build,
+    messages: &mut Vec<String>,
+) -> Build {
+    let is_left_out = merge_property(
+        "it",
+        base.map(|base| &base.is_left_out),
+        &ours.is_left_out,
+        &theirs.is_left_out,
+        |is_left_out| fitted_text(*is_left_out).to_string(),
+        messages,
+    );
+    let mut variants = BTreeMap::new();
+    let names: BTreeSet<_> = ours.variants.keys().chain(theirs.variants.keys()).collect();
+    for name in names {
+        let old = base.map(|base| base.variants.get(name));
+        let variation = merge_property(
+            &format!("variant {name}"),
+            old.as_ref(),
+            &ours.variants.get(name),
+            &theirs.variants.get(name),
+            |variation| variation_text(*variation),
+            messages,
+        );
+        variants.extend(variation.map(|variation| (name.clone(), variation.clone())));
+    }
+    Build {
+        is_left_out,
+        variants,
+    }
+}
+
+impl Compared for Sheet {
+    const NAMED_BY: Option<&'static str> = Some("name");
+
+    fn name(&self) -> String {
+        format!("sheet {}", self.title())
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        let given = |text: &str| Some(text.to_string()).filter(|text| !text.is_empty());
+        vec![("name", given(&self.name)), ("file", given(&self.file))]
     }
 }
 
@@ -126,6 +209,8 @@ impl Compared for PlacedSymbol {
             ("at", Some(point_text(self.at))),
             ("turn", Some(format_deg(self.turn))),
             ("flip", self.flip.then(|| "yes".to_string())),
+            fitted_property(&self.build),
+            variants_property(&self.build),
         ]
     }
 
@@ -169,7 +254,14 @@ impl Compared for PlacedSymbol {
             placement(theirs),
             messages,
         );
+        let build = merge_build(
+            base.map(|base| &base.build),
+            &self.build,
+            &theirs.build,
+            messages,
+        );
         PlacedSymbol {
+            sheet: self.sheet,
             lib,
             reference,
             value,
@@ -177,6 +269,7 @@ impl Compared for PlacedSymbol {
             at,
             turn,
             flip,
+            build,
         }
     }
 }
@@ -191,6 +284,121 @@ impl Compared for Wire {
             ("from", Some(point_text(self.from))),
             ("to", Some(point_text(self.to))),
         ]
+    }
+}
+
+/// A line that stands for several nets.
+#[derive(Clone, PartialEq)]
+pub(super) struct Bus(pub(super) Wire);
+
+impl Compared for Bus {
+    fn name(&self) -> String {
+        "bus".to_string()
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        self.0.properties()
+    }
+}
+
+impl Compared for Block {
+    const NAMED_BY: Option<&'static str> = Some("name");
+
+    fn name(&self) -> String {
+        format!("block {}", self.name)
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        let size = format!(
+            "{} {}",
+            format_mm(self.size.width),
+            format_mm(self.size.height)
+        );
+        let references: Vec<&str> = self.references.values().map(String::as_str).collect();
+        let given = Some(references.join(" ")).filter(|text| !text.is_empty());
+        vec![
+            ("name", Some(self.name.clone())),
+            ("sheet", Some(self.file.clone())),
+            ("at", Some(point_text(self.at))),
+            ("size", Some(size)),
+            ("pins", Some(pins_text(&self.pins))),
+            ("references", given),
+            fitted_property(&self.build),
+            variants_property(&self.build),
+        ]
+    }
+
+    fn merge(&self, base: Option<&Self>, theirs: &Self, messages: &mut Vec<String>) -> Self {
+        let name = merge_property(
+            "name",
+            base.map(|base| &base.name),
+            &self.name,
+            &theirs.name,
+            String::clone,
+            messages,
+        );
+        let file = merge_property(
+            "sheet",
+            base.map(|base| &base.file),
+            &self.file,
+            &theirs.file,
+            String::clone,
+            messages,
+        );
+        // The pins are where the block is.
+        let frame = |block: &Self| (block.at, block.size, block.pins.clone());
+        let base_frame = base.map(frame);
+        let (ours_frame, theirs_frame) = (frame(self), frame(theirs));
+        let picked = match &base_frame {
+            Some(base) => pick(base, &ours_frame, &theirs_frame),
+            None => (ours_frame == theirs_frame).then_some(&ours_frame),
+        };
+        if picked.is_none() {
+            messages.push("it is drawn differently in ours and theirs".to_string());
+        }
+        let (at, size, pins) = picked.unwrap_or(&ours_frame).clone();
+        let mut references = BTreeMap::new();
+        let keys: BTreeSet<_> = (self.references.keys())
+            .chain(theirs.references.keys())
+            .collect();
+        for key in keys {
+            let (ours, theirs) = (self.references.get(key), theirs.references.get(key));
+            let old = base.map(|base| base.references.get(key));
+            let reference = merge_property(
+                "reference",
+                old.as_ref(),
+                &ours,
+                &theirs,
+                |reference| reference.cloned().unwrap_or("none".to_string()),
+                messages,
+            );
+            references.extend(reference.map(|reference| (key.clone(), reference.clone())));
+        }
+        let build = merge_build(
+            base.map(|base| &base.build),
+            &self.build,
+            &theirs.build,
+            messages,
+        );
+        Block {
+            sheet: self.sheet,
+            file,
+            name,
+            at,
+            size,
+            pins,
+            references,
+            build,
+        }
+    }
+}
+
+fn pins_text(pins: &[BlockPin]) -> String {
+    let pins = pins.iter();
+    let pins = pins.map(|pin| format!("{} at {}", pin.name, point_text(pin.at)));
+    match pins.collect::<Vec<_>>().join(", ") {
+        text if text.is_empty() => "none".to_string(),
+        text => text,
     }
 }
 
@@ -227,7 +435,12 @@ impl Compared for Label {
             messages,
         );
         let at = merge_placement(base.map(|base| base.at), self.at, theirs.at, messages);
-        Label { name, kind, at }
+        Label {
+            sheet: self.sheet,
+            name,
+            kind,
+            at,
+        }
     }
 }
 
@@ -264,7 +477,20 @@ impl Compared for Setup {
 
     fn properties(&self) -> Vec<Property> {
         let (defaults, limits) = (&self.rules.defaults, &self.rules.limits);
+        let making = &self.rules.making;
+        let vias = if making.open_vias { "open" } else { "covered" };
         let length = |length| Some(format_mm(length));
+        let on = [
+            (making.teardrops.pads, "pads"),
+            (making.teardrops.vias, "vias"),
+        ];
+        let on: Vec<&str> = (on.into_iter().filter(|(is_on, _)| *is_on))
+            .map(|(_, name)| name)
+            .collect();
+        let drops = (!on.is_empty()).then(|| {
+            let Teardrops { length, width, .. } = making.teardrops;
+            format!("{} {length}% {width}%", on.join(" "))
+        });
         let classes = self.rules.classes.iter().map(|class| {
             let (nets, sizes) = (class.nets.join(" "), &class.sizes);
             let [clearance, width] = [sizes.clearance, sizes.width].map(format_mm);
@@ -272,6 +498,8 @@ impl Compared for Setup {
             format!("{} {clearance} {width} {via} {drill} {nets}", class.name)
         });
         let classes = classes.collect::<Vec<_>>().join("; ");
+        let custom: Vec<String> = self.rules.custom.iter().map(rule_text).collect();
+        let custom = custom.join("; ");
         vec![
             ("layers", Some(self.layers.to_string())),
             ("clearance", length(defaults.clearance)),
@@ -279,6 +507,7 @@ impl Compared for Setup {
             ("via size", length(defaults.via)),
             ("via drill", length(defaults.drill)),
             ("classes", (!classes.is_empty()).then_some(classes)),
+            ("rules", (!custom.is_empty()).then_some(custom)),
             ("least clearance", length(limits.clearance)),
             ("least width", length(limits.width)),
             ("least via", length(limits.via)),
@@ -288,8 +517,39 @@ impl Compared for Setup {
             ("least hole clearance", length(limits.hole_clearance)),
             ("least edge clearance", length(limits.edge_clearance)),
             ("mask", length(limits.mask)),
+            ("thickness", length(making.thickness)),
+            ("paste", length(making.paste)),
+            ("teardrops", drops),
+            ("vias", Some(vias.to_string())),
         ]
     }
+}
+
+/// A rule with all that it says, such as `HV: classes HV, to classes !HV,
+/// clearance min 1.5mm`.
+fn rule_text(rule: &CustomRule) -> String {
+    let mut parts = Vec::new();
+    for (to, which) in [("", &rule.one), ("to ", &rule.other)] {
+        let kinds: Vec<_> = which.kinds.iter().map(|kind| kind.name()).collect();
+        for (what, names) in [
+            ("kinds", kinds.join(" ")),
+            ("nets", which.nets.join(" ")),
+            ("classes", which.classes.join(" ")),
+            ("parts", which.parts.join(" ")),
+            ("areas", which.areas.join(" ")),
+        ] {
+            if !names.is_empty() {
+                parts.push(format!("{to}{what} {names}"));
+            }
+        }
+    }
+    parts.extend(list(&rule.layers).map(|layers| format!("layers {layers}")));
+    for (quantity, span) in &rule.values {
+        let lengths = span.named();
+        let lengths = lengths.map(|(name, length)| format!(" {name} {}", format_mm(length)));
+        parts.push(quantity.name().to_string() + &lengths.collect::<String>());
+    }
+    format!("{}: {}", rule.name, parts.join(", "))
 }
 
 /// The line around the board.
@@ -380,6 +640,7 @@ impl Compared for Part {
             ("side", Some(side_text(self.side).to_string())),
             ("caption", self.caption.map(caption_text)),
             ("nets", nets_text(&self.nets)),
+            ("locked", self.locked.then(|| "yes".to_string())),
         ]
     }
 
@@ -431,6 +692,12 @@ impl Compared for Part {
             |nets| nets_text(nets).unwrap_or("none".to_string()),
             messages,
         );
+        // Of two that differ one has changed it.
+        let locked = match base {
+            Some(base) if base.locked == self.locked => theirs.locked,
+            Some(_) => self.locked,
+            None => self.locked || theirs.locked,
+        };
         Part {
             symbol,
             footprint,
@@ -440,6 +707,7 @@ impl Compared for Part {
             side,
             caption,
             nets,
+            locked,
         }
     }
 }
@@ -516,7 +784,11 @@ impl Compared for Keepout {
 
     fn properties(&self) -> Vec<Property> {
         let barred = self.barred.iter().map(|barred| barred_text(*barred));
-        let mut properties = vec![("layers", list(&self.layers)), ("no", list(barred))];
+        let mut properties = vec![
+            ("called", (!self.name.is_empty()).then(|| self.name.clone())),
+            ("layers", list(&self.layers)),
+            ("no", list(barred)),
+        ];
         properties.extend(contour_properties(&self.contour));
         properties
     }
@@ -539,59 +811,101 @@ impl Compared for Hole {
 
 impl Compared for Drawing {
     fn name(&self) -> String {
-        match &self.ink.shape {
-            InkShape::Text(text) => format!("text {}", text.text),
-            _ => "drawing".to_string(),
-        }
+        ink_name(&self.ink)
     }
 
     fn properties(&self) -> Vec<Property> {
-        let on = match self.plane {
-            Plane::Copper(layer) => layer.to_string(),
-            Plane::Ink(side) => format!("ink {}", side_text(side)),
-            Plane::Note => "note".to_string(),
-        };
-        let mut properties = vec![("on", Some(on)), ("net", self.net.clone())];
-        let point = |point: &Point| Some(point_text(*point));
-        let yes = |is: bool| is.then(|| "yes".to_string());
-        // As many for each shape, so that two of them can be compared.
-        let (mut points, mut corners) = ([None, None, None], None);
-        let (mut size, mut turn, mut filled) = (None, None, None);
-        match &self.ink.shape {
-            InkShape::Line { from, to } => points = [point(from), None, point(to)],
-            InkShape::Arc { from, over, to } => {
-                points = [point(from), point(over), point(to)];
-            }
-            InkShape::Circle {
-                at,
-                radius,
-                filled: is_filled,
-            } => {
-                points[0] = point(at);
-                (size, filled) = (Some(format_mm(*radius)), yes(*is_filled));
-            }
-            InkShape::Polygon {
-                contour,
-                filled: is_filled,
-            } => (corners, filled) = (Some(corners_text(contour)), yes(*is_filled)),
-            InkShape::Text(text) => {
-                points[0] = point(&text.at);
-                (size, turn) = (Some(format_mm(text.size)), Some(format_deg(text.turn)));
-            }
-        }
-        let [at, over, to] = points;
-        properties.extend([
-            ("at", at),
-            ("over", over),
-            ("to", to),
-            ("size", size),
-            ("turn", turn),
-            ("filled", filled),
-            ("points", corners),
-            ("width", Some(format_mm(self.ink.width))),
-        ]);
+        let mut properties = vec![
+            ("on", Some(plane_text(self.plane))),
+            ("net", self.net.clone()),
+        ];
+        properties.extend(ink_properties(&self.ink));
         properties
     }
+}
+
+impl Compared for Sketch {
+    fn name(&self) -> String {
+        ink_name(&self.ink)
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        ink_properties(&self.ink)
+    }
+}
+
+impl Compared for Dimension {
+    fn name(&self) -> String {
+        "dimension".to_string()
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        vec![
+            ("on", Some(plane_text(self.plane))),
+            ("measures", Some(self.measure.as_str().to_string())),
+            ("from", Some(point_text(self.from))),
+            ("to", Some(point_text(self.to))),
+            ("away", Some(format_mm(self.away))),
+            ("size", Some(format_mm(self.size))),
+            ("width", Some(format_mm(self.width))),
+        ]
+    }
+}
+
+fn plane_text(plane: Plane) -> String {
+    match plane {
+        Plane::Copper(layer) => layer.to_string(),
+        Plane::Ink(side) => format!("ink {}", side_text(side)),
+        Plane::Note => "note".to_string(),
+    }
+}
+
+fn ink_name(ink: &Ink) -> String {
+    match &ink.shape {
+        InkShape::Text(text) => format!("text {}", text.text),
+        _ => "drawing".to_string(),
+    }
+}
+
+/// As many for each shape, so that two of them can be compared.
+fn ink_properties(ink: &Ink) -> Vec<Property> {
+    let point = |point: &Point| Some(point_text(*point));
+    let yes = |is: bool| is.then(|| "yes".to_string());
+    let (mut points, mut corners) = ([None, None, None], None);
+    let (mut size, mut turn, mut filled) = (None, None, None);
+    match &ink.shape {
+        InkShape::Line { from, to } => points = [point(from), None, point(to)],
+        InkShape::Arc { from, over, to } => {
+            points = [point(from), point(over), point(to)];
+        }
+        InkShape::Circle {
+            at,
+            radius,
+            filled: is_filled,
+        } => {
+            points[0] = point(at);
+            (size, filled) = (Some(format_mm(*radius)), yes(*is_filled));
+        }
+        InkShape::Polygon {
+            contour,
+            filled: is_filled,
+        } => (corners, filled) = (Some(corners_text(contour)), yes(*is_filled)),
+        InkShape::Text(text) => {
+            points[0] = point(&text.at);
+            (size, turn) = (Some(format_mm(text.size)), Some(format_deg(text.turn)));
+        }
+    }
+    let [at, over, to] = points;
+    vec![
+        ("at", at),
+        ("over", over),
+        ("to", to),
+        ("size", size),
+        ("turn", turn),
+        ("filled", filled),
+        ("points", corners),
+        ("width", Some(format_mm(ink.width))),
+    ]
 }
 
 /// The lands with their nets, such as `1 GND, 2 VCC`.

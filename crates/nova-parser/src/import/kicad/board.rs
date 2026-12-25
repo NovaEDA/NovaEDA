@@ -1,18 +1,21 @@
 //! Reading `.kicad_pcb` boards.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::RangeInclusive;
 
 use nova_core::{
-    Barred, Board, Drawing, Ink, InkShape, Joint, Keepout, Layer, Part, Plane, Side, Track, Via,
-    Zone,
+    Barred, Board, Drawing, Id, Ink, InkShape, Joint, Keepout, Layer, Part, Plane, Side, Teardrops,
+    Track, Via, Zone,
 };
 
+use super::dimensions::{self, Measured};
 use super::footprints::{Seen, angle, footprint, layer, pen, short_name};
 use super::names::board_net_name;
-use super::{children, curve, effects, find, is_filled, list, number, pair, rules, word};
+use super::texts::{self, effects, text_box};
+use super::{children, curve, find, is_filled, is_yes, list, number, pair, rules, word};
 use crate::import::build::board::{Footprints, add_tracks, caption, cut};
 use crate::import::build::{
-    EMPTY_ZONE, Ids, MASK_DRAWING, Notes, ODD_DRAWING, clean, clean_number, length, point,
+    EMPTY_ZONE, Ids, MASK_DRAWING, Notes, PICTURE, clean, clean_number, length, point,
 };
 use crate::import::curves::{self, Curve};
 use crate::parser::sexpr::{self, FileError, Node, ParseError, Value};
@@ -44,6 +47,7 @@ pub(super) fn read(
         paths: HashMap::new(),
     };
     reader.set_up(items)?;
+    reader.take_teardrops(items);
     for node in items {
         if let Some((name, items)) = list(node) {
             reader.add(node, name, items)?;
@@ -115,9 +119,63 @@ impl Reader<'_> {
         if let Some(setup) = find(items, "setup") {
             let mask = measure(setup, "pad_to_mask_clearance")?;
             self.board.rules.limits.mask = mask.unwrap_or_default().max(0);
+            let paste = measure(setup, "pad_to_paste_clearance")?;
+            let making = &mut self.board.rules.making;
+            making.paste = paste.map_or(0, |wider| wider.saturating_neg().max(0));
+            making.open_vias = leaves_vias_open(setup);
+        }
+        if let Some(general) = find(items, "general") {
+            let thickness = measure(general, "thickness")?;
+            let making = &mut self.board.rules.making;
+            making.thickness = thickness.filter(|own| *own > 0).unwrap_or(making.thickness);
         }
         let classes = children(items, "net_class");
         rules::add_classes(classes.map(|(_, items)| items), &mut self.board.rules)
+    }
+
+    /// Reads where tracks get wider, which KiCad knows of each pad and via.
+    fn take_teardrops(&mut self, items: &[Node]) {
+        let is_drop = |zone: &[Node]| {
+            find(zone, "attr").is_some_and(|attributes| find(attributes, "teardrop").is_some())
+        };
+        let parts = || children(items, "footprint").chain(children(items, "module"));
+        let pads = parts().flat_map(|(_, part)| children(part, "pad"));
+        let mut how = Teardrops::default();
+        let mut is_mixed = false;
+        let mut look = |things: &mut dyn Iterator<Item = &[Node]>| {
+            let (mut on, mut off) = (false, false);
+            for thing in things {
+                let own = find(thing, "teardrops").filter(|own| is_yes(own, "enabled"));
+                let Some(own) = own else {
+                    off = true;
+                    continue;
+                };
+                let percent = |name, usual, known: RangeInclusive<u32>| {
+                    let part = find(own, name).and_then(<[Node]>::first);
+                    let part = part.and_then(|part| number(part).ok());
+                    let percent = part.map_or(usual, |part| (part * 100.0).round() as u32);
+                    percent.clamp(*known.start(), *known.end())
+                };
+                if !on {
+                    how.length = percent("best_length_ratio", how.length, Teardrops::LENGTHS);
+                    how.width = percent("best_width_ratio", how.width, Teardrops::WIDTHS);
+                }
+                on = true;
+            }
+            is_mixed |= on && off;
+            on
+        };
+        let on_pads = look(&mut pads.map(|(_, pad)| pad));
+        let on_vias = look(&mut children(items, "via").map(|(_, via)| via));
+        (how.pads, how.vias) = (on_pads, on_vias);
+        if !on_pads && !on_vias && children(items, "zone").any(|(_, zone)| is_drop(zone)) {
+            (how.pads, how.vias) = (true, true);
+        }
+        if is_mixed {
+            let note = "only some pads or vias had teardrops; now all of them have";
+            self.notes.say(note);
+        }
+        self.board.rules.making.teardrops = how;
     }
 
     fn add(&mut self, node: &Node, name: &str, items: &[Node]) -> Result<(), ParseError> {
@@ -133,8 +191,37 @@ impl Reader<'_> {
             },
             "via" => self.via(node, items),
             "zone" => self.zone(node, items, false),
-            "gr_text_box" | "table" | "dimension" | "image" => {
-                self.notes.left_out(ODD_DRAWING);
+            "gr_text_box" => {
+                let Some(plane) = self.plane(items) else {
+                    return Ok(());
+                };
+                self.draw(node, items, plane, text_box(node, items, false)?)
+            }
+            "table" => {
+                let Some(plane) = self.plane(items) else {
+                    return Ok(());
+                };
+                let cells = find(items, "cells").unwrap_or_default();
+                for (node, items) in children(cells, "table_cell") {
+                    self.draw(node, items, plane, text_box(node, items, false)?)?;
+                }
+                Ok(())
+            }
+            "dimension" => {
+                let Some(plane) = self.plane(items) else {
+                    return Ok(());
+                };
+                match dimensions::read(node, items, plane)? {
+                    Measured::Dimension(dimension) => {
+                        let id = self.ids.take(id_of(items));
+                        self.board.dimensions.insert(id, dimension);
+                        Ok(())
+                    }
+                    Measured::Drawn(inks) => self.draw(node, items, plane, inks),
+                }
+            }
+            "image" => {
+                self.notes.left_out(PICTURE);
                 Ok(())
             }
             _ => match name.strip_prefix("gr_") {
@@ -238,7 +325,7 @@ impl Reader<'_> {
     fn zone(&mut self, node: &Node, items: &[Node], of_part: bool) -> Result<(), ParseError> {
         let attributes = find(items, "attr").unwrap_or_default();
         if find(attributes, "teardrop").is_some() {
-            self.notes.left_out(("teardrop", "Nova has none"));
+            // They are made anew.
             return Ok(());
         }
         let layers = self.layers(items);
@@ -270,13 +357,15 @@ impl Reader<'_> {
             // That of a part bars all others, but would bar the part as well.
             let barred = (barred.into_iter())
                 .filter(|(name, barred)| is_barred(name) && !(of_part && *barred == Barred::Parts));
+            let name = find(items, "name").and_then(|rest| word(rest.first()?));
             let keepout = Keepout {
+                name: clean(name.unwrap_or_default()),
                 contour,
                 layers,
                 barred: barred.map(|(_, barred)| barred).collect(),
             };
-            // One that bars nothing only marks a place.
-            if !keepout.barred.is_empty() {
+            // One that bars nothing marks a place for rules, by its name.
+            if !keepout.barred.is_empty() || !keepout.name.is_empty() {
                 self.board.keepouts.insert(self.ids.take(id), keepout);
             }
             return Ok(());
@@ -309,21 +398,22 @@ impl Reader<'_> {
 
     /// Reads a `gr_…` thing: a line at the edge of the board, or a drawing.
     fn drawing(&mut self, node: &Node, kind: &str, items: &[Node]) -> Result<(), ParseError> {
-        let name = layer(items).unwrap_or_default();
-        if name == "Edge.Cuts" {
+        if layer(items) == Some("Edge.Cuts") {
             self.edges.extend(curve(node, kind, items)?);
             return Ok(());
         }
-        let Some(plane) = plane(name) else {
-            self.notes.left_out(MASK_DRAWING);
+        let Some(plane) = self.plane(items) else {
             return Ok(());
         };
         let mut inks: Vec<Ink> = Vec::new();
         if kind == "text" {
             let effects = effects(items)?;
-            let says = items.first().and_then(word).unwrap_or_default();
-            let at = pair(node, items, "at")?;
-            let text = curves::text(says, at, effects.align, effects.size, angle(items)?);
+            let text = texts::text(node, items, angle(items)?)?;
+            // Seen from the front it leads the other way.
+            let text = text.map(|text| match effects.is_mirrored {
+                true => text.turned(180_000, false),
+                false => text,
+            });
             inks.extend(text.map(|text| Ink {
                 shape: InkShape::Text(text),
                 width: length(effects.pen).max(1),
@@ -331,6 +421,26 @@ impl Reader<'_> {
         } else if let Some(curve) = curve(node, kind, items)? {
             curve.add_ink(pen(items)?, is_filled(kind, items), &mut inks);
         }
+        self.draw(node, items, plane, inks)
+    }
+
+    /// The plane that something drawn is on, unless Nova has none like it.
+    fn plane(&mut self, items: &[Node]) -> Option<Plane> {
+        let plane = plane(layer(items).unwrap_or_default());
+        if plane.is_none() {
+            self.notes.left_out(MASK_DRAWING);
+        }
+        plane
+    }
+
+    /// Puts what is drawn with a pen on the board.
+    fn draw(
+        &mut self,
+        node: &Node,
+        items: &[Node],
+        plane: Plane,
+        inks: Vec<Ink>,
+    ) -> Result<(), ParseError> {
         let net = match plane {
             Plane::Copper(_) => {
                 self.layers(items);
@@ -339,8 +449,8 @@ impl Reader<'_> {
             _ => None,
         };
         let mut wanted = id_of(items);
-        let size = size_of::<Drawing>() + net.as_ref().map_or(0, String::len);
-        (self.footprints.room.take(inks.len(), size)).map_err(|why| node.error(why))?;
+        let size = size_of::<Id>() + net.as_ref().map_or(0, String::len);
+        (self.footprints.room.take_inks(&inks, size)).map_err(|why| node.error(why))?;
         for ink in inks {
             let net = net.clone();
             let drawing = Drawing { plane, net, ink };
@@ -412,6 +522,9 @@ impl Reader<'_> {
             },
             side,
             nets,
+            // A word by itself before KiCad 8.
+            locked: is_yes(items, "locked")
+                || items.iter().any(|item| word(item) == Some("locked")),
             ..Part::default()
         };
         if let Some((node, items)) = reference {
@@ -431,4 +544,17 @@ impl Reader<'_> {
         self.board.parts.insert(id, part);
         Ok(())
     }
+}
+
+/// Whether the solder mask leaves out the vias on both sides. Newer files say
+/// which sides cover them, and older ones how they are plotted.
+fn leaves_vias_open(setup: &[Node]) -> bool {
+    if let Some(sides) = find(setup, "tenting") {
+        return !["front", "back"]
+            .iter()
+            .any(|side| sides.iter().any(|node| word(node) == Some(side)) || is_yes(sides, side));
+    }
+    let plot = find(setup, "pcbplotparams").and_then(|plot| find(plot, "viasonmask"));
+    let is_open = plot.and_then(|plot| word(plot.first()?));
+    matches!(is_open, Some("yes" | "true"))
 }

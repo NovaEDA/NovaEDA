@@ -10,4 +10,5 @@ thiserror = "2.0.22"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+nova-layout = { path = "../nova-layout" }
 nova-parser = { path = "../nova-parser" }

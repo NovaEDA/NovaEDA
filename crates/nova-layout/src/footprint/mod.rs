@@ -5,7 +5,10 @@ mod tool;
 
 use std::collections::BTreeSet;
 
-use nova_core::{Area, Footprint, Land, LandKind, LandShape, Point, Steps, next_pin_number, snap};
+use nova_core::{
+    Area, Arrangement, Contour, Footprint, InkShape, Land, LandKind, LandShape, Point, Steps,
+    arrange, distance, next_pin_number, snap,
+};
 
 use crate::{Film, Mark, Place, area_of};
 
@@ -170,6 +173,43 @@ impl FootprintEditor {
     pub fn move_selection(&mut self, by: Point) {
         let by = snap(by, self.grid);
         self.change_selected("Move", |piece| piece.moved(by));
+    }
+
+    /// Lines up what is selected, or spreads it evenly.
+    pub fn arrange(&mut self, how: Arrangement) {
+        let framed = self.selection.iter();
+        let framed = framed.filter_map(|id| Some((*id, area_of(self.marks(*id))?)));
+        let (pieces, areas): (Vec<PieceId>, Vec<Area>) = framed.unzip();
+        let mut footprint = self.footprint().clone();
+        for (id, by) in pieces.into_iter().zip(arrange(&areas, how)) {
+            if let Some(piece) = get(&footprint, id) {
+                // It is of the kind that is there.
+                let _ = put(&mut footprint, id, piece.moved(by));
+            }
+        }
+        let name = self.step_name(how.verb());
+        self.apply(name, footprint);
+    }
+
+    /// Where something near a point is that can be measured from: the middle
+    /// of a land or a hole, or the end of a line. Without one it is the point
+    /// of the grid.
+    pub fn spot(&self, at: Point, reach: i64) -> Point {
+        let footprint = self.footprint();
+        let middles = (footprint.lands.iter().map(|land| land.at))
+            .chain(footprint.holes.iter().map(|hole| hole.at));
+        let ends = footprint.ink.iter().flat_map(|ink| match &ink.shape {
+            InkShape::Line { from, to } | InkShape::Arc { from, to, .. } => vec![*from, *to],
+            InkShape::Circle { at, .. } => vec![*at],
+            InkShape::Polygon { contour, .. } => corners(contour),
+            InkShape::Text(_) => Vec::new(),
+        });
+        let edge = footprint.keepout.iter().flat_map(corners);
+        let near = middles.chain(ends).chain(edge);
+        let near = near.map(|spot| (distance(spot, at), spot));
+        let near = near.filter(|(away, _)| *away <= reach as f64);
+        let nearest = near.min_by(|a, b| a.0.total_cmp(&b.0));
+        nearest.map_or_else(|| snap(at, self.grid), |(_, spot)| spot)
     }
 
     /// Turns the land in hand, or else what is selected, by a quarter
@@ -460,6 +500,10 @@ impl FootprintEditor {
 }
 
 const MM: i64 = 1_000_000;
+
+fn corners(contour: &Contour) -> Vec<Point> {
+    contour.corners.iter().map(|corner| corner.at).collect()
+}
 
 fn next_number(footprint: &Footprint) -> String {
     next_pin_number(footprint.lands.iter().map(|land| &*land.number))

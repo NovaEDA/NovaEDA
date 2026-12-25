@@ -4,7 +4,8 @@ use nova_core::{
     Contour, Corner, Footprint, Hole, Ink, InkShape, Land, LandKind, LandShape, Side, Size,
 };
 
-use super::{curve, effects, find, is_filled, list, number, pair, word};
+use super::texts::effects;
+use super::{curve, find, is_filled, list, number, pair, word};
 use crate::import::build::board::{area_of, turned};
 use crate::import::build::{Notes, Room, clean, clean_number, length, millidegrees, point};
 use crate::import::curves::{self, Curve, Spot, lines};
@@ -176,7 +177,7 @@ fn text(node: &Node, items: &[Node], seen: Seen) -> Result<Option<Ink>, ParseErr
         seen.turn_of_text(items)?,
     );
     Ok(text.map(|text| Ink {
-        shape: InkShape::Text(text),
+        shape: InkShape::Text(effects.rise.of(text)),
         width: length(effects.pen).max(1),
     }))
 }

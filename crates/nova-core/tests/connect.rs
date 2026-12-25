@@ -1,7 +1,7 @@
 //! Finding what is joined, against the plain way of trying every pair.
 
 use nova_core::reference::{FreeReferences, next_reference};
-use nova_core::{Groups, Point, PointIndex, Wire};
+use nova_core::{Groups, Id, Point, PointIndex, Wire};
 
 /// Numbers that look random and are the same in every run.
 fn numbers(mut seed: u64) -> impl FnMut(i64) -> i64 {
@@ -28,7 +28,11 @@ fn finds_the_points_on_a_wire_like_trying_all_of_them() {
         } else if to.y % 2 == 0 {
             to.y = from.y;
         }
-        let wire = Wire { from, to };
+        let wire = Wire {
+            sheet: Id::nil(),
+            from,
+            to,
+        };
         let mut found: Vec<usize> = index
             .on(&wire)
             .map(|(at, i)| {
@@ -73,16 +77,25 @@ fn what_touches_is_joined_like_trying_all_pairs() {
                 1 => to.y = from.y,
                 _ => {}
             }
-            wires.push(Wire { from, to });
+            wires.push(Wire {
+                sheet: Id::nil(),
+                from,
+                to,
+            });
         }
         let points: Vec<Point> = (0..20).map(|_| point()).collect();
 
         let mut groups = Groups::new(40);
-        groups.join_touching(&wires, points.iter().copied().zip(20..));
+        let numbered: Vec<(usize, Wire)> = wires.iter().copied().enumerate().collect();
+        groups.join_touching(&numbered, points.iter().copied().zip(20..));
 
         // A point is a wire without a length.
         let all: Vec<Wire> = (wires.iter().copied())
-            .chain(points.iter().map(|&at| Wire { from: at, to: at }))
+            .chain(points.iter().map(|&at| Wire {
+                sheet: Id::nil(),
+                from: at,
+                to: at,
+            }))
             .collect();
         let mut wanted = Groups::new(40);
         for (a, wire) in all.iter().enumerate() {

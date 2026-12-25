@@ -1,20 +1,28 @@
 //! A design being edited.
 
 mod add;
+mod blocks;
+mod buses;
 mod clipboard;
 mod properties;
+mod sheets;
 mod transform;
+mod variants;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use nova_core::{
-    Command, CommandError, Footprint, History, Id, Object, Point, Project, SymbolLibrary,
+    Alike, Command, CommandError, Footprint, History, Id, Module, Object, Place, PlacedSymbol,
+    Point, Project, Schematic, Size, SymbolLibrary, nets, number_copies, whole,
 };
 
+use crate::draw::draw_page;
 use crate::pick::Index;
-use crate::{Drawing, Highlight, Tool, draw};
+use crate::{Drawing, Highlight, Tool};
 
 pub(crate) use add::path;
+pub use blocks::PinStep;
+pub(crate) use blocks::rectangle;
 
 /// The grid that pins, wires and labels are on, `1.27mm`.
 pub const GRID: i64 = 1_270_000;
@@ -31,6 +39,24 @@ pub enum EditError {
     /// A label or reference was given no name.
     #[error("the name must not be empty")]
     EmptyName,
+    /// Another sheet has the name.
+    #[error("another sheet is called {0:?}")]
+    SheetName(String),
+    /// The first sheet was to be deleted.
+    #[error("the first sheet cannot be deleted")]
+    FirstSheet,
+    /// The sheet of a block was to be deleted.
+    #[error("the block {0:?} shows this sheet")]
+    InBlock(String),
+    /// A block was to show a sheet that it is on itself.
+    #[error("a sheet cannot be inside itself")]
+    Endless,
+    /// Another block on the sheet has the name.
+    #[error("another block is called {0:?}")]
+    BlockName(String),
+    /// Another variant has the name.
+    #[error("another variant is called {0:?}")]
+    VariantName(String),
     /// The object to change is not there.
     #[error("there is no such object")]
     Missing,
@@ -39,12 +65,26 @@ pub enum EditError {
     Command(#[from] CommandError),
 }
 
-/// A design with what editing it needs: the selection, the clipboard, the tool
-/// in hand and the history of named steps.
+/// A design with what editing it needs: the sheet that is shown, the
+/// selection on it, the clipboard, the tool in hand and the history of named
+/// steps.
+///
+/// A sheet that blocks show is at several places in the design. What is on it
+/// has one [`Id`] here, but [another one](Editor::whole_id) for each place in
+/// nets, on the board and in what a check finds.
 #[derive(Debug)]
 pub struct Editor {
     project: Project,
     history: History,
+    /// The sheet that is shown, and the blocks that lead to it.
+    place: Place,
+    /// All of them with their titles.
+    places: Vec<(Place, String)>,
+    /// The name of the variant that is shown and changed, or `None` for the
+    /// design itself.
+    variant: Option<String>,
+    /// What is on the shown sheet, as the variant has it.
+    pub(crate) page: Schematic,
     selection: BTreeSet<Id>,
     clipboard: Vec<Object>,
     pub(crate) tool: Tool,
@@ -64,11 +104,17 @@ impl Editor {
     pub fn new(project: Project) -> Self {
         let mut history = History::default();
         history.mark_saved();
-        let drawing = draw(&project);
-        let index = Index::new(&project, &drawing);
+        let place = Place::default();
+        let page = project.schematic.page_at(&place);
+        let drawing = draw_page(&project.libraries, &page, &project.schematic.sheets);
+        let index = Index::new(&project.libraries, &page, &drawing);
         Editor {
+            place,
+            places: nova_core::places(&project.schematic),
             project,
             history,
+            variant: None,
+            page,
             selection: BTreeSet::new(),
             clipboard: Vec::new(),
             tool: Tool::Select,
@@ -85,7 +131,7 @@ impl Editor {
         &self.project
     }
 
-    /// The design as it is drawn now.
+    /// The shown sheet as it is drawn now.
     pub fn drawing(&self) -> &Drawing {
         &self.drawing
     }
@@ -126,6 +172,17 @@ impl Editor {
         self.changed();
     }
 
+    /// Uses a module in the place of the one of its name, or beside the others.
+    /// This is not a step either.
+    pub fn set_library_module(&mut self, module: Module) {
+        let modules = &mut self.project.libraries.modules.modules;
+        match modules.iter_mut().find(|known| known.name == module.name) {
+            Some(known) => *known = module,
+            None => modules.push(module),
+        }
+        self.changed();
+    }
+
     /// Uses a footprint in the place of the one of its name, or beside the
     /// others. This is not a step either.
     pub fn set_library_footprint(&mut self, footprint: Footprint) {
@@ -145,34 +202,63 @@ impl Editor {
         &self.selection
     }
 
-    /// Selects these objects and no others. IDs of nothing are left out.
+    /// Selects these objects and no others. IDs of nothing, and of what is on
+    /// another sheet than the shown one, are left out. [`Editor::show`] goes
+    /// to their sheet.
     pub fn select(&mut self, ids: impl IntoIterator<Item = Id>) {
-        self.selection = ids
-            .into_iter()
-            .filter(|id| self.object(*id).is_some())
-            .collect();
+        self.selection = ids.into_iter().filter(|id| self.is_shown(*id)).collect();
         self.pivot = None;
     }
 
-    /// Selects everything on the sheet.
+    /// Whether an object is on the sheet that is shown.
+    fn is_shown(&self, id: Id) -> bool {
+        let sheet = self.object(id).and_then(|object| object.sheet());
+        sheet == Some(self.place.sheet)
+    }
+
+    /// Selects everything on the shown sheet.
     pub fn select_all(&mut self) {
-        let schematic = &self.project.schematic;
-        let ids: Vec<Id> = (schematic.symbols.keys())
-            .chain(schematic.wires.keys())
-            .chain(schematic.labels.keys())
-            .chain(schematic.no_connects.keys())
-            .copied()
-            .collect();
+        let ids: Vec<Id> = self.page.ids().collect();
         self.select(ids);
     }
 
-    /// A copy of the object on the schematic with this ID.
-    pub fn object(&self, id: Id) -> Option<Object> {
+    /// Selects everything on the shown sheet that has the same value, footprint
+    /// or net as something that is selected.
+    pub fn select_alike(&mut self, how: Alike) {
         let schematic = &self.project.schematic;
-        (schematic.symbols.get(&id).cloned().map(Object::Symbol))
-            .or_else(|| schematic.wires.get(&id).copied().map(Object::Wire))
-            .or_else(|| schematic.labels.get(&id).cloned().map(Object::Label))
-            .or_else(|| (schematic.no_connects.get(&id).copied()).map(Object::NoConnect))
+        let mut alike = self.selection.clone();
+        if how == Alike::Net {
+            let ids = self.page.ids().map(|id| (self.whole_id(id), id));
+            let own: HashMap<Id, Id> = ids.collect();
+            for net in nets(&self.project) {
+                let lines = net.wires.iter().chain(&net.labels);
+                let lines = lines.filter_map(|id| own.get(id).copied());
+                if lines.clone().any(|id| self.selection.contains(&id)) {
+                    alike.extend(lines);
+                }
+            }
+            return self.select(alike);
+        }
+        let of = |symbol: &PlacedSymbol| match how {
+            Alike::Footprint => symbol.footprint.clone(),
+            _ => {
+                let value = symbol.value_in(self.variant());
+                Some(value.to_string()).filter(|value| !value.is_empty())
+            }
+        };
+        let selected = self.selection.iter();
+        let selected = selected.filter_map(|id| of(schematic.symbols.get(id)?));
+        let meant: BTreeSet<String> = selected.collect();
+        let symbols = schematic.symbols.iter();
+        let same = symbols.filter(|(_, symbol)| of(symbol).is_some_and(|it| meant.contains(&it)));
+        alike.extend(same.map(|(id, _)| id));
+        self.select(alike);
+    }
+
+    /// A copy of the object on the schematic with this ID. A symbol has the
+    /// reference that is its own, which [`Editor::page`] shows for the place.
+    pub fn object(&self, id: Id) -> Option<Object> {
+        object_of(&self.project.schematic, id)
     }
 
     fn selected(&self) -> Vec<(Id, Object)> {
@@ -184,13 +270,35 @@ impl Editor {
     /// Draws the design again and forgets what is no longer there.
     fn changed(&mut self) {
         self.revision += 1;
-        self.drawing = draw(&self.project);
-        self.index = Index::new(&self.project, &self.drawing);
+        self.draw();
         let mut selection = std::mem::take(&mut self.selection);
-        selection.retain(|id| self.object(*id).is_some());
+        selection.retain(|id| self.is_shown(*id));
         self.selection = selection;
         self.pivot = None;
         self.follow_highlight();
+    }
+
+    /// Draws the shown sheet, or if that place is gone, the same sheet at
+    /// another one, the one it was in, or the first one.
+    fn draw(&mut self) {
+        let schematic = &self.project.schematic;
+        self.places = nova_core::places(schematic);
+        let mut places = self.places.iter().map(|(place, _)| place);
+        if !places.any(|place| *place == self.place) {
+            let places = self.places.iter().map(|(place, _)| place);
+            let same = places.clone().find(|place| place.sheet == self.place.sheet);
+            let around = places.filter(|place| self.place.path.starts_with(&place.path));
+            let around = around.max_by_key(|place| place.path.len());
+            let found = same.or(around).cloned();
+            self.place = found.unwrap_or_default();
+        }
+        let variants = &schematic.variants;
+        self.variant = (self.variant.take())
+            .filter(|name| variants.iter().any(|variant| variant.name == *name));
+        let built = schematic.in_variant(self.variant.as_deref());
+        self.page = built.page_at(&self.place);
+        self.drawing = draw_page(&self.project.libraries, &self.page, &schematic.sheets);
+        self.index = Index::new(&self.project.libraries, &self.page, &self.drawing);
     }
 
     /// Makes one step of commands, which can be for the board of the design
@@ -211,35 +319,77 @@ impl Editor {
         Ok(())
     }
 
+    /// Makes one step that adds or moves something, in which the symbols of a
+    /// sheet that is used several times are numbered for each time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::Endless`] if a sheet would be inside itself, and
+    /// [`EditError::Command`] if one of the commands does not fit.
+    fn execute_numbered(
+        &mut self,
+        name: impl Into<String>,
+        mut commands: Vec<Command>,
+    ) -> Result<(), EditError> {
+        let before = &self.project.schematic;
+        let has_block = commands.iter().any(|command| {
+            matches!(
+                command,
+                Command::Add(_, Object::Block(_)) | Command::Replace(_, Object::Block(_))
+            )
+        });
+        if has_block || !before.blocks.is_empty() {
+            let mut after = Project {
+                schematic: before.clone(),
+                ..Project::default()
+            };
+            for command in &commands {
+                command.apply(&mut after)?;
+            }
+            let endless = |schematic: &Schematic| whole(schematic).endless.len();
+            if has_block && endless(&after.schematic) > endless(before) {
+                return Err(EditError::Endless);
+            }
+            commands.extend(number_copies(&after, before));
+        }
+        self.execute(name, commands)
+    }
+
     /// Such as `Move R1` or `Delete 3 objects`.
     fn step_name(&self, verb: &str) -> String {
         match self.selected().as_slice() {
-            [(_, Object::Symbol(symbol))] => format!("{verb} {}", symbol.reference),
+            [(id, Object::Symbol(symbol))] => {
+                let shown = self.page.symbols.get(id).unwrap_or(symbol);
+                format!("{verb} {}", shown.reference)
+            }
+            [(_, Object::Block(block))] => format!("{verb} block {}", self.block_title(block)),
+            [(_, Object::Bus(_))] => format!("{verb} bus"),
             [(_, Object::Wire(_))] => format!("{verb} wire"),
             [(_, Object::Label(label))] => format!("{verb} label {}", label.name),
             [(_, Object::NoConnect(_))] => format!("{verb} no-connect mark"),
+            [(_, Object::Sketch(sketch))] => format!("{verb} {}", sketch.ink.shape.name()),
             selected => format!("{verb} {} objects", selected.len()),
         }
     }
 
-    fn references(&self) -> impl Iterator<Item = &str> {
-        let symbols = self.project.schematic.symbols.values();
-        symbols.map(|symbol| symbol.reference.as_str())
+    /// The references of all parts, with those that only blocks know.
+    fn references(&self) -> Vec<String> {
+        let whole = whole(&self.project.schematic);
+        let symbols = whole.schematic.symbols.values();
+        symbols.map(|symbol| symbol.reference.clone()).collect()
     }
 
     /// Takes back the last step. Returns whether there was one.
     pub fn undo(&mut self) -> bool {
         // What takes back a step just taken always applies.
-        let done = self.history.undo(&mut self.project).unwrap_or(false);
-        self.changed();
-        done
+        self.travel(|history, project| history.undo(project))
+            .unwrap_or(false)
     }
 
     /// Takes a step that was taken back. Returns whether there was one.
     pub fn redo(&mut self) -> bool {
-        let done = self.history.redo(&mut self.project).unwrap_or(false);
-        self.changed();
-        done
+        self.travel(|history, project| history.redo(project))
+            .unwrap_or(false)
     }
 
     /// Goes to where `position` steps were taken, back or forth.
@@ -248,23 +398,80 @@ impl Editor {
     ///
     /// Returns [`EditError::Command`] if a step cannot be applied.
     pub fn go_to(&mut self, position: usize) -> Result<(), EditError> {
-        let result = self.history.go_to(&mut self.project, position);
-        self.changed();
-        Ok(result?)
+        self.travel(|history, project| history.go_to(project, position))?;
+        Ok(())
     }
+
+    /// Goes through the history, and to a sheet on which that changes
+    /// something, if it changes nothing on the shown one.
+    fn travel<T>(
+        &mut self,
+        go: impl FnOnce(&mut History, &mut Project) -> Result<T, CommandError>,
+    ) -> Result<T, CommandError> {
+        let before = self.project.schematic.clone();
+        let result = go(&mut self.history, &mut self.project);
+        let schematic = &self.project.schematic;
+        let changed = schematic.sheets_changed(&before);
+        if !changed.contains(&self.place.sheet) {
+            let places = nova_core::places(schematic);
+            let mut places = places.into_iter().map(|(place, _)| place);
+            if let Some(place) = places.find(|place| changed.contains(&place.sheet)) {
+                self.leave_sheet();
+                self.place = place;
+            }
+        }
+        self.changed();
+        result
+    }
+}
+
+/// A copy of the object of a schematic with this ID.
+pub(crate) fn object_of(schematic: &Schematic, id: Id) -> Option<Object> {
+    (schematic.symbols.get(&id).cloned().map(Object::Symbol))
+        .or_else(|| schematic.wires.get(&id).copied().map(Object::Wire))
+        .or_else(|| schematic.buses.get(&id).copied().map(Object::Bus))
+        .or_else(|| schematic.labels.get(&id).cloned().map(Object::Label))
+        .or_else(|| (schematic.no_connects.get(&id).copied()).map(Object::NoConnect))
+        .or_else(|| schematic.blocks.get(&id).cloned().map(Object::Block))
+        .or_else(|| schematic.sketches.get(&id).cloned().map(Object::Sketch))
 }
 
 /// The object with its points moved.
 fn map_points(mut object: Object, point: &dyn Fn(Point) -> Point) -> Object {
     match &mut object {
         Object::Symbol(symbol) => symbol.at = point(symbol.at),
-        Object::Wire(wire) => {
+        Object::Wire(wire) | Object::Bus(wire) => {
             wire.from = point(wire.from);
             wire.to = point(wire.to);
         }
+        Object::Block(block) => {
+            // Its corners can change places.
+            let (one, two) = (point(block.at), point(block.end()));
+            let least = |a: i64, b: i64| (a.min(b), a.max(b).saturating_sub(a.min(b)));
+            let ((x, width), (y, height)) = (least(one.x, two.x), least(one.y, two.y));
+            block.at = Point { x, y };
+            block.size = Size { width, height };
+            for pin in &mut block.pins {
+                pin.at = point(pin.at);
+            }
+        }
         Object::Label(label) => label.at = point(label.at),
         Object::NoConnect(mark) => mark.at = point(mark.at),
+        Object::Sketch(sketch) => sketch.ink.shape = sketch.ink.shape.map(point),
         _ => {}
     }
     object
+}
+
+/// The points that an object of a schematic is given by.
+fn points_of(object: &Object) -> Vec<Point> {
+    match object {
+        Object::Symbol(symbol) => vec![symbol.at],
+        Object::Wire(wire) | Object::Bus(wire) => vec![wire.from, wire.to],
+        Object::Block(block) => vec![block.at, block.end()],
+        Object::Label(label) => vec![label.at],
+        Object::NoConnect(mark) => vec![mark.at],
+        Object::Sketch(sketch) => sketch.ink.shape.points(),
+        _ => Vec::new(),
+    }
 }

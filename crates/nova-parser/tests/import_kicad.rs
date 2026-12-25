@@ -3,11 +3,13 @@ use std::fs;
 use std::path::PathBuf;
 
 use nova_core::{
-    Align, Barred, Caption, Contour, InkShape, Joint, LabelKind, LandKind, LandShape, Layer,
-    Limits, Net, NetClass, Part, Plane, Point, Shape, Side, Size, Sizes, Text, Via, check_design,
-    erc, is_inside, nets,
+    Align, Barred, Caption, Contour, Dimension, Drawing, FIRST_SHEET, Ink, InkShape, Joint,
+    Keepout, LabelKind, LandKind, LandShape, Layer, Limits, Making, Measure, Net, NetClass, Part,
+    Plane, Point, Schematic, Shape, Side, Size, Sizes, Teardrops, Text, Via, check_design, erc,
+    id_in, is_inside, nets, whole,
 };
 use nova_parser::import::{ImportedDesign, import_design, save_design};
+use nova_parser::parser::pcb_parser::serialize_pcb;
 use nova_parser::parser::project::open_project;
 use uuid::Uuid;
 
@@ -99,7 +101,8 @@ fn mm(x: f64, y: f64) -> Point {
 
 /// The pins of each net with more than one, or with a name, such as `R1.2`.
 fn connections(design: &ImportedDesign) -> BTreeMap<String, Vec<String>> {
-    let symbols = &design.project.schematic.symbols;
+    let whole = whole(&design.project.schematic);
+    let symbols = &whole.schematic.symbols;
     let pins = |net: &Net| -> Vec<String> {
         (net.pins.iter())
             .map(|pin| format!("{}.{}", symbols[&pin.symbol].reference, pin.number))
@@ -156,14 +159,139 @@ fn takes_over_a_sheet() {
     let ground = schematic.labels.values().find(|label| label.name == "GND");
     assert_eq!(ground.unwrap().kind, LabelKind::Ground);
     assert_eq!(schematic.no_connects.len(), 1);
+    assert_eq!(schematic.sketches.len(), 1);
+}
+
+/// What is drawn on the sheet with these items.
+fn sketched(items: &str) -> (Vec<Ink>, Vec<String>) {
+    let dir = TempDir::new();
+    dir.write("a.kicad_sch", &sheet(items));
+    let design = dir.import("a.kicad_sch");
+    let sketches = design.project.schematic.sketches.into_values();
+    (sketches.map(|sketch| sketch.ink).collect(), design.notes)
+}
+
+fn written(items: &str) -> Text {
+    let (inks, _) = sketched(items);
+    let texts = inks.into_iter().filter_map(|ink| match ink.shape {
+        InkShape::Text(text) => Some(text),
+        _ => None,
+    });
+    let texts: Vec<Text> = texts.collect();
+    let [text] = &texts[..] else {
+        panic!("{texts:?}");
+    };
+    text.clone()
+}
+
+#[test]
+fn takes_over_what_is_drawn_on_a_sheet() {
+    let stroke = "(stroke (width 0.3) (type dash)) (fill (type none))";
+    let plain = "(stroke (width 0) (type default)) (fill (type none))";
+    let items = [
+        format!("(polyline (pts (xy 0 0) (xy 10 0) (xy 10 5)) {stroke} (uuid \"b\"))"),
+        format!("(rectangle (start 20 0) (end 30 5) {plain})"),
+        format!("(circle (center 40 5) (radius 2) {plain})"),
+        format!("(arc (start 50 0) (mid 52 1) (end 54 0) {plain})"),
+        "(polyline (pts (xy 60 0) (xy 62 0) (xy 62 2) (xy 60 0)) (stroke (width 0)) \
+         (fill (type outline)))"
+            .to_string(),
+        "(image (at 0 0))".to_string(),
+    ];
+    let (inks, notes) = sketched(&items.concat());
+    assert_eq!(inks.len(), 6, "{inks:?}");
+    let has = |shape: InkShape, width: i64| {
+        let ink = Ink { shape, width };
+        assert!(inks.contains(&ink), "{ink:?} is not in {inks:?}");
+    };
+    let line = |from, to| InkShape::Line { from, to };
+    has(line(mm(0.0, 0.0), mm(10.0, 0.0)), 300_000);
+    has(line(mm(10.0, 0.0), mm(10.0, 5.0)), 300_000);
+    // One without a width is as wide as other lines.
+    let polygon = |contour, filled| InkShape::Polygon { contour, filled };
+    let around = Contour::rectangle(mm(20.0, 0.0), mm(30.0, 5.0));
+    has(polygon(around, false), 0);
+    let circle = InkShape::Circle {
+        at: mm(40.0, 5.0),
+        radius: 2_000_000,
+        filled: false,
+    };
+    has(circle, 0);
+    let arc = InkShape::Arc {
+        from: mm(50.0, 0.0),
+        over: mm(52.0, 1.0),
+        to: mm(54.0, 0.0),
+    };
+    has(arc, 0);
+    let corners = [mm(60.0, 0.0), mm(62.0, 0.0), mm(62.0, 2.0)];
+    has(polygon(Contour::polygon(corners), true), 0);
+    let notes = notes.join("\n");
+    assert!(notes.contains("left out 1 picture"), "{notes}");
+}
+
+#[test]
+fn texts_of_a_sheet_are_where_they_were() {
+    let text = |at: &str, justify: &str| {
+        written(&format!(
+            "(text \"one\\ntwo\" (at {at}) (effects (font (size 1.4 1.4)) {justify}))"
+        ))
+    };
+    // Its letters stand on the point, the last line lowest: a line is 2.4 high.
+    let bottom = text("10 20 0", "(justify left bottom)");
+    assert_eq!(bottom.text, "one\ntwo");
+    assert_eq!((bottom.align, bottom.size), (Align::Left, 1_400_000));
+    assert_eq!(bottom.at, mm(10.0, 20.0 - 0.7 - 2.4));
+    assert_eq!(text("10 20 0", "").at, mm(10.0, 20.0 - 1.2));
+    let top = text("10 20 0", "(justify right top)");
+    assert_eq!((top.at, top.align), (mm(10.0, 20.7), Align::Right));
+    // One that leads up has its lines beside each other.
+    let up = text("10 20 90", "(justify left top)");
+    assert_eq!((up.at, up.turn), (mm(10.7, 20.0), 90_000));
+    // None is upside down: only the side changes, which the file says as well.
+    let back = text("10 20 180", "(justify right)");
+    assert_eq!((back.turn, back.align), (0, Align::Right));
+    assert_eq!(text("10 20 270", "").turn, 90_000);
+}
+
+#[test]
+fn a_text_in_a_box_has_the_box_around_it() {
+    let effects = "(effects (font (size 1 1)) (justify left top))";
+    let framed =
+        "(at 10 10 0) (size 20 8) (margins 1 2 1 1) (stroke (width 0.2)) (fill (type none))";
+    let (inks, _) = sketched(&format!("(text_box \"hello\" {framed} {effects})"));
+    let around = InkShape::Polygon {
+        contour: Contour::rectangle(mm(10.0, 10.0), mm(30.0, 18.0)),
+        filled: false,
+    };
     assert!(
-        design
-            .notes
-            .iter()
-            .any(|note| note.contains("left out 1 text")),
-        "{:?}",
-        design.notes
+        inks.iter()
+            .any(|ink| (&ink.shape, ink.width) == (&around, 200_000))
     );
+    let text = written(&format!("(text_box \"hello\" {framed} {effects})"));
+    assert_eq!((text.at, text.align), (mm(11.0, 12.5), Align::Left));
+    // What does not fit in a line goes on in the next one.
+    let long = "word ".repeat(20);
+    let text = written(&format!("(text_box \"{long}\" {framed} {effects})"));
+    let lines: Vec<&str> = text.text.lines().collect();
+    assert!(
+        lines.len() > 3 && lines.iter().all(|line| line.len() < 40),
+        "{lines:?}"
+    );
+    // In the middle, and upward along the left side.
+    let turned = framed.replace("(at 10 10 0)", "(at 10 10 90)");
+    let text = written(&format!(
+        "(text_box \"up\" {turned} (effects (font (size 1 1)) (justify top)))"
+    ));
+    assert_eq!((text.turn, text.align), (90_000, Align::Middle));
+    assert_eq!(text.at, mm(12.5, 14.0));
+    // A table is as many boxes.
+    let cell = |x: i32| format!("(table_cell \"c{x}\" (at {x} 0 0) (size 5 5) {effects})");
+    let (inks, _) = sketched(&format!(
+        "(table (column_count 2) (cells {} {}))",
+        cell(0),
+        cell(5)
+    ));
+    assert_eq!(inks.len(), 4);
 }
 
 #[test]
@@ -254,19 +382,38 @@ fn sub_sheet(name: &str, file: &str, id: u128, pin: &str, at: &str) -> String {
     )
 }
 
+/// What a symbol is called for each use of its sheet, on the way there.
+fn instances(uses: &[(u128, &str, u32)]) -> String {
+    let paths = uses.iter().map(|(sheet, reference, unit)| {
+        let root = Uuid::from_u128(1);
+        let sheet = Uuid::from_u128(*sheet);
+        format!("(path \"/{root}/{sheet}\" (reference \"{reference}\") (unit {unit}))")
+    });
+    let paths: String = paths.collect();
+    format!("(instances (project \"a\" {paths}))")
+}
+
+/// Labels with their sheets, by name.
+fn labels(schematic: &Schematic) -> Vec<(&str, &str, LabelKind)> {
+    let mut labels: Vec<_> = (schematic.labels.values())
+        .map(|label| {
+            let sheet = schematic.sheet(label.sheet).unwrap();
+            (sheet.name.as_str(), label.name.as_str(), label.kind)
+        })
+        .collect();
+    labels.sort_by_key(|(sheet, name, kind)| (*sheet, *name, format!("{kind:?}")));
+    labels
+}
+
 #[test]
-fn a_sheet_that_is_used_twice_is_there_twice() {
+fn a_sheet_that_is_used_twice_has_two_blocks() {
     let dir = TempDir::new();
-    let (root, left, right) = (1, 21, 22);
-    let path = |id: u128| format!("/{}/{}", Uuid::from_u128(root), Uuid::from_u128(id));
-    let instances = format!(
-        "(instances (project \"a\" (path \"{}\" (reference \"R1\") (unit 1)) \
-         (path \"{}\" (reference \"R2\") (unit 1))))",
-        path(left),
-        path(right)
-    );
+    let (left, right) = (21, 22);
+    let uses = instances(&[(left, "R1", 1), (right, "R2", 1)]);
+    let resistor = symbol("Device:R", "R1", "", "50.8 50.8 0", &uses);
+    let id = resistor.split("(uuid \"").nth(1).unwrap()[..36].to_string();
     let child = [
-        symbol("Device:R", "R1", "", "50.8 50.8 0", &instances),
+        resistor,
         "(hierarchical_label \"IN\" (shape input) (at 50.8 46.99 90))".into(),
         "(label \"LOW\" (at 50.8 54.61 0))".into(),
         "(global_label \"ALL\" (shape input) (at 60 60 0))".into(),
@@ -281,11 +428,22 @@ fn a_sheet_that_is_used_twice_is_there_twice() {
         "(label \"SIGNAL\" (at 90 50 0))".into(),
     ];
     dir.write("a.kicad_sch", &sheet(&main.concat()));
+    let board = |sheet: u128, reference: &str| {
+        let sheet = Uuid::from_u128(sheet);
+        format!(
+            "(footprint \"a:A\" (at 0 0) (layer \"F.Cu\") (path \"/{sheet}/{id}\")
+             (property \"Reference\" \"{reference}\" (at 0 0)))"
+        )
+    };
+    let parts = [board(left, "X"), board(right, "R2")].concat();
+    dir.write(
+        "a.kicad_pcb",
+        &format!("(kicad_pcb (version 20240108) {parts})"),
+    );
     let design = dir.import("a.kicad_sch");
     expect(
         &design,
         &[
-            // The names of a port and of the net it is on are one.
             ("SIGNAL", &["R1.1", "R9.2"]),
             ("Right/IN", &["R2.1"]),
             // The same label on two sheets is two nets.
@@ -295,10 +453,206 @@ fn a_sheet_that_is_used_twice_is_there_twice() {
             ("ALL", &["J?.1", "J?.1"]),
         ],
     );
-    let conflicts: Vec<_> = (erc(&design.project).into_iter())
-        .filter(|finding| finding.message.contains("also named"))
+
+    let schematic = &design.project.schematic;
+    let sheets: Vec<(&str, &str)> = (schematic.sheets.iter())
+        .map(|sheet| (sheet.name.as_str(), sheet.file.as_str()))
         .collect();
-    assert_eq!(conflicts, []);
+    assert_eq!(sheets, [("", ""), ("child", "sheets/child.nva_sch")]);
+    use LabelKind::{Global, Port, Signal};
+    assert_eq!(
+        labels(schematic),
+        [
+            ("", "SIGNAL", Signal),
+            ("child", "ALL", Global),
+            ("child", "IN", Port),
+            ("child", "LOW", Signal),
+        ]
+    );
+    let resistor = |reference: &str| {
+        let symbols = schematic.symbols.iter();
+        let mut symbols = symbols.filter(|(_, symbol)| symbol.reference == reference);
+        symbols.next().map(|(id, symbol)| (*id, symbol.at))
+    };
+    let (inside, at) = resistor("R1").unwrap();
+    assert_eq!((at, resistor("R2")), (mm(50.8, 50.8), None));
+    let blocks: Vec<_> = (schematic.blocks.values())
+        .map(|block| {
+            let pins = block.pins.iter().map(|pin| (pin.name.as_str(), pin.at));
+            let references = block.references.iter();
+            let references = references.map(|(path, name)| (path.clone(), name.as_str()));
+            (
+                block.name.as_str(),
+                block.at,
+                block.size,
+                pins.collect::<Vec<_>>(),
+                references.collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    let (one, two) = (mm(100.0, 50.0), mm(100.0, 100.0));
+    assert!(
+        schematic
+            .blocks
+            .values()
+            .all(|block| block.file == "sheets/child.nva_sch")
+    );
+    assert_eq!(
+        blocks,
+        [
+            ("Left", one, size(20.0, 20.0), vec![("IN", one)], vec![]),
+            (
+                "Right",
+                two,
+                size(20.0, 20.0),
+                vec![("IN", two)],
+                vec![(vec![inside], "R2")]
+            ),
+        ]
+    );
+    // The parts on the board belong to the symbol in one of the blocks.
+    let whole = whole(schematic);
+    let mut linked: Vec<_> = (design.project.board.parts.values())
+        .map(|part| {
+            let symbol = &whole.schematic.symbols[&part.symbol.unwrap()];
+            (part.reference.as_str(), symbol.reference.as_str())
+        })
+        .collect();
+    linked.sort_unstable();
+    assert_eq!(linked, [("R2", "R2"), ("X", "R1")]);
+}
+
+#[test]
+fn a_sheet_with_other_units_for_each_use_is_there_for_each() {
+    let dir = TempDir::new();
+    let uses = instances(&[(21, "U1", 1), (22, "U1", 2)]);
+    let child = [
+        symbol("Mine:Dual", "U1", "LM", "50.8 50.8 0", &uses),
+        "(hierarchical_label \"IN\" (shape input) (at 45.72 50.8 90))".into(),
+        "(label \"OUT\" (at 55.88 50.8 0))".into(),
+        "(global_label \"ALL\" (shape input) (at 60 60 0))".into(),
+        symbol("Mine:Corner", "J?", "", "57.46 65.08 0", ""),
+    ];
+    dir.write("child.kicad_sch", &sheet(&child.concat()));
+    let main = [
+        sub_sheet("Left", "child.kicad_sch", 21, "IN", "100 50"),
+        sub_sheet("Right", "child.kicad_sch", 22, "IN", "100 100"),
+        symbol("Device:R", "R9", "", "80 46.19 0", ""),
+        wire("80 50", "100 50"),
+        "(label \"SIGNAL\" (at 90 50 0))".into(),
+    ];
+    dir.write("a.kicad_sch", &sheet(&main.concat()));
+    let design = dir.import("a.kicad_sch");
+    let found = connections(&design);
+    for (name, pins) in [
+        ("SIGNAL", ["R9.2", "U1.1"].as_slice()),
+        ("Left/OUT", &["U1.2"]),
+        ("U1.3", &["U1.3"]),
+        ("Right/OUT", &["U1.4"]),
+        ("ALL", &["J?.1", "J?.1"]),
+    ] {
+        assert_eq!(
+            found.get(name).map_or(&[][..], Vec::as_slice),
+            pins,
+            "{name}: {found:?}"
+        );
+    }
+    let schematic = &design.project.schematic;
+    let sheets: Vec<&str> = (schematic.sheets.iter())
+        .map(|sheet| sheet.file.as_str())
+        .collect();
+    assert_eq!(sheets, ["", "sheets/Left.nva_sch", "sheets/Right.nva_sch"]);
+    assert!(schematic.blocks.is_empty());
+    let dual = (schematic.symbols.values()).filter(|symbol| symbol.reference == "U1");
+    assert_eq!(dual.count(), 1);
+    let notes = design.notes.join("\n");
+    assert!(notes.contains("each use of a sheet"), "{notes}");
+}
+
+#[test]
+fn a_flag_for_power_stays_where_its_net_is_one() {
+    let dir = TempDir::new();
+    let flag = |at: &str| symbol("power:PWR_FLAG", "#FLG1", "PWR_FLAG", at, "");
+    let child = [
+        flag("10 10 0"),
+        "(global_label \"VCC\" (shape input) (at 10 10 0))".into(),
+        flag("20 10 0"),
+        "(label \"OWN\" (at 20 10 0))".into(),
+    ];
+    dir.write("child.kicad_sch", &sheet(&child.concat()));
+    let main = [
+        sub_sheet("Left", "child.kicad_sch", 21, "", "100 50"),
+        sub_sheet("Right", "child.kicad_sch", 22, "", "100 100"),
+        flag("30 10 0"),
+        "(label \"VIN\" (at 30 10 0))".into(),
+    ];
+    let main = main
+        .concat()
+        .replace("(pin \"\" input (at 100 50 180))", "");
+    let main = main.replace("(pin \"\" input (at 100 100 180))", "");
+    dir.write("a.kicad_sch", &sheet(&main));
+    let design = dir.import("a.kicad_sch");
+    use LabelKind::{Global, Power, Signal};
+    assert_eq!(
+        labels(&design.project.schematic),
+        [
+            ("", "VIN", Power),
+            ("", "VIN", Signal),
+            ("child", "OWN", Signal),
+            ("child", "VCC", Global),
+            ("child", "VCC", Power),
+        ]
+    );
+    let notes = design.notes.join("\n");
+    assert!(notes.contains("left out 1 power flag"), "{notes}");
+}
+
+#[test]
+fn the_units_of_a_part_come_together_on_one_sheet() {
+    let dir = TempDir::new();
+    let child = [
+        symbol("Mine:Dual", "U1", "LM", "101.6 76.2 180", "(unit 2)"),
+        wire("106.68 76.2", "120 76.2"),
+        "(label \"HERE\" (at 120 76.2 0))".to_string(),
+    ];
+    dir.write("child.kicad_sch", &sheet(&child.concat()));
+    let main = [
+        symbol("Mine:Dual", "U1", "LM", "50.8 50.8 0", "(unit 1)"),
+        wire("55.88 50.8", "106.68 50.8"),
+        sub_sheet("Sub", "child.kicad_sch", 21, "IN", "150 50"),
+    ];
+    dir.write("a.kicad_sch", &sheet(&main.concat()));
+    let design = dir.import("a.kicad_sch");
+    let schematic = &design.project.schematic;
+    assert_eq!(schematic.blocks.len(), 1);
+    let symbols: Vec<_> = schematic.symbols.values().collect();
+    assert_eq!(symbols.len(), 1);
+    assert_eq!(
+        (symbols[0].sheet, symbols[0].at),
+        (FIRST_SHEET, mm(50.8, 50.8))
+    );
+    let found = connections(&design);
+    // Where the unit was, its pins are named.
+    let pins = ["U1.3".to_string()];
+    let here = found.values().filter(|net| net[..] == pins).count();
+    assert_eq!(here, 1, "{found:?}");
+    let labels: Vec<_> = schematic.labels.values().collect();
+    let named =
+        |name: &str, sheet| (labels.iter()).any(|label| label.name == name && label.sheet == sheet);
+    let sub = schematic.sheets[1].id;
+    assert!(
+        named("Sub/HERE", sub) && named("Sub/HERE", FIRST_SHEET),
+        "{labels:?}"
+    );
+    assert!(
+        named("U1.4", sub) && named("U1.4", FIRST_SHEET),
+        "{labels:?}"
+    );
+    assert!(
+        (design.notes.iter()).any(|note| note.contains("U1") && note.contains("one sheet")),
+        "{:?}",
+        design.notes
+    );
 }
 
 #[test]
@@ -320,14 +674,52 @@ fn buses_reach_other_sheets() {
         "(label \"DATA0\" (at 30 53.81 0))".into(),
     ];
     dir.write("a.kicad_sch", &sheet(&main.concat()));
+    let design = dir.import("a.kicad_sch");
     expect(
-        &dir.import("a.kicad_sch"),
+        &design,
         &[("DATA0", &["R2.2"]), ("DATA1", &["R1.1", "R2.1"])],
     );
+    let schematic = &design.project.schematic;
+    assert_eq!(schematic.buses.len(), 2);
+    let block = schematic.blocks.values().next().unwrap();
+    assert_eq!(block.pins[0].name, "D[0..1]");
+}
+
+#[test]
+fn wires_leave_a_bus_over_its_entries() {
+    let dir = TempDir::new();
+    let entry = |at: &str, size: &str| format!("(bus_entry (at {at}) (size {size}))");
+    let items = [
+        "(bus (pts (xy 10 10) (xy 10 80)))".to_string(),
+        "(bus (pts (xy 20 82) (xy 30 82)))".into(),
+        "(label \"D[0..1]\" (at 10 80 0))".into(),
+        // Two of them begin at one point of the bus.
+        entry("10 20", "2 2"),
+        entry("10 20", "-2 2"),
+        wire("12 22", "20 22"),
+        "(label \"D0\" (at 20 22 0))".into(),
+        wire("8 22", "0 22"),
+        "(label \"D1\" (at 0 22 0))".into(),
+        symbol("Device:R", "R1", "", "20 25.81 0", ""),
+        symbol("Device:R", "R2", "", "0 25.81 0", ""),
+        // From bus to bus.
+        "(bus (pts (xy 18 80) (xy 10 80)))".into(),
+        entry("18 80", "2 2"),
+        "(label \"D[0..1]\" (at 30 82 0))".into(),
+    ];
+    dir.write("a.kicad_sch", &sheet(&items.concat()));
+    let design = dir.import("a.kicad_sch");
+    expect(&design, &[("D0", &["R1.1"]), ("D1", &["R2.1"])]);
+    let schematic = &design.project.schematic;
+    assert_eq!((schematic.wires.len(), schematic.buses.len()), (4, 4));
+    let of_buses: Vec<_> = (erc(&design.project).into_iter())
+        .filter(|finding| finding.message.contains("bus"))
+        .collect();
+    assert_eq!(of_buses, []);
 }
 
 const BOARD: &str = r#"(kicad_pcb (version 20240108)
-  (footprint "Mine:TWO" (layer "F.Cu") (at 100 50 90)
+  (footprint "Mine:TWO" (locked yes) (layer "F.Cu") (at 100 50 90)
     (path "/00000000-0000-0000-0000-000000000021/00000000-0000-0000-0000-0000000000aa")
     (property "Reference" "R1" (at 0 0) (layer "F.SilkS"))
     (fp_line (start -1 1) (end 1 1) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
@@ -348,7 +740,7 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108)
     (pad "3" smd rect (at 3 0 45) (size 1 1) (layers "B.Cu"))
     (pad "4" smd custom (at 5 0 45) (size 0.5 0.5) (layers "F.Cu") (options (clearance outline) (anchor circle))
       (primitives (gr_poly (pts (xy 0 0) (xy 1 0) (xy 0 1)) (width 0) (fill yes)))))
-  (footprint "Mine:TWO" (layer "B.Cu") (at 120 50 90)
+  (footprint "Mine:TWO" locked (layer "B.Cu") (at 120 50 90)
     (fp_text reference "R2" (at 0 0) (layer "B.SilkS"))
     (fp_line (start -1 -1) (end 1 -1) (width 0.12) (layer "B.SilkS"))
     (fp_rect (start -2 1.5) (end 2 -1.5) (layer "B.CrtYd"))
@@ -445,6 +837,9 @@ fn takes_over_a_board() {
     let (front, back) = (part("R1"), part("R2"));
     assert_eq!((front.at, front.turn), (mm(100.0, 50.0), 90_000));
     assert_eq!((front.side, back.side), (Side::Top, Side::Bottom));
+    // Both ways to write it, and one that is not.
+    let locked = ["R1", "R2", "J1"].map(|reference| part(reference).locked);
+    assert_eq!(locked, [true, true, false]);
     // Both are the same footprint, seen from its own side.
     assert_eq!(front.footprint.as_deref(), Some("TWO"));
     assert_eq!(back.footprint, front.footprint);
@@ -481,7 +876,8 @@ fn takes_over_a_board() {
 
 const COPPER: &str = r#"(kicad_pcb (version 20240108)
   (layers (0 "F.Cu" signal) (1 "In1.Cu" signal) (2 "In2.Cu" power) (31 "B.Cu" signal) (36 "B.SilkS" user))
-  (setup (pad_to_mask_clearance 0.07))
+  (general (thickness 0.8))
+  (setup (pad_to_mask_clearance 0.07) (pad_to_paste_clearance -0.02) (tenting none))
   (net 0 "") (net 1 "GND") (net 2 "/A")
   (footprint "Mine:U" (layer "F.Cu") (at 10 10 90)
     (property "Reference" "U1" (at 0 -2 90) (layer "F.SilkS") (effects (font (size 0.9 0.8) (thickness 0.1))))
@@ -527,7 +923,7 @@ const RULES: &str = r#"{
     "min_copper_edge_clearance": 0.45}}},
   "net_settings": {
     "classes": [
-      {"name": "Default", "clearance": 0.2, "track_width": 0.22, "via_diameter": 0.65, "via_drill": 0.35},
+      {"name": "Default", "clearance": 0.2, "track_width": 0.22, "via_diameter": 0.65, "via_drill": 0.35, "diff_pair_width": 0.21, "diff_pair_gap": 0.18},
       {"name": "Slow", "track_width": 0.3, "priority": 5},
       {"name": "Power", "clearance": 0.25, "track_width": 0.8, "via_diameter": 0.9, "via_drill": 0.5, "priority": 1}],
     "netclass_patterns": [{"netclass": "Power", "pattern": "V*"}, {"netclass": "Gone", "pattern": "X"}],
@@ -535,6 +931,55 @@ const RULES: &str = r#"{
 
 fn corners(contour: &Contour) -> Vec<Point> {
     contour.corners.iter().map(|corner| corner.at).collect()
+}
+
+#[test]
+fn takes_over_whether_tracks_get_wider_at_pads() {
+    let import = |items: &str| {
+        let dir = TempDir::new();
+        let text = format!("(kicad_pcb (version 20240108) {items})");
+        let design = import_design(dir.write("a.kicad_pcb", &text)).unwrap();
+        assert!(design.project.board.zones.is_empty());
+        (design.project.board.rules.making.teardrops, design.notes)
+    };
+    let how = |is_on: &str| {
+        format!(
+            "(teardrops (best_length_ratio 0.6) (max_length 1) (best_width_ratio 0.8) \
+             (max_width 2) (filter_ratio 0.9) (enabled {is_on}))"
+        )
+    };
+    let via = |number: u8, is_on: &str| {
+        format!(
+            "(via (at {number} 0) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") {})",
+            how(is_on)
+        )
+    };
+    let pad = |is_on: &str| {
+        format!(
+            "(footprint \"X\" (layer \"F.Cu\") (at 5 5) \
+             (pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") {}))",
+            how(is_on)
+        )
+    };
+    let zone = "(zone (net 0) (net_name \"\") (layer \"F.Cu\") (attr (teardrop (type padvia))) \
+                (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))";
+    let (none, notes) = import(&(via(1, "no") + &pad("no")));
+    assert_eq!((none, notes.len()), (Teardrops::default(), 0));
+    let (on, notes) = import(&(via(1, "yes") + &pad("no") + zone));
+    let wanted = Teardrops {
+        pads: false,
+        vias: true,
+        length: 60,
+        width: 80,
+    };
+    assert_eq!((on, notes.len()), (wanted, 0));
+    // Nova has them at all vias or at none.
+    let (on, notes) = import(&(via(1, "yes") + &via(2, "no") + &pad("yes")));
+    assert_eq!((on.pads, on.vias), (true, true));
+    assert!(notes[0].contains("teardrops"), "{notes:?}");
+    // Older boards have only their copper.
+    let (on, notes) = import(zone);
+    assert_eq!((on.pads, on.vias, notes.len()), (true, true, 0));
 }
 
 #[test]
@@ -546,6 +991,13 @@ fn takes_over_the_copper_of_a_board() {
     let net = |name: &str| Some(name.to_string());
 
     assert_eq!((board.layers, board.rules.limits.mask), (4, 70_000));
+    let making = Making {
+        thickness: 800_000,
+        paste: 20_000,
+        open_vias: true,
+        ..Making::default()
+    };
+    assert_eq!(board.rules.making, making);
     let part = |reference: &str| {
         let mut parts = board.parts.values();
         parts.find(|part| part.reference == reference).unwrap()
@@ -658,7 +1110,9 @@ fn takes_over_what_is_drawn_on_a_board() {
     let text = Text {
         text: "Rev".into(),
         at: mm(5.0, 15.0),
-        align: Align::Left,
+        // It is mirrored first, so that it leads down to the left, and is read
+        // from there.
+        align: Align::Right,
         size: 1_000_000,
         turn: 45_000,
     };
@@ -668,6 +1122,147 @@ fn takes_over_what_is_drawn_on_a_board() {
     let copper = drawn(Plane::Copper(Layer::Inner(1)));
     assert_eq!((copper.net.as_deref(), copper.ink.width), (Some("A"), 0));
     assert_eq!(board.drawings.len(), 3);
+}
+
+#[test]
+fn takes_over_the_dimensions_of_a_board() {
+    let dir = TempDir::new();
+    let dimension = |kind: &str, layer: &str, ends: &str, more: &str| {
+        format!(
+            "(dimension (type {kind}) (layer \"{layer}\") (pts {ends}) {more} \
+             (gr_text \"says\" (at 1 1) (layer \"{layer}\") (effects (font (size 1.5 1.5) (thickness 0.3)))) \
+             (style (thickness 0.2) (arrow_length 1.27)))"
+        )
+    };
+    let format = "(format (prefix \"\") (suffix \"\") (units 3) (units_format 1) (precision 4))";
+    let items = [
+        dimension(
+            "aligned",
+            "Dwgs.User",
+            "(xy 0 0) (xy 10 0)",
+            &format!("(height -5) {format}"),
+        ),
+        dimension(
+            "orthogonal",
+            "F.SilkS",
+            "(xy 0 0) (xy 20 8)",
+            "(height 3) (orientation 0)",
+        ),
+        dimension(
+            "orthogonal",
+            "F.SilkS",
+            "(xy 0 0) (xy 20 8)",
+            "(height 3) (orientation 1)",
+        ),
+        dimension(
+            "radial",
+            "B.SilkS",
+            "(xy 5 5) (xy 9 5)",
+            "(leader_length 2)",
+        ),
+    ];
+    let board = |items: &str| {
+        let text = format!("(kicad_pcb (version 20240108) {items})");
+        import_design(dir.write("a.kicad_pcb", &text)).unwrap()
+    };
+    let design = board(&items.concat());
+    let mut known: Vec<Dimension> = design.project.board.dimensions.into_values().collect();
+    known.sort_by_key(|own| own.length());
+    let expected = |plane, measure, from, to, away| Dimension {
+        plane,
+        measure,
+        from,
+        to,
+        away,
+        size: 1_500_000,
+        width: 200_000,
+    };
+    let (origin, corner) = (mm(0.0, 0.0), mm(20.0, 8.0));
+    let print = Plane::Ink(Side::Top);
+    let round = Plane::Ink(Side::Bottom);
+    let wanted = [
+        expected(
+            round,
+            Measure::Radius,
+            mm(5.0, 5.0),
+            mm(9.0, 5.0),
+            2_000_000,
+        ),
+        expected(print, Measure::Upright, origin, corner, 3_000_000),
+        expected(
+            Plane::Note,
+            Measure::Direct,
+            origin,
+            mm(10.0, 0.0),
+            -5_000_000,
+        ),
+        expected(print, Measure::Level, origin, corner, 3_000_000),
+    ];
+    assert_eq!(known, wanted);
+
+    // What says something of its own, or is no size, is only drawn.
+    let own = "(height 2) (format (override_value \"wide\"))";
+    let items = [
+        dimension("aligned", "Dwgs.User", "(xy 0 0) (xy 10 0)", own),
+        dimension("leader", "Dwgs.User", "(xy 0 0) (xy 10 0)", ""),
+        dimension("center", "Dwgs.User", "(xy 0 0) (xy 3 0)", ""),
+        dimension("aligned", "F.Cu", "(xy 0 0) (xy 10 0)", "(height 2)"),
+        "(dimension 40 (width 0.1) (layer Dwgs.User) (gr_text \"40 mm\" (at 20 0) (layer Dwgs.User) \
+         (effects (font (size 1 1) (thickness 0.15)))) (feature1 (pts (xy 0 0) (xy 0 5))) \
+         (crossbar (pts (xy 0 5) (xy 40 5))))"
+            .to_string(),
+    ];
+    let design = board(&items.concat());
+    let board = &design.project.board;
+    assert_eq!(board.dimensions.len(), 0);
+    let texts = board
+        .drawings
+        .values()
+        .filter_map(|own| match &own.ink.shape {
+            InkShape::Text(text) => Some(text.text.as_str()),
+            _ => None,
+        });
+    let mut texts: Vec<&str> = texts.collect();
+    texts.sort();
+    assert_eq!(texts, ["10", "40 mm", "says", "says"]);
+    let on_copper = |own: &&Drawing| own.plane == Plane::Copper(Layer::Top);
+    assert!(board.drawings.values().filter(on_copper).count() > 3);
+    let cross = InkShape::Line {
+        from: mm(0.0, -3.0),
+        to: mm(0.0, 3.0),
+    };
+    assert!(board.drawings.values().any(|own| own.ink.shape == cross));
+    let across = InkShape::Line {
+        from: mm(0.0, 5.0),
+        to: mm(40.0, 5.0),
+    };
+    assert!(board.drawings.values().any(|own| own.ink.shape == across));
+}
+
+#[test]
+fn a_text_in_a_box_on_a_board_stays() {
+    let dir = TempDir::new();
+    let text = "(kicad_pcb (version 20240108) (gr_text_box \"in\" (start 0 0) (end 10 5) (margins 1 1 1 1) \
+        (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15)) (justify left top)) (border yes) \
+        (stroke (width 0.1) (type solid))) (gr_text_box \"out\" (pts (xy 0 0) (xy 3 4) (xy -1 7) (xy -4 3)) \
+        (angle 306.87) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))) (border no)) \
+        (image (at 0 0) (layer \"F.SilkS\")))";
+    let design = import_design(dir.write("a.kicad_pcb", text)).unwrap();
+    let board = &design.project.board;
+    let texts = board
+        .drawings
+        .values()
+        .filter_map(|own| match &own.ink.shape {
+            InkShape::Text(text) => Some((text.text.as_str(), text.at)),
+            _ => None,
+        });
+    let texts: BTreeMap<&str, Point> = texts.collect();
+    assert_eq!((texts["in"], board.drawings.len()), (mm(1.0, 1.5), 3));
+    // In the middle of the one that is turned.
+    let middle = texts["out"];
+    assert!((middle.x + 500_000).abs() < 10_000 && (middle.y - 3_500_000).abs() < 10_000);
+    let notes = design.notes.join("\n");
+    assert!(notes.contains("left out 1 picture"), "{notes}");
 }
 
 #[test]
@@ -693,30 +1288,41 @@ fn takes_over_the_rules_of_a_project() {
         width,
         via,
         drill,
+        ..Sizes::default()
     };
-    assert_eq!(rules.defaults, sizes(200_000, 220_000, 650_000, 350_000));
+    let in_pairs = |clearance, width, via, drill| Sizes {
+        pair_width: Some(210_000),
+        pair_gap: Some(180_000),
+        ..sizes(clearance, width, via, drill)
+    };
+    assert_eq!(rules.defaults, in_pairs(200_000, 220_000, 650_000, 350_000));
     let classes = [
         NetClass {
             name: "Power".into(),
             nets: vec!["V*".into(), "GND".into()],
-            sizes: sizes(250_000, 800_000, 900_000, 500_000),
+            sizes: in_pairs(250_000, 800_000, 900_000, 500_000),
         },
         NetClass {
             name: "Slow".into(),
             nets: vec!["A".into()],
-            sizes: sizes(200_000, 300_000, 650_000, 350_000),
+            sizes: in_pairs(200_000, 300_000, 650_000, 350_000),
         },
     ];
     assert_eq!(rules.classes, classes);
 
     // Before KiCad 6 the classes were in the board.
     let old = r#"(kicad_pcb (version 20171130)
-      (net_class Default "" (clearance 0.15) (trace_width 0.2) (via_dia 0.7) (via_drill 0.3) (add_net "/A"))
+      (net_class Default "" (clearance 0.15) (trace_width 0.2) (via_dia 0.7) (via_drill 0.3) (diff_pair_gap 0.14) (add_net "/A"))
       (net_class Wide "" (clearance 0.3) (trace_width 1) (via_dia 0.8) (via_drill 0.4) (add_net "GND") (add_net "VCC")))"#;
     let dir = TempDir::new();
     let design = import_design(dir.write("a.kicad_pcb", old)).unwrap();
     let rules = design.project.board.rules;
-    assert_eq!(rules.defaults, sizes(150_000, 200_000, 700_000, 300_000));
+    let expected = Sizes {
+        pair_width: None,
+        pair_gap: Some(140_000),
+        ..sizes(150_000, 200_000, 700_000, 300_000)
+    };
+    assert_eq!(rules.defaults, expected);
     assert_eq!(rules.classes[0].nets, ["GND", "VCC"]);
     assert_eq!(rules.sizes_of(Some("GND")).width, 1_000_000);
 
@@ -728,6 +1334,180 @@ fn takes_over_the_rules_of_a_project() {
             .notes
             .iter()
             .any(|note| note.contains("project file"))
+    );
+}
+
+/// A board with two chips of one footprint, of which pad 3 is a pad with
+/// holes in it.
+const CHIPS: &str = r#"(kicad_pcb (version 20240108)
+  (layers (0 "F.Cu" signal) (1 "In1.Cu" signal) (31 "B.Cu" signal))
+  (footprint "Mine:CHIP" (layer "F.Cu") (at 10 10) (property "Reference" "U1" (at 0 0) (layer "F.SilkS"))
+    (pad "1" smd rect (at -1 0) (size 0.5 1) (layers "F.Cu"))
+    (pad "2" smd rect (at 1 0) (size 0.5 1) (layers "F.Cu"))
+    (pad "3" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))
+    (pad "3" thru_hole circle (at 0 0) (size 0.5 0.5) (drill 0.2) (layers "*.Cu"))
+    (pad "4" thru_hole circle (at 0 2) (size 1 1) (drill 0.5) (layers "*.Cu")))
+  (footprint "Mine:CHIP" (layer "F.Cu") (at 20 10) (property "Reference" "U2" (at 0 0) (layer "F.SilkS"))
+    (pad "1" smd rect (at -1 0) (size 0.5 1) (layers "F.Cu")))
+  (zone (net 0) (net_name "") (name "fine") (layers "F.Cu") (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+    (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))))
+  (zone (net 0) (net_name "") (layers "F.Cu") (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed))
+    (polygon (pts (xy 0 0) (xy 5 0) (xy 5 5))))
+)"#;
+
+/// Such as `(A.Reference == 'R0' || A.Reference == 'R1')`.
+fn any_of(what: &str, start: &str, count: usize) -> String {
+    let all = (0..count).map(|number| format!("{what} == '{start}{number}'"));
+    format!("({})", all.collect::<Vec<_>>().join(" || "))
+}
+
+#[test]
+fn rules_cannot_fill_the_memory() {
+    let parts = any_of("A.Reference", "a-long-name-of-a-part-", 900);
+    let pads = any_of("A.Pad_Number", "a-long-name-of-a-pad-", 900);
+    let few = any_of("A.Pad_Number", "", 2);
+    let (rules, notes) = custom_rules(&format!(
+        r#"(rule many (condition "{parts} && {pads}") (constraint clearance (min 1mm)))
+        (rule few (condition "A.Reference == 'U1' && {few}") (constraint clearance (min 1mm)))"#
+    ));
+    assert_eq!(rules.len(), 1, "{notes}");
+    assert!(
+        notes.contains("the rule \"many\" was left out: it has too many names"),
+        "{notes}"
+    );
+}
+
+#[test]
+fn rules_cannot_take_forever() {
+    let kinds = any_of("A.Library_Link", "*a*b*c", 900);
+    let wants = "(constraint clearance (min 1mm))".repeat(1_000);
+    let rule = format!(r#"(rule many (condition "{kinds}") {wants})"#);
+    let (rules, notes) = custom_rules(&rule.repeat(3));
+    assert!(rules.is_empty());
+    assert!(notes.contains("its condition is too long"), "{notes}");
+}
+
+/// The rules that come of a text in a `.kicad_dru` file, as they are written
+/// in a board, and what is said about them.
+fn custom_rules(text: &str) -> (Vec<String>, String) {
+    let dir = TempDir::new();
+    dir.write("a.kicad_dru", &format!("(version 1)\n{text}"));
+    let design = import_design(dir.write("a.kicad_pcb", CHIPS)).unwrap();
+    let written = serialize_pcb(&design.project.board).unwrap();
+    let rules = written.lines().map(str::trim);
+    let rules = rules.filter(|line| line.starts_with("(rule "));
+    (rules.map(String::from).collect(), design.notes.join("\n"))
+}
+
+#[test]
+fn takes_over_rules_for_some_of_the_copper() {
+    let (rules, notes) = custom_rules(
+        r#"# (rule not_there)
+        (rule "wide" (constraint track_width (min 0.2mm) (opt 10mil) (max 1mm)))
+        (rule HV
+           (layer outer)
+           # Everything but others of its class.
+           (condition "A.NetClass == 'HV' && B.NetClass != 'HV' && A.Type != 'Zone'")
+           (constraint clearance (min 1.5mm)))
+        (rule holes (condition "A.Type == 'Pad' || A.Type == 'Via'")
+           (constraint hole_size (min 0.3mm) (max 0.02in)) (constraint annular_width (min 0.1mm)))
+        (rule rest (condition "A.NetClass == 'Default' && A.NetName == '/a/*'")
+           (constraint hole_to_hole (min 0.25mm)) (constraint hole_clearance (min 0.2mm)) (constraint edge_clearance (min 0.5mm))
+           (constraint via_diameter (opt 0.6mm)))
+        (rule off (severity ignore) (layer "In*.Cu") (constraint clearance (min 1mm)))"#,
+    );
+    // In KiCad the last rule counts, and in Nova the first.
+    let expected = [
+        r#"(rule "off" :layers inner1 :clearance min 0mm)"#,
+        r#"(rule "rest" :nets "a/*" :classes "!*" :via usual 0.6mm :hole-gap min 0.25mm :hole-clearance min 0.2mm :edge-clearance min 0.5mm)"#,
+        r#"(rule "holes" :kinds via pad hole :drill min 0.3mm max 0.508mm)"#,
+        r#"(rule "holes" :kinds via pad :ring min 0.1mm)"#,
+        r#"(rule "HV" :kinds track via pad drawing :classes "HV" :to-classes "!HV" :layers top bottom :clearance min 1.5mm)"#,
+        r#"(rule "wide" :width min 0.2mm usual 0.254mm max 1mm)"#,
+    ];
+    assert_eq!(rules, expected, "{notes}");
+    assert_eq!(notes, "");
+}
+
+#[test]
+fn takes_over_rules_for_pairs_and_lengths() {
+    let (rules, notes) = custom_rules(
+        r#"(rule usb (condition "A.inDiffPair('/USB_D')")
+             (constraint diff_pair_gap (min 0.1mm) (opt 0.15mm) (max 0.2mm)) (constraint diff_pair_uncoupled (max 5mm)))
+           (rule all (condition "A.inDiffPair('*') && A.Type == 'Track'")
+             (constraint track_width (min 0.2mm)) (constraint skew (max 0.1mm) (within_diff_pairs)))
+           (rule bus (condition "A.NetName == '/DQ*'") (constraint length (min 20mm) (max 30mm)) (constraint skew (max 1mm)))"#,
+    );
+    let expected = [
+        r#"(rule "bus" :nets "DQ*" :length min 20mm max 30mm :spread max 1mm)"#,
+        r#"(rule "all" :kinds track :pairs "*" :width min 0.2mm :skew max 0.1mm)"#,
+        r#"(rule "usb" :pairs "USB_D" :pair-gap min 0.1mm usual 0.15mm max 0.2mm :uncoupled max 5mm)"#,
+    ];
+    assert_eq!(rules, expected, "{notes}");
+    assert_eq!(notes, "");
+}
+
+#[test]
+fn takes_over_rules_for_pads_and_areas() {
+    let (rules, notes) = custom_rules(
+        r#"(rule "one pad" (condition "A.Type == 'Pad' && A.Reference == 'U1' && A.memberOfFootprint('Mine:CHIP') && A.Pad_Number == '3' && A.Pad_Type == 'Through-hole'")
+             (constraint hole_size (min 0.2mm) (max 0.2mm)) (constraint annular_width (min 0.15mm)))
+           (rule "between pads" (condition "A.Type == 'Pad' && B.Type == 'Pad' && A.Reference == 'U2' && B.Reference == 'U2' && A.Pad_Type == 'SMD' && B.Pad_Type == 'SMD'")
+             (constraint clearance (min 0.15mm)))
+           (rule "through" (condition "A.memberOfFootprint('U1') && A.Pad_Type == 'Through-hole' && A.Pad_Number != '3'")
+             (constraint clearance (min 0.3mm)))
+           (rule "all" (condition "A.memberOfFootprint('Mine:C*') && A.Pad_Number == '1'") (constraint clearance (min 0.3mm)))
+           (rule "area" (condition "(A.NetName == '/x' && A.Type == 'Track' && A.enclosedByArea('fine'))")
+             (constraint track_width (min 0.1mm)))"#,
+    );
+    let expected = [
+        r#"(rule "area" :kinds track :nets "x" :areas "fine" :width min 0.1mm)"#,
+        r#"(rule "all" :kinds pad :parts "U1.1" "U2.1" :clearance min 0.3mm)"#,
+        r#"(rule "through" :kinds pad :parts "U1.4" :clearance min 0.3mm)"#,
+        r#"(rule "between pads" :kinds pad :parts "U2" :to-kinds pad :to-parts "U2" :clearance min 0.15mm)"#,
+        r#"(rule "one pad" :kinds pad :parts "U1.3" :drill min 0.2mm max 0.2mm :ring min 0.15mm)"#,
+    ];
+    assert_eq!(rules, expected, "{notes}");
+    assert_eq!(
+        notes,
+        "areas in rules count for all copper that touches them"
+    );
+    // The area is there, and the one without a name is not.
+    let dir = TempDir::new();
+    let design = import_design(dir.write("a.kicad_pcb", CHIPS)).unwrap();
+    let areas: Vec<&Keepout> = design.project.board.keepouts.values().collect();
+    assert_eq!(areas.len(), 1);
+    assert_eq!((&*areas[0].name, areas[0].barred.len()), ("fine", 0));
+}
+
+#[test]
+fn says_which_rules_have_no_place_in_nova() {
+    let (rules, notes) = custom_rules(
+        r#"(rule "long" (constraint via_count (max 100)))
+           (rule "thick" (condition "A.Thickness > 1mm") (constraint clearance (min 1mm)))
+           (rule "mask" (layer "F.Mask") (constraint clearance (min 1mm)))
+           (rule "part" (constraint clearance (min 1mm)) (constraint text_height (max 1mm)))
+           (rule "odd" (condition "A.NetName == '/x' &&") (constraint clearance (min 1mm)))
+           (rule "mixed" (condition "A.Reference == 'U1' && A.Pad_Type == 'SMD'") (constraint clearance (min 1mm)))"#,
+    );
+    assert_eq!(rules, [r#"(rule "part" :clearance min 1mm)"#]);
+    let expected = [
+        "the rule \"mixed\" was left out: pad 3 of U1 has a hole only in some places",
+        "the rule \"odd\" was left out: its condition ends too early",
+        "a part of the rule \"part\" was left out: Nova has none for `text_height`",
+        "the rule \"mask\" was left out: it is for no layer of copper",
+        "the rule \"thick\" was left out: Nova cannot ask for `A.Thickness`",
+        "the rule \"long\" was left out: Nova has none for `via_count`",
+    ];
+    let mut notes: Vec<&str> = notes.lines().collect();
+    notes.reverse();
+    assert_eq!(notes, expected);
+
+    let (rules, notes) = custom_rules("(rule \"open\"");
+    assert!(rules.is_empty());
+    assert!(
+        notes.starts_with("the rules in a.kicad_dru cannot be read: line "),
+        "{notes}"
     );
 }
 
@@ -778,9 +1558,14 @@ fn a_part_on_the_board_knows_its_symbol() {
         let project = &design.project;
         let (symbol, placed) = project.schematic.symbols.iter().next().unwrap();
         assert_eq!(symbol.to_string(), id);
+        let block = project.schematic.blocks.keys().next().unwrap();
         assert_eq!(placed.footprint.as_deref(), Some("TWO"));
         let part = (project.board.parts.values()).find(|part| part.reference == "R1");
-        assert_eq!(part.unwrap().symbol, Some(*symbol), "{name}");
+        assert_eq!(
+            part.unwrap().symbol,
+            Some(id_in(&[*block], *symbol)),
+            "{name}"
+        );
     }
 }
 
@@ -952,13 +1737,36 @@ fn an_alias_of_a_bus_can_name_itself() {
     let items = "(bus_alias \"A\" (members \"{A}\" \"{A A}\" \"X\"))\n\
                  (label \"{A}\" (at 10 10 0))\n(bus (pts (xy 10 10) (xy 10 80)))\n";
     dir.write("a.kicad_sch", &sheet(items));
-    assert!(
-        dir.import("a.kicad_sch")
-            .project
-            .schematic
-            .labels
-            .is_empty()
-    );
+    let design = dir.import("a.kicad_sch");
+    let labels: Vec<_> = design.project.schematic.labels.values().collect();
+    assert_eq!(labels[0].name, "{X}");
+    assert!(nets(&design.project).is_empty());
+}
+
+#[test]
+fn a_sheet_that_is_used_often_is_read_once() {
+    let dir = TempDir::new();
+    let texts = format!("(text \"{}\" (at 0 0 0))", "a".repeat(1_000_000));
+    dir.write("child.kicad_sch", &sheet(&texts));
+    let uses = (0..200).map(|i| sub_sheet(&format!("S{i}"), "child.kicad_sch", i, "IN", "0 0"));
+    dir.write("a.kicad_sch", &sheet(&uses.collect::<String>()));
+    let schematic = dir.import("a.kicad_sch").project.schematic;
+    assert_eq!((schematic.sketches.len(), schematic.blocks.len()), (1, 200));
+}
+
+/// Two uses of a sheet that must become two sheets.
+const APART: &str = r#"
+(sheet (at 900 0) (size 1 1) (uuid "00000000-0000-0000-0000-0000000000a1")
+  (property "Sheetname" "Apart1") (property "Sheetfile" "apart.kicad_sch"))
+(sheet (at 900 9) (size 1 1) (uuid "00000000-0000-0000-0000-0000000000a2")
+  (property "Sheetname" "Apart2") (property "Sheetfile" "apart.kicad_sch"))
+"#;
+
+/// Writes the sheet that [`APART`] uses.
+fn apart(dir: &TempDir) {
+    let uses = instances(&[(0xa1, "U1", 1), (0xa2, "U1", 2)]);
+    let dual = symbol("Mine:Dual", "U1", "LM", "0 0 0", &uses);
+    dir.write("apart.kicad_sch", &sheet(&dual));
 }
 
 #[test]
@@ -966,7 +1774,9 @@ fn a_small_file_cannot_fill_the_memory() {
     let dir = TempDir::new();
     let fails = |text: &str| {
         dir.write("a.kicad_sch", text);
-        let error = import_design(dir.0.join("a.kicad_sch")).unwrap_err();
+        let Err(error) = import_design(dir.0.join("a.kicad_sch")) else {
+            panic!("nothing is wrong");
+        };
         assert!(error.message.contains("too large"), "{error}");
     };
     let start = "(kicad_sch (version 20231120) (lib_symbols (symbol \"x:A\" (symbol \"A_1_1\"";
@@ -978,15 +1788,26 @@ fn a_small_file_cannot_fill_the_memory() {
 
     let long = "a".repeat(100_000);
     let bus = |name: &str| format!("(label \"{name}\" (at 0 0 0))");
-    fails(&sheet(&bus("D[0..4000]").repeat(2000)));
-    fails(&sheet(&bus(&format!("{long}[0..4000]"))));
-    fails(&sheet(&bus(&format!("{long}{{{}}}", "a ".repeat(4000)))));
+    let alias = format!("(bus_alias \"A\" (members \"{long}\"))");
+    fails(&sheet(&format!("{alias} {}", bus("{A}").repeat(2000))));
+    let apart = |text: &str| {
+        apart(&dir);
+        sheet(&format!("{APART} {text}"))
+    };
+    fails(&apart(&bus("D[0..4000]").repeat(2000)));
+    fails(&apart(&bus(&format!("{long}[0..4000]"))));
+    fails(&apart(&bus(&format!("{long}{{{}}}", "a ".repeat(4000)))));
 
-    // A sheet with much on it that is used often.
+    // A sheet with much on it that is used often, and cannot stay one.
     let texts = format!("(text \"{}\" (at 0 0 0))", "a".repeat(1_000_000));
     dir.write("child.kicad_sch", &sheet(&texts));
     let uses = (0..200).map(|i| sub_sheet(&format!("S{i}"), "child.kicad_sch", i, "IN", "0 0"));
-    fails(&sheet(&uses.collect::<String>()));
+    let uses = apart(&uses.collect::<String>());
+    fails(&uses);
+    // Figures take more room than what is written about them.
+    let boxes = "(rectangle (start 0 0) (end 1 1))".repeat(3000);
+    dir.write("child.kicad_sch", &sheet(&boxes));
+    fails(&uses);
 }
 
 #[test]
@@ -1002,18 +1823,25 @@ fn a_long_name_is_not_copied_without_end() {
     let many = |item: &dyn Fn(usize) -> String| (0..2000).map(item).collect::<String>();
     let label = |i| format!("(label \"N{i}\" (at {i} 0 0))");
 
-    // The name of a sheet is in front of the names on it.
+    // The name of a sheet is in front of the names on it, if it is there for
+    // each use.
+    apart(&dir);
     dir.write("child.kicad_sch", &sheet(&many(&label)));
-    let child = |name: &str| sub_sheet(name, "child.kicad_sch", 5, "IN", "0 0");
+    let child = |name: &str| {
+        let child = sub_sheet(name, "child.kicad_sch", 5, "IN", "0 0");
+        format!("{APART} {child}")
+    };
     fails("labels of a sheet", &sheet(&child(&long)));
     let power = "(symbol (lib_id \"power:GND\") (at 0 0 0) (property \"Value\" \"V\"))";
     let local = sheet(&power.repeat(2000)).replace("(power)", "(power local)");
     dir.write("child.kicad_sch", &local);
     fails("supplies of a sheet", &sheet(&child(&long)));
-    let inner = many(&|i| sub_sheet(&format!("S{i}"), "b.kicad_sch", 6, "", "0 0"));
+    let inner = (0..900).map(|i| sub_sheet(&format!("S{i}"), "b.kicad_sch", 6, "", "0 0"));
+    let inner: String = inner.collect();
+    dir.write("b.kicad_sch", &sheet(""));
     let inner = inner.replace("(pin \"\" input (at 0 0 180))", "");
     dir.write("child.kicad_sch", &sheet(&inner));
-    fails("sheets of a sheet", &sheet(&child(&long)));
+    fails("sheets of a sheet", &sheet(&child(&long.repeat(2))));
 
     // So is its ID in front of what is on it.
     dir.write(
@@ -1054,14 +1882,16 @@ fn a_long_name_is_not_copied_without_end() {
     // Labels that get the name of their net.
     let links = many(&|i| format!("(hierarchical_label \"H{i}\" (at {i} 0 0))"));
     let net = format!(
-        "{} (global_label \"{long}\" (at 0 0 0)) {links}",
+        "{APART} {} (global_label \"{long}\" (at 0 0 0)) {links}",
         wire("0 0", "2000 0")
     );
     fails("labels of a net", &sheet(&net));
 
     // Buses that are one take the names of the first.
     let buses = many(&|i| format!("(label \"{{B{i}}}\" (at {i} 0 0))"));
-    let bus = format!("(bus (pts (xy 0 0) (xy 2000 0))) (label \"{{{long}}}\" (at 0 0 0)) {buses}");
+    let bus = format!(
+        "{APART} (bus (pts (xy 0 0) (xy 2000 0))) (label \"{{{long}}}\" (at 0 0 0)) {buses}"
+    );
     fails("buses", &sheet(&bus));
 }
 
@@ -1113,13 +1943,19 @@ fn what_is_taken_over_can_be_saved_and_opened() {
         "(label \"~{RESET}\" (at 50.8 46.99 0))".into(),
         "(label \"A{slash}B\" (at 50.8 54.61 0))".into(),
     ];
-    dir.write("a.kicad_sch", &sheet(&items.concat()));
+    let further = sub_sheet("My: sheet/1", "b.kicad_sch", 21, "IN", "100 50");
+    dir.write("a.kicad_sch", &sheet(&(items.concat() + &further)));
+    dir.write("b.kicad_sch", &sheet(&items[1..].concat()));
     dir.write("a.kicad_pcb", BOARD);
     let design = dir.import("a.kicad_sch");
-    expect(&design, &[("/RESET", &["R1.1"]), ("A/B", &["R1.2"])]);
+    let nets = connections(&design);
+    assert_eq!(nets["/RESET"], ["R1.1"]);
+    assert_eq!(nets["A/B"], ["R1.2"]);
     let folder = dir.0.join("taken");
     save_design(&folder, "taken", &design.project).unwrap();
-    let opened = open_project(&folder).unwrap().project;
+    let mut opened = open_project(&folder).unwrap().project;
+    let first = std::mem::take(&mut opened.schematic.sheets[0].file);
+    assert_eq!(first, "taken.nva_sch");
     assert_eq!(opened.schematic, design.project.schematic);
     assert_eq!(opened.board, design.project.board);
     assert_eq!(opened.libraries, design.project.libraries);
@@ -1130,6 +1966,11 @@ fn what_is_taken_over_can_be_saved_and_opened() {
     assert_eq!(opened.board, copper.project.board);
     // Nothing that is there is written over.
     assert!(save_design(&folder, "taken", &design.project).is_err());
+    let other = dir.0.join("other");
+    let file = dir.write("other/sheets/b.nva_sch", "mine");
+    let error = save_design(&other, "other", &design.project).unwrap_err();
+    assert!(error.to_string().contains("already exists"), "{error}");
+    assert_eq!(fs::read_to_string(file).unwrap(), "mine");
 }
 
 #[test]
@@ -1171,4 +2012,53 @@ fn a_long_pad_number_is_not_copied_without_end() {
     assert!(error.message.contains("too large"), "{error}");
     let path = dir.write("a.kicad_pcb", &board("1", 3000));
     assert!(import_design(&path).is_ok());
+}
+
+#[test]
+fn takes_over_what_is_not_fitted() {
+    let dir = TempDir::new();
+    let instance = "(instances (project \"a\" (path \"/00000000-0000-0000-0000-000000000001\" (reference \"R2\") (unit 1) \
+                    (variant (name \"Lite\") (dnp yes)) \
+                    (variant (name \"Pro\") (dnp no) (field (name \"Value\") (value \"10k\")) \
+                    (field (name \"Footprint\") (value \"X\"))))))";
+    let text = sheet(
+        &(symbol("R", "R1", "1k", "0 0 0", "(dnp yes)")
+            + &symbol("R", "R2", "2k", "10 0 0", instance)
+            + "(sheet (at 50 50) (size 20 20) (dnp yes) \
+               (property \"Sheetname\" \"In\") (property \"Sheetfile\" \"in.kicad_sch\"))"),
+    );
+    dir.write("in.kicad_sch", &sheet(""));
+    dir.write(
+        "a.kicad_pro",
+        "{\"schematic\": {\"variants\": [{\"name\": \"Pro\", \"description\": \"All\"}]}}",
+    );
+    let design = import_design(dir.write("a.kicad_sch", &text)).unwrap();
+    let schematic = &design.project.schematic;
+    let of = |reference: &str| {
+        let mut symbols = schematic.symbols.values();
+        let symbol = symbols.find(|symbol| symbol.reference == reference);
+        symbol.unwrap().build.clone()
+    };
+    assert!(of("R1").is_left_out);
+    let second = of("R2");
+    assert!(!second.is_left_out);
+    assert!(second.is_left_out_in(Some("Lite")));
+    assert!(!second.is_left_out_in(Some("Pro")));
+    assert_eq!(second.variants["Pro"].value.as_deref(), Some("10k"));
+    let variants = schematic.variants.iter();
+    let variants: Vec<_> = variants
+        .map(|variant| (variant.name.as_str(), variant.about.as_str()))
+        .collect();
+    assert_eq!(variants, [("Pro", "All"), ("Lite", "")]);
+    assert!(
+        schematic
+            .blocks
+            .values()
+            .all(|block| block.build.is_left_out)
+    );
+    assert!(
+        design.notes.iter().any(|note| note.contains("footprint")),
+        "{:?}",
+        design.notes
+    );
 }

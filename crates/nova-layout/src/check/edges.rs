@@ -2,12 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use nova_core::{Contour, Id, Point, distance, distance_to_line, is_inside};
+use nova_core::{Contour, Id, Point, Quantity, distance, distance_to_line, is_inside};
 
 use super::{Check, Fault, Rule, is_less, less};
 use crate::copper::{edge_lines, sides_of};
 use crate::shape::Tree;
-use crate::{Blob, BoardItem, Owner};
+use crate::{Blob, BoardItem, Layers, Owner};
 
 /// Lines that are found by where they are.
 pub(super) struct Lines<T> {
@@ -140,27 +140,43 @@ fn crosses_itself(contour: &Contour) -> Option<Point> {
 /// Copper and holes that are on the edge or too near to it.
 pub(super) fn clearance(check: &Check) -> Vec<Fault> {
     let edge = edge(check);
-    let wanted = check.limits.edge_clearance;
-    let metal = check.metal;
-    let copper = metal.copper.iter();
-    let copper = copper.map(|copper| (copper.owner, &copper.blob, check.layer(copper.layers)));
+    let (quantity, metal) = (Quantity::EdgeClearance, check.metal);
+    let most = check.most(quantity);
+    let copper = metal.copper.iter().enumerate();
+    let copper = copper.map(|(number, copper)| {
+        let wanted = check.of(quantity, metal.copper_case(number), copper.layers);
+        (
+            copper.owner,
+            &copper.blob,
+            check.layer(copper.layers),
+            wanted,
+        )
+    });
     // The copper around the others is nearer than they are.
-    let holes = metal.bores.iter().filter(|bore| !bore.is_plated);
-    let holes = holes.map(|bore| (bore.owner, &bore.blob, None));
+    let holes = metal.bores.iter().enumerate();
+    let holes = holes.filter(|(_, bore)| !bore.is_plated);
+    let holes = holes.map(|(number, bore)| {
+        let wanted = check.of(quantity, metal.bore_case(number), bore.layers);
+        (bore.owner, &bore.blob, None, wanted)
+    });
     let mut nearest: BTreeMap<Owner, Fault> = BTreeMap::new();
     let mut widths: BTreeMap<Owner, f64> = BTreeMap::new();
-    for (owner, blob, layer) in copper.chain(holes) {
-        let Some((of, width, at)) = edge.nearest(blob, wanted) else {
+    for (owner, blob, layer, wanted) in copper.chain(holes) {
+        let Some((of, width, at)) = edge.nearest(blob, most) else {
             continue;
         };
         let known = widths.get(&owner);
-        if !is_less(width, wanted) || known.is_some_and(|known| *known <= width) {
+        let is_near = width <= 0.0 || is_less(width, wanted.least);
+        if !is_near || known.is_some_and(|known| *known <= width) {
             continue;
         }
         let name = check.name(owner);
         let message = match width {
             ..=0.0 => format!("On the edge: {name}"),
-            width => format!("Too near: {name} and the edge, {}", less(width, wanted)),
+            width => {
+                let (less, by) = (less(width, wanted.least), check.by(&wanted));
+                format!("Too near: {name} and the edge, {less}{by}")
+            }
         };
         let mut fault = Fault::new(Rule::EdgeClearance, message).of([owner]);
         fault.items.push(item_of(of));
@@ -169,15 +185,18 @@ pub(super) fn clearance(check: &Check) -> Vec<Fault> {
     }
     let mut faults: Vec<Fault> = nearest.into_values().collect();
     for fill in &check.scene.fills {
+        let on = Layers::only(check.board, fill.layer);
+        let wanted = check.of(quantity, metal.zone_case(fill.zone), on);
         let sides = edge.lines.iter().map(|(_, line)| line);
-        let gaps = sides.map(|line| (fill.coast.gap(line, wanted), line.middle()));
+        let gaps = sides.map(|line| (fill.coast.gap(line, wanted.least), line.middle()));
         let Some((gap, at)) = gaps.min_by(|a, b| a.0.total_cmp(&b.0)) else {
             continue;
         };
-        if is_less(gap, wanted) {
+        if is_less(gap, wanted.least) {
             let owner = Owner::Zone(fill.zone);
-            let name = check.name(owner);
-            let message = format!("Too near: {name} and the edge, {}", less(gap, wanted));
+            let (name, by) = (check.name(owner), check.by(&wanted));
+            let less = less(gap, wanted.least);
+            let message = format!("Too near: {name} and the edge, {less}{by}");
             let fault = Fault::new(Rule::EdgeClearance, message).of([owner]);
             faults.push(fault.at(at).on(Some(fill.layer)));
         }

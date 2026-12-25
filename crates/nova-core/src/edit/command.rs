@@ -3,8 +3,8 @@
 use std::mem;
 
 use crate::{
-    Contour, Drawing, Hole, Id, Keepout, Label, NoConnect, Part, PlacedSymbol, Project, Rules,
-    Track, Via, Wire, Zone,
+    Block, Contour, Dimension, Drawing, Hole, Id, Keepout, Label, NoConnect, Part, PlacedSymbol,
+    Project, Rules, Sheet, Sketch, Track, Variant, Via, Wire, Zone,
 };
 
 /// Makes [`Object`] of the kinds of things a design has, and the functions that
@@ -57,6 +57,26 @@ macro_rules! objects {
             None
         }
 
+        /// What makes the objects of `from` those of `to`.
+        fn differences(from: &Project, to: &Project) -> Vec<Command> {
+            // First those that go, as another kind of object can have the ID.
+            let mut commands = Vec::new();
+            $(for id in from.$($place).+.keys() {
+                if !to.$($place).+.contains_key(id) {
+                    commands.push(Command::Remove(*id));
+                }
+            })+
+            $(for (id, object) in &to.$($place).+ {
+                let object = || Object::$kind(object.clone());
+                match from.$($place).+.get(id) {
+                    Some(old) if *old == to.$($place).+[id] => {}
+                    Some(_) => commands.push(Command::Replace(*id, object())),
+                    None => commands.push(Command::Add(*id, object())),
+                }
+            })+
+            commands
+        }
+
         /// Stores `object` under `id`, in place of an object of the same kind.
         fn insert(project: &mut Project, id: Id, object: Object) {
             match object {
@@ -73,10 +93,16 @@ objects! {
     Symbol(PlacedSymbol) in schematic.symbols;
     /// A wire on the schematic.
     Wire(Wire) in schematic.wires;
+    /// A line that stands for several nets.
+    Bus(Wire) in schematic.buses;
     /// A label on the schematic.
     Label(Label) in schematic.labels;
     /// A no-connect mark on the schematic.
     NoConnect(NoConnect) in schematic.no_connects;
+    /// A sheet that is a part of another one.
+    Block(Block) in schematic.blocks;
+    /// A text or a figure on the schematic.
+    Sketch(Sketch) in schematic.sketches;
     /// A part on the board.
     Part(Part) in board.parts;
     /// A track on the board.
@@ -93,6 +119,36 @@ objects! {
     Cut(Contour) in board.cuts;
     /// Something drawn on the board.
     Drawing(Drawing) in board.drawings;
+    /// A size that is written on the board.
+    Dimension(Dimension) in board.dimensions;
+}
+
+impl Object {
+    /// The sheet of the schematic it is on. What is on the board has none.
+    pub fn sheet(&self) -> Option<Id> {
+        match self {
+            Object::Symbol(symbol) => Some(symbol.sheet),
+            Object::Wire(wire) | Object::Bus(wire) => Some(wire.sheet),
+            Object::Block(block) => Some(block.sheet),
+            Object::Label(label) => Some(label.sheet),
+            Object::NoConnect(mark) => Some(mark.sheet),
+            Object::Sketch(sketch) => Some(sketch.sheet),
+            _ => None,
+        }
+    }
+
+    /// Puts it on another sheet, if it is of the schematic.
+    pub fn set_sheet(&mut self, sheet: Id) {
+        match self {
+            Object::Symbol(symbol) => symbol.sheet = sheet,
+            Object::Wire(wire) | Object::Bus(wire) => wire.sheet = sheet,
+            Object::Block(block) => block.sheet = sheet,
+            Object::Label(label) => label.sheet = sheet,
+            Object::NoConnect(mark) => mark.sheet = sheet,
+            Object::Sketch(sketch) => sketch.sheet = sheet,
+            _ => {}
+        }
+    }
 }
 
 /// One change to a design.
@@ -108,6 +164,13 @@ pub enum Command {
     /// Puts another state of an object in place of the current one, to move,
     /// turn or edit it.
     Replace(Id, Object),
+    /// Sets which sheets the schematic has, and their order. What is on a sheet
+    /// has to be removed with it by commands of its own.
+    SetSheets(Vec<Sheet>),
+    /// Sets which variants the design has, and their order. What is different in
+    /// them is changed by commands of its own, see
+    /// [`variant_commands`](crate::variant_commands).
+    SetVariants(Vec<Variant>),
     /// Sets or removes the outline of the board.
     SetOutline(Option<Contour>),
     /// Sets how many layers of copper the board has.
@@ -131,6 +194,31 @@ pub enum CommandError {
 }
 
 impl Command {
+    /// The commands that make the schematic and the board of one design those
+    /// of another one. There are none if they are the same.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nova_core::{Command, Project};
+    ///
+    /// let (from, mut to) = (Project::default(), Project::default());
+    /// to.board.layers = 4;
+    /// assert_eq!(Command::between(&from, &to), [Command::SetLayers(4)]);
+    /// ```
+    pub fn between(from: &Project, to: &Project) -> Vec<Command> {
+        let mut commands = differences(from, to);
+        commands.extend([
+            Command::SetSheets(to.schematic.sheets.clone()),
+            Command::SetVariants(to.schematic.variants.clone()),
+            Command::SetOutline(to.board.outline.clone()),
+            Command::SetLayers(to.board.layers),
+            Command::SetRules(to.board.rules.clone()),
+        ]);
+        commands.retain(|command| command.changes(from));
+        commands
+    }
+
     /// Applies the command and returns the command that takes it back.
     ///
     /// Editors use [`History::execute`](crate::History::execute), which keeps
@@ -158,6 +246,14 @@ impl Command {
                 None if is_known(project, *id) => Err(CommandError::KindMismatch(*id)),
                 None => Err(CommandError::NotFound(*id)),
             },
+            Command::SetSheets(sheets) => {
+                let old = mem::replace(&mut project.schematic.sheets, sheets.clone());
+                Ok(Command::SetSheets(old))
+            }
+            Command::SetVariants(variants) => {
+                let old = mem::replace(&mut project.schematic.variants, variants.clone());
+                Ok(Command::SetVariants(old))
+            }
             Command::SetOutline(outline) => {
                 let old = mem::replace(&mut project.board.outline, outline.clone());
                 Ok(Command::SetOutline(old))
@@ -178,6 +274,8 @@ impl Command {
     pub(crate) fn changes(&self, project: &Project) -> bool {
         match self {
             Command::Replace(id, object) => !holds(project, *id, object),
+            Command::SetSheets(sheets) => project.schematic.sheets != *sheets,
+            Command::SetVariants(variants) => project.schematic.variants != *variants,
             Command::SetOutline(outline) => project.board.outline != *outline,
             Command::SetLayers(layers) => project.board.layers != *layers,
             Command::SetRules(rules) => project.board.rules != *rules,
@@ -200,6 +298,8 @@ impl Command {
                 Some(old) => change_name(&old, new),
                 None => format!("Edit {}", label(new)),
             },
+            Command::SetSheets(_) => "Change the sheets".into(),
+            Command::SetVariants(_) => "Change the variants".into(),
             Command::SetOutline(new) => match (&project.board.outline, new) {
                 (None, _) => "Add outline".into(),
                 (Some(_), None) => "Delete outline".into(),
@@ -217,6 +317,8 @@ fn label(object: &Object) -> String {
     let (kind, reference) = match object {
         Object::Symbol(symbol) => ("symbol", symbol.reference.as_str()),
         Object::Wire(_) => ("wire", ""),
+        Object::Bus(_) => ("bus", ""),
+        Object::Block(block) => ("block", block.name.as_str()),
         Object::Label(label) => ("label", label.name.as_str()),
         Object::NoConnect(_) => ("no-connect mark", ""),
         Object::Part(part) => ("part", part.reference.as_str()),
@@ -226,7 +328,8 @@ fn label(object: &Object) -> String {
         Object::Keepout(_) => ("keepout", ""),
         Object::Hole(_) => ("hole", ""),
         Object::Cut(_) => ("cut", ""),
-        Object::Drawing(_) => ("drawing", ""),
+        Object::Drawing(_) | Object::Sketch(_) => ("drawing", ""),
+        Object::Dimension(_) => ("dimension", ""),
     };
     match reference {
         "" => kind.to_string(),
@@ -327,6 +430,14 @@ fn change_name(old: &Object, new: &Object) -> String {
             }
         }
         (Object::Wire(_), Object::Wire(_)) => "Move wire".into(),
+        (Object::Bus(_), Object::Bus(_)) => "Move bus".into(),
+        (Object::Block(a), Object::Block(b)) => {
+            if a.clone().moved_to(b.at) == *b {
+                format!("Move {}", label(old))
+            } else {
+                edit()
+            }
+        }
         (Object::Label(a), Object::Label(b)) => {
             if a.name == b.name && a.kind == b.kind {
                 format!("Move {}", label(old))

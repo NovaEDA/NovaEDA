@@ -13,12 +13,12 @@
 //! two pins or has a label.
 
 use nova_core::reference::natural_cmp;
-use nova_core::{Net, Project, nets};
+use nova_core::{Net, Project, nets, whole};
 
 use crate::parser::sexpr::{self, Node};
 
 /// The nets that a netlist lists: those that connect two pins, or have a pin
-/// and a label.
+/// and a label. Their IDs are those of the [whole design](whole()).
 pub fn listed_nets(project: &Project) -> Vec<Net> {
     let mut nets = nets(project);
     nets.retain(|net| net.pins.len() > 1 || (!net.pins.is_empty() && !net.labels.is_empty()));
@@ -29,7 +29,8 @@ pub fn listed_nets(project: &Project) -> Vec<Net> {
 /// [`nova_core::erc`] finds no missing symbol, odd angle or reference used
 /// twice.
 pub fn serialize_netlist(project: &Project) -> String {
-    let symbols = &project.schematic.symbols;
+    let whole = whole(&project.schematic);
+    let symbols = &whole.schematic.symbols;
     let mut parts: Vec<_> = symbols.values().collect();
     parts.sort_by(|a, b| natural_cmp(&a.reference, &b.reference));
 

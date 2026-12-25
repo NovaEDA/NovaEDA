@@ -149,7 +149,12 @@ pub(crate) enum Command {
     /// Work with libraries of parts.
     ///
     /// Libraries are read from the library folders of a project, from every
-    /// library file below another folder, or from one file.
+    /// library file below another folder, or from one file. Folders inside
+    /// folders are read too, to any depth.
+    ///
+    /// The standard library, from which every project can take parts, is the
+    /// folder `library/std` that comes with the program, or the one that
+    /// the variable NOVA_LIBRARY names.
     #[command(subcommand)]
     Lib(LibCommand),
 }
@@ -234,21 +239,30 @@ pub(crate) enum PcbCommand {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum ExportCommand {
-    /// The schematic as an SVG picture.
+    /// A sheet of the schematic as an SVG picture.
     Svg {
         /// A project folder or project file.
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// The name of the sheet. It is the first one if left out.
+        #[arg(long, value_name = "NAME")]
+        sheet: Option<String>,
+        /// The variant that is built. It is the design itself if left out.
+        #[arg(long, value_name = "NAME")]
+        variant: Option<String>,
         /// The file to write. It is printed if left out.
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
     },
 
-    /// The schematic on an A4 page, for printing.
+    /// The schematic for printing, each sheet on an A4 page.
     Pdf {
         /// A project folder or project file.
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// The variant that is built. It is the design itself if left out.
+        #[arg(long, value_name = "NAME")]
+        variant: Option<String>,
         /// The file to write.
         #[arg(short, long, value_name = "FILE")]
         output: PathBuf,
@@ -269,6 +283,9 @@ pub(crate) enum ExportCommand {
         /// A project folder or project file.
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// The variant that is built. It is the design itself if left out.
+        #[arg(long, value_name = "NAME")]
+        variant: Option<String>,
         /// The file to write. It is printed if left out.
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
@@ -276,14 +293,93 @@ pub(crate) enum ExportCommand {
 
     /// Where the parts are on the board, as CSV.
     ///
-    /// The positions are those of the board file, where `y` grows downward.
+    /// The positions fit the Gerber files, where `y` grows upward.
     Pos {
         /// A project folder or project file.
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// The variant that is built. It is the design itself if left out.
+        #[arg(long, value_name = "NAME")]
+        variant: Option<String>,
         /// The file to write. It is printed if left out.
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
+    },
+
+    /// The layers of the board as Gerber files.
+    ///
+    /// The exit code is 1 if the board has errors against its rules. The files
+    /// are written all the same.
+    Gerber {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The folder for the files. It is made if it is not there.
+        #[arg(short, long, value_name = "FOLDER")]
+        output: PathBuf,
+    },
+
+    /// The holes of the board as Excellon files.
+    ///
+    /// The exit code is 1 if the board has errors against its rules. The files
+    /// are written all the same.
+    Drill {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The folder for the files. It is made if it is not there.
+        #[arg(short, long, value_name = "FOLDER")]
+        output: PathBuf,
+    },
+
+    /// All that a factory needs in one ZIP file: the layers, the holes, the
+    /// bill of materials and where the parts are.
+    ///
+    /// The exit code is 1 if the board has errors against its rules. The file
+    /// is written all the same.
+    Fab {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The variant that is built. It is the design itself if left out.
+        #[arg(long, value_name = "NAME")]
+        variant: Option<String>,
+        /// The file to write.
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
+    },
+
+    /// All of the board in one file of the format IPC-2581, with its layers,
+    /// holes, parts and nets.
+    ///
+    /// The exit code is 1 if the board has errors against its rules. The file
+    /// is written all the same.
+    Ipc2581 {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The variant that is built. It is the design itself if left out.
+        #[arg(long, value_name = "NAME")]
+        variant: Option<String>,
+        /// The file to write, such as `board.xml`.
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
+    },
+
+    /// All of the board as a folder of the format ODB++, packed into one file.
+    ///
+    /// The exit code is 1 if the board has errors against its rules. The file
+    /// is written all the same.
+    Odb {
+        /// A project folder or project file.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// The variant that is built. It is the design itself if left out.
+        #[arg(long, value_name = "NAME")]
+        variant: Option<String>,
+        /// The file to write, such as `board.tgz`.
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
     },
 }
 
@@ -299,18 +395,18 @@ pub(crate) enum LibCommand {
     /// Find parts by name, group, description or tag.
     Search {
         query: String,
-        /// A project, a folder of libraries or one library file.
-        #[arg(default_value = ".")]
-        path: PathBuf,
+        /// A project, a folder of libraries or one library file. Without it,
+        /// the current folder and the standard library.
+        path: Option<PathBuf>,
     },
 
     /// Show one part or footprint.
     Show {
         /// Such as `basic/Resistor/0603`.
         name: String,
-        /// A project, a folder of libraries or one library file.
-        #[arg(default_value = ".")]
-        path: PathBuf,
+        /// A project, a folder of libraries or one library file. Without it,
+        /// the current folder and the standard library.
+        path: Option<PathBuf>,
     },
 
     /// Open the data sheet of a part.
@@ -319,12 +415,21 @@ pub(crate) enum LibCommand {
     Datasheet {
         /// Such as `basic/Resistor/0603`.
         name: String,
-        /// A project, a folder of libraries or one library file.
-        #[arg(default_value = ".")]
-        path: PathBuf,
+        /// A project, a folder of libraries or one library file. Without it,
+        /// the current folder and the standard library.
+        path: Option<PathBuf>,
         /// Only say where the data sheets are.
         #[arg(long)]
         print: bool,
+    },
+
+    /// Copy parts of the standard library into the project.
+    ///
+    /// A symbol comes with its footprint. Without names, whatever the design
+    /// names and the project does not have is copied.
+    Add {
+        /// Such as `Device/R`, `R_0603/Resistor/0603` or `R_0603`.
+        names: Vec<String>,
     },
 
     /// Look for names used twice and pins that do not go with lands.
@@ -335,6 +440,9 @@ pub(crate) enum LibCommand {
     },
 
     /// Create a library file with one part to start from.
+    ///
+    /// A footprint with the name of one that comes with the program, such as
+    /// `SOIC-8` or `Header_1x04`, is that one.
     New {
         kind: library::make::Kind,
         /// Name of the library and of its file.

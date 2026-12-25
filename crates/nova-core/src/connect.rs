@@ -1,5 +1,7 @@
 //! Helpers for finding out what is joined to what.
 
+use std::collections::HashSet;
+
 use crate::{Point, Wire};
 
 /// Things, numbered from 0, that are put into groups step by step.
@@ -28,6 +30,12 @@ impl Groups {
         }
     }
 
+    /// Adds a thing in a group of its own and returns its number.
+    pub fn add(&mut self) -> usize {
+        self.parents.push(self.parents.len());
+        self.parents.len() - 1
+    }
+
     /// The thing that stands for the group of `item`. It is the same for all
     /// of the group until something else is joined to it.
     pub fn of(&mut self, mut item: usize) -> usize {
@@ -44,18 +52,38 @@ impl Groups {
         self.parents[b] = a;
     }
 
-    /// Joins what touches. The wires are the things numbered from 0, and
-    /// `others` are more things with the points they are at.
+    /// Joins what touches on one sheet. `wires` come with their numbers among
+    /// the things, and `others` are more things with the points they are at.
     ///
     /// Things at the same point are joined, and a wire with all that lies or
     /// ends on it. Wires that only cross are not.
     pub fn join_touching(
         &mut self,
-        wires: &[Wire],
+        wires: &[(usize, Wire)],
         others: impl IntoIterator<Item = (Point, usize)>,
     ) {
-        let wire_ends = (wires.iter().enumerate())
-            .flat_map(|(number, wire)| [(wire.from, number), (wire.to, number)]);
+        self.join_beside(wires, &[], others);
+    }
+
+    /// As [`Groups::join_touching`], on a sheet with these buses. Wires that
+    /// end at one point of a bus are not joined by that.
+    pub(crate) fn join_beside(
+        &mut self,
+        wires: &[(usize, Wire)],
+        buses: &[Wire],
+        others: impl IntoIterator<Item = (Point, usize)>,
+    ) {
+        let mut on_buses: HashSet<Point> = HashSet::new();
+        if !buses.is_empty() {
+            let ends = wires.iter().flat_map(|(_, wire)| [wire.from, wire.to]);
+            let ends = PointIndex::new(ends.map(|end| (end, ())));
+            for bus in buses {
+                on_buses.extend(ends.on(bus).map(|(end, ())| end));
+            }
+        }
+        let wire_ends = (wires.iter())
+            .flat_map(|(number, wire)| [(wire.from, *number), (wire.to, *number)])
+            .filter(|(end, _)| !on_buses.contains(end));
         let mut ends: Vec<(Point, usize)> = wire_ends.chain(others).collect();
         // One thing for each point is enough, as the others are joined to it.
         ends.sort_unstable_by_key(|(point, _)| (point.x, point.y));
@@ -67,9 +95,9 @@ impl Groups {
             is_same
         });
         let ends = PointIndex::new(ends);
-        for (number, wire) in wires.iter().enumerate() {
+        for (number, wire) in wires {
             for (_, other) in ends.on(wire) {
-                self.join(number, other);
+                self.join(*number, other);
             }
         }
     }
@@ -80,10 +108,11 @@ impl Groups {
 /// # Examples
 ///
 /// ```
-/// use nova_core::{Point, PointIndex, Wire};
+/// use nova_core::{FIRST_SHEET, Point, PointIndex, Wire};
 ///
 /// let index = PointIndex::new([(Point { x: 1, y: 0 }, "a"), (Point { x: 1, y: 5 }, "b")]);
-/// let wire = Wire { from: Point { x: 0, y: 0 }, to: Point { x: 9, y: 0 } };
+/// let (from, to) = (Point { x: 0, y: 0 }, Point { x: 9, y: 0 });
+/// let wire = Wire { sheet: FIRST_SHEET, from, to };
 /// let found: Vec<_> = index.on(&wire).collect();
 /// assert_eq!(found, [(Point { x: 1, y: 0 }, "a")]);
 /// ```

@@ -3,16 +3,17 @@
 mod common;
 
 use common::window::{
-    Window, button, click_at, command, drag, g, is_dialog_open, press, project, screen, shows,
-    window,
+    Window, button, click_at, command, drag, g, is_dialog_open, press, project, retype,
+    right_click_at, screen, shows, window,
 };
 use common::{KICAD_SHEET, TempDir};
 use std::path::PathBuf;
+use std::time::Duration;
 
-use eframe::egui::{self, Key, Modifiers, Role};
+use eframe::egui::{self, Key, Modifiers, Pos2, Role};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nova_app::{Export, NovaApp};
-use nova_core::{Id, Point};
+use nova_core::{Contour, Id, Ink, InkShape, LabelKind, Point};
 use nova_schematic::Tool;
 
 const R: &str = "std/Passive/R";
@@ -114,11 +115,11 @@ fn choosing_a_symbol_can_be_given_up_and_a_double_click_takes_one() {
     assert_eq!(tool(&window), Tool::Select);
 
     press(&mut window, Key::P);
-    let at = window.get_by_label("Zener").rect().center();
+    let at = window.get_by_label("C").rect().center();
     click_at(&mut window, at);
     click_at(&mut window, at);
     assert!(!is_dialog_open(&window));
-    assert_eq!(in_hand(&window).as_deref(), Some("std/Diode/Zener"));
+    assert_eq!(in_hand(&window).as_deref(), Some("std/Passive/C"));
 }
 
 #[test]
@@ -126,11 +127,11 @@ fn a_group_of_symbols_can_be_folded() {
     let dir = TempDir::new();
     let mut window = project(&dir);
     press(&mut window, Key::P);
-    assert!(window.query_by_label("Zener").is_some());
-    let group = window.get_by_label_contains("Diode").rect().center();
-    click_at(&mut window, group);
-    assert!(window.query_by_label("Zener").is_none());
     assert!(window.query_by_label("R").is_some());
+    let group = window.get_by_label("Passive").rect().center();
+    click_at(&mut window, group);
+    assert!(window.query_by_label("R").is_none());
+    assert!(window.query_by_label("Zener").is_some());
 }
 
 #[test]
@@ -194,6 +195,146 @@ fn wires_are_drawn_by_clicking() {
     click_at(&mut window, to);
     let editor = window.state().editor().unwrap();
     assert_eq!(editor.project().schematic.wires.len(), 2);
+}
+
+/// What is drawn on the sheet, in the order of its IDs.
+fn sketches(window: &Window) -> Vec<Ink> {
+    let editor = window.state().editor().unwrap();
+    let sketches = editor.project().schematic.sketches.values();
+    sketches.map(|sketch| sketch.ink.clone()).collect()
+}
+
+#[test]
+fn figures_are_drawn_on_the_sheet() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    for (key, name) in [
+        (Key::I, "line"),
+        (Key::A, "arc"),
+        (Key::C, "circle"),
+        (Key::B, "polygon"),
+        (Key::G, "polygon"),
+        (Key::T, "text"),
+    ] {
+        press(&mut window, key);
+        let corners = [g(0, 0), g(4, 0), g(4, 4), g(0, 0)];
+        for corner in corners {
+            let at = screen(&window, corner);
+            click_at(&mut window, at);
+            if !sketches(&window).is_empty() {
+                break;
+            }
+        }
+        let known: Vec<&str> = sketches(&window)
+            .iter()
+            .map(|ink| ink.shape.name())
+            .collect();
+        assert_eq!(known, [name], "{key:?}");
+        press(&mut window, Key::Escape);
+        press(&mut window, Key::Escape);
+        command(&mut window, Key::Z);
+        assert!(sketches(&window).is_empty());
+    }
+    // One button for each, and a box can be dragged.
+    button(&mut window, "Box");
+    let (from, to) = (screen(&window, g(-6, -6)), screen(&window, g(-2, -4)));
+    drag(&mut window, from, to);
+    let around = Contour::rectangle(g(-6, -6), g(-2, -4));
+    let shape = InkShape::Polygon {
+        contour: around,
+        filled: false,
+    };
+    assert_eq!(sketches(&window), [Ink { shape, width: 0 }]);
+}
+
+#[test]
+fn a_text_on_the_sheet_is_typed_in_the_panel() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    press(&mut window, Key::T);
+    let at = screen(&window, g(4, 4));
+    click_at(&mut window, at);
+    press(&mut window, Key::Escape);
+    // It is selected, so that it can be typed at once.
+    retype(&mut window, "Text", "Charger");
+    window.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+    window.run();
+    window.event(egui::Event::Text("5 V".into()));
+    window.run();
+    press(&mut window, Key::Enter);
+    retype(&mut window, "Size", "2");
+    press(&mut window, Key::Enter);
+    let inks = sketches(&window);
+    let [
+        Ink {
+            shape: InkShape::Text(text),
+            ..
+        },
+    ] = &inks[..]
+    else {
+        panic!("{inks:?}");
+    };
+    assert_eq!(
+        (&*text.text, text.size, text.at),
+        ("Charger\n5 V", 2_000_000, g(4, 4))
+    );
+    let editor = window.state().editor().unwrap();
+    assert_eq!(editor.history().undo_names().next(), Some("Change text"));
+
+    // A text that says nothing is not taken.
+    retype(&mut window, "Text", " ");
+    press(&mut window, Key::Enter);
+    assert!(shows(&window, "The text is empty"));
+    assert_eq!(sketches(&window), inks);
+    // What is typed is there also if something else is selected next.
+    retype(&mut window, "Rotation", "90");
+    let away = screen(&window, g(-8, -8));
+    click_at(&mut window, away);
+    let inks = sketches(&window);
+    assert!(matches!(&inks[0].shape, InkShape::Text(text) if text.turn == 90_000));
+}
+
+#[test]
+fn a_new_text_is_typed_with_the_pen_still_in_hand() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    // What was selected before does not take part.
+    let symbol = place(&mut window, g(-8, 0));
+    window.state_mut().editor_mut().unwrap().select([symbol]);
+    window.run();
+    press(&mut window, Key::T);
+    for (at, text) in [(g(4, 4), "Lamp"), (g(4, 8), "Fan")] {
+        let at = screen(&window, at);
+        click_at(&mut window, at);
+        retype(&mut window, "Text", text);
+        press(&mut window, Key::Enter);
+    }
+    let mut written: Vec<String> = (sketches(&window).into_iter())
+        .filter_map(|ink| match ink.shape {
+            InkShape::Text(text) => Some(text.text),
+            _ => None,
+        })
+        .collect();
+    written.sort();
+    assert_eq!(written, ["Fan", "Lamp"]);
+}
+
+#[test]
+fn a_line_on_the_sheet_can_be_as_wide_as_others() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    press(&mut window, Key::I);
+    let (from, to) = (screen(&window, g(0, 0)), screen(&window, g(6, 0)));
+    drag(&mut window, from, to);
+    press(&mut window, Key::Escape);
+    let middle = screen(&window, g(3, 0));
+    click_at(&mut window, middle);
+    retype(&mut window, "Line width", "0.5");
+    press(&mut window, Key::Enter);
+    assert_eq!(sketches(&window)[0].width, 500_000);
+    retype(&mut window, "Line width", "0");
+    press(&mut window, Key::Enter);
+    assert_eq!(sketches(&window)[0].width, 0);
 }
 
 #[test]
@@ -409,7 +550,7 @@ fn importing_opens_the_design_and_says_what_was_left_out() {
     window.run();
     assert_eq!(symbols(&window), 1);
     assert!(is_dialog_open(&window));
-    assert!(shows(&window, "left out 1 text"));
+    assert!(shows(&window, "left out 1 picture"));
     button(&mut window, "Close");
     assert!(!is_dialog_open(&window));
 
@@ -421,6 +562,225 @@ fn importing_opens_the_design_and_says_what_was_left_out() {
     window.run();
     assert!(shows(&window, "old.kicad_sch"));
     assert_eq!(symbols(&window), 1);
+}
+
+/// What the window for finding lists, from the top.
+fn found(window: &Window) -> Vec<String> {
+    let lines = window.get_all_by_role(Role::Button);
+    let lines = lines.filter_map(|line| line.accesskit_node().label());
+    let lines = lines.filter(|text| text.contains("  "));
+    lines
+        .map(|text| text.split("  ").next().unwrap().to_string())
+        .collect()
+}
+
+fn look_for(window: &mut Window, text: &str) {
+    command(window, Key::F);
+    retype(window, "Look for", text);
+    window.run();
+}
+
+#[test]
+fn parts_and_nets_are_found_and_gone_to() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let ids = [0, 10, 200].map(|x| place(&mut window, g(x, 0)));
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.set_values([ids[0], ids[2]], "4k7").unwrap();
+    editor.add_wire(g(0, 3), g(10, 3)).unwrap();
+    editor
+        .add_label("R2_IN", LabelKind::Signal, g(5, 3))
+        .unwrap();
+    window.run();
+
+    look_for(&mut window, "r2");
+    assert_eq!(found(&window), ["R2", "R2_IN"], "the best name comes first");
+    look_for(&mut window, "4k7");
+    assert_eq!(found(&window), ["R1", "R3"]);
+    let selected = |window: &Window| -> Vec<Id> {
+        let editor = window.state().editor().unwrap();
+        editor.selection().iter().copied().collect()
+    };
+    press(&mut window, Key::Enter);
+    assert_eq!(selected(&window), [ids[0]]);
+    press(&mut window, Key::Enter);
+    assert_eq!(selected(&window), [ids[2]]);
+    let canvas = window.get_by_label("Schematic").rect();
+    assert!(canvas.contains(screen(&window, g(200, 0))));
+    press(&mut window, Key::Enter);
+    assert_eq!(selected(&window), [ids[0]], "it goes around");
+
+    look_for(&mut window, "r2_in");
+    window.get_by_label_contains("R2_IN  ").click();
+    window.run();
+    assert_eq!(highlighted(&window), Some("R2_IN"));
+    press(&mut window, Key::Escape);
+    assert!(window.query_by_label("Look for").is_none());
+    assert_eq!(highlighted(&window), Some("R2_IN"));
+}
+
+#[test]
+fn the_right_button_opens_a_menu_of_what_is_there() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let ids = [g(0, 0), g(12, 0), g(24, 0)].map(|at| place(&mut window, at));
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.set_values(vec![ids[0], ids[2]], "10k").unwrap();
+    editor.select([ids[1]]);
+    window.run();
+    let selected = |window: &Window| -> Vec<Id> {
+        let editor = window.state().editor().unwrap();
+        editor.selection().iter().copied().collect()
+    };
+    let at = screen(&window, g(0, 0));
+    right_click_at(&mut window, at);
+    // It is about what is under the pointer, and not what was selected.
+    assert_eq!(selected(&window), [ids[0]]);
+    window
+        .get_by_role_and_label(Role::Button, "Select alike")
+        .click();
+    window.run();
+    window.get_by_label("Same value").click();
+    window.run();
+    assert_eq!(selected(&window).len(), 2);
+    assert!(!selected(&window).contains(&ids[1]));
+
+    // One of several that are selected stays with the others.
+    right_click_at(&mut window, at);
+    assert_eq!(selected(&window).len(), 2);
+    window.get_by_label_contains("Delete").click();
+    window.run();
+    assert_eq!(symbols(&window), 1);
+
+    right_click_at(&mut window, at);
+    assert!(selected(&window).is_empty());
+    window.get_by_label_contains("Select all").click();
+    window.run();
+    assert_eq!(selected(&window), [ids[1]]);
+
+    let at = screen(&window, g(12, 0));
+    right_click_at(&mut window, at);
+    window.get_by_label("Properties…").click();
+    window.run();
+    assert!(is_dialog_open(&window));
+}
+
+#[test]
+fn the_right_button_puts_a_tool_away_without_a_menu() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    press(&mut window, Key::W);
+    let at = screen(&window, g(0, 0));
+    right_click_at(&mut window, at);
+    assert_eq!(tool(&window), Tool::Select);
+    // The buttons beside the sheet are the only ones.
+    assert_eq!(window.query_all_by_label_contains("Select all").count(), 0);
+}
+
+#[test]
+fn what_was_copied_is_put_where_the_menu_was_opened() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let id = place(&mut window, g(0, 0));
+    let at = screen(&window, g(0, 0));
+    right_click_at(&mut window, at);
+    window.get_by_label_contains("Copy").click();
+    window.run();
+    let at = screen(&window, g(9, 6));
+    right_click_at(&mut window, at);
+    window.get_by_label_contains("Paste").click();
+    window.run();
+    let symbols = &window.state().editor().unwrap().project().schematic.symbols;
+    let copy = symbols.iter().find(|(other, _)| **other != id).unwrap().1;
+    assert_eq!(copy.at, g(9, 6));
+}
+
+#[test]
+fn a_distance_is_measured_by_two_clicks_or_a_drag() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let steps = window.state().editor().unwrap().history().len();
+    press(&mut window, Key::M);
+    let (from, to) = (screen(&window, g(0, 0)), screen(&window, g(4, -3)));
+    click_at(&mut window, from);
+    click_at(&mut window, to);
+    // Four and three steps of the grid are five.
+    assert!(shows(&window, "6.35 mm, x 5.08 mm, y 3.81 mm, 36.9\u{b0}"));
+    drag(&mut window, from, screen_right(from, to));
+    assert!(shows(&window, "5.08 mm, x 5.08 mm, y 0 mm, 0\u{b0}"));
+
+    // Escape first takes away what was measured, and then the ruler.
+    press(&mut window, Key::Escape);
+    assert!(!shows(&window, "5.08 mm, x 5.08 mm, y 0 mm, 0\u{b0}"));
+    click_at(&mut window, from);
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::Escape);
+    let resistor = place(&mut window, g(4, -3));
+    window.run();
+    click_at(&mut window, to);
+    let editor = window.state().editor().unwrap();
+    assert!(editor.selection().contains(&resistor));
+    assert_eq!(
+        editor.history().len(),
+        steps + 1,
+        "measuring changes nothing"
+    );
+
+    press(&mut window, Key::M);
+    press(&mut window, Key::W);
+    click_at(&mut window, from);
+    let editor = window.state().editor().unwrap();
+    assert!(matches!(editor.tool(), Tool::Wire { from: Some(_) }));
+}
+
+/// As far right as `to`, and as high as `from`.
+fn screen_right(from: Pos2, to: Pos2) -> Pos2 {
+    Pos2::new(to.x, from.y)
+}
+
+#[test]
+fn symbols_are_lined_up_by_the_menu() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let ids = [g(0, 0), g(10, 2), g(30, 5)].map(|at| place(&mut window, at));
+    window.state_mut().editor_mut().unwrap().select(ids);
+    window.run();
+    for name in ["Top edges", "Spread horizontally"] {
+        window.get_by_label("Edit").click();
+        window.run();
+        window.get_by_role_and_label(Role::Button, "Align").click();
+        window.run();
+        window.get_by_label(name).click();
+        window.run();
+    }
+    let symbols = &window.state().editor().unwrap().project().schematic.symbols;
+    assert_eq!(ids.map(|id| symbols[&id].at), [g(0, 0), g(15, 0), g(30, 0)]);
+}
+
+#[test]
+fn the_value_of_all_that_was_found_is_changed_at_once() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let ids = [0, 10, 20].map(|x| place(&mut window, g(x, 0)));
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.set_values([ids[0], ids[2]], "4k7").unwrap();
+    look_for(&mut window, "4k7");
+    button(&mut window, "Select all");
+    retype(&mut window, "Value", "10k");
+    press(&mut window, Key::Enter);
+    let values = |window: &Window| {
+        let symbols = &window.state().editor().unwrap().project().schematic.symbols;
+        ids.map(|id| symbols[&id].value.clone())
+    };
+    assert_eq!(values(&window), ["10k", "R", "10k"]);
+
+    // What was typed is for those that were selected then.
+    retype(&mut window, "Value", "22k");
+    let empty = screen(&window, g(-10, 10));
+    click_at(&mut window, empty);
+    assert_eq!(values(&window), ["22k", "R", "22k"]);
+    let editor = window.state().editor().unwrap();
+    assert!(editor.selection().is_empty());
 }
 
 #[test]
@@ -444,6 +804,71 @@ fn closing_with_unsaved_changes_asks_first() {
     button(&mut window, "Save");
     let saved = std::fs::read_to_string(dir.path("blink/blink.nva_sch")).unwrap();
     assert!(saved.contains(":ref \"R1\""), "{saved}");
+}
+
+#[test]
+fn unsaved_changes_are_kept_and_offered_when_the_project_is_opened_again() {
+    let dir = TempDir::new();
+    let copy = dir.path("blink/blink.nva_sch.autosave");
+    let mut window = project(&dir);
+    window.state_mut().set_autosave(Some(Duration::ZERO));
+    window.run();
+    assert!(!copy.exists());
+    place(&mut window, g(0, 0));
+    window.run();
+    assert!(copy.exists());
+    drop(window);
+
+    let open = || {
+        let mut app = NovaApp::new(None);
+        app.open(&dir.path("blink"));
+        common::window::window(app)
+    };
+    let mut window = open();
+    assert!(shows(&window, "blink was not closed properly"));
+    assert!(shows(&window, "less than a minute ago"));
+    assert_eq!(symbols(&window), 0);
+    button(&mut window, "Recover");
+    assert_eq!(symbols(&window), 1);
+    assert!(!is_dialog_open(&window));
+    drop(window);
+
+    let mut window = open();
+    button(&mut window, "Discard");
+    assert_eq!(symbols(&window), 0);
+    assert!(!copy.exists());
+    assert!(!is_dialog_open(&open_again(window, &dir)));
+}
+
+/// The project once more, after the window was let go.
+fn open_again(window: Window, dir: &TempDir) -> Window {
+    drop(window);
+    let mut app = NovaApp::new(None);
+    app.open(&dir.path("blink"));
+    common::window::window(app)
+}
+
+#[test]
+fn changes_that_are_given_up_leave_no_copy() {
+    let dir = TempDir::new();
+    let copy = dir.path("blink/blink.nva_sch.autosave");
+    for (menu, name) in [("File", "Close project"), ("File", "Quit")] {
+        if !dir.path("blink").exists() {
+            drop(project(&dir));
+        }
+        let mut app = NovaApp::new(None);
+        app.open(&dir.path("blink"));
+        let mut window = common::window::window(app);
+        window.state_mut().set_autosave(Some(Duration::ZERO));
+        place(&mut window, g(0, 0));
+        window.run();
+        assert!(copy.exists());
+        button(&mut window, menu);
+        window.get_by_label_contains(name).click();
+        window.run();
+        button(&mut window, "Discard");
+        assert!(!copy.exists(), "{name}");
+    }
 }
 
 #[test]
@@ -684,6 +1109,13 @@ fn pictures_of_the_window() {
     let first = *editor.project().schematic.symbols.keys().next().unwrap();
     editor.select([first]);
     window.run();
+    look_for(&mut window, "r");
+    button(&mut window, "Select all");
+    write(&mut window, "find.png");
+    press(&mut window, Key::Escape);
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.select([first]);
+    window.run();
     button(&mut window, "Check");
     press(&mut window, Key::Home);
     write(&mut window, "window.png");
@@ -700,6 +1132,21 @@ fn pictures_of_the_window() {
     double_click(&mut window, g(8, -4));
     write(&mut window, "details.png");
     button(&mut window, "Cancel");
+    press(&mut window, Key::Home);
+    press(&mut window, Key::B);
+    for corner in [g(4, -10), g(14, 14)] {
+        let at = screen(&window, corner);
+        click_at(&mut window, at);
+    }
+    press(&mut window, Key::T);
+    let at = screen(&window, g(5, -8));
+    click_at(&mut window, at);
+    retype(&mut window, "Text", "Lamp");
+    window.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+    window.run();
+    window.event(egui::Event::Text("2 V, 20 mA".into()));
+    window.run();
+    write(&mut window, "drawn.png");
     press(&mut window, Key::P);
     press(&mut window, Key::ArrowDown);
     write(&mut window, "choose.png");

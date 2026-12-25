@@ -22,6 +22,16 @@ impl TempDir {
     pub fn path(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
+
+    pub fn read(&self, name: &str) -> String {
+        std::fs::read_to_string(self.path(name)).unwrap()
+    }
+
+    pub fn write(&self, name: &str, text: &str) {
+        let path = self.path(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
 }
 
 impl Drop for TempDir {
@@ -41,5 +51,6 @@ pub const KICAD_SHEET: &str = r##"(kicad_sch (version 20231120)
         (pin passive line (at 0 -3.81 90) (length 1.27) (name "~") (number "2")))))
   (symbol (lib_id "Device:R") (at 50.8 50.8 0) (uuid "00000000-0000-0000-0000-0000000000aa")
     (property "Reference" "R1") (property "Value" "10k"))
-  (text "a remark" (at 10 10 0)))
+  (text "a remark" (at 10 10 0))
+  (image (at 20 20) (data "")))
 "##;

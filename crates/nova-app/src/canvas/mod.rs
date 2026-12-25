@@ -1,9 +1,13 @@
 //! The sheet: how it is shown, and what the pointer does on it.
 
+mod areas;
+mod colors;
 mod film;
 mod pointer;
 
-pub(crate) use film::{BOARD, mark_color, paint_figure, paint_mark, paint_marks};
+pub(crate) use areas::Areas;
+pub(crate) use colors::{BOARD, Colors};
+pub(crate) use film::{paint_figure, paint_mark, paint_marks};
 pub(crate) use pointer::{Drawn, Gesture, follow_pointer, shift_of};
 
 use std::collections::BTreeSet;
@@ -15,11 +19,11 @@ use eframe::egui::{
     self, Color32, FontId, Mesh, PointerButton, Pos2, Rect, Role, Sense, Shape, Stroke, StrokeKind,
     Vec2, WidgetInfo,
 };
-use nova_core::{Area, Id, Point, slabs};
-use nova_schematic::{Anchor, Drawing, Editor, Figure, GRID, Item, Tool, snap};
+use nova_core::{Area, Id, Pen, Point, slabs};
+use nova_schematic::{Anchor, Drawing, Editor, FINE_GRID, Figure, GRID, Item, Tool, snap};
 
-use crate::app::{Dialog, NovaApp};
-use crate::details::Details;
+use crate::app::{Action, NovaApp};
+use crate::panels::menu_point;
 
 /// Points of the screen for one grid step, as a new window shows it.
 const GRID_STEP: f64 = 10.0;
@@ -115,6 +119,23 @@ impl View {
         self.zoom((seen / around as f64).max(1.0));
     }
 
+    /// Goes to where an area is in sight as a whole, if it is not so already.
+    pub(crate) fn bring(&mut self, area: Option<Area>) {
+        let Some(area) = area.filter(|_| !self.fit_pending) else {
+            return;
+        };
+        let around = Rect::from_two_pos(self.to_screen(area.from), self.to_screen(area.to));
+        if self.rect.contains_rect(around) {
+            return;
+        }
+        self.center_on(Point {
+            x: area.from.x / 2 + area.to.x / 2,
+            y: area.from.y / 2 + area.to.y / 2,
+        });
+        let fitting = 0.8 * self.rect.size() / around.size().max(Vec2::splat(1.0));
+        self.zoom(f64::from(fitting.min_elem().min(1.0)));
+    }
+
     /// Shows the sheet larger or smaller around the middle.
     pub(crate) fn zoom(&mut self, factor: f64) {
         let most = 200.0 / self.unit as f64;
@@ -200,15 +221,29 @@ pub(crate) fn surface(
 
 impl NovaApp {
     /// Draws the sheet and lets the pointer act on it.
-    pub(crate) fn canvas(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn canvas(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        // The board is worked on while both are shown.
+        let is_beside = self.board_page().is_some();
         let Some(document) = &mut self.document else {
             return;
         };
         let editor = &mut document.editor;
         let bounds = || editor.drawing().bounds();
         let response = surface(ui, &self.texts.sheet.name, &mut self.view, bounds);
+        if is_beside {
+            self.paint(ui, response.rect, None);
+            return;
+        }
         let view = &self.view;
         self.cursor = response.hover_pos().map(|position| view.to_sheet(position));
+        if let Some(ruler) = &mut self.ruler {
+            let spot = |at| editor.connect_point(at, view.reach());
+            let cursor = ruler.follow(ui, &response, view, spot);
+            self.paint(ui, response.rect, None);
+            self.paint_ruler(ui, &response, &self.view, cursor);
+            return;
+        }
+        let menu_at = menu_point(&response, view, editor);
         if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.gesture) {
             self.message = error;
         }
@@ -217,23 +252,33 @@ impl NovaApp {
         if editor.is_selecting()
             && is_double_click(&response)
             && let Some(id) = pointer.and_then(|at| editor.hit(at, view.reach()))
-            && let Some(details) = Details::of(editor.project(), id, &self.texts)
         {
-            editor.select([id]);
-            self.dialog = Some(Dialog::Symbol(Box::new(details)));
+            if editor.page().symbols.contains_key(&id) {
+                actions.push(Action::Details(id));
+            } else if editor.page().blocks.contains_key(&id) {
+                actions.push(Action::GoIn);
+            }
         }
 
-        self.paint(ui, response.rect);
+        if response.clicked()
+            && let Some(at) = pointer.filter(|_| editor.is_selecting())
+        {
+            let reach = view.reach();
+            self.pick_pin(at, reach);
+        }
+        self.paint(ui, response.rect, self.cursor);
+        self.context_menu(&response, menu_at, actions);
     }
 
-    fn paint(&self, ui: &egui::Ui, rect: Rect) {
+    fn paint(&self, ui: &egui::Ui, rect: Rect, cursor: Option<Point>) {
         let Some(editor) = self.editor() else {
             return;
         };
         let painter = ui.painter_at(rect);
         let view = &self.view;
-        painter.rect_filled(rect, 0.0, Color32::WHITE);
-        paint_grid(&painter, view, GRID, Color32::from_gray(0xc4));
+        let colors = &self.settings.colors;
+        painter.rect_filled(rect, 0.0, colors.sheet());
+        paint_grid(&painter, view, GRID, colors.dot(0x3b));
 
         let shift = shift_of(self.gesture, GRID);
         for (number, item) in editor.drawing().items.iter().enumerate() {
@@ -242,25 +287,44 @@ impl NovaApp {
             let color = match (selected, highlighted) {
                 (true, _) => SELECTED,
                 (false, true) => HIGHLIGHTED,
-                (false, false) => color_of(item, 255),
+                (false, false) => colors.item(item, 255),
             };
             let by = if selected { shift } else { Point::default() };
             paint_item(&painter, view, item, by, color, selected || highlighted);
         }
-        if let Some(cursor) = self.cursor {
+        if let Some(cursor) = cursor {
             let tolerance = view.reach();
             for item in editor.preview(cursor, tolerance) {
-                let color = color_of(&item, 140);
+                let color = colors.item(&item, 140);
                 paint_item(&painter, view, &item, Point::default(), color, false);
             }
         }
-        if let Tool::Wire { from: Some(from) } = editor.tool() {
-            painter.circle_filled(view.to_screen(*from), 3.0, SELECTED);
+        let begun = match editor.tool() {
+            Tool::Wire { from }
+            | Tool::Bus { from }
+            | Tool::Member { from, .. }
+            | Tool::Block { from, .. } => from.as_slice(),
+            Tool::Draw(pen) => pen.begun(),
+            _ => &[],
+        };
+        for point in begun {
+            painter.circle_filled(view.to_screen(*point), 3.0, SELECTED);
         }
-        if let Gesture::Box { from, to } = self.gesture {
+        if let Some(end) = self.picked_pin().and_then(|pin| editor.pin_end(pin)) {
+            paint_ring(&painter, view, Area { from: end, to: end });
+        }
+        if let (Some(_), Gesture::Box { from, to }) = (cursor, self.gesture) {
             paint_area(&painter, view, from, to);
         }
     }
+}
+
+/// A ring around something small, however far away it is looked at.
+pub(crate) fn paint_ring(painter: &egui::Painter, view: &View, area: Area) {
+    let around = Rect::from_two_pos(view.to_screen(area.from), view.to_screen(area.to));
+    let radius = (around.size().length() / 2.0 + 4.0).max(9.0);
+    let stroke = Stroke::new(2.0, SELECTED);
+    painter.circle_stroke(around.center(), radius, stroke);
 }
 
 impl Drawn for Editor {
@@ -272,6 +336,13 @@ impl Drawn for Editor {
 
     fn click(&mut self, at: Point, reach: i64, add: bool) -> Result<(), String> {
         (self.click(at, reach, add)).map_err(|error| error.to_string())
+    }
+
+    fn pen(&self) -> Option<(&Pen, i64)> {
+        match self.tool() {
+            Tool::Draw(pen) => Some((pen, FINE_GRID)),
+            _ => None,
+        }
     }
 
     fn hit(&self, at: Point, reach: i64) -> Option<Id> {
@@ -314,22 +385,22 @@ pub(crate) fn is_double_click(response: &egui::Response) -> bool {
 }
 
 /// Draws a drawing by itself.
-pub(crate) fn paint_drawing(painter: &egui::Painter, view: &View, drawing: &Drawing) {
+pub(crate) fn paint_drawing(
+    painter: &egui::Painter,
+    view: &View,
+    drawing: &Drawing,
+    colors: &Colors,
+) {
     for item in &drawing.items {
         paint_item(
             painter,
             view,
             item,
             Point::default(),
-            color_of(item, 255),
+            colors.item(item, 255),
             false,
         );
     }
-}
-
-pub(crate) fn color_of(item: &Item, alpha: u8) -> Color32 {
-    let [red, green, blue] = item.layer.color();
-    Color32::from_rgba_unmultiplied(red, green, blue, alpha)
 }
 
 /// Dots on a grid, as long as they stay apart.
@@ -400,8 +471,10 @@ pub(crate) fn paint_item(
             y: point.y.saturating_add(by.y),
         })
     };
-    // Lines are 0.15mm wide on the sheet, and visible however far away.
-    let width = (150_000.0 * view.scale).max(1.0) as f32;
+    // Most lines are 0.15mm wide on the sheet. All are visible however far
+    // away.
+    let width = if item.width > 0 { item.width } else { 150_000 };
+    let width = (width as f64 * view.scale).max(1.0) as f32;
     let stroke = Stroke::new(if heavy { width + 1.0 } else { width }, color);
     let (low, high) = item.figure.bounds();
     // What is outside the canvas is not drawn.

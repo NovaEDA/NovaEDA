@@ -47,30 +47,48 @@ texts! {
         edit, undo, undo_step, redo, redo_step, cut, copy, paste, duplicate, delete, select_all,
         rotate, flip, view, zoom_in, zoom_out, zoom_to_fit, design, number, check, new_symbol,
         edit_symbol, save_symbol_as, close_symbol, new_footprint, edit_footprint,
+        generate_footprint,
         save_footprint_as, close_footprint,
     }
     welcome: Welcome { new, open, import, recent }
-    tools: Tools { select, symbol, wire, label, power, ground, no_connect, highlight }
-    sheet: Sheet { name }
+    tools: Tools { select, symbol, wire, label, global_label, power, ground, port, no_connect, bus, block, highlight }
+    sheet: Sheet {
+        name, new, rename, delete, move_left, move_right, next, before, move_to, deleted,
+    }
+    block: BlockTexts {
+        new, rename, sheet, new_sheet, draw, go_in, go_out, update, pins, up, down, across, no_sheet,
+    }
+    bus: BusTexts { title, no_nets, take_out }
     actions: Actions {
         undo, undo_history, redo, redo_history, rotate, flip, number, check, fit, net_name,
     }
     buttons: Buttons { save, save_as, discard, cancel, close, ok, place, create, edit, choose }
     properties: Properties {
-        title, nothing, many, reference, value, footprint, name, kind, signal, power, ground, wire,
+        title, nothing, many, reference, value, different, footprint, name, kind, signal, global, port, power, ground, wire,
         no_connect, open_data_sheet,
     }
     problems: Problems { title, none, one, many, all }
-    net: NetTexts { title, no_pins }
+    variants: VariantTexts {
+        ask, about, variant, none, shown, add, copy, copied, remove, up, down, fitted, leave_out,
+        fit, change_symbol,
+    }
+    net: NetTexts { title, no_pins, highlight }
     history: History { title, opened }
     files: Files {
         new_project, untitled, open_project, project, import, importable, export, opened, saved,
         wrote, save_changes, left_out, no_project, over_design, not_written, copied,
     }
+    ruler: RulerTexts { measure, result }
+    arrange: ArrangeTexts { title, left, center, right, top, middle, bottom, across, down }
+    alike: AlikeTexts { title, value, footprint, net }
+    find: FindTexts { ask, title, what, hint, found, select_all, net }
+    lost: LostTexts {
+        title, closed, one_change, changes, kept, moment, minutes, hours, days, recover,
+    }
     shapes: ShapeTexts { line, r#box = "box", arc, circle, polygon, text }
     values: Values {
         text, size, align, left, middle, right, turn, radius, filled, no_length, no_size, no_gap,
-        no_angle, no_text,
+        no_angle, no_text, new_line,
     }
     repeat: RepeatTexts { title, columns, rows, column_pitch, row_pitch, no_count }
     symbol: SymbolTexts {
@@ -82,15 +100,26 @@ texts! {
     footprint: FootprintTexts {
         canvas, properties, many, model, pad, pads, no_pads, through_pad, hole, courtyard, surface,
         back, through, shape, rectangle, round, oval, width, height, corner, hole_width,
-        hole_height, line_width, grid, pick, choose, new, save_as, taken, missing,
+        hole_height, line_width, grid, pick, choose, new, save_as, taken, missing, built_in,
+    }
+    make: MakeTexts {
+        title, package, chip, two_sides, with_tab, four_sides, header, balls, on_each_side, beside,
+        above, rows, columns, pitch, across, down, pad_width, pad_height, drill, body_width,
+        body_height, middle_width, middle_height, tab_width, tab_height, without, no_places, polar,
     }
     board: BoardTexts {
-        canvas, show_board, show_schematic, layers, shown, top, inner, bottom, thru, drill,
+        canvas, show_board, show_schematic, show_both, show_one, layers, shown, top, inner, bottom, thru, drill,
         ink_top, ink_bottom, courtyard_top, courtyard_bottom, note, edge, air, outline, reference,
-        part, track, via, zone, keepout, cut, many, side, layer, on_layer, from_layer, to_layer,
+        part, track, via, zone, keepout, area, bars_nothing, cut, many, side, layer, on_layer, from_layer, to_layer,
         print_reference, clearance, least_width, pads, solid, thermal, apart, gap, spoke, rank,
         no_tracks, no_vias, no_pads, no_fill, no_parts, no_layer, same_layer, wide_hole, no_rank,
-        route, add_via, add_hole, draw_as, print, a_note, track_width, by_rules, route_keys,
+        lock, copy_layout, copy_layout_to, all_others, locked, held, all_held, route, route_pair, match_length, add_via, add_hole, dimension, measure_as, measures, level, upright,
+        direct, radius, diameter, printed, away, letters, draw_as, print, a_note, track_width, by_rules, in_its_way, stop, go_around, push_aside, route_keys,
+        bend, finish, front_layer, back_layer, next_layer, layer_before,
+    }
+    lengths: LengthTexts {
+        title, all, none, row, free, open, parts, at_least, at_most, short, long, target, height,
+        gap, twice, one_side, other_side, alone, alone_hint,
     }
     update: UpdateTexts {
         ask, title, removes, keeps_footprints, nothing, one, many, update,
@@ -98,11 +127,33 @@ texts! {
     setup: SetupTexts {
         ask, title, board, layers, limits, clearance, width, via, drill, ring, hole_gap,
         hole_clearance, edge_clearance, mask, defaults, add, remove, unnamed, name, nets,
-        nets_hint, no_layers, used, no_name, taken,
+        nets_hint, no_layers, used, no_name, taken, making, thickness, paste, open_vias,
+        drops_at_pads, drops_at_vias, drop_length, drop_width, no_percent,
+        pair_width, pair_gap, as_others,
     }
-    symbols: Symbols { title, search, nothing, footprint }
+    rules: RulesTexts {
+        title, add, remove, up, down, first, one, other, in_column, kinds, pairs, classes, parts, areas,
+        uncoupled, length, skew, spread, at_most,
+        layers, drawing, all, names_hint, least, usual, most, no_length, not_in_order, counting,
+        nothing, at_least, from_to, usually, it_is, by_rule, by_class, by_limits,
+    }
+    settings: SettingsTexts {
+        ask, ask_keys, title, general, colors, keys, files, drawing, theme, system, light, dark,
+        grid_note, autosave, never, one_minute, minutes, trailing, in_the_way, dark_sheet, air, press, no_key,
+        taken, fixed, reset, reset_all,
+    }
+    fab: FabTexts {
+        ask, title, copper, mask_top, mask_bottom, paste_top, paste_bottom, holes, bom, positions,
+        no_errors, one_error, errors, preview, pack, folder, wrote, gerber, ipc2581, odb,
+        whole_ipc2581, whole_odb, whole_about,
+    }
+    plots: PlotTexts {
+        open, open_folder, close, title, all, none, only, plated, unplated, holes, other, nothing,
+        too_much,
+    }
+    symbols: Symbols { title, search, nothing, footprint, standard, left_out }
     details: DetailTexts {
-        position, rotation, mirrored, yes, no, library_symbol, no_library_symbol,
+        ask, position, rotation, mirrored, yes, no, library_symbol, no_library_symbol,
         library_footprint, description, keywords, order, data_sheet, note, pins, no_pins, number,
         name, kind = "type", net, not_connected, marked,
     }

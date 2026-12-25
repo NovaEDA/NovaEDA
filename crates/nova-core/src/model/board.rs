@@ -5,7 +5,7 @@ use std::fmt;
 
 use super::Rules;
 use crate::units::Point;
-use crate::{Contour, Hole, Id, Ink};
+use crate::{Contour, Dimension, Hole, Id, Ink};
 
 /// A side of the board, written like `:side top`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -97,6 +97,8 @@ pub struct Board {
     pub holes: BTreeMap<Id, Hole>,
     /// Lines, figures and texts that belong to no part.
     pub drawings: BTreeMap<Id, Drawing>,
+    /// Sizes that are written on it.
+    pub dimensions: BTreeMap<Id, Dimension>,
 }
 
 impl Default for Board {
@@ -113,6 +115,7 @@ impl Default for Board {
             keepouts: BTreeMap::new(),
             holes: BTreeMap::new(),
             drawings: BTreeMap::new(),
+            dimensions: BTreeMap::new(),
         }
     }
 }
@@ -200,6 +203,8 @@ pub struct Part {
     pub caption: Option<Caption>,
     /// The nets that its lands belong to, by the numbers of the lands.
     pub nets: BTreeMap<String, String>,
+    /// Whether it is to stay where it is.
+    pub locked: bool,
 }
 
 /// How the reference of a part is printed beside it. It is placed as in the
@@ -334,9 +339,11 @@ impl Barred {
     ];
 }
 
-/// An area that something has to stay out of.
+/// An area that something has to stay out of, or that has rules of its own.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Keepout {
+    /// What rules call it, or nothing if none is about it.
+    pub name: String,
     /// The line around it.
     pub contour: Contour,
     /// The layers it is on.

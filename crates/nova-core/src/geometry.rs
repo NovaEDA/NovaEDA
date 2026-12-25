@@ -402,18 +402,52 @@ impl Text {
         (self.size as f64 / 0.7) as i64
     }
 
+    /// Its lines, each a text of its own. The first one is where this text is,
+    /// and the others are below it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nova_core::{Align, Point, Text};
+    ///
+    /// let text = Text {
+    ///     text: "IN\nOUT".into(),
+    ///     at: Point::default(),
+    ///     align: Align::Left,
+    ///     size: 700,
+    ///     turn: 0,
+    /// };
+    /// let lines: Vec<Text> = text.lines().collect();
+    /// assert_eq!((&*lines[1].text, lines[1].at), ("OUT", Point { x: 0, y: 1200 }));
+    /// ```
+    pub fn lines(&self) -> impl Iterator<Item = Text> {
+        (self.text.split('\n').zip(0_i64..)).map(|(line, number)| Text {
+            text: line.trim_end_matches('\r').to_string(),
+            at: beside(self.at, self.turn, 0, self.pitch().saturating_mul(number)),
+            ..*self
+        })
+    }
+
+    /// How far its lines are apart.
+    pub fn pitch(&self) -> i64 {
+        self.line_size().saturating_mul(6) / 5
+    }
+
     /// The corners around the text: around what is drawn if it says something.
     /// They are about right for any font.
     pub fn corners(&self) -> [Point; 4] {
         let line = self.line_size();
-        let width = text_width(&self.text, line);
+        let widths = self.text.split('\n').map(|says| text_width(says, line));
+        let width = widths.max().unwrap_or(0);
+        let further = self.text.matches('\n').count() as i64;
         let left = match self.align {
             Align::Left => 0,
             Align::Middle => -width / 2,
             Align::Right => -width,
         };
         // Some letters go below the line that the others stand on.
-        let (top, bottom) = (-self.size / 2, self.size / 2 + line / 5);
+        let bottom = self.size / 2 + line / 5 + self.pitch().saturating_mul(further);
+        let top = -self.size / 2;
         [
             (left, top),
             (left + width, top),
@@ -504,12 +538,36 @@ pub enum InkShape {
 }
 
 impl InkShape {
+    /// What it is called in the name of a step.
+    pub fn name(&self) -> &'static str {
+        match self {
+            InkShape::Line { .. } => "line",
+            InkShape::Arc { .. } => "arc",
+            InkShape::Circle { .. } => "circle",
+            InkShape::Polygon { .. } => "polygon",
+            InkShape::Text(_) => "text",
+        }
+    }
+
     /// Whether the inside is filled.
     pub fn is_filled(&self) -> bool {
         matches!(
             self,
             InkShape::Circle { filled: true, .. } | InkShape::Polygon { filled: true, .. }
         )
+    }
+
+    /// The points that it is given by, without the radius of a circle.
+    pub fn points(&self) -> Vec<Point> {
+        match self {
+            InkShape::Line { from, to } => vec![*from, *to],
+            InkShape::Arc { from, over, to } => vec![*from, *over, *to],
+            InkShape::Circle { at, .. } => vec![*at],
+            InkShape::Polygon { contour, .. } => {
+                contour.corners.iter().map(|corner| corner.at).collect()
+            }
+            InkShape::Text(text) => vec![text.at],
+        }
     }
 
     /// The shape with every point moved. A text keeps its turn.

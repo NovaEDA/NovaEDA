@@ -6,8 +6,10 @@ use eframe::egui::{self, Button, Grid, Key, RichText, ScrollArea, TextEdit, Vec2
 use nova_core::reference::natural_cmp;
 use nova_core::units::format_mm;
 use nova_core::{Id, LinkKind, PinKind, Project, Shape, nets};
+use nova_schematic::Editor;
 
 use crate::language::{PinTypes, Texts};
+use crate::panels::is_fitted;
 
 /// Every type a pin can have.
 pub(crate) const PIN_KINDS: [PinKind; 9] = [
@@ -29,6 +31,10 @@ pub(crate) struct Details {
     pub reference: String,
     pub value: String,
     pub footprint: String,
+    /// Whether it is put on the board.
+    pub is_fitted: bool,
+    /// The variant that it is changed in.
+    variant: Option<String>,
     /// Why the last thing the user asked for could not be done.
     pub error: Option<String>,
     /// What the library symbol is called.
@@ -68,10 +74,11 @@ pub(crate) enum Answer {
 
 impl Details {
     /// Gathers what there is to know about a symbol, if it is one.
-    pub(crate) fn of(project: &Project, id: Id, texts: &Texts) -> Option<Self> {
+    pub(crate) fn of(editor: &Editor, id: Id, texts: &Texts) -> Option<Self> {
+        let project = editor.project();
         let pin_types = &texts.pin_types;
         let texts = &texts.details;
-        let symbol = project.schematic.symbols.get(&id)?;
+        let symbol = editor.page().symbols.get(&id)?;
         let info = symbol
             .lib
             .as_deref()
@@ -112,8 +119,8 @@ impl Details {
                 links.push((kind.clone(), text, link.target));
             }
 
-            let nets = nets_of(project, id);
-            let marks: HashSet<(i64, i64)> = (project.schematic.no_connects.values())
+            let nets = nets_of(project, editor.whole_id(id));
+            let marks: HashSet<(i64, i64)> = (editor.page().no_connects.values())
                 .map(|mark| (mark.at.x, mark.at.y))
                 .collect();
             for shape in info.shapes {
@@ -145,6 +152,8 @@ impl Details {
             reference: symbol.reference.clone(),
             value: symbol.value.clone(),
             footprint: symbol.footprint.clone().unwrap_or_default(),
+            is_fitted: is_fitted(editor, id).unwrap_or(true),
+            variant: editor.variant().map(str::to_string),
             error: None,
             lib: symbol.lib.clone(),
             library_footprint,
@@ -163,6 +172,9 @@ impl Details {
                 let room = ui.ctx().content_rect().size() - Vec2::splat(80.0);
                 ui.set_width(room.x.min(520.0));
                 ui.heading(&self.title);
+                if let Some(variant) = &self.variant {
+                    ui.weak(texts.variants.shown.replace("{name}", variant));
+                }
                 ScrollArea::vertical()
                     .max_height(room.y.min(640.0) - 90.0)
                     .show(ui, |ui| {
@@ -203,6 +215,7 @@ impl Details {
     }
 
     fn facts(&mut self, ui: &mut egui::Ui, texts: &Texts, answer: &mut Answer) {
+        let fitted = &texts.variants.fitted;
         let (texts, titles) = (&texts.details, &texts.properties);
         Grid::new("facts")
             .num_columns(2)
@@ -220,6 +233,9 @@ impl Details {
                         .labelled_by(title.id);
                     ui.end_row();
                 }
+                ui.label("");
+                ui.checkbox(&mut self.is_fitted, fitted);
+                ui.end_row();
                 for (name, value) in &self.placement {
                     fact(ui, name, value);
                 }

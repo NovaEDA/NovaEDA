@@ -12,11 +12,15 @@
 //! [`units`], [`reference`](mod@reference) and [`parallel`] are helpers that all
 //! of them use.
 //! [`check_design`] finds mistakes in a design, [`nets()`] says what the
-//! schematic connects, [`erc()`] checks its electrical rules and [`annotate()`]
-//! numbers its parts. [`diff_schematics`] and [`merge_schematics`] compare
-//! designs and put the changes of two people together.
+//! schematic connects, [`whole()`] uses each sheet as often as blocks show it,
+//! [`erc()`] checks its electrical rules and [`annotate()`] numbers its parts. [`bom()`] and [`positions()`] list them for those who buy
+//! and place them. [`diff_schematics`] and [`merge_schematics`] compare
+//! designs and put the changes of two people together. [`arrange()`] lines
+//! things up.
 
 mod annotate;
+mod arrange;
+mod bus;
 mod check;
 mod compare;
 mod connect;
@@ -24,16 +28,21 @@ mod edit;
 mod erc;
 mod geometry;
 mod library;
+mod lists;
 mod measure;
 mod model;
 mod nets;
+mod pairs;
 pub mod parallel;
 pub mod reference;
 mod slabs;
 mod text;
 pub mod units;
+mod whole;
 
 pub use annotate::{annotate, annotation_commands};
+pub use arrange::{Alike, Arrangement, arrange};
+pub use bus::bus_members;
 pub use check::{Finding, FindingKind, check_board, check_design, check_libraries};
 pub use compare::{
     Change, ChangeKind, Conflict, Merged, PropertyChange, diff_boards, diff_schematics,
@@ -50,16 +59,21 @@ pub use library::{
     Module, ModuleLibrary, Order, Pin, PinKind, PlaceError, Shape, SymbolInfo, SymbolLibrary,
     is_pin_number, next_pin_number,
 };
+pub use lists::{BomLine, Position, bom, left_out_parts, positions};
 pub use measure::{distance, distance_to_line, is_inside, snap};
 pub use model::{
-    Barred, Board, Caption, Drawing, Joint, Keepout, Label, LabelKind, Layer, Libraries, Limits,
-    NetClass, NoConnect, Part, PlacedSymbol, Plane, Project, Rules, Schematic, Side, Sizes, Track,
-    Via, Wire, Zone,
+    Barred, Block, BlockPin, Board, Build, Caption, CustomRule, Dimension, Drawing, FIRST_SHEET,
+    Joint, Keepout, Kind, Label, LabelKind, Layer, Libraries, Limits, Making, Measure, NetClass,
+    NoConnect, Part, PlacedSymbol, Plane, Project, Quantity, Rules, Schematic, Sheet, Side, Sizes,
+    Sketch, Span, Teardrops, Thing, Track, Variant, Variation, Via, Which, Wire, Zone,
+    is_name_like, variant_commands,
 };
-pub use nets::{Net, NetPin, nets};
-pub use slabs::slabs;
-pub use text::text_width;
+pub use nets::{Net, NetPin, nets, nets_of};
+pub use pairs::{pair_of, pairs};
+pub use slabs::{slabs, slabs_while};
+pub use text::{free_file_name, text_width};
 pub use units::Point;
+pub use whole::{Place, Renaming, Whole, id_in, number_copies, places, whole};
 
 /// The identifier of an object in a design. It stays the same when the object
 /// is moved or renamed.

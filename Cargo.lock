@@ -2151,8 +2151,10 @@ dependencies = [
 name = "nova-layout"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "nova-core",
  "nova-parser",
+ "roxmltree",
  "thiserror 2.0.22",
 ]
 
@@ -2176,6 +2178,7 @@ name = "nova-schematic"
 version = "0.1.0"
 dependencies = [
  "nova-core",
+ "nova-layout",
  "nova-parser",
  "thiserror 2.0.22",
  "uuid",

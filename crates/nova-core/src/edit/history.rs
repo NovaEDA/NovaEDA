@@ -19,11 +19,12 @@ use crate::{Command, CommandError, Project};
 /// # Examples
 ///
 /// ```
-/// use nova_core::{Command, History, Id, Object, Point, Project, Wire};
+/// use nova_core::{FIRST_SHEET, Command, History, Id, Object, Point, Project, Wire};
 ///
 /// let mut project = Project::default();
 /// let mut history = History::default();
 /// let wire = Wire {
+///     sheet: FIRST_SHEET,
 ///     from: Point { x: 0, y: 0 },
 ///     to: Point { x: 1_000_000, y: 0 },
 /// };

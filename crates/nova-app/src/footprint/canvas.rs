@@ -6,27 +6,40 @@ use eframe::egui::{self, Color32, Rect, Stroke};
 use nova_core::{Pen, Point};
 use nova_layout::{Film, FootprintEditor, FootprintTool, PieceId};
 
-use crate::app::{NovaApp, Page};
+use crate::app::{Action, NovaApp, Page};
 use crate::canvas::{
-    BOARD, Drawn, Gesture, SELECTED, follow_pointer, mark_color, paint_area, paint_dark_grid,
-    paint_mark, shift_of, surface,
+    BOARD, Drawn, Gesture, SELECTED, follow_pointer, paint_area, paint_dark_grid, paint_mark,
+    shift_of, surface,
 };
+use crate::panels::menu_point;
 
 use super::FootprintPage;
 
 impl NovaApp {
     /// Draws the footprint and lets the pointer act on it.
-    pub(crate) fn footprint_canvas(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn footprint_canvas(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let Some(Page::Footprint(FootprintPage { editor, view, .. })) = &mut self.page else {
             return;
         };
         let bounds = || editor.area().map(|area| (area.from, area.to));
         let response = surface(ui, &self.texts.footprint.canvas, view, bounds);
         self.cursor = response.hover_pos().map(|position| view.to_sheet(position));
+        if let Some(ruler) = &mut self.ruler {
+            let spot = |at| editor.spot(at, view.reach());
+            let cursor = ruler.follow(ui, &response, view, spot);
+            let view = *view;
+            self.cursor = None;
+            self.paint_footprint(ui, response.rect);
+            self.paint_ruler(ui, &response, &view, cursor);
+            self.cursor = cursor;
+            return;
+        }
+        let menu_at = menu_point(&response, view, editor);
         if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.gesture) {
             self.message = error;
         }
         self.paint_footprint(ui, response.rect);
+        self.context_menu(&response, menu_at, actions);
     }
 
     fn paint_footprint(&self, ui: &egui::Ui, rect: Rect) {
@@ -34,6 +47,7 @@ impl NovaApp {
             return;
         };
         let painter = ui.painter_at(rect);
+        let colors = &self.settings.colors;
         painter.rect_filled(rect, 0.0, BOARD);
         paint_dark_grid(&painter, view, editor.grid());
         // The origin, which is where a part is on a board.
@@ -49,12 +63,12 @@ impl NovaApp {
             // The number of a pad with a hole is on the hole, which stays dark.
             let on_hole = matches!(mark.film, Film::Number(_))
                 && matches!(id, PieceId::Land(at) if editor.footprint().lands[at].drill.is_some());
-            let color = mark_color(mark.film, selected && !on_hole);
+            let color = colors.mark(mark.film, selected && !on_hole);
             paint_mark(&painter, view, mark, by, color);
         }
         if let Some(cursor) = self.cursor {
             for mark in editor.preview(cursor) {
-                let color = mark_color(mark.film, false).gamma_multiply(0.6);
+                let color = colors.mark(mark.film, false).gamma_multiply(0.6);
                 paint_mark(&painter, view, &mark, Point::default(), color);
             }
         }

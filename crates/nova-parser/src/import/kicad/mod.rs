@@ -5,16 +5,20 @@
 
 mod board;
 mod buses;
+mod conditions;
+mod custom_rules;
+mod dimensions;
 mod footprints;
 mod names;
 mod rules;
 mod schematic;
 mod symbols;
+mod texts;
 
 use std::collections::HashMap;
 use std::path::Path;
 
-use nova_core::{Align, Project};
+use nova_core::Project;
 
 use super::build::Notes;
 use super::build::board::{Footprints, link_by_reference};
@@ -69,10 +73,30 @@ pub(super) fn import(file: &Path) -> Result<ImportedDesign, ImportError> {
             let path = parts.get(id);
             part.symbol = path.and_then(|path| symbols.get(path)).copied();
         }
+        let settings = file.with_extension("kicad_pro");
+        if settings.is_file() {
+            rules::list_variants(&read(&settings)?, &mut project.schematic.variants);
+        }
         link_by_reference(&mut project);
         footprints.follow_board(&mut project);
     }
+    let kinds = footprints.kinds();
+    let mut room = std::mem::take(&mut footprints.room);
     project.libraries.footprints = footprints.finish();
+    let rules = file.with_extension("kicad_dru");
+    if board.is_file() && rules.is_file() {
+        let kinds = kinds
+            .iter()
+            .map(|(name, kind)| (&**name, &**kind))
+            .collect();
+        match custom_rules::read(&read(&rules)?, &project, &kinds, &mut room, &mut notes) {
+            Ok(found) => project.board.rules.custom = found,
+            Err(error) => {
+                let name = rules.file_name().unwrap_or_default().to_string_lossy();
+                notes.say(format!("the rules in {name} cannot be read: {error}"));
+            }
+        }
+    }
     Ok(ImportedDesign {
         project,
         notes: notes.finish(),
@@ -128,40 +152,35 @@ fn is_filled(kind: &str, items: &[Node]) -> bool {
     matches!(kind.and_then(word), Some("solid" | "yes" | "outline"))
 }
 
-/// What `(effects …)` says about a text: the height of its letters, the width
-/// of their lines, and on which side of its position it is.
-struct Effects {
-    size: f64,
-    pen: f64,
-    align: Align,
-    is_hidden: bool,
-}
-
-fn effects(items: &[Node]) -> Result<Effects, ParseError> {
-    let effects = find(items, "effects").unwrap_or_default();
-    let font = find(effects, "font").unwrap_or_default();
-    let size = match find(font, "size") {
-        Some([height, ..]) => number(height)?,
-        _ => 1.0,
-    };
-    let pen = match find(font, "thickness") {
-        Some([pen, ..]) => number(pen)?,
-        _ => size * 0.15,
-    };
-    let justify = find(effects, "justify").unwrap_or_default();
-    let has = |side| justify.iter().any(|node| word(node) == Some(side));
-    Ok(Effects {
-        size,
-        pen,
-        align: match (has("left"), has("right")) {
-            (true, false) => Align::Left,
-            (false, true) => Align::Right,
-            _ => Align::Middle,
-        },
-        is_hidden: is_yes(items, "hide")
-            || is_yes(effects, "hide")
-            || (items.iter().chain(effects)).any(|node| word(node) == Some("hide")),
-    })
+/// The line that a drawing on a sheet or in a symbol consists of. `None` if it
+/// draws no line.
+fn sheet_curve(node: &Node, kind: &str, items: &[Node]) -> Result<Option<Curve>, ParseError> {
+    Ok(Some(match kind {
+        "rectangle" => return curve(node, "rect", items),
+        "polyline" => {
+            let spots = points(node, items)?;
+            let is_closed = spots.len() > 3 && spots.first() == spots.last();
+            // One that is filled is closed for that.
+            match is_closed || is_filled("", items) && spots.len() > 2 {
+                true => Curve::Closed(spots),
+                false => Curve::Open(spots),
+            }
+        }
+        "circle" => {
+            let center = pair(node, items, "center")?;
+            let radius = match find(items, "radius") {
+                Some([radius, ..]) => number(radius)?,
+                _ => return Err(node.error("a circle needs `radius`")),
+            };
+            Curve::Circle { center, radius }
+        }
+        "arc" => {
+            let [start, middle, end] = ["start", "mid", "end"].map(|name| pair(node, items, name));
+            Curve::Arc([start?, middle?, end?])
+        }
+        "bezier" => return curve(node, "curve", items),
+        _ => return Ok(None),
+    }))
 }
 
 /// The first word of a list and what follows it.

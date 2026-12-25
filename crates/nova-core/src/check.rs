@@ -5,11 +5,12 @@
 //! their footprints go together. Electrical and manufacturing rules are not
 //! checked here; they belong to the schematic and layout editors.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::reference::natural_cmp;
 use crate::units::format_deg;
-use crate::{Footprint, Id, Libraries, Project, Shape, SymbolInfo};
+use crate::whole::{Whole, whole};
+use crate::{Footprint, Id, Libraries, PlacedSymbol, Project, Schematic, Shape, SymbolInfo};
 
 /// The kinds of mistakes [`check_design`] and [`check_libraries`] find.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,10 +49,34 @@ pub enum FindingKind {
     LabelConnectsNothing,
     /// One net has two names.
     NetNameConflict,
+    /// A label that is only for its sheet has the name of one for all sheets.
+    LocalAndGlobal,
     /// Outputs of different parts drive one net.
     OutputConflict,
     /// A power input is on a net that nothing supplies.
     PowerNotDriven,
+    /// A bus that wires leave has no name.
+    BusWithoutName,
+    /// A wire that leaves a bus does not have the name of one of its nets.
+    OffTheBus,
+    /// A name for several nets is on no bus, or one for one net on a bus.
+    MisplacedName,
+    /// Two names of one bus stand for unlike numbers of nets.
+    BusMismatch,
+    /// A block shows a sheet that is not there.
+    MissingSheet,
+    /// A sheet is a part of itself.
+    EndlessSheet,
+    /// A pin of a block leads to no port of its sheet.
+    PinWithoutPort,
+    /// A port leads to no pin of a block.
+    PortWithoutPin,
+    /// Something is different in a variant that the design does not have.
+    UnknownVariant,
+    /// The pins of a part that a variant uses are not where they have to be.
+    VariantPins,
+    /// A part that a variant uses does not go on the footprint on the board.
+    VariantFootprint,
 }
 
 impl FindingKind {
@@ -75,8 +100,20 @@ impl FindingKind {
             FindingKind::StrayNoConnect => "stray-no-connect",
             FindingKind::LabelConnectsNothing => "label-connects-nothing",
             FindingKind::NetNameConflict => "net-name-conflict",
+            FindingKind::LocalAndGlobal => "local-and-global",
             FindingKind::OutputConflict => "output-conflict",
             FindingKind::PowerNotDriven => "power-not-driven",
+            FindingKind::BusWithoutName => "bus-without-name",
+            FindingKind::OffTheBus => "off-the-bus",
+            FindingKind::MisplacedName => "misplaced-name",
+            FindingKind::BusMismatch => "bus-mismatch",
+            FindingKind::MissingSheet => "missing-sheet",
+            FindingKind::EndlessSheet => "endless-sheet",
+            FindingKind::PinWithoutPort => "pin-without-port",
+            FindingKind::PortWithoutPin => "port-without-pin",
+            FindingKind::UnknownVariant => "unknown-variant",
+            FindingKind::VariantPins => "variant-pins",
+            FindingKind::VariantFootprint => "variant-footprint",
         }
     }
 }
@@ -86,7 +123,8 @@ impl FindingKind {
 pub struct Finding {
     /// The kind of mistake.
     pub kind: FindingKind,
-    /// The objects it is about, for an editor to select.
+    /// The objects it is about, for an editor to select. Those of the
+    /// schematic have the IDs of the [whole design](whole()).
     pub ids: Vec<Id>,
     /// What is wrong, to show to the user.
     pub message: String,
@@ -107,8 +145,10 @@ pub struct Finding {
 /// assert!(check_design(&Project::default()).is_empty());
 /// ```
 pub fn check_design(project: &Project) -> Vec<Finding> {
+    let whole = whole(&project.schematic);
     let mut findings = Vec::new();
-    check_schematic(project, &mut findings);
+    check_schematic(&whole, &project.libraries, &mut findings);
+    keep_one_each(&whole, &mut findings);
     findings.append(&mut check_board(project));
     findings
 }
@@ -200,8 +240,8 @@ fn footprint_names(libraries: &Libraries) -> HashSet<&str> {
         .collect()
 }
 
-pub(crate) fn check_schematic(project: &Project, findings: &mut Vec<Finding>) {
-    let schematic = &project.schematic;
+pub(crate) fn check_schematic(whole: &Whole, libraries: &Libraries, findings: &mut Vec<Finding>) {
+    let schematic = &*whole.schematic;
     let references = schematic.symbols.iter();
     check_references(
         references.map(|(id, symbol)| (*id, symbol.reference.as_str())),
@@ -209,8 +249,8 @@ pub(crate) fn check_schematic(project: &Project, findings: &mut Vec<Finding>) {
         findings,
     );
 
-    let known = library_symbols(&project.libraries);
-    let footprints = footprint_names(&project.libraries);
+    let known = library_symbols(libraries);
+    let footprints = footprint_names(libraries);
     for (id, symbol) in &schematic.symbols {
         if let Some(name) = &symbol.footprint
             && !footprints.contains(name.as_str())
@@ -232,6 +272,7 @@ pub(crate) fn check_schematic(project: &Project, findings: &mut Vec<Finding>) {
             let kind = FindingKind::UnsupportedTurn;
             findings.push(finding(kind, *id, &symbol.reference, message));
         }
+        check_variants(schematic, *id, symbol, libraries, findings);
     }
     for (id, wire) in &schematic.wires {
         if wire.from == wire.to {
@@ -239,6 +280,107 @@ pub(crate) fn check_schematic(project: &Project, findings: &mut Vec<Finding>) {
             findings.push(finding(FindingKind::ZeroLength, *id, "", message));
         }
     }
+    check_blocks(whole, findings);
+}
+
+/// Finds what cannot be built of a symbol in the variants of the design.
+fn check_variants(
+    schematic: &Schematic,
+    id: Id,
+    symbol: &PlacedSymbol,
+    libraries: &Libraries,
+    findings: &mut Vec<Finding>,
+) {
+    let mut report = |kind, message: String| {
+        findings.push(finding(kind, id, &symbol.reference, message));
+    };
+    let variants = &symbol.build.variants;
+    if variants.is_empty() {
+        return;
+    }
+    let own = symbol.lib.as_deref();
+    let own = own.and_then(|lib| Some((lib, libraries.symbol(lib)?)));
+    let pins = |symbol: &SymbolInfo| {
+        let pins = symbol.shapes.iter().filter_map(|shape| match shape {
+            Shape::Pin(pin) => Some((pin.number.clone(), pin.at.x, pin.at.y)),
+            _ => None,
+        });
+        pins.collect::<BTreeSet<_>>()
+    };
+    for (name, variation) in variants {
+        if !(schematic.variants.iter()).any(|variant| variant.name == *name) {
+            let message = format!("there is no variant {name}");
+            report(FindingKind::UnknownVariant, message);
+            continue;
+        }
+        let Some(lib) = &variation.lib else {
+            continue;
+        };
+        let Some(other) = libraries.symbol(lib) else {
+            let message =
+                format!("no symbol {lib:?} in the libraries, which the variant {name} uses");
+            report(FindingKind::MissingLibrarySymbol, message);
+            continue;
+        };
+        if let Some((own, info)) = &own
+            && pins(info) != pins(&other)
+        {
+            let message = format!(
+                "the pins of {lib:?} in the variant {name} are not where those of {own:?} are"
+            );
+            report(FindingKind::VariantPins, message);
+        }
+        let footprint = own.as_ref().and_then(|(_, info)| info.footprint.as_ref());
+        if let Some(footprint) = symbol.footprint.as_ref().or(footprint)
+            && let Some(other) = other.footprint.filter(|other| other != footprint)
+        {
+            let message = format!(
+                "{lib:?} in the variant {name} has the footprint {other:?}, not {footprint:?}"
+            );
+            report(FindingKind::VariantFootprint, message);
+        }
+    }
+}
+
+/// Finds blocks that show nothing.
+fn check_blocks(whole: &Whole, findings: &mut Vec<Finding>) {
+    let sheets = whole.schematic.sheets.iter().skip(1);
+    let files: HashSet<&str> = sheets.map(|sheet| sheet.file.as_str()).collect();
+    for (id, block) in &whole.schematic.blocks {
+        let name = format!("block {}", block.name);
+        let name = name.trim_end();
+        let variants = &whole.schematic.variants;
+        for unknown in block.build.variants.keys() {
+            if !variants.iter().any(|variant| variant.name == *unknown) {
+                let message = format!("there is no variant {unknown}");
+                findings.push(finding(FindingKind::UnknownVariant, *id, name, message));
+            }
+        }
+        if !files.contains(block.file.as_str()) {
+            let message = format!("there is no sheet {:?}", block.file);
+            findings.push(finding(FindingKind::MissingSheet, *id, name, message));
+        } else if whole.endless.contains(id) {
+            let message = "its sheet is in itself";
+            findings.push(finding(FindingKind::EndlessSheet, *id, name, message));
+        }
+    }
+    if whole.is_cut {
+        findings.push(Finding {
+            kind: FindingKind::EndlessSheet,
+            ids: Vec::new(),
+            message: "blocks use sheets too often; some are left out".to_string(),
+        });
+    }
+}
+
+/// Leaves out what is said again about the same thing on a sheet that is used
+/// several times.
+pub(crate) fn keep_one_each(whole: &Whole, findings: &mut Vec<Finding>) {
+    let mut told = HashSet::new();
+    findings.retain(|finding| {
+        let ids: Vec<Id> = finding.ids.iter().map(|id| whole.origin(*id)).collect();
+        told.insert((finding.kind.name(), ids, finding.message.clone()))
+    });
 }
 
 /// Finds the mistakes in what the board of a design says. Whether it can be
@@ -257,6 +399,7 @@ pub(crate) fn check_schematic(project: &Project, findings: &mut Vec<Finding>) {
 pub fn check_board(project: &Project) -> Vec<Finding> {
     let mut findings = Vec::new();
     let board = &project.board;
+    let whole = whole(&project.schematic);
     let references = board.parts.iter();
     check_references(
         references.map(|(id, part)| (*id, part.reference.as_str())),
@@ -266,7 +409,7 @@ pub fn check_board(project: &Project) -> Vec<Finding> {
 
     let footprints = footprint_names(&project.libraries);
     for (id, part) in &board.parts {
-        let symbols = &project.schematic.symbols;
+        let symbols = &whole.schematic.symbols;
         if part.symbol.is_some_and(|id| !symbols.contains_key(&id)) {
             let message = "its symbol is not on the schematic";
             let kind = FindingKind::MissingSymbol;

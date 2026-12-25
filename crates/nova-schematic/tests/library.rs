@@ -1,4 +1,7 @@
+use std::collections::BTreeMap;
+
 use nova_core::{Entry, Libraries, Point, Shape, SymbolInfo, check_libraries};
+use nova_layout::packages::find;
 use nova_parser::parser::sym_parser::{parse_sym_str, serialize_sym};
 use nova_schematic::DEFAULT_SYMBOLS;
 
@@ -38,6 +41,19 @@ fn the_default_symbols_have_what_a_circuit_needs() {
         "Transistor/NPN",
         "Connector/Conn_01x02",
         "Power/Battery",
+        "Passive/Crystal_4Pin",
+        "Diode/Schottky",
+        "Diode/Bridge",
+        "Transistor/NMOS_GSD",
+        "Amplifier/OpAmp_Dual",
+        "Power/Regulator_Enable",
+        "Switch/SW_SPDT",
+        "Connector/Conn_01x20",
+        "Connector/Conn_02x05",
+        "Connector/USB_C",
+        "Logic/NAND",
+        "Chip/Timer_555",
+        "Other/Relay",
     ] {
         assert!(
             paths.contains(&wanted),
@@ -63,6 +79,47 @@ fn every_default_symbol_can_be_numbered_and_wired() {
             assert_eq!((end.x % GRID, end.y % GRID), (0, 0), "{path} {end:?}");
         }
     }
+}
+
+#[test]
+fn the_pins_of_chips_are_numbered_as_on_their_package() {
+    let symbols: BTreeMap<_, _> = symbols().into_iter().collect();
+    let pin = |path: &str, number: &str| {
+        let shapes = symbols[path].shapes.iter();
+        let mut pins = shapes.filter_map(|shape| match shape {
+            Shape::Pin(pin) if pin.number == number => pin.name.clone(),
+            _ => None,
+        });
+        pins.next().unwrap_or_default()
+    };
+    // Each has as many pins as the footprint it goes on.
+    for (path, footprint) in [
+        ("Amplifier/OpAmp_Dual", "SOIC-8"),
+        ("Amplifier/OpAmp_Quad", "SOIC-14"),
+        ("Amplifier/OpAmp_5Pin", "SOT-23-5"),
+        ("Power/Regulator_Enable", "SOT-23-5"),
+        ("Transistor/NMOS_GSD", "SOT-23"),
+        ("Passive/Crystal_4Pin", "Crystal_3225"),
+        ("Logic/NAND", "SOT-23-5"),
+        ("Chip/Timer_555", "DIP-8"),
+        ("Connector/Conn_02x05", "Header_2x05"),
+    ] {
+        let shapes = symbols[path].shapes.iter();
+        let mut pins: Vec<_> = shapes
+            .filter_map(|shape| match shape {
+                Shape::Pin(pin) => Some(pin.number.clone()),
+                _ => None,
+            })
+            .collect();
+        let lands = find(footprint).unwrap().lands.iter();
+        let mut lands: Vec<_> = lands.map(|land| land.number.clone()).collect();
+        pins.sort();
+        lands.sort();
+        assert_eq!(pins, lands, "{path}");
+    }
+    assert_eq!(pin("Chip/Timer_555", "8"), "VCC");
+    assert_eq!(pin("Chip/EEPROM_I2C", "5"), "SDA");
+    assert_eq!(pin("Chip/Flash_SPI", "6"), "CLK");
 }
 
 #[test]

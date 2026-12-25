@@ -1,15 +1,16 @@
 //! The buttons and panels around the symbol or the footprint that is drawn in
 //! the place of the sheet.
 
-use eframe::egui::{self, Key, Modifiers, ScrollArea};
+use eframe::egui::{self, ScrollArea};
 
-use super::{action_button, choose_grid};
+use super::{choose_grid, on_hover};
 use crate::app::{Action, NovaApp, Page};
+use crate::keys::Deed;
 
 /// A tool in the column on the left.
 pub(crate) struct ToolButton<'t> {
-    /// The key that takes it, as it is shown.
-    pub key: &'static str,
+    /// What its key is listed under.
+    pub deed: Deed,
     pub name: &'t str,
     /// Whether it is in hand.
     pub is_present: bool,
@@ -28,11 +29,14 @@ impl NovaApp {
                 ui.add_space(4.0);
                 ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
                     for tool in self.page_tools() {
-                        let button = ui.selectable_label(tool.is_present, tool.name);
-                        if button.on_hover_text(tool.key).clicked() {
+                        let is_present = tool.is_present && !self.is_measuring();
+                        let button = ui.selectable_label(is_present, tool.name);
+                        let keys = self.settings.keys.text(ui.ctx(), tool.deed);
+                        if on_hover(button, &keys).clicked() {
                             actions.push(tool.action);
                         }
                     }
+                    self.measure_button(ui, actions);
                 });
             });
         let is_symbol = matches!(self.page, Some(Page::Symbol(_)));
@@ -54,29 +58,18 @@ impl NovaApp {
                 });
             });
         egui::CentralPanel::no_frame().show(ui, |ui| match is_symbol {
-            true => self.symbol_canvas(ui),
-            false => self.footprint_canvas(ui),
+            true => self.symbol_canvas(ui, actions),
+            false => self.footprint_canvas(ui, actions),
         });
     }
 
     /// The tools of what is drawn, in the order they are listed.
-    fn page_tools(&self) -> Vec<ToolButton<'_>> {
+    pub(crate) fn page_tools(&self) -> Vec<ToolButton<'_>> {
         match &self.page {
             None => Vec::new(),
             Some(Page::Symbol(page)) => page.tools(&self.texts),
             Some(Page::Footprint(page)) => page.tools(&self.texts),
         }
-    }
-
-    /// The keys that only a symbol or a footprint has.
-    pub(crate) fn page_keys(&self) -> Vec<(Modifiers, Key, Action)> {
-        let tools = self.page_tools().into_iter().filter_map(|tool| {
-            // Escape does more than to put the tool away.
-            let key = Key::from_name(tool.key).filter(|key| *key != Key::Escape)?;
-            Some((Modifiers::NONE, key, tool.action))
-        });
-        let duplicate = (Modifiers::COMMAND, Key::D, Action::Duplicate);
-        [duplicate].into_iter().chain(tools).collect()
     }
 
     fn page_actions(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -87,20 +80,20 @@ impl NovaApp {
             self.undo_buttons(ui, actions);
             let (texts, buttons) = (&self.texts.actions, &self.texts.buttons);
             let repeat = format!("{}…", self.texts.repeat.title);
-            let mut button = |ui: &mut egui::Ui, name: &str, key: &str, action| {
-                action_button(ui, actions, name, key, action);
+            let mut button = |ui: &mut egui::Ui, name: &str, action| {
+                self.action_button(ui, actions, name, action);
             };
-            button(ui, &texts.rotate, "R", Action::Rotate);
-            button(ui, &texts.flip, "F", Action::Flip);
-            button(ui, &texts.fit, "Home", Action::ZoomToFit);
-            button(ui, &repeat, "", Action::Repeat);
+            button(ui, &texts.rotate, Action::Rotate);
+            button(ui, &texts.flip, Action::Flip);
+            button(ui, &texts.fit, Action::ZoomToFit);
+            button(ui, &repeat, Action::Repeat);
             if let Page::Symbol(_) = page {
-                button(ui, &self.texts.symbol.edit_pins, "", Action::EditPins);
+                button(ui, &self.texts.symbol.edit_pins, Action::EditPins);
             }
             ui.separator();
-            button(ui, &buttons.save, "Ctrl+S", Action::Save);
-            button(ui, &buttons.save_as, "", Action::SaveAs);
-            button(ui, &buttons.close, "", Action::ClosePage);
+            button(ui, &buttons.save, Action::Save);
+            button(ui, &buttons.save_as, Action::SaveAs);
+            button(ui, &buttons.close, Action::ClosePage);
             ui.separator();
             if let Page::Footprint(page) = page {
                 let title = &self.texts.footprint.grid;

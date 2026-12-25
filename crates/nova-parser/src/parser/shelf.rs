@@ -1,0 +1,375 @@
+//! The standard library: parts that every project can take.
+//!
+//! It is a folder of library files, which can be in folders inside one another
+//! to any depth. A [`Shelf`] holds what is in it. A project does not use the
+//! shelf itself: it gets a copy of the parts it needs with [`Shelf::take`], so
+//! that it can be opened where there is no such folder, and does not change
+//! when the shelf does.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use nova_core::{Footprint, Module, ModuleLibrary, SymbolInfo, SymbolLibrary};
+
+use crate::parser::check_parse::Problem;
+use crate::parser::fp_parser::serialize_fp;
+use crate::parser::mod_parser::serialize_mod;
+use crate::parser::project::{
+    Library, LibraryFile, library_folders, load_libraries, read_libraries,
+};
+use crate::parser::sym_parser::{save_sym, serialize_sym};
+use crate::utils::fs::{check_inside, write_new};
+use crate::utils::path::is_valid_file_name;
+
+/// The environment variable that names the folder of the standard library, in
+/// the place of the one that comes with the program. If it is empty there is
+/// none.
+pub const FOLDER_VARIABLE: &str = "NOVA_LIBRARY";
+
+/// Where the standard library is, beside or above the program.
+const FOLDER: &str = "library/std";
+
+/// How many folders above the program are looked into. A program that was just
+/// built is this far below the folder of its source.
+const NEAR: usize = 4;
+
+/// The folder of the standard library, if there is one: the one that
+/// [`FOLDER_VARIABLE`] names, or else the one that comes with the program.
+pub fn standard_folder() -> Option<PathBuf> {
+    match std::env::var_os(FOLDER_VARIABLE) {
+        Some(folder) if folder.is_empty() => None,
+        Some(folder) => Some(folder.into()),
+        None => folder_near(&std::env::current_exe().ok()?.canonicalize().ok()?),
+    }
+}
+
+/// The folder `library/std` in the folder of a program or in one above it.
+pub fn folder_near(program: &Path) -> Option<PathBuf> {
+    (program.ancestors().skip(1).take(NEAR))
+        .map(|folder| folder.join(FOLDER))
+        .find(|folder| folder.is_dir())
+}
+
+/// What is in a folder of libraries, found by name.
+#[derive(Debug, Default)]
+pub struct Shelf {
+    folder: PathBuf,
+    files: Vec<LibraryFile>,
+    problems: Vec<Problem>,
+    /// The file of each symbol library and module, and which module of it.
+    libraries: HashMap<String, (usize, usize)>,
+    /// The same for footprints, which can be those of modules.
+    footprints: HashMap<String, (usize, usize)>,
+}
+
+impl Shelf {
+    /// Reads every library file in a folder and in all folders inside it.
+    ///
+    /// Files that cannot be read are left out, and of two libraries or
+    /// footprints with the same name the later one; [`Shelf::problems`] says
+    /// so.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use nova_parser::parser::shelf::Shelf;
+    ///
+    /// let shelf = Shelf::open("library/std");
+    /// if let Some(symbol) = shelf.symbol("R_0603/Resistor/0603") {
+    ///     println!("{:?}", symbol.about);
+    /// }
+    /// ```
+    pub fn open(folder: impl AsRef<Path>) -> Self {
+        let folder = folder.as_ref();
+        let mut problems = Vec::new();
+        let files = read_libraries(folder, &mut problems).unwrap_or_else(|error| {
+            problems.extend(error.problems);
+            Vec::new()
+        });
+        let mut shelf = Shelf {
+            folder: folder.to_path_buf(),
+            problems,
+            ..Shelf::default()
+        };
+        for (at, file) in files.iter().enumerate() {
+            let (libraries, footprints) = (&mut shelf.libraries, &mut shelf.footprints);
+            match &file.library {
+                Library::Symbols(library) => {
+                    libraries.entry(library.name.clone()).or_insert((at, 0));
+                }
+                Library::Footprint(footprint) => {
+                    (footprints.entry(footprint.name.clone())).or_insert((at, 0));
+                }
+                Library::Modules(modules) => {
+                    for (nth, module) in modules.iter().enumerate() {
+                        (libraries.entry(module.name.clone())).or_insert((at, nth));
+                        (footprints.entry(module.footprint.name.clone())).or_insert((at, nth));
+                    }
+                }
+            }
+        }
+        shelf.files = files;
+        shelf
+    }
+
+    /// The folder that was read.
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// What could not be read, or has a name that was there already.
+    pub fn problems(&self) -> &[Problem] {
+        &self.problems
+    }
+
+    /// Every library file, in path order, with the folder it is in: a path
+    /// below that of the shelf, such as `Resistor/SMD`, which is empty for a
+    /// file that is in no other folder.
+    pub fn files(&self) -> impl Iterator<Item = (String, &LibraryFile)> {
+        self.files.iter().map(|file| {
+            let folder = file.path.parent().unwrap_or(Path::new(""));
+            let place = folder.strip_prefix(&self.folder).unwrap_or(folder);
+            let names: Vec<_> = (place.components())
+                .map(|name| name.as_os_str().to_string_lossy())
+                .collect();
+            (names.join("/"), file)
+        })
+    }
+
+    /// The symbol with the name that a schematic gives it, with what it takes
+    /// over from its groups.
+    pub fn symbol(&self, lib: &str) -> Option<SymbolInfo> {
+        let (name, path) = lib.split_once('/')?;
+        match self.library(name)? {
+            Found::Symbols(library) => library.resolve(path),
+            Found::Module(module) => module.symbols.resolve(path),
+        }
+    }
+
+    /// The footprint of this name, which can be that of a module.
+    pub fn footprint(&self, name: &str) -> Option<&Footprint> {
+        let (at, nth) = *self.footprints.get(name)?;
+        match &self.files[at].library {
+            Library::Footprint(footprint) => Some(footprint),
+            Library::Modules(modules) => modules.get(nth).map(|module| &module.footprint),
+            Library::Symbols(_) => None,
+        }
+    }
+
+    /// The symbol library or the module of this name.
+    fn library(&self, name: &str) -> Option<Found<'_>> {
+        let (at, nth) = *self.libraries.get(name)?;
+        match &self.files[at].library {
+            Library::Symbols(library) => Some(Found::Symbols(library)),
+            Library::Modules(modules) => modules.get(nth).map(Found::Module),
+            Library::Footprint(_) => None,
+        }
+    }
+
+    /// Whether a symbol or a footprint, by the name that [`Shelf::take`] knows
+    /// it by, is a part of a module.
+    pub fn is_in_module(&self, name: &str) -> bool {
+        match name.split_once('/') {
+            Some((library, _)) => matches!(self.library(library), Some(Found::Module(_))),
+            None => self.module_of(name).is_some(),
+        }
+    }
+
+    /// The module that the footprint of this name is in.
+    fn module_of(&self, footprint: &str) -> Option<&Module> {
+        let (at, nth) = *self.footprints.get(footprint)?;
+        match &self.files[at].library {
+            Library::Modules(modules) => modules.get(nth),
+            _ => None,
+        }
+    }
+
+    /// Copies a part into the library folder of a project: a symbol, by the
+    /// name a schematic gives it, or a footprint. Returns the files that were
+    /// written, with all that is in them.
+    ///
+    /// A symbol of a symbol library is taken alone, into a library of the same
+    /// name, and one of a module with the module. The footprint that a symbol
+    /// names comes along if the shelf has it. What the project has already is
+    /// left as it is.
+    ///
+    /// `project` is a folder or a `.nva_prj` file. Lock it first if another
+    /// program could have it open.
+    ///
+    /// # Errors
+    ///
+    /// Returns what to tell the user: there is no such part, the libraries of
+    /// the project cannot be read, something else there has the name, or a
+    /// file cannot be written.
+    pub fn take(&self, name: &str, project: &Path) -> Result<Vec<LibraryFile>, String> {
+        let known = load_libraries(project).map_err(|error| error.to_string())?;
+        let folders = library_folders(project).map_err(|error| error.to_string())?;
+        let mut receiver = Receiver {
+            root: folders.root,
+            symbols: folders.symbols,
+            footprints: folders.footprints,
+            known,
+        };
+        let mut taken = Vec::new();
+        if receiver.has(name) {
+            return Ok(taken);
+        }
+        let mut wanted = Some(name.to_string());
+        while let Some(name) = wanted.take() {
+            let file = self.take_one(&name, &mut receiver)?;
+            let footprint = self.symbol(&name).and_then(|symbol| symbol.footprint);
+            receiver.known.retain(|known| known.path != file.path);
+            receiver.known.push(file.clone());
+            taken.push(file);
+            wanted = footprint
+                .filter(|footprint| self.footprint(footprint).is_some())
+                .filter(|footprint| !receiver.has(footprint));
+        }
+        Ok(taken)
+    }
+
+    /// Copies one part without what belongs to it.
+    fn take_one(&self, name: &str, receiver: &mut Receiver) -> Result<LibraryFile, String> {
+        let missing = || format!("no part or footprint named {name:?} in the standard library");
+        let Some((library, path)) = name.split_once('/') else {
+            if let Some(module) = self.module_of(name) {
+                return receiver.add_module(module);
+            }
+            return receiver.add_footprint(self.footprint(name).ok_or_else(missing)?);
+        };
+        let symbol = self.symbol(name).ok_or_else(missing)?;
+        match self.library(library).ok_or_else(missing)? {
+            Found::Module(module) => receiver.add_module(module),
+            Found::Symbols(_) => {
+                let group = path.rsplit_once('/').map_or("", |(group, _)| group);
+                receiver.add_symbol(library, group, symbol)
+            }
+        }
+    }
+}
+
+/// What has symbols.
+enum Found<'a> {
+    Symbols(&'a SymbolLibrary),
+    Module(&'a Module),
+}
+
+/// A project that parts are copied into.
+struct Receiver {
+    root: PathBuf,
+    /// Where new symbol libraries and modules go.
+    symbols: Option<PathBuf>,
+    /// Where new footprints go.
+    footprints: Option<PathBuf>,
+    known: Vec<LibraryFile>,
+}
+
+impl Receiver {
+    /// Whether there is a symbol or a footprint of this name.
+    fn has(&self, name: &str) -> bool {
+        self.known.iter().any(|file| match &file.library {
+            Library::Footprint(footprint) => footprint.name == name,
+            Library::Symbols(library) => (name.split_once('/'))
+                .is_some_and(|(first, path)| library.name == first && library.get(path).is_some()),
+            Library::Modules(modules) => modules.iter().any(|module| match name.split_once('/') {
+                Some((first, path)) => module.name == first && module.symbols.get(path).is_some(),
+                None => module.footprint.name == name,
+            }),
+        })
+    }
+
+    /// The file with a symbol library, a module or a footprint of this name.
+    fn holder(&self, name: &str) -> Option<&LibraryFile> {
+        self.known.iter().find(|file| match &file.library {
+            Library::Symbols(library) => library.name == name,
+            Library::Footprint(footprint) => footprint.name == name,
+            Library::Modules(modules) => modules.iter().any(|module| module.name == name),
+        })
+    }
+
+    /// Fails if something in the project has the name.
+    fn check_free(&self, name: &str) -> Result<(), String> {
+        match self.holder(name) {
+            Some(file) => Err(in_the_way(name, file)),
+            None => Ok(()),
+        }
+    }
+
+    fn add_module(&self, module: &Module) -> Result<LibraryFile, String> {
+        self.check_free(&module.name)?;
+        let modules = ModuleLibrary {
+            modules: vec![module.clone()],
+        };
+        let text = serialize_mod(&modules).map_err(|error| error.to_string())?;
+        let folder = self.symbols.as_ref().or(self.footprints.as_ref());
+        let path = self.write(folder, &module.name, "nva_mod", &text)?;
+        let library = Library::Modules(modules.modules);
+        Ok(LibraryFile { path, library })
+    }
+
+    fn add_footprint(&self, footprint: &Footprint) -> Result<LibraryFile, String> {
+        self.check_free(&footprint.name)?;
+        let text = serialize_fp(footprint).map_err(|error| error.to_string())?;
+        let folder = self.footprints.as_ref();
+        let path = self.write(folder, &footprint.name, "nva_fp", &text)?;
+        let library = Library::Footprint(footprint.clone());
+        Ok(LibraryFile { path, library })
+    }
+
+    /// Adds a symbol to the library of this name, or to a new one.
+    fn add_symbol(
+        &self,
+        name: &str,
+        group: &str,
+        symbol: SymbolInfo,
+    ) -> Result<LibraryFile, String> {
+        let is_library = |file: &&LibraryFile| matches!(&file.library, Library::Symbols(library) if library.name == name);
+        if let Some(file) = self.known.iter().find(is_library) {
+            let mut file = file.clone();
+            if let Library::Symbols(library) = &mut file.library {
+                check_inside(&file.path, &self.root)?;
+                (library.put(group, symbol)).map_err(|error| error.to_string())?;
+                save_sym(&file.path, library)
+                    .map_err(|error| format!("{}: {error}", file.path.display()))?;
+            }
+            return Ok(file);
+        }
+        self.check_free(name)?;
+        let mut library = SymbolLibrary {
+            name: name.to_string(),
+            entries: Vec::new(),
+        };
+        (library.put(group, symbol)).map_err(|error| error.to_string())?;
+        let text = serialize_sym(&library).map_err(|error| error.to_string())?;
+        let path = self.write(self.symbols.as_ref(), name, "nva_sym", &text)?;
+        let library = Library::Symbols(library);
+        Ok(LibraryFile { path, library })
+    }
+
+    /// Writes a new file in one of the folders of the project.
+    fn write(
+        &self,
+        folder: Option<&PathBuf>,
+        name: &str,
+        extension: &str,
+        text: &str,
+    ) -> Result<PathBuf, String> {
+        if !is_valid_file_name(name) {
+            return Err(format!("{name:?} cannot be the name of a file"));
+        }
+        let folder = folder.ok_or("the project file names no folder for libraries")?;
+        let path = folder.join(format!("{name}.{extension}"));
+        check_inside(&path, &self.root)?;
+        (std::fs::create_dir_all(folder))
+            .and_then(|()| write_new(&path, text))
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok(path)
+    }
+}
+
+fn in_the_way(name: &str, file: &LibraryFile) -> String {
+    format!(
+        "{name:?} is something else in this project: {}",
+        file.path.display()
+    )
+}

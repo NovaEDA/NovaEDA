@@ -1,8 +1,8 @@
 //! Drawing footprints.
 
 use nova_core::{
-    Align, Contour, Footprint, Hole, Ink, InkShape, Land, LandKind, LandShape, PenKind, Point,
-    Size, Text,
+    Align, Arrangement, Contour, Footprint, Hole, Ink, InkShape, Land, LandKind, LandShape,
+    PenKind, Point, Size, Text,
 };
 use nova_layout::{FootprintEditor, FootprintError, FootprintTool, Piece, PieceId};
 use nova_parser::parser::fp_parser::{parse_fp_str, serialize_fp};
@@ -345,6 +345,47 @@ fn texts_and_holes_are_drawn_where_they_are() {
     let area = editor.marks(PieceId::Hole(0))[0].area();
     assert_eq!((area.to.x, area.to.y), (MM / 2, 3 * MM / 2));
     assert!(editor.area().is_some_and(|all| all.to.x > 5 * MM));
+}
+
+#[test]
+fn pads_are_lined_up_and_spread() {
+    let mut editor = editor();
+    editor.set_tool(editor.land_tool(LandKind::Smd));
+    for at in [mm(0, 0), mm(4, 1), mm(10, 3)] {
+        editor.click(at, 0, false);
+    }
+    editor.set_tool(FootprintTool::Select);
+    editor.select_all();
+    editor.arrange(Arrangement::Middle);
+    editor.arrange(Arrangement::Across);
+    let places: Vec<Point> = editor
+        .footprint()
+        .lands
+        .iter()
+        .map(|land| land.at)
+        .collect();
+    let half = |x| Point {
+        x: x * MM,
+        y: 3 * MM / 2,
+    };
+    assert_eq!(places, [half(0), half(5), half(10)]);
+    assert_eq!(names(&editor)[..2], ["Spread 3 pieces", "Align 3 pieces"]);
+}
+
+#[test]
+fn a_ruler_finds_the_middles_of_pads_and_the_ends_of_lines() {
+    let editor = chip();
+    let near = |x: i64, y: i64| Point {
+        x: x * MM + 120_000,
+        y: y * MM + 60_000,
+    };
+    assert_eq!(editor.spot(near(-2, 0), MM / 4), mm(-2, 0));
+    assert_eq!(editor.spot(near(3, -2), MM / 4), mm(3, -2));
+    let on_grid = Point {
+        x: 5_100_000,
+        y: 5_100_000,
+    };
+    assert_eq!(editor.spot(near(5, 5), MM / 4), on_grid);
 }
 
 #[test]

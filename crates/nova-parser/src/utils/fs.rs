@@ -2,15 +2,16 @@
 //!
 //! Design files are valuable, so Nova never writes over one in place. Use
 //! [`write_new`] to create a file, and [`write_replacing`] to save over one.
-//! [`try_lock`] keeps two programs from saving over each other.
+//! [`try_lock`] keeps two programs from saving over each other, and
+//! [`check_inside`] keeps a project from reaching out of its folder.
 
 use std::fs::{File, TryLockError};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Component, Path};
 
 use uuid::Uuid;
 
-/// Creates the file at `path` and writes `text` into it.
+/// Creates the file at `path` and writes `text`, or any bytes, into it.
 ///
 /// Unlike [`std::fs::write`], it never changes an existing file.
 ///
@@ -29,11 +30,11 @@ use uuid::Uuid;
 /// write_new(Path::new("demo.nva_sch"), "(schematic\n  (format 1))\n")?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
-pub fn write_new(path: &Path, text: &str) -> io::Result<()> {
-    std::fs::File::create_new(path)?.write_all(text.as_bytes())
+pub fn write_new(path: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
+    std::fs::File::create_new(path)?.write_all(text.as_ref())
 }
 
-/// Saves `text` to `path`, replacing the file in one step.
+/// Saves `text`, or any bytes, to `path`, replacing the file in one step.
 ///
 /// The text is first written to a temporary file in the same folder, which is
 /// then renamed to `path`. A reader sees either the old content or the new,
@@ -57,7 +58,7 @@ pub fn write_new(path: &Path, text: &str) -> io::Result<()> {
 /// write_replacing(Path::new("demo.nva_prj"), "format_version = \"1.0.0\"\n")?;
 /// # Ok::<(), std::io::Error>(())
 /// ```
-pub fn write_replacing(path: &Path, text: &str) -> io::Result<()> {
+pub fn write_replacing(path: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
     // A random name, so that two saves cannot use the same temporary file.
     let temporary = path.with_extension(format!("{}.tmp", Uuid::new_v4()));
     let result = write_new(&temporary, text).and_then(|()| std::fs::rename(&temporary, path));
@@ -106,5 +107,37 @@ pub fn try_lock(path: &Path) -> io::Result<Option<Lock>> {
         Ok(()) => Ok(Some(Lock { _file: file })),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+/// Checks that a file, which may be yet to be made, is in a folder. The error
+/// is what to tell the user.
+///
+/// A project of someone else may name any folder for its libraries, or have a
+/// link to one. Those can be read, but nothing may be written there. Unlike
+/// [`is_inside_folder`](crate::utils::path::is_inside_folder), this looks at
+/// what is on disk, and follows links.
+///
+/// # Errors
+///
+/// Returns an error if the file is somewhere else, or if the folder does not
+/// exist.
+pub fn check_inside(file: &Path, folder: &Path) -> Result<(), String> {
+    let root = std::path::absolute(folder).ok();
+    let root = root.and_then(|folder| folder.canonicalize().ok());
+    // Links are followed as far as there is something; the rest of the path
+    // must not lead back up.
+    let path = std::path::absolute(file).unwrap_or_default();
+    let known = (path.ancestors()).find(|path| path.symlink_metadata().is_ok());
+    let is_plain = known
+        .and_then(|known| path.strip_prefix(known).ok())
+        .is_some_and(|rest| rest.components().all(|part| part != Component::ParentDir));
+    let real = known.and_then(|known| known.canonicalize().ok());
+    match (root, real) {
+        (Some(root), Some(real)) if is_plain && real.starts_with(&root) => Ok(()),
+        _ => Err(format!(
+            "{}: outside of the project, where nothing is written",
+            file.display()
+        )),
     }
 }

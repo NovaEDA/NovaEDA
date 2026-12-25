@@ -27,12 +27,12 @@ use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use nova_core::Project;
+use nova_core::{Project, free_file_name};
 
 use crate::parser::fp_parser::serialize_fp;
 use crate::parser::pcb_parser::save_pcb;
 use crate::parser::prj_parser::{self, create_prj};
-use crate::parser::sch_parser::save_sch;
+use crate::parser::project::save_schematic;
 use crate::parser::sym_parser::serialize_sym;
 use crate::utils::fs::write_new;
 
@@ -151,10 +151,16 @@ pub fn save_design(
     design: &Project,
 ) -> Result<prj_parser::Project, ImportError> {
     let folder = folder.as_ref();
-    let project = create_prj(folder, name).map_err(|error| ImportError::new(folder, error))?;
+    let mut project = create_prj(folder, name).map_err(|error| ImportError::new(folder, error))?;
 
-    let file = folder.join(format!("{name}.nva_sch"));
-    save_sch(&file, &design.schematic).map_err(|error| ImportError::new(&file, error))?;
+    for sheet in design.schematic.sheets.iter().skip(1) {
+        let file = folder.join(&sheet.file);
+        if file.exists() {
+            return Err(ImportError::new(&file, "already exists"));
+        }
+    }
+    save_schematic(&mut project, &design.schematic)
+        .map_err(|problem| ImportError::new(&problem.path, problem.message))?;
     let file = folder.join(format!("{name}.nva_pcb"));
     save_pcb(&file, &design.board).map_err(|error| ImportError::new(&file, error))?;
 
@@ -181,27 +187,5 @@ pub fn save_design(
 /// A file name for something called `name`, which no other file has. Systems
 /// that take `a` and `A` for one name are thought of.
 fn file_name(names: &mut HashSet<String>, name: &str, extension: &str) -> String {
-    let safe: String = (name.chars())
-        .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
-            _ if c.is_control() => '_',
-            _ => c,
-        })
-        // Most systems allow 255 bytes.
-        .scan(0, |length, c| {
-            *length += c.len_utf8();
-            (*length <= 200).then_some(c)
-        })
-        .collect();
-    let safe = match safe.trim_matches(['.', ' ']) {
-        "" => "unnamed",
-        safe => safe,
-    };
-    let mut file = format!("{safe}.{extension}");
-    let mut number = 1;
-    while !names.insert(file.to_lowercase()) {
-        number += 1;
-        file = format!("{safe}_{number}.{extension}");
-    }
-    file
+    free_file_name(name, extension, |file| !names.insert(file.to_lowercase()))
 }

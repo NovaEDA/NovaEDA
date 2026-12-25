@@ -1,6 +1,6 @@
 //! Driving the window without a screen.
 
-use eframe::egui::{Key, Modifiers, Pos2, Role, Vec2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Role, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use nova_app::NovaApp;
@@ -50,6 +50,20 @@ pub fn click_at(window: &mut Window, at: Pos2) {
     window.run();
 }
 
+/// Opens the menu of what is at a point of the screen.
+pub fn right_click_at(window: &mut Window, at: Pos2) {
+    window.hover_at(at);
+    for pressed in [true, false] {
+        window.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    window.run();
+}
+
 pub fn drag(window: &mut Window, from: Pos2, to: Pos2) {
     window.hover_at(from);
     window.drag_at(from);
@@ -88,14 +102,15 @@ pub fn is_dialog_open(window: &Window) -> bool {
 
 /// Puts `text` into the field called `label`, in the place of what is there.
 pub fn retype(window: &mut Window, label: &str, text: &str) {
-    let field = |window: &Window| {
-        let field = window.get_by_role_and_label(Role::TextInput, label);
-        field.focus();
+    let of_lines = window.query_by_role_and_label(Role::MultilineTextInput, label);
+    let role = match of_lines.is_some() {
+        true => Role::MultilineTextInput,
+        false => Role::TextInput,
     };
-    field(window);
+    window.get_by_role_and_label(role, label).focus();
     window.run();
     command(window, Key::A);
     press(window, Key::Backspace);
-    (window.get_by_role_and_label(Role::TextInput, label)).type_text(text);
+    window.get_by_role_and_label(role, label).type_text(text);
     window.run();
 }

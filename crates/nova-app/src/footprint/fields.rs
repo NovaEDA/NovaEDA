@@ -200,6 +200,16 @@ fn read_land(form: &mut Reader, known: Land) -> Result<Land, String> {
 }
 
 pub(crate) fn read_ink(form: &mut Reader, known: Ink) -> Result<Ink, String> {
+    let ink = read_sketch(form, known)?;
+    // Only what is filled can do without a line around it.
+    if !ink.shape.is_filled() {
+        form.is_more(ink.width)?;
+    }
+    Ok(ink)
+}
+
+/// The same for a sheet, on which a line of no width is as wide as others.
+pub(crate) fn read_sketch(form: &mut Reader, known: Ink) -> Result<Ink, String> {
     let width = match known.shape {
         InkShape::Text(_) => known.width,
         _ => form.gap()?,
@@ -224,11 +234,6 @@ pub(crate) fn read_ink(form: &mut Reader, known: Ink) -> Result<Ink, String> {
             contour: form.corners(&contour)?,
         },
         InkShape::Text(_) => InkShape::Text(form.written()?),
-    };
-    // Only what is filled can do without a line around it.
-    let width = match shape.is_filled() {
-        true => width,
-        false => form.is_more(width)?,
     };
     Ok(Ink { shape, width })
 }

@@ -3,16 +3,17 @@
 use std::collections::HashSet;
 
 use nova_core::{
-    Area, Direction, Id, LabelKind, NoConnect, PlacedSymbol, Point, PointIndex, Shape, Wire,
+    Area, Block, Direction, FIRST_SHEET, Id, Ink, InkShape, LabelKind, NoConnect, PlacedSymbol,
+    Point, PointIndex, Shape, Sketch, Wire,
 };
 
 use super::Ids;
 
-/// The space between sheets that are put side by side.
-const SHEET_GAP: i64 = 25_400_000;
+/// The space between a page and what is put beside it.
+const PAGE_GAP: i64 = 25_400_000;
 
-/// Sheets are moved by multiples of this, so that things stay on the grid.
-const SHEET_GRID: i64 = 2_540_000;
+/// Pages are moved by multiples of this, so that things stay on the grid.
+const PAGE_GRID: i64 = 2_540_000;
 
 /// Where a drawing is put, as for [`PlacedSymbol`].
 #[derive(Debug, Clone, Copy)]
@@ -27,6 +28,7 @@ impl Place {
     /// Where a point of the drawing is.
     pub(crate) fn point(&self, point: Point) -> Point {
         let symbol = PlacedSymbol {
+            sheet: FIRST_SHEET,
             lib: None,
             reference: String::new(),
             value: String::new(),
@@ -34,6 +36,7 @@ impl Place {
             at: self.at,
             turn: self.turn,
             flip: self.flip,
+            build: Default::default(),
         };
         symbol.place(point).unwrap_or(self.at)
     }
@@ -104,6 +107,8 @@ pub(crate) enum Reach {
     /// It only links a sheet with another. If the net has a better name, it
     /// gets that.
     Link,
+    /// One sheet, and the pins of the blocks that show it.
+    Port,
 }
 
 #[derive(Debug, Clone)]
@@ -117,10 +122,16 @@ pub(crate) struct NewLabel {
 /// What is on one sheet.
 #[derive(Debug, Default)]
 pub(crate) struct Page {
+    /// The name of the sheet. That of the first one can be empty.
+    pub(crate) name: String,
     pub(crate) units: Vec<Unit>,
     pub(crate) wires: Vec<(Id, Wire)>,
+    pub(crate) buses: Vec<(Id, Wire)>,
     pub(crate) labels: Vec<NewLabel>,
     pub(crate) no_connects: Vec<(Id, NoConnect)>,
+    pub(crate) sketches: Vec<(Id, Sketch)>,
+    /// Blocks, each with the number of the page that it shows.
+    pub(crate) blocks: Vec<(Id, usize, Block)>,
 }
 
 impl Page {
@@ -131,12 +142,21 @@ impl Page {
             points.map(|point| unit.place.point(point))
         });
         let units = self.units.iter().map(|unit| unit.place.at);
-        let wires = (self.wires.iter()).flat_map(|(_, wire)| [wire.from, wire.to]);
+        let wires = self.wires.iter().chain(&self.buses);
+        let wires = wires.flat_map(|(_, wire)| [wire.from, wire.to]);
+        let blocks = self.blocks.iter();
+        let blocks = blocks.flat_map(|(_, _, block)| [block.at, block.end()]);
         let labels = self.labels.iter().map(|label| label.at);
         let marks = self.no_connects.iter().map(|(_, mark)| mark.at);
+        let sketches = (self.sketches.iter()).flat_map(|(_, sketch)| match &sketch.ink.shape {
+            InkShape::Text(text) => text.corners().to_vec(),
+            shape => shape.points(),
+        });
         let all = (shapes.chain(units).chain(wires))
             .chain(labels)
-            .chain(marks);
+            .chain(marks)
+            .chain(blocks)
+            .chain(sketches);
         Area::around(all).map(|area| (area.from, area.to))
     }
 
@@ -144,7 +164,7 @@ impl Page {
     pub(crate) fn add_beside(&mut self, mut other: Page) {
         if let (Some((low, high)), Some((other_low, _))) = (self.bounds(), other.bounds()) {
             other.shift(Point {
-                x: on_grid(high.x.saturating_add(SHEET_GAP), other_low.x),
+                x: on_grid(high.x.saturating_add(PAGE_GAP), other_low.x),
                 y: on_grid(low.y, other_low.y),
             });
         }
@@ -156,7 +176,7 @@ impl Page {
         if let (Some((low, high)), Some((other_low, _))) = (self.bounds(), other.bounds()) {
             other.shift(Point {
                 x: on_grid(low.x, other_low.x),
-                y: on_grid(high.y.saturating_add(SHEET_GAP), other_low.y),
+                y: on_grid(high.y.saturating_add(PAGE_GAP), other_low.y),
             });
         }
         self.add(other);
@@ -165,15 +185,18 @@ impl Page {
     fn add(&mut self, other: Page) {
         self.units.extend(other.units);
         self.wires.extend(other.wires);
+        self.buses.extend(other.buses);
         self.labels.extend(other.labels);
         self.no_connects.extend(other.no_connects);
+        self.sketches.extend(other.sketches);
+        self.blocks.extend(other.blocks);
     }
 
     fn shift(&mut self, by: Point) {
         for unit in &mut self.units {
             unit.place.at = plus(unit.place.at, by);
         }
-        for (_, wire) in &mut self.wires {
+        for (_, wire) in self.wires.iter_mut().chain(&mut self.buses) {
             wire.from = plus(wire.from, by);
             wire.to = plus(wire.to, by);
         }
@@ -183,30 +206,64 @@ impl Page {
         for (_, mark) in &mut self.no_connects {
             mark.at = plus(mark.at, by);
         }
+        for (_, sketch) in &mut self.sketches {
+            sketch.ink.shape = sketch.ink.shape.map(|point| plus(point, by));
+        }
+        for (_, _, block) in &mut self.blocks {
+            *block = block.clone().moved_to(plus(block.at, by));
+        }
     }
 
-    /// Divides wires where a junction joins two that only cross. Where
+    /// Adds what is drawn on the sheet. A line without a width is as wide as
+    /// others.
+    pub(crate) fn draw(&mut self, inks: Vec<Ink>, wanted: Option<&str>, ids: &mut Ids) {
+        let mut wanted = wanted;
+        for mut ink in inks {
+            if matches!(ink.shape, InkShape::Text(_)) {
+                ink.width = 0;
+            }
+            self.sketches.push((
+                ids.take(wanted.take()),
+                Sketch {
+                    sheet: FIRST_SHEET,
+                    ink,
+                },
+            ));
+        }
+    }
+
+    /// Divides wires and buses where a junction joins two that only cross. Where
     /// something ends on a wire, it is joined without that.
     pub(crate) fn join_at(&mut self, junctions: &[Point], ids: &mut Ids) {
-        let mut ends: HashSet<Point> = (self.wires.iter())
-            .flat_map(|(_, wire)| [wire.from, wire.to])
-            .collect();
         let junctions = PointIndex::new(junctions.iter().map(|at| (*at, ())));
-        for index in 0..self.wires.len() {
-            let wire = self.wires[index].1;
-            let mut cuts: Vec<Point> = (junctions.on(&wire).map(|(at, ())| at))
-                .filter(|at| ends.insert(*at))
-                .collect();
-            cuts.sort_by_key(|at| {
-                let (x, y) = (at.x.abs_diff(wire.from.x), at.y.abs_diff(wire.from.y));
-                u128::from(x) + u128::from(y)
-            });
-            let mut last = index;
-            for at in cuts {
-                let to = std::mem::replace(&mut self.wires[last].1.to, at);
-                last = self.wires.len();
-                self.wires.push((ids.take(None), Wire { from: at, to }));
-            }
+        cut_at(&mut self.wires, &junctions, ids);
+        cut_at(&mut self.buses, &junctions, ids);
+    }
+}
+
+fn cut_at(lines: &mut Vec<(Id, Wire)>, junctions: &PointIndex<()>, ids: &mut Ids) {
+    let mut ends: HashSet<Point> = (lines.iter())
+        .flat_map(|(_, line)| [line.from, line.to])
+        .collect();
+    for index in 0..lines.len() {
+        let line = lines[index].1;
+        let mut cuts: Vec<Point> = (junctions.on(&line).map(|(at, ())| at))
+            .filter(|at| ends.insert(*at))
+            .collect();
+        cuts.sort_by_key(|at| {
+            let (x, y) = (at.x.abs_diff(line.from.x), at.y.abs_diff(line.from.y));
+            u128::from(x) + u128::from(y)
+        });
+        let mut last = index;
+        for at in cuts {
+            let to = std::mem::replace(&mut lines[last].1.to, at);
+            last = lines.len();
+            let rest = Wire {
+                sheet: FIRST_SHEET,
+                from: at,
+                to,
+            };
+            lines.push((ids.take(None), rest));
         }
     }
 }
@@ -214,19 +271,5 @@ impl Page {
 /// How far to move something from `from` to get to `to` or just beyond it, in
 /// whole steps of the grid.
 fn on_grid(to: i64, from: i64) -> i64 {
-    from.saturating_sub(to).div_euclid(SHEET_GRID) * -SHEET_GRID
-}
-
-/// Puts the pages side by side in rows. The first one stays where it is.
-pub(super) fn arrange(pages: Vec<Page>) -> Page {
-    let columns = (pages.len() as f64).sqrt().ceil() as usize;
-    let mut all = Page::default();
-    let mut pages = pages.into_iter();
-    while let Some(mut row) = pages.next() {
-        for page in pages.by_ref().take(columns - 1) {
-            row.add_beside(page);
-        }
-        all.add_below(row);
-    }
-    all
+    from.saturating_sub(to).div_euclid(PAGE_GRID) * -PAGE_GRID
 }

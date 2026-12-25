@@ -10,11 +10,16 @@ mod canvas;
 mod chooser;
 mod details;
 mod document;
+mod find;
 mod footprint;
+mod keys;
 mod language;
 mod panels;
+mod plots;
+mod ruler;
+mod settings;
 mod symbol;
 
 pub use app::{Export, NovaApp};
-pub use document::{Document, Recent, config_folder};
+pub use document::{Document, Lost, Recent, config_folder};
 pub use language::Texts;

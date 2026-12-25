@@ -19,10 +19,11 @@ use nova_core::{
     SymbolLibrary,
 };
 
-use super::{children, effects, find, is_filled, is_yes, list, number, pair, points, word};
+use super::texts::effects;
+use super::{children, find, is_filled, is_yes, list, number, pair, sheet_curve, word};
 use crate::import::build::schematic::upward_point as point;
 use crate::import::build::{Room, clean, clean_number, millidegrees, unused};
-use crate::import::curves::{self, Curve};
+use crate::import::curves;
 use crate::parser::sexpr::{self, FileError, Node, ParseError};
 use crate::parser::sym_parser::serialize_sym;
 use crate::utils::path::is_url;
@@ -319,38 +320,11 @@ fn add_shapes(node: &Node, drawing: &mut UnitDrawing, room: &mut Room) -> Result
     };
     let shapes = &mut drawing.shapes;
     let known = shapes.len();
-    let mut add = |curve: Curve| curve.downward().add_to_symbol(is_filled("", items), shapes);
     match name {
         "rectangle" => shapes.push(Shape::Box {
             from: point(pair(node, items, "start")?),
             to: point(pair(node, items, "end")?),
         }),
-        "polyline" => {
-            let spots = points(node, items)?;
-            let is_closed = spots.len() > 3 && spots.first() == spots.last();
-            // One that is filled is closed for that.
-            add(match is_closed || is_filled("", items) && spots.len() > 2 {
-                true => Curve::Closed(spots),
-                false => Curve::Open(spots),
-            });
-        }
-        "circle" => {
-            let center = pair(node, items, "center")?;
-            let radius = match find(items, "radius") {
-                Some([radius, ..]) => number(radius)?,
-                _ => return Err(node.error("a circle needs `radius`")),
-            };
-            add(Curve::Circle { center, radius });
-        }
-        "arc" => {
-            let [start, middle, end] = ["start", "mid", "end"].map(|name| pair(node, items, name));
-            add(Curve::Arc([start?, middle?, end?]));
-        }
-        "bezier" => {
-            let controls = <[_; 4]>::try_from(points(node, items)?);
-            let controls = controls.map_err(|_| node.error("a curve needs four points"))?;
-            add(curves::bezier(controls));
-        }
         "text" => {
             let effects = effects(items)?;
             let turn = match find(items, "at") {
@@ -366,7 +340,8 @@ fn add_shapes(node: &Node, drawing: &mut UnitDrawing, room: &mut Room) -> Result
             let says = items.first().and_then(word).unwrap_or_default();
             let (x, y) = pair(node, items, "at")?;
             let text = curves::text(says, (x, -y), effects.align, effects.size, turn);
-            shapes.extend(text.filter(|_| !effects.is_hidden).map(Shape::Text));
+            let text = text.filter(|_| !effects.is_hidden);
+            shapes.extend(text.map(|text| Shape::Text(effects.rise.of(text))));
         }
         "pin" => {
             if let Some(pin) = pin(node, items)? {
@@ -388,7 +363,11 @@ fn add_shapes(node: &Node, drawing: &mut UnitDrawing, room: &mut Room) -> Result
                 }));
             }
         }
-        _ => {}
+        _ => {
+            if let Some(curve) = sheet_curve(node, name, items)? {
+                curve.downward().add_to_symbol(is_filled("", items), shapes);
+            }
+        }
     }
     room.take_shapes(&shapes[known..])
         .map_err(|why| node.error(why))

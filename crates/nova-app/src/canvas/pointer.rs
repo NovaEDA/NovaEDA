@@ -86,7 +86,15 @@ pub(crate) fn follow_pointer<D: Drawn>(
     let pointer = response.interact_pointer_pos().map(|p| view.to_sheet(p));
     let add = ui.input(|i| i.modifiers.shift || i.modifiers.command);
     if response.secondary_clicked() {
-        editor.cancel();
+        if !editor.is_selecting() {
+            editor.cancel();
+        } else if let Some(at) = pointer {
+            // What is there is what the menu is about.
+            match editor.hit(at, reach) {
+                Some(id) if editor.selection().contains(&id) => {}
+                found => editor.select(found.into_iter().collect()),
+            }
+        }
     }
     let Some(at) = pointer else {
         if response.drag_stopped() {

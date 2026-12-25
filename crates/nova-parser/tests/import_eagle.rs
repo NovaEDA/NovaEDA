@@ -3,9 +3,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use nova_core::{
-    Align, Barred, Caption, Contour, Direction, InkShape, Joint, LabelKind, LandKind, LandShape,
-    Layer, Limits, Net, NetClass, PinKind, Plane, Point, Shape, Side, Sizes, Text, Via, Zone,
-    check_design, nets, text_width,
+    Align, Barred, Caption, Contour, Direction, Ink, InkShape, Joint, LabelKind, LandKind,
+    LandShape, Layer, Limits, Measure, Net, NetClass, PinKind, Plane, Point, Shape, Side, Sizes,
+    Text, Via, Zone, check_design, nets, text_width,
 };
 use nova_parser::import::{ImportedDesign, import_design, save_design};
 use nova_parser::parser::project::open_project;
@@ -307,6 +307,22 @@ fn nets_go_over_all_sheets() {
     dir.write("a.sch", schematic(&parts, &sheets));
     let design = dir.import("a.sch");
     expect(&design, &[("N$1", &["R1.2", "R2.1", "R2.2"])]);
+    // Names reach everywhere in EAGLE.
+    let schematic = &design.project.schematic;
+    let kinds: Vec<_> = schematic.labels.values().map(|label| label.kind).collect();
+    assert_eq!(kinds, [LabelKind::Global; 3]);
+    let sheets: Vec<(&str, &str)> = (schematic.sheets.iter())
+        .map(|sheet| (sheet.name.as_str(), sheet.file.as_str()))
+        .collect();
+    let second = ("Sheet 2", "sheets/Sheet 2.nva_sch");
+    assert_eq!(sheets, [("", ""), second]);
+    let places: Vec<_> = (schematic.symbols.values())
+        .map(|symbol| (symbol.reference.as_str(), symbol.at, symbol.sheet))
+        .collect();
+    let at = mm(20.32, -50.8);
+    for (reference, place) in [("R1", 0), ("R2", 1)] {
+        assert!(places.contains(&(reference, at, schematic.sheets[place].id)));
+    }
 }
 
 #[test]
@@ -357,7 +373,7 @@ const BOARD: &str = r#"<plain>
   <text x="1" y="1" size="1" layer="21">Hello</text>
 </plain>
 <elements>
-  <element name="R1" library="my" package="R0603" value="10k" x="10" y="5" rot="R90"/>
+  <element name="R1" library="my" package="R0603" value="10k" x="10" y="5" locked="yes" rot="R90"/>
   <element name="R2" library="my" package="R0603" value="10k" x="20" y="5" rot="MR90"/>
   <element name="IC1" library="my" package="DIL3" value="" x="30" y="10"/>
 </elements>
@@ -402,6 +418,7 @@ fn takes_over_a_board() {
         (part("R1").side, part("R2").side),
         (Side::Top, Side::Bottom)
     );
+    assert_eq!((part("R1").locked, part("R2").locked), (true, false));
     // Land 1 is 0.85 to the left and 0.1 above. A quarter turn puts it below
     // and to the left, and the mirror to the right.
     let land = |reference: &str| {
@@ -415,6 +432,7 @@ fn takes_over_a_board() {
             land.x
         };
         let place = nova_core::PlacedSymbol {
+            sheet: nova_core::FIRST_SHEET,
             lib: None,
             reference: String::new(),
             value: String::new(),
@@ -422,6 +440,7 @@ fn takes_over_a_board() {
             at: part.at,
             turn: part.turn,
             flip: false,
+            build: Default::default(),
         };
         place.place(Point { x, y: land.y }).unwrap()
     };
@@ -505,7 +524,7 @@ const COPPER: &str = r#"<plain>
   <param name="msDrill" value="0.25mm"/><param name="rvViaOuter" value="0.25"/>
   <param name="rlMinViaOuter" value="0.2mm"/><param name="rlMaxViaOuter" value="20mil"/>
   <param name="mdCopperDimension" value="0.5mm"/><param name="mdDrill" value="0.3mm"/>
-  <param name="mlMinStopFrame" value="0.06mm"/><param name="slThermalIsolate" value="0.25mm"/>
+  <param name="mlMinStopFrame" value="0.06mm"/><param name="mlMinCreamFrame" value="0.01mm"/><param name="slThermalIsolate" value="0.25mm"/>
 </designrules>
 <elements>
   <element name="R1" library="my" package="R0603" value="10k" x="10" y="5" rot="R90"/>
@@ -638,9 +657,10 @@ fn takes_over_the_copper_of_a_board() {
     let text = Text {
         text: "Back".into(),
         at: mm(1.0, -2.0),
+        // It is turned first, and then still leads up.
         align: Align::Left,
         size: 1_000_000,
-        turn: 270_000,
+        turn: 90_000,
     };
     assert_eq!(drawings[0].plane, Plane::Ink(Side::Bottom));
     assert_eq!(drawings[0].ink.shape, InkShape::Text(text));
@@ -650,6 +670,129 @@ fn takes_over_the_copper_of_a_board() {
     for note in ["1 drawing: on the solder mask", "hatched"] {
         assert!(notes.contains(note), "{note}: {notes}");
     }
+}
+
+#[test]
+fn takes_over_what_is_drawn_on_a_sheet() {
+    let dir = TempDir::new();
+    let plain = r#"<plain><text x="10" y="5" size="2" layer="97">Hello
+there</text><wire x1="0" y1="0" x2="5" y2="0" width="0.3" layer="97" curve="180"/>
+<rectangle x1="1" y1="1" x2="2" y2="2" layer="97"/><frame x1="0" y1="0" x2="9" y2="9" columns="8" rows="5" layer="94"/></plain>"#;
+    let text = schematic(
+        &resistor("R1"),
+        &[(&instance("R1", "G$1", 0.0, 0.0, "R0"), "")],
+    );
+    dir.write("a.sch", text.replacen("<plain/>", plain, 1));
+    let design = import_design(dir.0.join("a.sch")).unwrap();
+    let sketches = design.project.schematic.sketches.values();
+    let inks: Vec<&Ink> = sketches.map(|sketch| &sketch.ink).collect();
+    assert_eq!(inks.len(), 3, "{inks:?}");
+    let text = inks.iter().find_map(|ink| match &ink.shape {
+        InkShape::Text(text) => Some(text),
+        _ => None,
+    });
+    let text = text.unwrap();
+    // The lower line stands on the point.
+    assert_eq!(
+        (&*text.text, text.at.x, text.align),
+        ("Hello\nthere", 10_000_000, Align::Left)
+    );
+    assert!(text.at.y < -8_000_000, "{:?}", text.at);
+    let is_arc = |ink: &&&Ink| matches!(ink.shape, InkShape::Arc { .. }) && ink.width == 300_000;
+    assert!(inks.iter().any(|ink| is_arc(&ink)));
+    assert!(inks.iter().any(|ink| ink.shape.is_filled()));
+    let notes = design.notes.join("\n");
+    assert!(notes.contains("left out 1 frame"), "{notes}");
+}
+
+#[test]
+fn takes_over_the_dimensions_of_a_board() {
+    let dir = TempDir::new();
+    let own = |kind: &str, ends: &str| {
+        format!("<dimension {ends} textsize=\"1.27\" layer=\"47\" {kind}/>")
+    };
+    let ends = "x1=\"0\" y1=\"0\" x2=\"10\" y2=\"0\" x3=\"5\" y3=\"4\"";
+    let plain = [
+        own("", ends),
+        own("dtype=\"horizontal\" width=\"0.2\"", ends),
+        own(
+            "dtype=\"vertical\"",
+            "x1=\"0\" y1=\"0\" x2=\"0\" y2=\"7\" x3=\"-3\" y3=\"2\"",
+        ),
+        own(
+            "dtype=\"diameter\"",
+            "x1=\"-2\" y1=\"0\" x2=\"2\" y2=\"0\" x3=\"3\" y3=\"0\"",
+        ),
+        own(
+            "dtype=\"radius\"",
+            "x1=\"1\" y1=\"0\" x2=\"2\" y2=\"0\" x3=\"3\" y3=\"0\"",
+        ),
+        own("dtype=\"leader\"", ends),
+    ];
+    let board = format!("<board><plain>{}</plain></board>", plain.concat());
+    dir.write("a.brd", file(&board));
+    let design = import_design(dir.0.join("a.brd")).unwrap();
+    let known = design.project.board.dimensions.values();
+    let mut known: Vec<_> = known
+        .map(|own| {
+            (
+                own.measure,
+                own.text(),
+                own.from,
+                own.to,
+                own.away,
+                own.width,
+            )
+        })
+        .collect();
+    known.sort_by_key(|own| own.0);
+    let (origin, end) = (mm(0.0, 0.0), mm(10.0, 0.0));
+    let usual = 130_000;
+    let expected = [
+        (
+            Measure::Level,
+            "10".to_string(),
+            origin,
+            end,
+            -4_000_000,
+            200_000,
+        ),
+        (
+            Measure::Upright,
+            "7".to_string(),
+            origin,
+            mm(0.0, -7.0),
+            -3_000_000,
+            usual,
+        ),
+        (
+            Measure::Direct,
+            "10".to_string(),
+            origin,
+            end,
+            -4_000_000,
+            usual,
+        ),
+        (
+            Measure::Radius,
+            "R1".to_string(),
+            mm(1.0, 0.0),
+            mm(2.0, 0.0),
+            1_000_000,
+            usual,
+        ),
+        (
+            Measure::Diameter,
+            "\u{2300}4".to_string(),
+            origin,
+            mm(2.0, 0.0),
+            1_000_000,
+            usual,
+        ),
+    ];
+    assert_eq!(known, expected);
+    let notes = design.notes.join("\n");
+    assert!(notes.contains("left out 1 arrow"), "{notes}");
 }
 
 #[test]
@@ -669,6 +812,7 @@ fn takes_over_the_rules_of_a_board() {
         ..Limits::default()
     };
     assert_eq!(rules.limits, limits);
+    assert_eq!(rules.making.paste, 10_000);
     let defaults = Sizes {
         clearance: 152_400,
         via: 700_000,
@@ -683,6 +827,7 @@ fn takes_over_the_rules_of_a_board() {
             width: 500_000,
             via: 800_000,
             drill: 400_000,
+            ..Sizes::default()
         },
     };
     assert_eq!(rules.classes, [power]);
@@ -812,7 +957,8 @@ fn what_is_taken_over_can_be_saved_and_opened() {
     }
     let folder = dir.0.join("taken");
     save_design(&folder, "taken", project).unwrap();
-    let opened = open_project(&folder).unwrap().project;
+    let mut opened = open_project(&folder).unwrap().project;
+    opened.schematic.sheets[0].file.clear();
     assert_eq!(opened.schematic, project.schematic);
     assert_eq!(opened.board, project.board);
     assert_eq!(opened.libraries, project.libraries);
@@ -870,4 +1016,33 @@ fn a_package_is_there_once_whatever_its_users_call_its_library() {
     let design = import_design(dir.0.join("a.brd")).unwrap();
     assert_eq!(design.project.board.parts.len(), 50);
     assert_eq!(design.project.libraries.footprints.len(), 1);
+}
+
+#[test]
+fn takes_over_the_variants_of_the_parts() {
+    let dir = TempDir::new();
+    let variants = r#"<variant name="Lite" populate="no"/><variant name="Pro" value="10k"/>"#;
+    let parts = resistor("R1") + &resistor("R2").replacen("/>", &format!(">{variants}</part>"), 1);
+    let sheet = instance("R1", "G$1", 0.0, 0.0, "R0") + &instance("R2", "G$1", 20.0, 0.0, "R0");
+    let text = schematic(&parts, &[(&sheet, "")]);
+    let defined = r#"<variantdefs><variantdef name="Lite"/><variantdef name="Pro" current="yes"/></variantdefs>"#;
+    let text = text.replacen("<parts>", &format!("{defined}<parts>"), 1);
+    assert!(text.contains(defined), "{text}");
+    dir.write("a.sch", text);
+    let design = dir.import("a.sch");
+    let schematic = &design.project.schematic;
+    let names = schematic
+        .variants
+        .iter()
+        .map(|variant| variant.name.as_str());
+    assert_eq!(names.collect::<Vec<_>>(), ["Lite", "Pro"]);
+    let of = |reference: &str| {
+        let mut symbols = schematic.symbols.values();
+        let symbol = symbols.find(|symbol| symbol.reference == reference);
+        symbol.unwrap().build.clone()
+    };
+    assert_eq!(of("R1"), Default::default());
+    assert!(of("R2").is_left_out_in(Some("Lite")));
+    assert!(!of("R2").is_left_out_in(Some("Pro")));
+    assert_eq!(of("R2").variants["Pro"].value.as_deref(), Some("10k"));
 }

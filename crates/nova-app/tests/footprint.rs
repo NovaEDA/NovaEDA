@@ -469,6 +469,77 @@ fn the_list_of_pads_leads_to_them() {
     assert_eq!(drawing(&window).footprint().lands.len(), 3);
 }
 
+#[test]
+fn a_footprint_that_comes_along_is_added_to_the_project() {
+    let dir = TempDir::new();
+    let mut window = with_footprints(&dir);
+    menu(&mut window, "Design", "Edit footprint…");
+    // Those of the project are listed before.
+    window.get_by_label("Built-in");
+    window.get_by_role(Role::TextInput).type_text("soic-8");
+    window.run();
+    assert!(shows(
+        &window,
+        "SOIC with 8 pins, 3.9 x 4.9 mm, 1.27 mm pitch"
+    ));
+    let file = dir.path("blink/lib/SOIC-8.nva_fp");
+    assert!(!file.exists());
+    answer(&mut window, "Edit");
+    assert_eq!(drawing(&window).footprint().lands.len(), 8);
+    assert_eq!(parse_fp(&file).unwrap().lands.len(), 8);
+    assert!(known(&window, "SOIC-8").is_some());
+
+    // It is one of the project from now on, and listed once.
+    button(&mut window, "Close");
+    menu(&mut window, "Design", "Edit footprint…");
+    window.get_by_role(Role::TextInput).type_text("soic-8");
+    window.run();
+    let dialog = window.get_by_role(Role::Dialog);
+    assert_eq!(
+        dialog
+            .get_all_by_role_and_label(Role::Button, "SOIC-8")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_footprint_is_made_from_numbers() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    menu(&mut window, "Design", "Generate footprint…");
+    retype(&mut window, "Name", "X-10");
+    retype(&mut window, "Pins on each side", "5");
+    retype(&mut window, "Pitch", "0.3");
+    // Why it cannot be made is said at once.
+    assert!(shows(&window, "the pitch must be larger than the pads"));
+    answer(&mut window, "Create");
+    assert!(is_dialog_open(&window));
+    retype(&mut window, "Pitch", "0.8");
+    retype(&mut window, "Left out", "2, 4 9");
+    answer(&mut window, "Create");
+    assert!(!is_dialog_open(&window), "{}", window.state().message());
+    let made = drawing(&window).footprint();
+    assert_eq!((&*made.name, made.lands.len()), ("X-10", 7));
+    assert_eq!(made.lands[1].at.y, 0);
+    let saved = parse_fp(dir.path("blink/lib/X-10.nva_fp")).unwrap();
+    assert_eq!(known(&window, "X-10"), Some(&saved));
+
+    // The same name cannot be used again; other packages have other numbers.
+    button(&mut window, "Close");
+    menu(&mut window, "Design", "Generate footprint…");
+    choose(&mut window, "Package", "Pin header");
+    assert!(window.query_by_label("Pins on each side").is_none());
+    retype(&mut window, "Name", "X-10");
+    answer(&mut window, "Create");
+    assert!(shows(&window, "there is a footprint X-10 already"));
+    retype(&mut window, "Name", "Y");
+    retype(&mut window, "Rows", "3");
+    retype(&mut window, "Columns", "2");
+    press(&mut window, Key::Enter);
+    assert_eq!(drawing(&window).footprint().lands.len(), 6);
+}
+
 /// Writes pictures of the window to look at, if `NOVA_PICTURES` names a
 /// folder for them.
 #[test]
@@ -481,6 +552,26 @@ fn pictures_of_the_footprint_editor() {
     };
     let dir = TempDir::new();
     let mut window = with_footprints(&dir);
+    menu(&mut window, "Design", "Edit footprint…");
+    window.get_by_role(Role::TextInput).type_text("qf");
+    window.run();
+    write(&mut window, "footprint-choose.png");
+    press(&mut window, Key::Escape);
+    for (at, name) in [
+        "Chip",
+        "Pins on two sides",
+        "Pins and a tab",
+        "Pins on four sides",
+    ]
+    .into_iter()
+    .chain(["Pin header", "Balls"])
+    .enumerate()
+    {
+        menu(&mut window, "Design", "Generate footprint…");
+        choose(&mut window, "Package", name);
+        write(&mut window, &format!("footprint-make-{at}.png"));
+        press(&mut window, Key::Escape);
+    }
     new_footprint(&mut window);
     write(&mut window, "footprint-empty.png");
     press(&mut window, Key::P);

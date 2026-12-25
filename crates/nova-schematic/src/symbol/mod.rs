@@ -7,7 +7,8 @@ mod tool;
 use std::collections::BTreeSet;
 
 use nova_core::{
-    PlacedSymbol, Point, Shape, Steps, SymbolInfo, distance, is_inside, is_pin_number, snap,
+    Area, Arrangement, FIRST_SHEET, PlacedSymbol, Point, Shape, Steps, SymbolInfo, arrange,
+    distance, is_inside, is_pin_number, snap,
 };
 
 use crate::draw::{around, shape_items, title_items};
@@ -196,6 +197,31 @@ impl SymbolEditor {
     pub fn move_selection(&mut self, by: Point) {
         let by = snap(by, self.step());
         self.change_selected("Move", |shape| moved(shape, by));
+    }
+
+    /// Lines up what is selected, or spreads it evenly. It stays on its grid.
+    pub fn arrange(&mut self, how: Arrangement) {
+        let step = self.step();
+        let shapes = self.selection.iter().filter_map(|&index| {
+            let shape = &self.shapes()[index];
+            let area = match shape {
+                // Pins are lined up by where wires go to.
+                Shape::Pin(pin) => Area::around([pin.at]),
+                _ => {
+                    let bounds = around(self.drawings[index].items.iter());
+                    bounds.map(|(from, to)| Area { from, to })
+                }
+            };
+            Some((index, area?))
+        });
+        let (indexes, areas): (Vec<usize>, Vec<Area>) = shapes.unzip();
+        let mut shapes = self.shapes().to_vec();
+        for (index, by) in indexes.into_iter().zip(arrange(&areas, how)) {
+            shapes[index] = moved(&shapes[index], snap(by, step));
+        }
+        let name = self.step_name(how.verb());
+        self.pivot = None;
+        self.set_shapes(name, shapes);
     }
 
     /// Turns the pin in hand, or else what is selected, by a quarter
@@ -507,6 +533,7 @@ impl SymbolEditor {
         let own = self.symbol();
         let prefix = own.prefix.as_ref().or(self.inherited.prefix.as_ref());
         PlacedSymbol {
+            sheet: FIRST_SHEET,
             lib: None,
             reference: format!("{}?", prefix.map_or("U", String::as_str)),
             value: own.name.clone(),
@@ -514,6 +541,7 @@ impl SymbolEditor {
             at: Point::default(),
             turn: 0,
             flip: false,
+            build: Default::default(),
         }
     }
 }

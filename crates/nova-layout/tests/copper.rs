@@ -4,10 +4,11 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use nova_core::{
-    Barred, Contour, Footprint, Hole, Id, Joint, Keepout, Land, LandKind, LandShape, Layer,
-    NetClass, Part, Point, Project, Side, Size, Sizes, Track, Via, Zone, is_inside,
+    Align, Area, Barred, Contour, Drawing, Footprint, Hole, Id, Ink, InkShape, Joint, Keepout,
+    Land, LandKind, LandShape, Layer, NetClass, Part, Plane, Point, Project, Side, Size, Sizes,
+    Text, Track, Via, Zone, is_inside,
 };
-use nova_layout::{Air, Blob, Fill, Filler, Island, Links, Metal, Owner, fill};
+use nova_layout::{Air, Blob, Fill, Filler, Island, Links, Metal, Owner, fill, letters_on};
 
 const MM: i64 = 1_000_000;
 
@@ -309,6 +310,7 @@ fn zones_and_areas_to_keep_out_of_are_told_apart() {
             contour: Contour::rectangle(t(20, 120), t(60, 160)),
             layers: BTreeSet::from([Layer::Top]),
             barred: BTreeSet::from([Barred::Fill]),
+            ..Keepout::default()
         },
     );
     let fills = filled(&project).1;
@@ -411,6 +413,42 @@ fn a_hole_in_a_zone_stays_without_copper() {
     // The way to the hole and back leaves no gap.
     let size = 18.0 * 18.0 - 9.0 * std::f64::consts::PI;
     assert!((islands[0].size() / 1e12 - size).abs() < 0.1);
+}
+
+#[test]
+fn a_text_takes_its_place_on_every_layer() {
+    for (layer, side) in [(Layer::Top, Side::Top), (Layer::Bottom, Side::Bottom)] {
+        for turn in [0, 90_000] {
+            let mut project = Project::default();
+            let text = Text {
+                text: "Layer".into(),
+                at: t(50, 50),
+                align: Align::Left,
+                size: MM,
+                turn,
+            };
+            let drawing = Drawing {
+                plane: Plane::Copper(layer),
+                net: None,
+                ink: Ink {
+                    shape: InkShape::Text(text.clone()),
+                    width: MM / 5,
+                },
+            };
+            project.board.drawings.insert(id(1), drawing);
+            let metal = Metal::new(&project);
+            let points = letters_on(&text, side).into_iter().flatten();
+            let letters = Area::around(points).unwrap();
+            let [copper] = &metal.copper[..] else {
+                panic!("{:?}", metal.copper);
+            };
+            let area = copper.blob.area();
+            let ends = |area: Area| [area.from.x, area.from.y, area.to.x, area.to.y];
+            for (own, wanted) in ends(area).into_iter().zip(ends(letters)) {
+                assert!((own - wanted).abs() <= MM / 10 + 2, "{layer:?} {turn}");
+            }
+        }
+    }
 }
 
 #[test]

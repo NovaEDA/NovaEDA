@@ -1,24 +1,49 @@
 //! The board of a design being laid out.
 
+mod drag;
+mod explain;
+mod goals;
 mod item;
+mod lanes;
+mod line;
+mod meander;
+mod net;
+mod pair;
+mod push;
 mod room;
 mod route;
-mod scene;
+pub(crate) mod scene;
 mod tool;
+mod trail;
+mod tune;
+mod twins;
+mod walk;
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
-use nova_core::{Area, Command, Id, Layer, Point, Project, snap};
+use nova_core::{
+    Alike, Area, Arrangement, Board, Command, Footprint, Id, Layer, Object, Part, Point, Project,
+    arrange, distance, snap, whole,
+};
 
 use crate::footprint::is_in_box;
 use crate::{Filler, Film};
 
 use item::Change;
 
+pub use drag::Dragged;
+pub use explain::Explained;
+pub use goals::{LengthGoal, NetRow, Standing};
 pub use item::{BoardItem, object_of};
-pub use route::Route;
+pub use pair::PairRoute;
+pub use route::{Route, RouteMode};
 pub use scene::{BoardMark, Scene, films_of};
+use tool::Asked;
 pub use tool::{BoardTool, DrawnAs, Preview};
+pub use trail::Trails;
+pub use tune::Tuning;
+pub use twins::{Twin, copy_layout, twins};
 
 /// The grid that a new editor puts things on, `0.1mm`.
 const GRID: i64 = 100_000;
@@ -42,6 +67,7 @@ pub struct Step {
 pub struct BoardEditor {
     /// The state of the design that is shown.
     revision: u64,
+    seen: Seen,
     scene: Scene,
     filler: Filler,
     selection: BTreeSet<BoardItem>,
@@ -52,6 +78,9 @@ pub struct BoardEditor {
     width: Option<i64>,
     /// Whether tracks go along the grid before they bend, and not after.
     straight_first: bool,
+    mode: RouteMode,
+    /// Whether tracks go along with what they end at.
+    trailing: bool,
     /// The zone that was drawn last.
     last_zone: Option<Id>,
     layer: Layer,
@@ -61,6 +90,50 @@ pub struct BoardEditor {
     hidden: BTreeSet<Film>,
     /// What the selection turns about, kept while it is turned again.
     pivot: Option<Point>,
+    /// The net that is shown apart from the others.
+    highlight: Option<String>,
+    /// What was shown of a route last, as it can take a while to find a way.
+    shown: RefCell<Option<(Asked, Preview)>>,
+    /// The same of what was dragged last.
+    last_drag: RefCell<Option<(drag::Asked, Dragged)>>,
+}
+
+/// What the scene was made of.
+#[derive(Debug, PartialEq)]
+struct Seen {
+    board: Board,
+    /// The footprints of its parts, as far as there are some.
+    footprints: BTreeMap<String, Option<Footprint>>,
+}
+
+impl Seen {
+    fn new(project: &Project) -> Self {
+        let mut footprints = BTreeMap::new();
+        for name in names(&project.board) {
+            if !footprints.contains_key(name) {
+                let footprint = project.libraries.footprint(name).cloned();
+                footprints.insert(name.to_string(), footprint);
+            }
+        }
+        Seen {
+            board: project.board.clone(),
+            footprints,
+        }
+    }
+
+    /// Whether the same would come of a design.
+    fn is_of(&self, project: &Project) -> bool {
+        // The names are the same if the boards are.
+        self.board == project.board
+            && (self.footprints.iter())
+                .all(|(name, seen)| project.libraries.footprint(name) == seen.as_ref())
+    }
+}
+
+/// The names of the footprints of all parts.
+fn names(board: &Board) -> impl Iterator<Item = &str> {
+    let parts = board.parts.values();
+    parts.filter_map(|part| part.footprint.as_deref())
 }
 
 impl BoardEditor {
@@ -69,6 +142,7 @@ impl BoardEditor {
         let mut filler = Filler::default();
         BoardEditor {
             revision,
+            seen: Seen::new(project),
             scene: Scene::new(project, &mut filler),
             filler,
             selection: BTreeSet::new(),
@@ -76,12 +150,17 @@ impl BoardEditor {
             tool: BoardTool::Select,
             width: None,
             straight_first: true,
+            mode: RouteMode::default(),
+            trailing: true,
             last_zone: None,
             layer: Layer::Top,
             layers: project.board.copper().collect(),
             grid: GRID,
             hidden: BTreeSet::new(),
             pivot: None,
+            highlight: None,
+            shown: RefCell::default(),
+            last_drag: RefCell::default(),
         }
     }
 
@@ -91,7 +170,13 @@ impl BoardEditor {
             return;
         }
         self.revision = revision;
+        if self.seen.is_of(project) {
+            return;
+        }
+        self.seen = Seen::new(project);
         self.scene = Scene::new(project, &mut self.filler);
+        self.shown.take();
+        self.last_drag.take();
         self.layers = project.board.copper().collect();
         if !self.layers.contains(&self.layer) {
             self.layer = Layer::Top;
@@ -257,11 +342,125 @@ impl BoardEditor {
         self.change("Move", project, Change::Move(by))
     }
 
+    /// Lines up what is selected, or spreads it evenly. References go with
+    /// their parts.
+    pub fn arrange(&self, project: &Project, how: Arrangement) -> Option<Step> {
+        // What is held is what the others are lined up with.
+        let of_part = |item: &BoardItem| matches!(item, BoardItem::Caption(_));
+        let items = self.selection.iter().filter(|item| !of_part(item));
+        let framed = items.filter_map(|item| Some((*item, self.scene.area_of(*item)?)));
+        let (items, areas): (Vec<BoardItem>, Vec<Area>) = framed.unzip();
+        let mut moves = arrange(&areas, how);
+        let held = items.iter().position(|item| self.is_held(*item));
+        let is_spread = how.least() > 2;
+        if let Some(held) = held.filter(|_| !is_spread) {
+            let by = moves[held];
+            for point in &mut moves {
+                *point = Point {
+                    x: point.x.saturating_sub(by.x),
+                    y: point.y.saturating_sub(by.y),
+                };
+            }
+        }
+        let moves = items.into_iter().zip(moves);
+        let moves = moves.filter(|(item, by)| *by != Point::default() && !self.is_held(*item));
+        let changes = moves.map(|(item, by)| (item, Change::Move(by)));
+        self.change_each(how.verb(), project, changes.collect())
+    }
+
+    /// Selects everything that has the same value, footprint or net as
+    /// something that is selected.
+    pub fn select_alike(&mut self, project: &Project, how: Alike) {
+        let board = &project.board;
+        let whole = whole(&project.schematic);
+        let of = |id: Id| {
+            let part = board.parts.get(&id);
+            let symbol = || whole.schematic.symbols.get(&part?.symbol?);
+            match how {
+                Alike::Value => symbol().map(|symbol| &symbol.value),
+                Alike::Footprint => part?.footprint.as_ref(),
+                Alike::Net => (board.tracks.get(&id).and_then(|track| track.net.as_ref()))
+                    .or_else(|| board.vias.get(&id)?.net.as_ref())
+                    .or_else(|| board.zones.get(&id)?.net.as_ref()),
+            }
+        };
+        let selected = self.selection.iter().filter_map(|item| of(item.id()?));
+        let meant: BTreeSet<&String> = selected.collect();
+        let ids = (board.parts.keys())
+            .chain(board.tracks.keys())
+            .chain(board.vias.keys())
+            .chain(board.zones.keys());
+        let alike = ids.filter(|id| of(**id).is_some_and(|word| meant.contains(word)));
+        let alike = alike.map(|id| BoardItem::Object(*id));
+        let alike: Vec<BoardItem> = alike.chain(self.selection.iter().copied()).collect();
+        self.select(alike);
+    }
+
+    /// Whether an item is a part that is locked, and stays where it is.
+    pub fn is_held(&self, item: BoardItem) -> bool {
+        match item {
+            BoardItem::Object(id) => {
+                let part = self.seen.board.parts.get(&id);
+                part.is_some_and(|part| part.locked)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether something is selected, but nothing that can be moved.
+    pub fn is_all_held(&self) -> bool {
+        !self.selection.is_empty() && self.changing().next().is_none()
+    }
+
+    /// Locks the selected parts, or lets them go if all of them are locked.
+    pub fn toggle_lock(&self, project: &Project) -> Option<Step> {
+        let parts = self.selection.iter().filter_map(|item| match item {
+            BoardItem::Object(id) => Some((*id, project.board.parts.get(id)?)),
+            _ => None,
+        });
+        let parts: Vec<(Id, &Part)> = parts.collect();
+        let locked = !parts.iter().all(|(_, part)| part.locked);
+        let verb = if locked { "Lock" } else { "Unlock" };
+        let what = match parts[..] {
+            [] => return None,
+            [(_, only)] => only.reference.clone(),
+            _ => format!("{} parts", parts.len()),
+        };
+        let changed = parts.into_iter().filter(|(_, part)| part.locked != locked);
+        let commands = changed.map(|(id, part)| {
+            let part = Part {
+                locked,
+                ..part.clone()
+            };
+            Command::Replace(id, Object::Part(part))
+        });
+        Some(Step {
+            name: format!("{verb} {what}"),
+            commands: commands.collect(),
+        })
+    }
+
+    /// Where something near a point is that can be measured from: the middle
+    /// of a land, a via or a hole, the end of a track, or a corner of the
+    /// board. Without one it is the point of the grid.
+    pub fn spot(&self, project: &Project, at: Point, reach: i64) -> Point {
+        let board = &project.board;
+        let lines = board.outline.iter().chain(board.cuts.values());
+        let corners = lines.flat_map(|line| line.corners.iter().map(|corner| corner.at));
+        let holes = board.holes.values().map(|hole| hole.at);
+        let near = corners.chain(holes).map(|spot| (distance(spot, at), spot));
+        let near = near.filter(|(away, _)| *away <= reach as f64);
+        match near.min_by(|a, b| a.0.total_cmp(&b.0)) {
+            Some((_, spot)) => spot,
+            None => self.target(at, reach, |_| true).at,
+        }
+    }
+
     /// Turns what is selected by a quarter counter-clockwise.
     pub fn rotate(&mut self, project: &Project) -> Option<Step> {
         let pivot = self.pivot(project);
         self.pivot = Some(pivot);
-        self.change("Rotate", project, Change::Turn(pivot))
+        self.change("Rotate", project, Change::Turn(pivot, 90_000))
     }
 
     /// Brings what is selected to the other side of the board.
@@ -290,16 +489,33 @@ impl BoardEditor {
     }
 
     fn change(&self, verb: &str, project: &Project, change: Change) -> Option<Step> {
+        let changes = self.changing().map(|item| (item, change));
+        self.change_each(verb, project, changes.collect())
+    }
+
+    /// Changes each item in its own way. Tracks go along with them.
+    fn change_each(
+        &self,
+        verb: &str,
+        project: &Project,
+        changes: Vec<(BoardItem, Change)>,
+    ) -> Option<Step> {
         let board = &project.board;
-        let commands = (self.changing()).filter_map(|item| item::changed(board, item, change));
+        let moved = changes.iter();
+        let moved = moved.filter_map(|(item, change)| Some((item.id()?, *change)));
+        let trails = self.trails_of(board, &moved.collect());
+        let changed = changes.into_iter();
+        let changed = changed.filter_map(|(item, change)| item::changed(board, item, change));
+        let commands = changed.chain(trail::commands(trails));
         self.step(verb, project, commands.collect())
     }
 
-    /// What is selected, without the references that go with their parts.
+    /// What is selected, without what is locked and the references that go with
+    /// their parts.
     fn changing(&self) -> impl Iterator<Item = BoardItem> {
         self.selection.iter().copied().filter(|item| match item {
             BoardItem::Caption(id) => !self.selection.contains(&BoardItem::Object(*id)),
-            _ => true,
+            _ => !self.is_held(*item),
         })
     }
 
@@ -311,7 +527,7 @@ impl BoardEditor {
         let mut items = self.changing();
         let what = match (items.next(), items.next()) {
             (Some(only), None) => item::name(&project.board, only),
-            _ => format!("{} items", commands.len()),
+            _ => format!("{} items", self.changing().count()),
         };
         Some(Step {
             name: format!("{verb} {what}"),

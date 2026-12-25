@@ -5,14 +5,20 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nova_core::{Groups, Id, LabelKind, Point, Project, Shape, Wire, nets};
+use nova_core::{
+    Build, FIRST_SHEET, Groups, Id, Ink, InkShape, LabelKind, Point, Project, Shape, Variant,
+    Variation, Wire, nets,
+};
 
-use super::library::{Device, Gate, Libraries, Role};
-use super::{Wrong, Xml, children, members, place, spot, text, without_bars};
+use super::library::{Device, Gate, Libraries, Role, about};
+use super::{
+    Wrong, Xml, children, curve, drawn_text, is_filled, members, optional, place, spot, text,
+    without_bars,
+};
 use crate::import::build::board::Footprints;
 use crate::import::build::page::{NewLabel, Page, Place, Reach, Unit};
-use crate::import::build::schematic::{Part, finish_schematic, supply_kind, upward_point};
-use crate::import::build::{Ids, Notes, Room, SHEET_DRAWING, SHEET_TEXT, clean, unused};
+use crate::import::build::schematic::{Drawn, Part, finish_schematic, supply_kind, upward_point};
+use crate::import::build::{FRAME, Ids, Notes, Room, clean, length, unused};
 
 /// The name of the symbol library that is made.
 const LIBRARY: &str = "eagle";
@@ -66,6 +72,7 @@ pub(super) fn read(
         pieces: Vec::new(),
         piece_index: HashMap::new(),
         names: Names::default(),
+        titles: HashSet::new(),
         pages: Vec::new(),
         room: Room::default(),
     };
@@ -74,7 +81,17 @@ pub(super) fn read(
     }
     (reader.name_nets()).map_err(|why| Wrong::new(node, why))?;
     reader.connect_supplies()?;
-    (reader.finish(project)).map_err(|why| Wrong::new(node, why))
+    (reader.finish(project)).map_err(|why| Wrong::new(node, why))?;
+    let mut names = HashSet::new();
+    let variants = members(node, "variantdefs", "variantdef")
+        .filter_map(|variant| Some(clean(variant.attribute("name")?)))
+        .filter(|name| !name.is_empty() && names.insert(name.clone()))
+        .map(|name| Variant {
+            name,
+            about: String::new(),
+        });
+    project.schematic.variants = variants.collect();
+    Ok(())
 }
 
 struct Reader<'a, 'r> {
@@ -96,24 +113,41 @@ struct Reader<'a, 'r> {
     /// Where each net is among them.
     piece_index: HashMap<&'a str, usize>,
     names: Names,
+    /// The names of the sheets.
+    titles: HashSet<String>,
     pages: Vec<Page>,
     room: Room,
 }
 
 impl<'a> Reader<'a, '_> {
     fn sheet(&mut self, sheet: Xml<'a>) -> Result<(), Wrong> {
+        let mut page = Page {
+            name: self.name_of(sheet),
+            ..Page::default()
+        };
         for node in children(sheet, "plain").flat_map(|plain| plain.children()) {
-            match node.tag_name().name() {
-                "" => {}
-                "text" => self.notes.left_out(SHEET_TEXT),
-                _ => self.notes.left_out(SHEET_DRAWING),
+            let mut inks = Vec::new();
+            if node.tag_name().name() == "text" {
+                inks.extend(drawn_text(node)?.map(|text| Ink {
+                    shape: InkShape::Text(text),
+                    width: 0,
+                }));
+            } else if let Some(line) = curve(node)? {
+                let width = length(optional(node, "width")?.unwrap_or_default()).max(0);
+                line.downward().add_ink(width, is_filled(node)?, &mut inks);
+                for ink in &mut inks {
+                    ink.width = width;
+                }
+            } else if node.is_element() {
+                self.notes.left_out(FRAME);
             }
+            page.draw(inks, None, &mut self.ids);
         }
         for _ in members(sheet, "moduleinsts", "moduleinst") {
             let why = "Nova does not read the modules of EAGLE yet";
             self.notes.left_out(("module", why));
         }
-        self.pages.push(Page::default());
+        self.pages.push(page);
         for node in members(sheet, "instances", "instance") {
             self.instance(node)?;
         }
@@ -131,6 +165,15 @@ impl<'a> Reader<'a, '_> {
             page.join_at(&junctions, &mut self.ids);
         }
         Ok(())
+    }
+
+    /// What to call a sheet: what somebody wrote about it, or its number.
+    fn name_of(&mut self, sheet: Xml) -> String {
+        match (about(sheet), self.pages.len()) {
+            (Some(about), _) if !about.is_empty() => unused(&mut self.titles, &about),
+            (_, 0) => String::new(),
+            (_, before) => unused(&mut self.titles, &format!("Sheet {}", before + 1)),
+        }
     }
 
     /// Reads one gate of a part where it is placed.
@@ -189,6 +232,16 @@ impl<'a> Reader<'a, '_> {
                 }
                 None => None,
             };
+            let variants = children(node, "variant").filter_map(|variant| {
+                let variation = Variation {
+                    is_fitted: (variant.attribute("populate") == Some("no")).then_some(false),
+                    value: variant.attribute("value").map(clean),
+                    lib: None,
+                };
+                let name = clean(variant.attribute("name")?);
+                (!name.is_empty() && !variation.is_empty()).then_some((name, variation))
+            });
+            let variants = variants.collect();
             self.parts.push(Part {
                 id: self.ids.take(None),
                 group: clean(text(node, "library")?),
@@ -196,6 +249,11 @@ impl<'a> Reader<'a, '_> {
                 reference: clean(name),
                 value: std::mem::take(&mut device.value),
                 footprint,
+                copies: Vec::new(),
+                build: Build {
+                    is_left_out: false,
+                    variants,
+                },
             });
             Some(self.parts.len() - 1)
         };
@@ -216,7 +274,11 @@ impl<'a> Reader<'a, '_> {
             let from = upward_point(spot(node, "x1", "y1")?);
             let to = upward_point(spot(node, "x2", "y2")?);
             if from != to {
-                wires.push(Wire { from, to });
+                wires.push(Wire {
+                    sheet: FIRST_SHEET,
+                    from,
+                    to,
+                });
             }
         }
         let mut pins = Vec::new();
@@ -265,9 +327,18 @@ impl<'a> Reader<'a, '_> {
         Ok(())
     }
 
+    /// How far names reach: over all sheets, if there are several.
+    fn reach(&self) -> Reach {
+        match self.pages.len() {
+            0 | 1 => Reach::Local,
+            _ => Reach::Global,
+        }
+    }
+
     /// Puts labels where a net is in several pieces or has a name that
     /// somebody gave it.
     fn name_nets(&mut self) -> Result<(), &'static str> {
+        let reach = self.reach();
         for (net, pieces) in std::mem::take(&mut self.pieces) {
             let name = self.names.of(net);
             // `N$12` is what EAGLE calls a net that was given no name.
@@ -284,7 +355,9 @@ impl<'a> Reader<'a, '_> {
                     labels.extend(piece.spots.first().map(|at| (*at, LabelKind::Signal)));
                 }
                 self.room.take(labels.len(), name.len())?;
-                let labels = labels.into_iter().map(|(at, kind)| label(&name, kind, at));
+                let labels = labels
+                    .into_iter()
+                    .map(|(at, kind)| label(&name, kind, at, reach));
                 self.pages[piece.page].labels.extend(labels);
             }
         }
@@ -295,6 +368,7 @@ impl<'a> Reader<'a, '_> {
     /// as EAGLE does. It does so even for a gate that is on no sheet, which is
     /// therefore put below the sheet the part is on.
     fn connect_supplies(&mut self) -> Result<(), Wrong> {
+        let reach = self.reach();
         let mut below: HashMap<usize, Page> = HashMap::new();
         for &part in &self.order {
             let used = &self.used[part];
@@ -308,7 +382,7 @@ impl<'a> Reader<'a, '_> {
                     (self.room.take(1, name.len())).map_err(|why| Wrong::new(used.node, why))?;
                     let found = self.pins.get(&(part, gate.name, pin.name));
                     let at = found.map_or(pin.pin.at, |(_, at)| *at);
-                    labels.push(label(&name, supply_kind(&name), at));
+                    labels.push(label(&name, supply_kind(&name), at, reach));
                 }
                 if let Some(page) = used.placed.get(gate.name) {
                     self.pages[*page].labels.extend(labels);
@@ -375,11 +449,14 @@ impl<'a> Reader<'a, '_> {
         finish_schematic(
             project,
             LIBRARY,
-            self.parts,
-            self.pages,
-            Vec::new(),
+            Drawn {
+                parts: self.parts,
+                pages: self.pages,
+                same_nets: Vec::new(),
+            },
             &mut self.ids,
             &mut self.room,
+            self.notes,
         )?;
         let joined = (nets(project).iter())
             .filter(|net| {
@@ -424,12 +501,12 @@ impl Names {
     }
 }
 
-fn label(name: &str, kind: LabelKind, at: Point) -> NewLabel {
+fn label(name: &str, kind: LabelKind, at: Point, reach: Reach) -> NewLabel {
     NewLabel {
         name: name.to_string(),
         kind,
         at,
-        reach: Reach::Global,
+        reach,
     }
 }
 
@@ -460,7 +537,7 @@ fn pieces(page: usize, wires: &[Wire], pins: &[(Point, bool)]) -> Vec<Piece> {
     let mut groups = Groups::new(wires.len() + pins.len());
     let places = pins.iter().enumerate();
     groups.join_touching(
-        wires,
+        &wires.iter().copied().enumerate().collect::<Vec<_>>(),
         places.map(|(number, (at, _))| (*at, wires.len() + number)),
     );
     let mut pieces: Vec<Piece> = Vec::new();

@@ -1,12 +1,13 @@
 //! Putting a Nova design together from what an importer finds.
 
+pub(super) mod blocks;
 pub(super) mod board;
 pub(super) mod page;
 pub(super) mod schematic;
 
 use std::collections::HashSet;
 
-use nova_core::{Corner, Id, Point, Shape};
+use nova_core::{Corner, Id, Ink, InkShape, Point, Shape};
 
 use super::curves::Spot;
 
@@ -55,13 +56,22 @@ pub(super) const MASK_DRAWING: Loss = (
     "drawing",
     "on the solder mask, paste or glue, which Nova makes of the lands",
 );
-pub(super) const ODD_DRAWING: Loss = ("picture, table or dimension", "a Nova board has none");
-pub(super) const SHEET_TEXT: Loss = ("text", "a Nova schematic has only parts and nets");
-pub(super) const SHEET_DRAWING: Loss = ("drawing", "a Nova schematic has only parts and nets");
+pub(super) const PICTURE: Loss = ("picture", "a Nova design has only lines and texts");
+pub(super) const FRAME: Loss = ("frame", "Nova draws none around a sheet");
+pub(super) const VARIANT_FOOTPRINT: Loss = (
+    "footprint of a variant",
+    "the board is the same for all variants",
+);
+pub(super) const ARROW: Loss = ("arrow", "a Nova board has only dimensions");
 
-/// Said if a part has a mark that it is not to be fitted.
+pub(super) const FLAG: Loss = (
+    "power flag",
+    "it says that a net has a supply, but its sheet is used several times, each with another net",
+);
+
+/// Said if a part of a board without a schematic is not to be fitted.
 pub(super) const NOT_FITTED: &str =
-    "some parts are marked as not to be fitted; Nova has no such mark";
+    "some parts are marked as not to be fitted, which in Nova only a schematic can say";
 
 /// How many bytes may still be copied from one place of a file to many.
 ///
@@ -102,6 +112,21 @@ impl Room {
         Ok(())
     }
 
+    /// Takes room for what is drawn, each with `size` bytes more.
+    pub(super) fn take_inks(&mut self, inks: &[Ink], size: usize) -> Result<(), &'static str> {
+        self.take(inks.len(), size_of::<Ink>() + size)?;
+        for ink in inks {
+            match &ink.shape {
+                InkShape::Text(text) => self.take(1, text.text.len())?,
+                InkShape::Polygon { contour, .. } => {
+                    self.take(contour.corners.len(), size_of::<Corner>())?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn take_texts<'t>(
         &mut self,
         texts: impl IntoIterator<Item = &'t str>,
@@ -111,7 +136,7 @@ impl Room {
 }
 
 /// What the user is to know about the import.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Notes {
     /// What was left out, why, and how often.
     counted: Vec<(&'static str, &'static str, usize)>,
@@ -160,6 +185,14 @@ pub(super) fn clean(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
+}
+
+/// Text on as many lines as it has, without other characters that no file
+/// holds.
+pub(super) fn clean_lines(text: &str) -> String {
+    let lines = text.trim_end().split('\n');
+    let lines = lines.map(|line| clean(line.trim_end_matches('\r')));
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// The number of a pin or a land, which a Nova file has without quotes.

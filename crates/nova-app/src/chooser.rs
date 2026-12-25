@@ -1,17 +1,22 @@
 //! The popup in which a symbol or a footprint is chosen: a search, the
 //! libraries and a picture.
 
+use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::rc::Rc;
 
 use eframe::egui::collapsing_header::paint_default_icon;
-use eframe::egui::{self, Align, Button, Color32, Key, Layout, RichText, ScrollArea, Sense, Vec2};
+use eframe::egui::{self, Align, Button, Key, Label, Layout, RichText, ScrollArea, Sense, Vec2};
 use nova_core::reference::natural_cmp;
-use nova_core::{Footprint, Libraries, PlacedSymbol, Point, SymbolInfo, SymbolLibrary};
-use nova_layout::{Place, area_of, footprint_marks};
+use nova_core::{
+    FIRST_SHEET, Footprint, Libraries, PlacedSymbol, Point, SymbolInfo, SymbolLibrary,
+};
+use nova_layout::{Place, area_of, footprint_marks, packages};
+use nova_parser::parser::project::Library;
+use nova_parser::parser::shelf::Shelf;
 use nova_schematic::{Drawing, GRID, symbol_items};
 
-use crate::canvas::{BOARD, View, is_double_click, paint_drawing, paint_marks};
+use crate::canvas::{BOARD, Colors, View, is_double_click, paint_drawing, paint_marks};
 use crate::footprint::UNIT;
 use crate::language::Texts;
 
@@ -31,52 +36,204 @@ pub(crate) struct Choice {
     lower_name: String,
     /// Lower-case text that a search looks through.
     search: String,
+    origin: Origin,
 }
 
-/// Every symbol of the libraries, in their order.
-pub(crate) fn catalog(libraries: &Libraries) -> Vec<Choice> {
+/// Where something that can be chosen is. What a search finds is in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Origin {
+    Project,
+    /// The standard library, from which it can be taken.
+    Standard,
+    /// It comes with the program.
+    BuiltIn,
+}
+
+impl Choice {
+    fn new(lib: String, group: String, name: String, about: &str) -> Self {
+        Choice {
+            lower_name: name.to_lowercase(),
+            search: format!("{lib} {about}").to_lowercase(),
+            lib,
+            group,
+            name,
+            origin: Origin::Project,
+        }
+    }
+
+    /// The same as a part of the standard library, in one of its folders, which
+    /// can be looked for as well.
+    fn standard(mut self, place: &str) -> Self {
+        self.origin = Origin::Standard;
+        self.search = format!("{} {}", self.search, place.to_lowercase());
+        self
+    }
+}
+
+/// Every symbol: those of the standard library in the folders of their files,
+/// under a heading, and those of the project in their order.
+pub(crate) fn symbol_choices(
+    libraries: &Libraries,
+    shelf: Option<&Shelf>,
+    heading: &str,
+) -> Rc<[Choice]> {
     let modules = libraries.modules.modules.iter();
     let modules = modules.map(|module| (&module.name, &module.symbols));
     let symbols = libraries.symbols.iter();
-    (symbols.map(|library| (&library.name, library)))
+    let known: Vec<Choice> = (symbols.map(|library| (&library.name, library)))
         .chain(modules)
-        .flat_map(|(name, library)| choices(name, library))
-        .collect()
+        .flat_map(|(name, library)| choices(name, library, name))
+        .collect();
+    let names: HashSet<&str> = known.iter().map(|choice| choice.lib.as_str()).collect();
+
+    let mut standard = Vec::new();
+    for (place, file) in shelf.iter().flat_map(|shelf| shelf.files()) {
+        let folder = join(heading, &place);
+        let mut add = |found: Vec<Choice>| {
+            let new = found.into_iter();
+            let new = new.filter(|choice| !names.contains(choice.lib.as_str()));
+            standard.extend(new.map(|choice| choice.standard(&place)));
+        };
+        match &file.library {
+            Library::Symbols(library) => {
+                // Named by the file, so that it is one with the folder beside
+                // it that has its modules.
+                let stem = file.path.file_stem().unwrap_or_default();
+                let group = join(&folder, &stem.to_string_lossy());
+                add(choices(&library.name, library, &group));
+            }
+            Library::Modules(modules) => {
+                for module in modules {
+                    let mut found = choices(&module.name, &module.symbols, "");
+                    if let [only] = found.as_mut_slice() {
+                        // The groups in it would say nothing more.
+                        only.group.clone_from(&folder);
+                        only.name.clone_from(&module.name);
+                        only.lower_name = module.name.to_lowercase();
+                    } else {
+                        for choice in &mut found {
+                            choice.name = join(&choice.group, &choice.name);
+                            choice.lower_name = choice.name.to_lowercase();
+                            choice.group = join(&folder, &module.name);
+                        }
+                    }
+                    add(found);
+                }
+            }
+            Library::Footprint(_) => {}
+        }
+    }
+    drop(names);
+    sort_by_folder(&mut standard);
+    standard.into_iter().chain(known).collect()
 }
 
-fn choices(library: &str, symbols: &SymbolLibrary) -> Vec<Choice> {
+/// The symbols of a library, in their groups inside of `group`.
+fn choices(library: &str, symbols: &SymbolLibrary, group: &str) -> Vec<Choice> {
     (symbols.resolve_all().into_iter())
         .map(|(path, info)| {
-            let lib = format!("{library}/{path}");
-            let (group, name) = lib.rsplit_once('/').unwrap_or(("", &lib));
+            let (inner, name) = path.rsplit_once('/').unwrap_or(("", &path));
             let about = info.about.as_deref().unwrap_or_default();
-            Choice {
-                group: group.to_string(),
-                name: name.to_string(),
-                lower_name: name.to_lowercase(),
-                search: format!("{lib} {about} {}", info.tags.join(" ")).to_lowercase(),
-                lib,
-            }
+            let about = format!("{about} {}", info.tags.join(" "));
+            let lib = format!("{library}/{path}");
+            Choice::new(lib, join(group, inner), name.to_string(), &about)
         })
         .collect()
 }
 
-/// Every footprint of the libraries by its name.
-fn footprint_choices(libraries: &Libraries) -> Rc<[Choice]> {
-    let choice = |footprint: &Footprint| {
+/// Every footprint by its name: those of the project, those of the standard
+/// library in the folders of their files, and those that come with the
+/// program.
+pub(crate) fn footprint_choices(
+    libraries: &Libraries,
+    shelf: Option<&Shelf>,
+    texts: &Texts,
+) -> Rc<[Choice]> {
+    let choice = |footprint: &Footprint, group: &str| {
         let name = &footprint.name;
         let about = footprint.about.as_deref().unwrap_or_default();
-        Choice {
-            lib: name.clone(),
-            group: String::new(),
-            name: name.clone(),
-            lower_name: name.to_lowercase(),
-            search: format!("{name} {about}").to_lowercase(),
-        }
+        Choice::new(name.clone(), group.to_string(), name.clone(), about)
     };
-    let mut choices: Vec<Choice> = libraries.all_footprints().map(choice).collect();
+    let known = libraries.all_footprints();
+    let mut choices: Vec<Choice> = known.map(|footprint| choice(footprint, "")).collect();
     choices.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+    let mut names: HashSet<String> = choices.iter().map(|choice| choice.name.clone()).collect();
+
+    let mut standard = Vec::new();
+    for (place, file) in shelf.iter().flat_map(|shelf| shelf.files()) {
+        let folder = join(&texts.symbols.standard, &place);
+        let mut add = |footprint: &Footprint| {
+            if names.insert(footprint.name.clone()) {
+                standard.push(choice(footprint, &folder).standard(&place));
+            }
+        };
+        match &file.library {
+            Library::Footprint(footprint) => add(footprint),
+            Library::Modules(modules) => modules.iter().for_each(|module| add(&module.footprint)),
+            Library::Symbols(_) => {}
+        }
+    }
+    sort_by_folder(&mut standard);
+    choices.append(&mut standard);
+
+    let others = packages::built_in().iter();
+    let others = others.filter(|footprint| !names.contains(&footprint.name));
+    choices.extend(others.map(|footprint| Choice {
+        origin: Origin::BuiltIn,
+        ..choice(footprint, &texts.footprint.built_in)
+    }));
     choices.into()
+}
+
+/// Two names of groups as one path. Either can be empty.
+fn join(group: &str, name: &str) -> String {
+    match (group, name) {
+        ("", name) => name.to_string(),
+        (group, "") => group.to_string(),
+        (group, name) => format!("{group}/{name}"),
+    }
+}
+
+/// Sorts by the folders and then by the names. In each folder, those inside it
+/// come first.
+fn sort_by_folder(choices: &mut [Choice]) {
+    choices.sort_by(|a, b| {
+        let (mut ours, mut theirs) = (a.group.split('/'), b.group.split('/'));
+        loop {
+            match (ours.next(), theirs.next()) {
+                (Some(ours), Some(theirs)) if ours == theirs => {}
+                (Some(ours), Some(theirs)) => {
+                    return natural_cmp(ours, theirs).then_with(|| ours.cmp(theirs));
+                }
+                (Some(_), None) => return Ordering::Less,
+                (None, Some(_)) => return Ordering::Greater,
+                (None, None) => return natural_cmp(&a.name, &b.name),
+            }
+        }
+    });
+}
+
+/// What the parts that can be chosen are looked up in: the project, and what it
+/// can take.
+pub(crate) struct Stock<'a> {
+    libraries: &'a Libraries,
+    shelf: Option<&'a Shelf>,
+}
+
+impl<'a> Stock<'a> {
+    pub(crate) fn new(libraries: &'a Libraries, shelf: Option<&'a Shelf>) -> Self {
+        Stock { libraries, shelf }
+    }
+
+    fn symbol(&self, lib: &str) -> Option<SymbolInfo> {
+        (self.libraries.symbol(lib)).or_else(|| self.shelf?.symbol(lib))
+    }
+
+    fn footprint(&self, name: &str) -> Option<&Footprint> {
+        (self.libraries.footprint(name))
+            .or_else(|| self.shelf?.footprint(name))
+            .or_else(|| packages::find(name))
+    }
 }
 
 /// One line of the list.
@@ -97,6 +254,15 @@ pub(crate) enum Purpose {
     DrawFootprint,
     /// The symbol that is drawn, or every selected part, gets the footprint.
     TakeFootprint,
+    /// Every selected part is shown by the symbol.
+    TakeSymbol,
+}
+
+impl Purpose {
+    /// Whether it is a footprint that is chosen.
+    pub(crate) fn is_of_footprints(self) -> bool {
+        matches!(self, Purpose::DrawFootprint | Purpose::TakeFootprint)
+    }
 }
 
 /// What the popup shows.
@@ -130,37 +296,41 @@ pub(crate) enum Chosen {
 }
 
 impl Chooser {
-    /// Opens with every symbol listed, and `chosen` marked.
-    pub(crate) fn of_symbols(catalog: Rc<[Choice]>, chosen: Option<String>) -> Self {
-        Self::of(catalog, Purpose::Place, chosen)
-    }
-
-    /// Opens with every footprint listed, and `chosen` marked.
-    pub(crate) fn of_footprints(
-        libraries: &Libraries,
-        purpose: Purpose,
-        chosen: Option<String>,
-    ) -> Self {
-        Self::of(footprint_choices(libraries), purpose, chosen)
-    }
-
-    pub(crate) fn purpose(&self) -> Purpose {
-        self.purpose
-    }
-
-    fn of(catalog: Rc<[Choice]>, purpose: Purpose, chosen: Option<String>) -> Self {
+    /// Opens with all of the catalog listed, and `chosen` marked. The standard
+    /// library is folded, as it can be far larger than all the rest.
+    pub(crate) fn new(catalog: Rc<[Choice]>, purpose: Purpose, chosen: Option<String>) -> Self {
+        let mut folded = HashSet::new();
+        for choice in &*catalog {
+            if choice.origin != Origin::Standard {
+                continue;
+            }
+            for group in with_outer(&choice.group) {
+                if !folded.contains(group) {
+                    folded.insert(group.to_string());
+                }
+            }
+        }
+        if let Some(choice) = (catalog.iter()).find(|choice| Some(&choice.lib) == chosen.as_ref()) {
+            for group in with_outer(&choice.group) {
+                folded.remove(group);
+            }
+        }
         let mut chooser = Chooser {
             catalog,
             purpose,
             search: String::new(),
             rows: Vec::new(),
-            folded: HashSet::new(),
+            folded,
             reveal: chosen.is_some(),
             chosen,
             focus: true,
         };
         chooser.list();
         chooser
+    }
+
+    pub(crate) fn purpose(&self) -> Purpose {
+        self.purpose
     }
 
     /// Lists all in their groups, or what the search finds with the
@@ -174,7 +344,10 @@ impl Chooser {
             let mut found: Vec<usize> = (0..catalog.len())
                 .filter(|&at| words.iter().all(|word| catalog[at].search.contains(word)))
                 .collect();
-            found.sort_by_key(|&at| rank(&catalog[at].lower_name, &words));
+            found.sort_by_key(|&at| {
+                let choice = &catalog[at];
+                (rank(&choice.lower_name, &words), choice.origin)
+            });
             self.rows.extend(found.into_iter().map(Row::Choice));
             return;
         }
@@ -182,9 +355,7 @@ impl Chooser {
         for (at, choice) in catalog.iter().enumerate() {
             if choice.group != last {
                 // Every group that begins here, the outer ones first.
-                let ends = (choice.group.match_indices('/').map(|(end, _)| end))
-                    .chain([choice.group.len()]);
-                for group in ends.map(|end| &choice.group[..end]) {
+                for group in with_outer(&choice.group) {
                     let begun = last
                         .strip_prefix(group)
                         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
@@ -234,7 +405,8 @@ impl Chooser {
         &mut self,
         ctx: &egui::Context,
         texts: &Texts,
-        libraries: &Libraries,
+        stock: &Stock,
+        colors: &Colors,
     ) -> Chosen {
         let (title, take, edit, make) = match self.purpose {
             Purpose::Place => (
@@ -251,6 +423,7 @@ impl Chooser {
             ),
             // Drawing another one would leave what is being drawn.
             Purpose::TakeFootprint => (&texts.footprint.choose, &texts.buttons.choose, None, None),
+            Purpose::TakeSymbol => (&texts.symbols.title, &texts.buttons.choose, None, None),
         };
         let mut taken = false;
         let (mut draw, mut new) = (false, false);
@@ -279,7 +452,7 @@ impl Chooser {
                 ui.allocate_ui_with_layout(picture, column, |ui| {
                     ui.set_min_size(picture);
                     ui.set_max_size(picture);
-                    self.picture(ui, texts, libraries);
+                    self.picture(ui, texts, stock, colors);
                 });
             });
             ui.separator();
@@ -377,7 +550,8 @@ impl Chooser {
                                 let name = Button::selectable(selected, &choice.name);
                                 let response = ui.add(name.truncate());
                                 if searching {
-                                    ui.weak(&choice.group);
+                                    let group = RichText::new(&choice.group).weak();
+                                    ui.add(Label::new(group).truncate());
                                 }
                                 (response, true)
                             }
@@ -390,6 +564,8 @@ impl Chooser {
                 });
             }
         });
+        // Typing goes on in the search.
+        self.focus |= clicked.is_some();
         match clicked {
             Some(Row::Choice(at)) => self.chosen = Some(catalog[at].lib.clone()),
             Some(Row::Group(group)) => {
@@ -404,33 +580,33 @@ impl Chooser {
     }
 
     /// What the chosen one looks like and is for.
-    fn picture(&self, ui: &mut egui::Ui, texts: &Texts, libraries: &Libraries) {
+    fn picture(&self, ui: &mut egui::Ui, texts: &Texts, stock: &Stock, colors: &Colors) {
         let size = Vec2::new(ui.available_width(), ui.available_height() - 96.0);
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         let painter = ui.painter_at(rect);
-        let of_footprints = self.purpose != Purpose::Place;
-        let paper = if of_footprints { BOARD } else { Color32::WHITE };
+        let of_footprints = self.purpose.is_of_footprints();
+        let paper = if of_footprints { BOARD } else { colors.sheet() };
         painter.rect_filled(rect, 4.0, paper);
         let Some(lib) = &self.chosen else {
             return;
         };
         if of_footprints {
-            if let Some(footprint) = libraries.footprint(lib) {
+            if let Some(footprint) = stock.footprint(lib) {
                 let marks = footprint_marks(footprint, &Place::LIBRARY);
                 let bounds = area_of(&marks).map(|area| (area.from, area.to));
                 let view = View::fitting(rect, bounds, UNIT);
-                paint_marks(&painter, &view, &marks);
+                paint_marks(&painter, &view, &marks, colors);
                 ui.strong(lib);
                 ui.label(footprint.about.as_deref().unwrap_or_default());
             }
             return;
         }
-        let Some(info) = libraries.symbol(lib) else {
+        let Some(info) = stock.symbol(lib) else {
             return;
         };
         let drawing = drawing_of(lib, &info);
         let view = View::fitting(rect, drawing.bounds(), GRID);
-        paint_drawing(&painter, &view, &drawing);
+        paint_drawing(&painter, &view, &drawing, colors);
         ui.strong(lib);
         let area = ScrollArea::vertical().id_salt("about").auto_shrink(false);
         area.show(ui, |ui| {
@@ -445,6 +621,12 @@ impl Chooser {
             }
         });
     }
+}
+
+/// A group after those that it is in, the outermost first.
+fn with_outer(group: &str) -> impl Iterator<Item = &str> {
+    let ends = group.match_indices('/').map(|(end, _)| end);
+    ends.chain([group.len()]).map(|end| &group[..end])
 }
 
 /// The heading of a library or a group, which folds it.
@@ -474,6 +656,7 @@ fn rank(name: &str, words: &[&str]) -> u8 {
 /// The symbol as it would be placed.
 fn drawing_of(lib: &str, info: &SymbolInfo) -> Drawing {
     let symbol = PlacedSymbol {
+        sheet: FIRST_SHEET,
         lib: Some(lib.to_string()),
         reference: format!("{}?", info.prefix.as_deref().unwrap_or("U")),
         value: info.name.clone(),
@@ -481,6 +664,7 @@ fn drawing_of(lib: &str, info: &SymbolInfo) -> Drawing {
         at: Point::default(),
         turn: 0,
         flip: false,
+        build: Default::default(),
     };
     let mut items = Vec::new();
     symbol_items(Some(info), &symbol, None, &mut items);

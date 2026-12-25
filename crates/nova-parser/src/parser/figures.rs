@@ -202,7 +202,27 @@ pub(super) fn text_parts(text: &Text) -> Vec<Node<'static>> {
 
 /// Reads what a pen draws, such as `:from x y :to x y :width w`.
 pub(super) fn ink(form: &mut Form) -> Result<Ink, ParseError> {
-    let shape = match ink_kind(form)? {
+    let shape = ink_shape(form)?;
+    let [node] = form.required(":width")?;
+    let width = match node.as_length()? {
+        0 if shape.is_filled() => 0,
+        _ => node.as_positive_length()?,
+    };
+    Ok(Ink { shape, width })
+}
+
+/// Reads what [`ink`] does where the width may be left out, which is then 0.
+pub(super) fn plain_ink(form: &mut Form) -> Result<Ink, ParseError> {
+    let shape = ink_shape(form)?;
+    let width = match form.optional::<1>(":width")? {
+        Some([node]) => node.as_positive_length()?,
+        None => 0,
+    };
+    Ok(Ink { shape, width })
+}
+
+fn ink_shape(form: &mut Form) -> Result<InkShape, ParseError> {
+    Ok(match ink_kind(form)? {
         None => InkShape::Line {
             from: form.point(":from")?,
             to: form.point(":to")?,
@@ -222,13 +242,7 @@ pub(super) fn ink(form: &mut Form) -> Result<Ink, ParseError> {
             filled: filled(form)?,
         },
         Some((InkKind::Text, says)) => InkShape::Text(text(form, says)?),
-    };
-    let [node] = form.required(":width")?;
-    let width = match node.as_length()? {
-        0 if shape.is_filled() => 0,
-        _ => node.as_positive_length()?,
-    };
-    Ok(Ink { shape, width })
+    })
 }
 
 /// Takes the word that says which kind of ink it is, and what a text says.
@@ -250,8 +264,22 @@ fn ink_kind(form: &mut Form) -> Result<Option<(InkKind, String)>, ParseError> {
 
 /// The parts of an entry that [`ink`] reads.
 pub(super) fn ink_parts(ink: &Ink) -> Vec<Node<'_>> {
+    let mut parts = shape_parts(&ink.shape);
+    parts.extend([Node::atom(":width"), Node::length(ink.width)]);
+    parts
+}
+
+/// The parts of an entry that [`plain_ink`] reads.
+pub(super) fn plain_ink_parts(ink: &Ink) -> Vec<Node<'_>> {
+    match ink.width {
+        0 => shape_parts(&ink.shape),
+        _ => ink_parts(ink),
+    }
+}
+
+fn shape_parts(shape: &InkShape) -> Vec<Node<'_>> {
     let mut parts = Vec::new();
-    match &ink.shape {
+    match shape {
         InkShape::Line { from, to } => parts.extend(ends(*from, *to)),
         InkShape::Arc { from, over, to } => {
             parts.push(Node::atom(":arc"));
@@ -270,7 +298,6 @@ pub(super) fn ink_parts(ink: &Ink) -> Vec<Node<'_>> {
             parts.extend(text_parts(text));
         }
     }
-    parts.extend([Node::atom(":width"), Node::length(ink.width)]);
     parts
 }
 

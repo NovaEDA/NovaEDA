@@ -1,63 +1,21 @@
 //! How the copper, the holes and the ink of footprints and boards look.
 
 use eframe::egui::{self, Color32, Pos2, Shape, Stroke};
-use nova_core::{Align, Layer, Point, Side, Text, beside};
-use nova_layout::{Blob, Figure, Film, Mark};
+use nova_core::{Align, Point, Text, beside};
+use nova_layout::{Blob, Figure, Film, Mark, letters};
 
-use super::{View, fill, write};
-
-/// What is around the copper.
-pub(crate) const BOARD: Color32 = Color32::from_rgb(0x10, 0x18, 0x22);
+use super::{Colors, View, fill, write};
 
 /// The color of the edge of a hole.
 const RIM: Color32 = Color32::from_rgb(0x8a, 0x98, 0xa6);
 
-/// The colors of the layers inside of a board, which are used again after
-/// the last one.
-const INNER: [Color32; 8] = [
-    Color32::from_rgb(0x7f, 0xc8, 0x7f),
-    Color32::from_rgb(0xce, 0x7d, 0x2c),
-    Color32::from_rgb(0x4f, 0xcb, 0xcb),
-    Color32::from_rgb(0xdb, 0x62, 0x8b),
-    Color32::from_rgb(0xa7, 0xa5, 0xc6),
-    Color32::from_rgb(0x28, 0xb0, 0x8a),
-    Color32::from_rgb(0x9a, 0x6f, 0xd6),
-    Color32::from_rgb(0xb8, 0xc0, 0x4a),
-];
-
-/// The color of what is on a film, and that of what is selected there.
-pub(crate) fn mark_color(film: Film, selected: bool) -> Color32 {
-    let color = match film {
-        Film::Fill(layer) | Film::Zone(layer) | Film::Barred(layer) => {
-            return mark_color(Film::Copper(layer), selected);
-        }
-        Film::Copper(Layer::Top) => Color32::from_rgb(0xc8, 0x34, 0x34),
-        Film::Copper(Layer::Bottom) => Color32::from_rgb(0x4d, 0x7f, 0xc4),
-        Film::Copper(Layer::Inner(number)) => {
-            INNER[usize::from(number).saturating_sub(1) % INNER.len()]
-        }
-        Film::Thru => Color32::from_rgb(0xb8, 0x98, 0x38),
-        Film::Drill => return BOARD,
-        Film::Ink(Side::Top) => Color32::from_rgb(0xe6, 0xe2, 0xc4),
-        Film::Ink(Side::Bottom) => Color32::from_rgb(0xd8, 0xa2, 0x98),
-        Film::Courtyard(Side::Top) => Color32::from_rgb(0xe0, 0x40, 0xc8),
-        Film::Courtyard(Side::Bottom) => Color32::from_rgb(0x40, 0xc8, 0xe0),
-        Film::Note => Color32::from_rgb(0x9a, 0xa6, 0xb4),
-        Film::Edge => Color32::from_rgb(0xf0, 0xe0, 0x50),
-        Film::Air => Color32::from_rgb(0xd8, 0xe4, 0xf0),
-        Film::Number(_) if selected => return BOARD,
-        Film::Number(_) => return Color32::WHITE,
-    };
-    match selected {
-        true => color.lerp_to_gamma(Color32::WHITE, 0.65),
-        false => color,
-    }
-}
+/// How high letters have to be on the screen for each of them to be shown.
+const SMALLEST: f32 = 3.0;
 
 /// Shows marks, as they are in a library, by themselves.
-pub(crate) fn paint_marks(painter: &egui::Painter, view: &View, marks: &[Mark]) {
+pub(crate) fn paint_marks(painter: &egui::Painter, view: &View, marks: &[Mark], colors: &Colors) {
     for mark in marks {
-        let color = mark_color(mark.film, false);
+        let color = colors.mark(mark.film, false);
         paint_mark(painter, view, mark, Point::default(), color);
     }
 }
@@ -120,6 +78,19 @@ pub(crate) fn paint_figure(
             });
         }
         Figure::Text(text) => paint_text(painter, view, text, color, at),
+        Figure::Letters { text, width, .. } => {
+            let stroke = Stroke::new(view.length(*width).max(1.0), color);
+            if view.length(text.size) < SMALLEST {
+                // Too small to be read.
+                let [from, to, ..] = text.corners();
+                let middle = |corner| beside(corner, text.turn, 0, text.size / 2);
+                painter.line_segment([at(middle(from)), at(middle(to))], stroke);
+                return;
+            }
+            for line in letters(text) {
+                painter.add(Shape::line(line.into_iter().map(at).collect(), stroke));
+            }
+        }
     }
 }
 

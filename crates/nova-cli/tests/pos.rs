@@ -28,8 +28,8 @@ fn project() -> TempDir {
 }
 
 const POSITIONS: &str = "Reference,Value,Footprint,X (mm),Y (mm),Rotation (deg),Side\n\
-    R2,330,R_0603,10,10,22.5,top\n\
-    R10,,,15.5,-2,0,bottom\n";
+    R2,330,R_0603,10,-10,22.5,top\n\
+    R10,,,15.5,2,0,bottom\n";
 
 #[test]
 fn prints_where_each_part_is() {

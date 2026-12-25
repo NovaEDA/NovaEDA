@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use nova_core::Point;
+use nova_core::{Point, Quantity};
 
 use super::{Check, Fault, Rule, is_less, less};
-use crate::copper::is_same_net;
+use crate::copper::{Demand, is_same_net};
 use crate::{Layers, Owner};
 
 /// The narrowest place between two things.
@@ -13,7 +13,13 @@ struct Narrow {
     width: f64,
     at: Point,
     layers: Layers,
-    wanted: i64,
+    wanted: Demand,
+}
+
+/// Whether a gap is less than what is wanted. Copper that touches is that in
+/// any case.
+fn is_near(gap: f64, wanted: &Demand) -> bool {
+    gap <= 0.0 || is_less(gap, wanted.least)
 }
 
 /// The narrowest place between any two things that are too near. A drawing can
@@ -39,9 +45,10 @@ pub(super) fn clearance(check: &Check) -> Vec<Fault> {
             if other <= number || layers.is_empty() || check.belong_together(one, two) {
                 continue;
             }
-            let wanted = metal.clearance(one.net, two.net);
+            let cases = [number, other].map(|number| metal.copper_case(number));
+            let wanted = check.between(Quantity::Clearance, cases[0], cases[1], layers);
             let gap = one.blob.gap(&two.blob);
-            if is_less(gap.width, wanted) {
+            if is_near(gap.width, &wanted) {
                 let found = Narrow {
                     width: gap.width,
                     at: gap.at,
@@ -58,8 +65,8 @@ pub(super) fn clearance(check: &Check) -> Vec<Fault> {
             let (rule, message) = match narrow.width {
                 ..=0.0 => (Rule::Short, format!("Touching: {names}")),
                 width => {
-                    let less = less(width, narrow.wanted);
-                    (Rule::Clearance, format!("Too near: {names}, {less}"))
+                    let (less, by) = (less(width, narrow.wanted.least), check.by(&narrow.wanted));
+                    (Rule::Clearance, format!("Too near: {names}, {less}{by}"))
                 }
             };
             Fault::new(rule, message)
@@ -69,10 +76,10 @@ pub(super) fn clearance(check: &Check) -> Vec<Fault> {
         })
         .collect();
 
-    let wanted = check.limits.hole_clearance;
+    let most = check.most(Quantity::HoleClearance);
     let mut near_holes = Narrows::new();
-    for copper in &metal.copper {
-        for number in metal.bores_near(&copper.blob.area(), wanted) {
+    for (own, copper) in metal.copper.iter().enumerate() {
+        for number in metal.bores_near(&copper.blob.area(), most) {
             let bore = &metal.bores[number];
             let layers = copper.layers.common(bore.layers);
             let is_own = bore.is_plated && bore.net == copper.net;
@@ -82,8 +89,10 @@ pub(super) fn clearance(check: &Check) -> Vec<Fault> {
             if layers.is_empty() || is_own || is_said || bore.owner == copper.owner {
                 continue;
             }
+            let (one, two) = (metal.copper_case(own), metal.bore_case(number));
+            let wanted = check.between(Quantity::HoleClearance, one, two, layers);
             let gap = bore.blob.gap(&copper.blob);
-            if is_less(gap.width, wanted) {
+            if is_near(gap.width, &wanted) {
                 let found = Narrow {
                     width: gap.width,
                     at: gap.at,
@@ -98,7 +107,10 @@ pub(super) fn clearance(check: &Check) -> Vec<Fault> {
         let names = format!("{} and {}", check.name(*copper), check.hole_name(*bore));
         let message = match narrow.width {
             ..=0.0 => format!("Touching: {names}"),
-            width => format!("Too near: {names}, {}", less(width, wanted)),
+            width => {
+                let (less, by) = (less(width, narrow.wanted.least), check.by(&narrow.wanted));
+                format!("Too near: {names}, {less}{by}")
+            }
         };
         Fault::new(Rule::HoleClearance, message)
             .of([*copper, *bore])
@@ -110,17 +122,20 @@ pub(super) fn clearance(check: &Check) -> Vec<Fault> {
 
 /// Holes that are too near to each other for the drill.
 pub(super) fn hole_gap(check: &Check) -> Vec<Fault> {
-    let bores = &check.metal.bores;
-    let wanted = check.limits.hole_gap;
+    let (metal, bores) = (check.metal, &check.metal.bores);
+    let most = check.most(Quantity::HoleGap);
     let mut faults = Vec::new();
     for (number, one) in bores.iter().enumerate() {
-        for other in check.metal.bores_near(&one.blob.area(), wanted) {
+        for other in metal.bores_near(&one.blob.area(), most) {
             let two = &bores[other];
-            if other <= number || one.layers.common(two.layers).is_empty() {
+            let layers = one.layers.common(two.layers);
+            if other <= number || layers.is_empty() {
                 continue;
             }
+            let cases = [number, other].map(|number| metal.bore_case(number));
+            let wanted = check.between(Quantity::HoleGap, cases[0], cases[1], layers);
             let gap = one.blob.gap(&two.blob);
-            if !is_less(gap.width, wanted) {
+            if !is_near(gap.width, &wanted) {
                 continue;
             }
             let (first, second) = (check.hole_name(one.owner), check.hole_name(two.owner));
@@ -128,7 +143,10 @@ pub(super) fn hole_gap(check: &Check) -> Vec<Fault> {
             let message = match gap.width {
                 _ if one.blob == two.blob => format!("In the same place: {names}"),
                 ..=0.0 => format!("Overlapping: {names}"),
-                width => format!("Too near: {names}, {}", less(width, wanted)),
+                width => {
+                    let (less, by) = (less(width, wanted.least), check.by(&wanted));
+                    format!("Too near: {names}, {less}{by}")
+                }
             };
             let fault = Fault::new(Rule::HoleGap, message);
             faults.push(fault.of([one.owner, two.owner]).at(gap.at));
@@ -142,13 +160,13 @@ pub(super) fn hole_gap(check: &Check) -> Vec<Fault> {
 pub(super) fn zones(check: &Check) -> Vec<Fault> {
     let (metal, fills) = (check.metal, &check.scene.fills);
     let mut faults = Vec::new();
-    let mut report = |zone: Owner, other: Owner, name: String, layer, (gap, at), wanted| {
+    let mut report = |zone: Owner, other: Owner, name: String, layer, (gap, at), wanted: Demand| {
         let names = format!("{} and {name}", check.name(zone));
         let (rule, message) = match gap {
             ..=0.0 => (Rule::Short, format!("Touching: {names}")),
             gap => {
-                let less = less(gap, wanted);
-                (Rule::Clearance, format!("Too near: {names}, {less}"))
+                let (less, by) = (less(gap, wanted.least), check.by(&wanted));
+                (Rule::Clearance, format!("Too near: {names}, {less}{by}"))
             }
         };
         let fault = Fault::new(rule, message).of([zone, other]);
@@ -156,31 +174,37 @@ pub(super) fn zones(check: &Check) -> Vec<Fault> {
     };
     for (number, fill) in fills.iter().enumerate() {
         let (layer, own) = (metal.layer_number(fill.layer), Owner::Zone(fill.zone));
+        let (case, on) = (
+            metal.zone_case(fill.zone),
+            Layers::only(check.board, fill.layer),
+        );
         let Some(area) = fill.coast.area() else {
             continue;
         };
         let most = metal.most_clearance();
-        for copper in metal.copper_near(&area, most) {
-            let copper = &metal.copper[copper];
+        for number in metal.copper_near(&area, most) {
+            let copper = &metal.copper[number];
             if !copper.layers.has(layer) || is_same_net(fill.net, copper.net) {
                 continue;
             }
-            let wanted = metal.clearance(fill.net, copper.net);
-            let gap = fill.coast.gap(&copper.blob, wanted);
-            if is_less(gap, wanted) {
+            let two = metal.copper_case(number);
+            let wanted = check.between(Quantity::Clearance, case, two, on);
+            let gap = fill.coast.gap(&copper.blob, wanted.least);
+            if is_near(gap, &wanted) {
                 let place = (gap, copper.blob.middle());
                 let name = check.name(copper.owner);
                 report(own, copper.owner, name, fill.layer, place, wanted);
             }
         }
-        let wanted = check.limits.hole_clearance;
-        for bore in metal.bores_near(&area, wanted) {
-            let bore = &metal.bores[bore];
+        for number in metal.bores_near(&area, check.most(Quantity::HoleClearance)) {
+            let bore = &metal.bores[number];
             if !bore.layers.has(layer) || is_same_net(fill.net, bore.net) {
                 continue;
             }
-            let gap = fill.coast.gap(&bore.blob, wanted);
-            if is_less(gap, wanted) {
+            let two = metal.bore_case(number);
+            let wanted = check.between(Quantity::HoleClearance, case, two, on);
+            let gap = fill.coast.gap(&bore.blob, wanted.least);
+            if is_near(gap, &wanted) {
                 let place = (gap, bore.blob.middle());
                 let name = check.hole_name(bore.owner);
                 report(own, bore.owner, name, fill.layer, place, wanted);
@@ -189,9 +213,10 @@ pub(super) fn zones(check: &Check) -> Vec<Fault> {
         let after = fills[number + 1..].iter();
         let same = after.take_while(|other| other.layer == fill.layer);
         for other in same.filter(|other| !is_same_net(fill.net, other.net)) {
-            let wanted = metal.clearance(fill.net, other.net);
-            if let Some((gap, at)) = fill.coast.narrowest(&other.coast, wanted)
-                && is_less(gap, wanted)
+            let two = metal.zone_case(other.zone);
+            let wanted = check.between(Quantity::Clearance, case, two, on);
+            if let Some((gap, at)) = fill.coast.narrowest(&other.coast, wanted.least)
+                && is_near(gap, &wanted)
             {
                 let zone = Owner::Zone(other.zone);
                 let name = check.name(zone);

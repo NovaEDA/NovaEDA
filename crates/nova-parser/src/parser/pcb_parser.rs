@@ -15,16 +15,20 @@
 //! | `layers` | How many layers of copper there are, if more than two |
 //! | `defaults` | The sizes of tracks and vias, and the clearance around them |
 //! | `class` | Other sizes for the nets whose names are in `:nets` |
+//! | `rule` | What counts instead for some of the copper: `:width min 0.2mm max 0.5mm` for what is in `:nets`, `:classes`, `:parts`, `:areas` or `:kinds` |
 //! | `limits` | What nothing may go below |
+//! | `making` | How thick it is, and what the solder mask and the paste leave out |
+//! | `teardrops` | Whether tracks get wider at lands and vias, and how much in percent |
 //! | `outline` | The line the board is cut along: two corners or `:points` |
 //! | `cut` | What is cut out inside of it, or another board beside it |
 //! | `part` | A part, with the nets of its lands and the place of its reference |
 //! | `track` | Straight copper, `:side top` or on a layer such as `:layer inner1` |
 //! | `via` | A hole that connects all layers, or those in `:layers` |
 //! | `zone` | An area filled with copper, with `:thermal` bridges to its lands, `:apart` from them or over them |
-//! | `keepout` | An area without what follows `:no` |
+//! | `keepout` | An area without what follows `:no`, which a `rule` can call by its `:name` |
 //! | `hole` | A hole without copper |
 //! | `drawing` | A figure or text in ink (`:side`), in copper (`:layer`) or only for people |
+//! | `dimension` | A size, in ink or only for people, `:away` from what it measures |
 //!
 //! Everything from `cut` on has a UUID. A file is saved in the order of the
 //! table, and each kind in ID order.
@@ -36,11 +40,12 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
 use nova_core::{
-    Barred, Caption, Contour, Drawing, Hole, Joint, Keepout, Layer, Limits, NetClass, Plane, Rules,
-    Sizes, Via, Zone,
+    Barred, Caption, Contour, Dimension, Drawing, Hole, Joint, Keepout, Layer, Limits, Making,
+    Measure, NetClass, Plane, Rules, Sizes, Teardrops, Via, Zone,
 };
 use uuid::Uuid;
 
+use crate::parser::custom_rules;
 use crate::parser::figures::{
     contour, contour_parts, drill, drill_parts, ink, ink_parts, positive, turn, turn_parts,
 };
@@ -65,6 +70,30 @@ keywords! {
         Lands => "lands",
         Fill => "fill",
         Parts => "parts",
+    }
+}
+
+keywords! {
+    Measure {
+        Level => "level",
+        Upright => "upright",
+        Direct => "direct",
+        Radius => "radius",
+        Diameter => "diameter",
+    }
+}
+
+/// What the solder mask does with vias.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum OnVias {
+    Covered,
+    Open,
+}
+
+keywords! {
+    OnVias {
+        Covered => "covered",
+        Open => "open",
     }
 }
 
@@ -101,7 +130,8 @@ pub fn parse_pcb_str(text: &str) -> Result<Board, FileError> {
     form.end()?;
 
     let mut board = Board::default();
-    let (mut layers, mut defaults, mut limits) = (None, None, None);
+    let (mut layers, mut defaults, mut limits, mut making) = (None, None, None, None);
+    let mut teardrops = None;
     let mut ids = Ids::default();
     for node in lists {
         let mut item = Form::new(node)?;
@@ -110,7 +140,10 @@ pub fn parse_pcb_str(text: &str) -> Result<Board, FileError> {
             "layers" => set_once(&mut layers, layer_count(form)?, node)?,
             "defaults" => set_once(&mut defaults, default_sizes(form)?, node)?,
             "limits" => set_once(&mut limits, read_limits(form)?, node)?,
+            "making" => set_once(&mut making, read_making(form)?, node)?,
+            "teardrops" => set_once(&mut teardrops, read_teardrops(form)?, node)?,
             "class" => board.rules.classes.push(class(form)?),
+            "rule" => board.rules.custom.push(custom_rules::read(form)?),
             "outline" => set_once(&mut board.outline, contour(form)?, node)?,
             "cut" => {
                 board.cuts.insert(ids.take(form)?, contour(form)?);
@@ -136,6 +169,9 @@ pub fn parse_pcb_str(text: &str) -> Result<Board, FileError> {
             "drawing" => {
                 board.drawings.insert(ids.take(form)?, drawing(form)?);
             }
+            "dimension" => {
+                board.dimensions.insert(ids.take(form)?, dimension(form)?);
+            }
             other => return Err(node.error(format!("unknown entry `{other}`")).into()),
         }
         item.end()?;
@@ -143,6 +179,8 @@ pub fn parse_pcb_str(text: &str) -> Result<Board, FileError> {
     board.layers = layers.unwrap_or(board.layers);
     board.rules.defaults = defaults.unwrap_or_default();
     board.rules.limits = limits.unwrap_or_default();
+    board.rules.making = making.unwrap_or_default();
+    board.rules.making.teardrops = teardrops.unwrap_or_default();
     Ok(board)
 }
 
@@ -174,7 +212,7 @@ fn layer_count(form: &mut Form) -> Result<u8, ParseError> {
 /// How a layer inside of the board is called, before its number.
 const INNER: &str = "inner";
 
-fn layer(node: &Node) -> Result<Layer, ParseError> {
+pub(super) fn layer(node: &Node) -> Result<Layer, ParseError> {
     let word = node.as_atom()?;
     let most = Board::MOST_LAYERS - 2;
     let inner = || {
@@ -203,7 +241,7 @@ fn layers(form: &mut Form) -> Result<BTreeSet<Layer>, ParseError> {
 }
 
 /// `:layers top inner1`
-fn layer_parts(layers: &BTreeSet<Layer>) -> Vec<Node<'static>> {
+pub(super) fn layer_parts(layers: &BTreeSet<Layer>) -> Vec<Node<'static>> {
     let names = layers.iter().map(|layer| Node::atom(layer.to_string()));
     [Node::atom(":layers")].into_iter().chain(names).collect()
 }
@@ -211,6 +249,11 @@ fn layer_parts(layers: &BTreeSet<Layer>) -> Vec<Node<'static>> {
 /// Takes a label with a length that may be zero.
 fn length(form: &mut Form, label: &str) -> Result<i64, ParseError> {
     let [node] = form.required(label)?;
+    from_zero(node)
+}
+
+/// A length that may be zero.
+pub(super) fn from_zero(node: &Node) -> Result<i64, ParseError> {
     match node.as_length()? {
         length if length < 0 => Err(node.error("this must not be negative")),
         length => Ok(length),
@@ -231,11 +274,28 @@ fn default_sizes(form: &mut Form) -> Result<Sizes, ParseError> {
             *size = positive(form, label)?;
         }
     }
+    pair_sizes(form, &mut sizes)?;
     Ok(sizes)
 }
 
-fn size_parts(sizes: &Sizes) -> [Node<'static>; 8] {
-    [
+/// Takes what is said about nets that carry a signal together.
+fn pair_sizes(form: &mut Form, sizes: &mut Sizes) -> Result<(), ParseError> {
+    for (label, size) in [
+        (PAIR_WIDTH, &mut sizes.pair_width),
+        (PAIR_GAP, &mut sizes.pair_gap),
+    ] {
+        if form.has(label) {
+            *size = Some(positive(form, label)?);
+        }
+    }
+    Ok(())
+}
+
+const PAIR_WIDTH: &str = ":pair-width";
+const PAIR_GAP: &str = ":pair-gap";
+
+fn size_parts(sizes: &Sizes) -> Vec<Node<'static>> {
+    let mut parts = vec![
         Node::atom(":clearance"),
         Node::length(sizes.clearance),
         Node::atom(":width"),
@@ -244,7 +304,13 @@ fn size_parts(sizes: &Sizes) -> [Node<'static>; 8] {
         Node::length(sizes.via),
         Node::atom(":drill"),
         Node::length(sizes.drill),
-    ]
+    ];
+    for (label, size) in [(PAIR_WIDTH, sizes.pair_width), (PAIR_GAP, sizes.pair_gap)] {
+        if let Some(size) = size {
+            parts.extend([Node::atom(label), Node::length(size)]);
+        }
+    }
+    parts
 }
 
 fn class(form: &mut Form) -> Result<NetClass, ParseError> {
@@ -252,16 +318,16 @@ fn class(form: &mut Form) -> Result<NetClass, ParseError> {
     let Some((_, nets)) = form.values(":nets") else {
         return Err(form.error("`class` needs `:nets`"));
     };
-    Ok(NetClass {
-        name,
-        nets: nets.iter().map(Node::as_string).collect::<Result<_, _>>()?,
-        sizes: Sizes {
-            clearance: length(form, ":clearance")?,
-            width: positive(form, ":width")?,
-            via: positive(form, ":via")?,
-            drill: positive(form, ":drill")?,
-        },
-    })
+    let nets = nets.iter().map(Node::as_string).collect::<Result<_, _>>()?;
+    let mut sizes = Sizes {
+        clearance: length(form, ":clearance")?,
+        width: positive(form, ":width")?,
+        via: positive(form, ":via")?,
+        drill: positive(form, ":drill")?,
+        ..Sizes::default()
+    };
+    pair_sizes(form, &mut sizes)?;
+    Ok(NetClass { name, nets, sizes })
 }
 
 fn class_node(class: &NetClass) -> Node<'_> {
@@ -302,6 +368,86 @@ fn limits_node(mut limits: Limits) -> Node<'static> {
     Node::list("limits", parts.into_iter().flatten())
 }
 
+fn read_making(form: &mut Form) -> Result<Making, ParseError> {
+    let mut making = Making::default();
+    if form.has(":thickness") {
+        making.thickness = positive(form, ":thickness")?;
+    }
+    if form.has(":paste") {
+        making.paste = length(form, ":paste")?;
+    }
+    if form.has(":vias") {
+        making.open_vias = form.word::<OnVias>(":vias")? == OnVias::Open;
+    }
+    Ok(making)
+}
+
+fn making_node(making: &Making) -> Node<'static> {
+    let vias = match making.open_vias {
+        true => OnVias::Open,
+        false => OnVias::Covered,
+    };
+    let parts = [
+        Node::atom(":thickness"),
+        Node::length(making.thickness),
+        Node::atom(":paste"),
+        Node::length(making.paste),
+        Node::atom(":vias"),
+        Node::atom(vias.as_str()),
+    ];
+    Node::list("making", parts)
+}
+
+fn read_teardrops(form: &mut Form) -> Result<Teardrops, ParseError> {
+    let mut teardrops = Teardrops::default();
+    let (_, words) = form.values(":on").unzip();
+    for node in words.into_iter().flatten() {
+        match node.as_atom()? {
+            PADS => teardrops.pads = true,
+            VIAS => teardrops.vias = true,
+            _ => {
+                let error = format!("`:on` is followed by some of {PADS}, {VIAS}");
+                return Err(node.error(error));
+            }
+        }
+    }
+    for (label, value, known) in [
+        (":length", &mut teardrops.length, Teardrops::LENGTHS),
+        (":width", &mut teardrops.width, Teardrops::WIDTHS),
+    ] {
+        if let Some([node]) = form.optional::<1>(label)? {
+            let percent = node.as_atom()?.parse().ok();
+            let percent = percent.filter(|percent| known.contains(percent));
+            *value = percent.ok_or_else(|| {
+                let (least, most) = known.into_inner();
+                node.error(format!("this is a whole number from {least} to {most}"))
+            })?;
+        }
+    }
+    Ok(teardrops)
+}
+
+const PADS: &str = "pads";
+const VIAS: &str = "vias";
+
+fn teardrops_node(teardrops: &Teardrops) -> Node<'static> {
+    let on = [(teardrops.pads, PADS), (teardrops.vias, VIAS)].into_iter();
+    let mut parts: Vec<Node> = on
+        .filter(|(is_on, _)| *is_on)
+        .map(|(_, word)| Node::atom(word))
+        .collect();
+    if !parts.is_empty() {
+        parts.insert(0, Node::atom(":on"));
+    }
+    parts.extend([
+        Node::atom(":length"),
+        Node::atom(teardrops.length.to_string()),
+        Node::atom(":width"),
+        Node::atom(teardrops.width.to_string()),
+    ]);
+    Node::list("teardrops", parts)
+}
+
 fn part(form: &mut Form) -> Result<Part, ParseError> {
     let symbol = form.optional::<1>(":symbol")?;
     let caption = match form.optional::<4>(":caption")? {
@@ -339,6 +485,7 @@ fn part(form: &mut Form) -> Result<Part, ParseError> {
         side: form.word(":side")?,
         caption,
         nets,
+        locked: form.optional::<0>(":locked")?.is_some(),
     })
 }
 
@@ -357,6 +504,9 @@ fn part_parts(part: &Part) -> Vec<Node<'_>> {
     if let Some(caption) = part.caption {
         parts.extend(Node::point(":caption", caption.at));
         parts.extend([Node::length(caption.size), Node::angle(caption.turn)]);
+    }
+    if part.locked {
+        parts.push(Node::atom(":locked"));
     }
     if !part.nets.is_empty() {
         parts.push(Node::atom(":nets"));
@@ -503,6 +653,7 @@ fn keepout(form: &mut Form) -> Result<Keepout, ParseError> {
         })
     });
     Ok(Keepout {
+        name: form.optional_string(":name")?.unwrap_or_default(),
         barred: barred.collect::<Result<_, _>>()?,
         layers: layers(form)?,
         contour: contour(form)?,
@@ -510,7 +661,11 @@ fn keepout(form: &mut Form) -> Result<Keepout, ParseError> {
 }
 
 fn keepout_parts(keepout: &Keepout) -> Vec<Node<'_>> {
-    let mut parts = vec![Node::atom(":no")];
+    let mut parts = Vec::new();
+    if !keepout.name.is_empty() {
+        parts.extend([Node::atom(":name"), Node::string(&keepout.name)]);
+    }
+    parts.push(Node::atom(":no"));
     parts.extend((keepout.barred.iter()).map(|barred| Node::atom(barred.as_str())));
     parts.extend(layer_parts(&keepout.layers));
     parts.extend(contour_parts(&keepout.contour));
@@ -564,6 +719,44 @@ fn drawing_parts(drawing: &Drawing) -> Vec<Node<'_>> {
     parts
 }
 
+fn dimension(form: &mut Form) -> Result<Dimension, ParseError> {
+    let [away] = form.required(":away")?;
+    Ok(Dimension {
+        plane: match form.has(":side") {
+            true => Plane::Ink(form.word(":side")?),
+            false => Plane::Note,
+        },
+        measure: form.word(":measure")?,
+        from: form.point(":from")?,
+        to: form.point(":to")?,
+        away: away.as_length()?,
+        size: positive(form, ":size")?,
+        width: positive(form, ":width")?,
+    })
+}
+
+fn dimension_parts(dimension: &Dimension) -> Vec<Node<'_>> {
+    let mut parts = match dimension.plane {
+        Plane::Ink(side) => side_parts(side).to_vec(),
+        // It is never in copper.
+        Plane::Copper(_) | Plane::Note => Vec::new(),
+    };
+    parts.extend([
+        Node::atom(":measure"),
+        Node::atom(dimension.measure.as_str()),
+    ]);
+    parts.extend(Node::point(":from", dimension.from));
+    parts.extend(Node::point(":to", dimension.to));
+    for (label, length) in [
+        (":away", dimension.away),
+        (":size", dimension.size),
+        (":width", dimension.width),
+    ] {
+        parts.extend([Node::atom(label), Node::length(length)]);
+    }
+    parts
+}
+
 /// Writes a board as `.nva_pcb` text.
 ///
 /// # Errors
@@ -589,7 +782,9 @@ pub fn serialize_pcb(board: &Board) -> Result<String, FileError> {
     let Rules {
         defaults,
         classes,
+        custom,
         limits,
+        making,
     } = &board.rules;
     if board.layers != Board::LEAST_LAYERS {
         let count = Node::atom(board.layers.to_string());
@@ -601,8 +796,22 @@ pub fn serialize_pcb(board: &Board) -> Result<String, FileError> {
     for class in classes {
         sexpr::write_line(&class_node(class), &mut text);
     }
+    for rule in custom {
+        sexpr::write_line(&custom_rules::node(rule), &mut text);
+    }
     if *limits != Limits::default() {
         sexpr::write_line(&limits_node(*limits), &mut text);
+    }
+    let teardrops = &making.teardrops;
+    let plain = Making {
+        teardrops: Teardrops::default(),
+        ..*making
+    };
+    if plain != Making::default() {
+        sexpr::write_line(&making_node(making), &mut text);
+    }
+    if *teardrops != Teardrops::default() {
+        sexpr::write_line(&teardrops_node(teardrops), &mut text);
     }
     if let Some(outline) = &board.outline {
         sexpr::write_line(&Node::list("outline", contour_parts(outline)), &mut text);
@@ -616,6 +825,8 @@ pub fn serialize_pcb(board: &Board) -> Result<String, FileError> {
     write_all("keepout", &board.keepouts, keepout_parts, &mut text);
     write_all("hole", &board.holes, hole_parts, &mut text);
     write_all("drawing", &board.drawings, drawing_parts, &mut text);
+    let sizes = &board.dimensions;
+    write_all("dimension", sizes, dimension_parts, &mut text);
     text.push_str(")\n");
     check_written(text, board, parse_pcb_str)
 }

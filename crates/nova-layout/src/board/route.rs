@@ -1,15 +1,45 @@
 //! Leading a track from one place to another.
 
+use std::cell::Cell;
 use std::cmp::Reverse;
+use std::sync::Arc;
 
 use nova_core::{
-    Barred, Command, Id, Layer, Object, Point, Project, Sizes, Track, Via, distance, is_inside,
-    snap,
+    Barred, Command, Id, Kind, Layer, Object, Point, Project, Sizes, Track, Via, distance,
+    is_inside, snap,
 };
 
-use super::room::Planned;
-use super::{BoardEditor, Step};
-use crate::{Blob, Copper, Figure, Film, Layers, Mark, Owner};
+use super::push::{ALL_TRIES, Shoved};
+use super::room::{Form, Ground, Planned, Whom};
+use super::walk::{Hurdle, Leg, MOST_HURDLES, Walk, heading};
+use super::{BoardEditor, BoardTool, Step};
+use crate::{Blob, Copper, Figure, Film, Layers, Mark, Owner, track_mark};
+
+/// What a track does where something is in its way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RouteMode {
+    /// It does not go there.
+    Stop,
+    /// It goes around that on the shortest way.
+    #[default]
+    Around,
+    /// It pushes other tracks and vias aside, and goes around what cannot be
+    /// moved.
+    Push,
+}
+
+/// What came of pushing others aside.
+enum Pushed {
+    /// They were.
+    Aside(Route),
+    /// They have no room.
+    NoRoom,
+    /// Even without them there is no way.
+    NoWay,
+}
+
+/// How often a track is led anew after something could not be pushed aside.
+pub(super) const MOST_ROUNDS: usize = 12;
 
 /// A track that is being led from place to place, with the vias on its way.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,7 +51,7 @@ pub struct Route {
 }
 
 /// A place that a route goes through.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Stop {
     at: Point,
     /// Where the way to it bends.
@@ -32,11 +62,21 @@ struct Stop {
     layer: Layer,
     /// Whether a via leads to that layer.
     has_via: bool,
+    /// Whether the user has put it there. The others only lead around what is
+    /// in the way.
+    is_set: bool,
+    /// What was pushed aside for the route up to here.
+    shoved: Arc<Shoved>,
 }
 
 impl Route {
-    fn last(&self) -> Stop {
-        self.stops[self.stops.len() - 1]
+    fn last(&self) -> &Stop {
+        &self.stops[self.stops.len() - 1]
+    }
+
+    /// What was pushed aside for it.
+    pub(super) fn shoved(&self) -> &Shoved {
+        &self.last().shoved
     }
 
     /// The net that it is of.
@@ -56,6 +96,9 @@ impl Route {
             return None;
         }
         self.stops.pop();
+        while !self.last().is_set {
+            self.stops.pop();
+        }
         Some(self.last().layer)
     }
 
@@ -84,6 +127,14 @@ impl Route {
         tracks
     }
 
+    /// Keeps what was pushed aside for all of it.
+    fn push_aside(&mut self, shoved: Shoved) {
+        let shoved = Arc::new(shoved);
+        if let Some(last) = self.stops.last_mut() {
+            last.shoved = shoved;
+        }
+    }
+
     /// The places of its vias.
     fn vias(&self) -> impl Iterator<Item = Point> {
         self.stops
@@ -93,7 +144,46 @@ impl Route {
     }
 }
 
-fn delta(from: Point, to: Point) -> Point {
+/// The lines from each point to the next one, or one point alone.
+pub(super) fn lines(points: &[Point]) -> Vec<Blob> {
+    match points {
+        [only] => vec![Blob::dot(*only, 0)],
+        _ => (points.windows(2))
+            .map(|ends| Blob::line(ends[0], ends[1], 0))
+            .collect(),
+    }
+}
+
+/// The corners around what is in the way of planned copper and nearest to a
+/// point, the nearest first. They are farther away by `more` than they have to
+/// be.
+pub(super) fn hurdles_of(
+    ground: &Ground,
+    planned: &[Planned],
+    at: Point,
+    more: i64,
+) -> Vec<Hurdle> {
+    let blockers = planned.iter().flat_map(|planned| {
+        let blockers = ground.blockers(planned).into_iter();
+        blockers.map(move |blocker| (blocker.blob.distance(at), blocker, planned))
+    });
+    let mut blockers: Vec<_> = blockers.collect();
+    blockers.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut found = Vec::new();
+    for (_, blocker, planned) in blockers {
+        let mut hurdles: Vec<(f64, Hurdle)> = (blocker.hurdles(planned, more))
+            .map(|(blob, hurdle)| (blob.distance(at), hurdle))
+            .collect();
+        hurdles.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found.extend(hurdles.into_iter().map(|(_, hurdle)| hurdle));
+        if found.len() >= MOST_HURDLES {
+            break;
+        }
+    }
+    found
+}
+
+pub(super) fn delta(from: Point, to: Point) -> Point {
     Point {
         x: to.x.saturating_sub(from.x).max(-i64::MAX),
         y: to.y.saturating_sub(from.y).max(-i64::MAX),
@@ -114,7 +204,7 @@ fn goes_on(before: &Track, track: &Track) -> bool {
 /// Where a way from one point to another bends, so that one part goes along
 /// the grid and the other halfway between. It is the first part that goes
 /// along the grid if `straight_first`.
-fn bend(from: Point, to: Point, straight_first: bool) -> Option<Point> {
+pub(super) fn bend(from: Point, to: Point, straight_first: bool) -> Option<Point> {
     let Point { x, y } = delta(from, to);
     let slanted = x.abs().min(y.abs());
     if slanted == 0 || x.abs() == y.abs() {
@@ -183,16 +273,31 @@ impl BoardEditor {
 
     /// How the copper of a net is drawn: as the rules say, or as wide as the
     /// user wants it.
-    pub(super) fn sizes(&self, project: &Project, net: Option<&str>) -> Sizes {
-        let (rules, limits) = (&project.board.rules, &project.board.rules.limits);
-        let sizes = rules.sizes_of(net);
-        let drill = sizes.drill.max(limits.drill);
+    pub(super) fn sizes(
+        &self,
+        kind: Kind,
+        net: Option<&str>,
+        form: &[Blob],
+        layers: Layers,
+    ) -> Sizes {
+        let demands = self.scene.metal.demands();
+        let case = demands.case_of(kind, net, form, layers);
+        let sizes = demands.sizes(&case, layers);
         Sizes {
-            clearance: sizes.clearance.max(limits.clearance),
-            width: self.width.unwrap_or(sizes.width.max(limits.width)),
-            via: sizes.via.max(limits.via).max(drill + 2 * limits.ring),
-            drill,
+            width: self.width.unwrap_or(sizes.width),
+            ..sizes
         }
+    }
+
+    /// The sizes of a via of a net at a place.
+    pub(super) fn via_sizes(&self, project: &Project, net: Option<&str>, at: Point) -> Sizes {
+        let layers = Layers::all(&project.board);
+        let sizes = |size: i64| {
+            let form = [Blob::dot(at, size / 2)];
+            self.sizes(Kind::Via, net, &form, layers)
+        };
+        // How large it is can say whether it is in an area.
+        sizes(sizes(0).via)
     }
 
     /// Begins a route at a point, on a layer of what is there.
@@ -219,6 +324,8 @@ impl BoardEditor {
                 width: 0,
                 layer: self.layer,
                 has_via: false,
+                is_set: true,
+                shoved: Arc::default(),
             }],
         }
     }
@@ -261,33 +368,227 @@ impl BoardEditor {
         {
             next.net.clone_from(net);
         }
-        let width = self.sizes(project, next.net()).width;
-        let way = |straight_first: bool| {
-            let mut next = next.clone();
-            next.stops.push(Stop {
-                at: target.at,
-                bend: bend(last.at, target.at, straight_first),
-                width,
-                layer: last.layer,
-                has_via: false,
-            });
-            let clash = self.route_clash(project, &next, next.net != route.net);
-            (next, clash)
+        let is_changed = next.net != route.net;
+        let moved = self.moved(project, route.shoved());
+        let ground = Ground::with(&self.scene, &moved, Whom::All);
+        let count = |led: &Route| match is_changed {
+            true => 0,
+            false => led.stops.len() - route.stops.len(),
         };
-        let (mut led, mut clash) = way(self.straight_first);
-        if clash.is_some() {
-            let (other, other_clash) = way(!self.straight_first);
-            if other_clash.is_none() {
-                (led, clash) = (other, None);
+        let way = |straight_first: bool| {
+            let led = self.led_straight(project, &next, &target, straight_first);
+            let clash = self.route_clash(project, &ground, &led, count(&led));
+            (led, clash)
+        };
+        let is_end = is_new && target.on.is_some();
+        let (led, clash) = way(self.straight_first);
+        if clash.is_none() {
+            return (led, is_end, None);
+        }
+        let (other, other_clash) = way(!self.straight_first);
+        if other_clash.is_none() {
+            return (other, is_end, None);
+        }
+        let around = || {
+            let around =
+                self.led_around(project, &ground, &next, &target, &Cell::new(ALL_TRIES))?;
+            let clash = self.route_clash(project, &ground, &around, count(&around));
+            clash.is_none().then_some(around)
+        };
+        let found = match self.mode {
+            RouteMode::Stop => None,
+            RouteMode::Around => around(),
+            RouteMode::Push => match self.led_pushing(project, &next, &target, &count) {
+                Pushed::Aside(led) => Some(led),
+                Pushed::NoRoom => around(),
+                Pushed::NoWay => None,
+            },
+        };
+        match found {
+            Some(found) => {
+                let is_end = is_end && found.end() == target.at;
+                (found, is_end, None)
+            }
+            None => (led, is_end, clash),
+        }
+    }
+
+    /// The route when it goes on to a target with one bend.
+    fn led_straight(
+        &self,
+        project: &Project,
+        route: &Route,
+        target: &Target,
+        straight_first: bool,
+    ) -> Route {
+        let leg = Leg {
+            bend: bend(route.end(), target.at, straight_first),
+            to: target.at,
+        };
+        self.with_legs(project, route, &[leg])
+    }
+
+    /// The route when it goes on to a target and pushes others aside. `count` tells how many of the last
+    /// stops of a route are new.
+    fn led_pushing(
+        &self,
+        project: &Project,
+        route: &Route,
+        target: &Target,
+        count: &dyn Fn(&Route) -> usize,
+    ) -> Pushed {
+        let mut moved = self.moved(project, route.shoved());
+        let left = Cell::new(ALL_TRIES);
+        for _ in 0..MOST_ROUNDS {
+            let ground = Ground::with(&self.scene, &moved, Whom::Firm);
+            let is_free = |led: &Route| {
+                let clash = self.route_clash(project, &ground, led, count(led));
+                clash.is_none()
+            };
+            let straight = [self.straight_first, !self.straight_first].into_iter();
+            let mut straight =
+                straight.map(|first| self.led_straight(project, route, target, first));
+            let around = || self.led_around(project, &ground, route, target, &left);
+            let led = straight.find(is_free).or_else(|| around().filter(is_free));
+            let Some(mut led) = led else {
+                return match left.get() {
+                    0 => Pushed::NoRoom,
+                    _ => Pushed::NoWay,
+                };
+            };
+            let new = self.forms(project, &led);
+            match self.shoved(project, new, &moved, &left) {
+                Ok(shoved) => {
+                    led.push_aside(shoved);
+                    return Pushed::Aside(led);
+                }
+                Err(stuck) => {
+                    let before = moved.stuck.len();
+                    moved.stuck.extend(stuck);
+                    if moved.stuck.len() == before {
+                        break;
+                    }
+                }
             }
         }
-        (led, is_new && target.on.is_some(), clash)
+        Pushed::NoRoom
+    }
+
+    /// What a route is made of.
+    fn forms(&self, project: &Project, route: &Route) -> Vec<(Form, Planned)> {
+        let scene = &self.scene;
+        let tracks = route.tracks().into_iter().map(|track| {
+            let planned = scene.planned_track(project, &track);
+            (Form::Track(track), planned)
+        });
+        let vias = self.vias_of(project, route).into_iter().map(|via| {
+            let planned = scene.planned_via(project, &via);
+            (Form::Via(via), planned)
+        });
+        tracks.chain(vias).collect()
+    }
+
+    /// The vias of a route.
+    fn vias_of(&self, project: &Project, route: &Route) -> Vec<Via> {
+        let mut places: Vec<Point> = route.vias().collect();
+        places.dedup();
+        let vias = places.into_iter().map(|at| {
+            let sizes = self.via_sizes(project, route.net(), at);
+            Via {
+                at,
+                size: sizes.via,
+                drill: sizes.drill,
+                net: route.net.clone(),
+                ..Via::default()
+            }
+        });
+        vias.collect()
+    }
+
+    /// A route that goes on along these legs.
+    fn with_legs(&self, project: &Project, route: &Route, legs: &[Leg]) -> Route {
+        let mut led = route.clone();
+        let layer = route.last().layer;
+        for (number, leg) in legs.iter().enumerate() {
+            let points = [Some(led.end()), leg.bend, Some(leg.to)];
+            let points: Vec<Point> = points.into_iter().flatten().collect();
+            led.stops.push(Stop {
+                at: leg.to,
+                bend: leg.bend,
+                width: self.width_of(project, route.net(), layer, &lines(&points)),
+                layer,
+                has_via: false,
+                is_set: number + 1 == legs.len(),
+                shoved: Arc::clone(&route.last().shoved),
+            });
+        }
+        led
+    }
+
+    /// How wide a track along these lines is.
+    fn width_of(&self, project: &Project, net: Option<&str>, layer: Layer, form: &[Blob]) -> i64 {
+        let layers = Layers::only(&project.board, layer);
+        self.sizes(Kind::Track, net, form, layers).width
+    }
+
+    /// The route when it goes on to a target around everything that is in the
+    /// way, or as near to it as it can. There is none if it cannot get there.
+    fn led_around(
+        &self,
+        project: &Project,
+        ground: &Ground,
+        route: &Route,
+        target: &Target,
+        left: &Cell<usize>,
+    ) -> Option<Route> {
+        let last = route.last();
+        let net = route.net().and_then(|net| self.scene.metal.net(net));
+        let layers = Layers::only(&project.board, last.layer);
+        let probe = |points: &[Point]| {
+            let form = lines(points);
+            let width = self.width_of(project, route.net(), last.layer, &form);
+            let planned = form.into_iter().map(|line| Planned {
+                kind: Barred::Tracks,
+                blob: line.inflated(width / 2),
+                drill: None,
+                layers,
+                net,
+            });
+            hurdles_of(ground, &planned.collect::<Vec<_>>(), points[0], 0)
+        };
+        let mut walk = Walk::new(&probe);
+        walk.most = walk.most.min(left.get());
+        walk.straight_first = self.straight_first;
+        let tracks = route.tracks();
+        walk.heading = tracks
+            .last()
+            .and_then(|track| heading(track.from, track.to));
+        let to = match target.on {
+            Some(_) => target.at,
+            None => walk.nearest(target.at)?,
+        };
+        if to == last.at {
+            return None;
+        }
+        let legs = walk.find(last.at, to);
+        left.set(left.get().saturating_sub(walk.tries));
+        let legs = legs?;
+        Some(self.with_legs(project, route, &legs))
     }
 
     /// Why a route cannot be where it is, if it cannot. Only what leads to the
-    /// last stop is looked at, unless `whole`.
-    fn route_clash(&self, project: &Project, route: &Route, whole: bool) -> Option<String> {
-        let first = if whole { 0 } else { route.stops.len() - 2 };
+    /// last stops is looked at, or all of it if there are none.
+    fn route_clash(
+        &self,
+        project: &Project,
+        ground: &Ground,
+        route: &Route,
+        last: usize,
+    ) -> Option<String> {
+        let first = match last {
+            0 => 0,
+            last => route.stops.len() - 1 - last,
+        };
         let part = Route {
             net: route.net.clone(),
             stops: route.stops[first..].to_vec(),
@@ -302,32 +603,39 @@ impl BoardEditor {
                 layers: Layers::only(&project.board, track.layer),
                 net,
             };
-            self.scene.clash(project, &planned)
+            ground.clash(project, &planned)
         });
-        if !whole {
+        if last > 0 {
             // Its vias were looked at when they were made.
             return found;
         }
         found.or_else(|| {
             let mut vias = route.vias();
-            vias.find_map(|at| self.via_clash(project, route, at))
+            vias.find_map(|at| self.via_clash(project, ground, route, at))
         })
     }
 
     /// Why a via of a route cannot be where it is, if it cannot.
-    fn via_clash(&self, project: &Project, route: &Route, at: Point) -> Option<String> {
+    fn via_clash(
+        &self,
+        project: &Project,
+        ground: &Ground,
+        route: &Route,
+        at: Point,
+    ) -> Option<String> {
         let planned = self.planned_via(project, at, route.net());
-        self.scene.clash(project, &planned).or_else(|| {
-            let drill = planned.drill.as_ref()?;
-            let others = route.vias().filter(|other| *other != at);
-            let mut others = others.map(|at| Blob::dot(at, drill.radius));
-            others.find_map(|other| self.scene.holes_clash(drill, &other))
+        ground.clash(project, &planned).or_else(|| {
+            let mut others = route.vias().filter(|other| *other != at);
+            others.find_map(|other| {
+                let other = self.planned_via(project, other, route.net());
+                self.scene.holes_clash(&planned, &other)
+            })
         })
     }
 
     /// A via as the rules want it for a net.
     pub(super) fn planned_via(&self, project: &Project, at: Point, net: Option<&str>) -> Planned {
-        let sizes = self.sizes(project, net);
+        let sizes = self.via_sizes(project, net, at);
         Planned {
             kind: Barred::Vias,
             blob: Blob::dot(at, sizes.via / 2),
@@ -350,6 +658,14 @@ impl BoardEditor {
         reach: i64,
         layer: Layer,
     ) -> Result<(), String> {
+        if let BoardTool::Pair(Some(route)) = &self.tool {
+            if self.layers.contains(&layer) && route.layer() != layer {
+                let led = self.pair_to_layer(project, route, at, reach, layer)?;
+                self.tool = BoardTool::Pair(Some(led));
+                self.set_layer(layer);
+            }
+            return Ok(());
+        }
         let Some(route) = self.route() else {
             self.set_layer(layer);
             return Ok(());
@@ -379,35 +695,60 @@ impl BoardEditor {
         if let Some(last) = led.stops.last_mut() {
             (last.layer, last.has_via) = (layer, has_via);
         }
-        if has_via && let Some(clash) = self.via_clash(project, &led, place) {
-            return Err(clash);
+        if has_via {
+            self.make_room_for_via(project, route.shoved(), &mut led)?;
         }
         self.set_route(led);
         self.set_layer(layer);
         Ok(())
     }
 
+    /// Whether the via at the end of a route can be there. Others are pushed
+    /// aside for it if tracks do that, beginning with what was before.
+    fn make_room_for_via(
+        &self,
+        project: &Project,
+        before: &Shoved,
+        route: &mut Route,
+    ) -> Result<(), String> {
+        let moved = self.moved(project, route.shoved());
+        let clash = |whom: Whom| {
+            let ground = Ground::with(&self.scene, &moved, whom);
+            self.via_clash(project, &ground, route, route.end())
+        };
+        let Some(why) = clash(Whom::All) else {
+            return Ok(());
+        };
+        if self.mode != RouteMode::Push || clash(Whom::Firm).is_some() {
+            return Err(why);
+        }
+        let new = self.forms(project, route);
+        let left = Cell::new(ALL_TRIES);
+        match self.shoved(project, new, &self.moved(project, before), &left) {
+            Ok(shoved) => {
+                route.push_aside(shoved);
+                Ok(())
+            }
+            Err(_) => Err(why),
+        }
+    }
+
     /// Ends the route where it is and returns what puts it on the board, if
     /// there is anything of it.
     pub fn finish(&mut self, project: &Project) -> Option<Step> {
+        if let BoardTool::Pair(route) = &mut self.tool {
+            let route = route.take()?;
+            return self.pair_step(project, &route);
+        }
         let route = self.take_route()?;
-        let sizes = self.sizes(project, route.net());
         let tracks = route.tracks().into_iter().map(Object::Track);
-        let mut places: Vec<Point> = route.vias().collect();
-        places.dedup();
-        let vias = places.into_iter().map(|at| {
-            Object::Via(Via {
-                at,
-                size: sizes.via,
-                drill: sizes.drill,
-                net: route.net.clone(),
-                ..Via::default()
-            })
-        });
-        let objects = tracks.chain(vias);
-        let commands: Vec<Command> = objects
-            .map(|object| Command::Add(Id::new_v4(), object))
-            .collect();
+        let vias = self.vias_of(project, &route).into_iter().map(Object::Via);
+        let new = tracks
+            .chain(vias)
+            .map(|object| Command::Add(Id::new_v4(), object));
+        // Others make room before it is there.
+        let others = route.shoved().clone().commands();
+        let commands: Vec<Command> = others.chain(new).collect();
         (!commands.is_empty()).then(|| Step {
             name: format!("Route {}", route.net().unwrap_or("track")),
             commands,
@@ -416,22 +757,32 @@ impl BoardEditor {
 
     /// What is shown of a route.
     pub(super) fn route_marks(&self, project: &Project, route: &Route) -> Vec<Mark> {
-        let tracks = route.tracks().into_iter().map(|track| Mark {
-            film: Film::Copper(track.layer),
-            figure: Figure::Blob(Blob::line(track.from, track.to, track.width)),
-        });
+        let tracks = route.tracks().into_iter();
+        let tracks = tracks.map(|track| track_mark(&track));
         let vias = route.vias().flat_map(|at| {
             let planned = self.planned_via(project, at, route.net());
-            via_marks(planned)
+            via_marks(planned.blob, planned.drill)
+        });
+        tracks.chain(vias).collect()
+    }
+
+    /// What is shown in the place of what was pushed aside for a route.
+    pub(super) fn shoved_marks(&self, project: &Project, shoved: &Shoved) -> Vec<Mark> {
+        let Shoved { tracks, vias } = shoved;
+        let tracks = tracks.values().flatten().map(track_mark);
+        let vias = vias.values();
+        let vias = vias.flat_map(|via| {
+            let planned = self.scene.planned_via(project, via);
+            via_marks(planned.blob, planned.drill)
         });
         tracks.chain(vias).collect()
     }
 }
 
-/// What is shown of a via that is planned.
-pub(super) fn via_marks(planned: Planned) -> impl Iterator<Item = Mark> {
-    let drill = planned.drill.map(|drill| (Film::Drill, drill));
-    let blobs = [(Film::Thru, planned.blob)].into_iter().chain(drill);
+/// What is shown of a via.
+pub(super) fn via_marks(copper: Blob, drill: Option<Blob>) -> impl Iterator<Item = Mark> {
+    let drill = drill.map(|drill| (Film::Drill, drill));
+    let blobs = [(Film::Thru, copper)].into_iter().chain(drill);
     blobs.map(|(film, blob)| Mark {
         film,
         figure: Figure::Blob(blob),

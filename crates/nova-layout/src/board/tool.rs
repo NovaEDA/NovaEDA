@@ -3,14 +3,18 @@
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Barred, Command, Contour, Drawing, Hole, Id, Ink, InkShape, Joint, Keepout, Object, Pen,
-    PenKind, Plane, Point, Project, Size, Via, Zone, is_inside, snap,
+    Barred, Command, Contour, Dimension, Drawing, Hole, Id, Ink, InkShape, Joint, Keepout, Kind,
+    Layer, Measure, Object, Pen, PenKind, Plane, Point, Project, Size, Via, Zone, is_inside, snap,
 };
 
-use super::route::{Route, via_marks};
+use super::pair::PairRoute;
+use super::push::Shoved;
+use super::route::{Route, RouteMode, via_marks};
+use super::scene::drawn_mark;
+use super::tune::Tuning;
 use super::{BoardEditor, BoardItem, Step};
 use crate::draw::{THIN, hole_mark, ink_figure};
-use crate::{Blob, Film, Mark, Place};
+use crate::{Blob, Film, Layers, Mark, Place};
 
 /// How wide new ink is, if there is none to go by.
 const INK: i64 = 150_000;
@@ -33,16 +37,39 @@ pub enum BoardTool {
     Select,
     /// Leads tracks from place to place, with the one that is begun.
     Route(Option<Route>),
+    /// Leads the two nets of a pair side by side, with those that are begun.
+    Pair(Option<PairRoute>),
+    /// Bends tracks, so that a net is as long as it should be: a click on the
+    /// track where that begins, and one where it ends.
+    Tune {
+        /// How they are bent.
+        how: Tuning,
+        /// The track where it was begun, and the point there.
+        from: Option<(Id, Point)>,
+    },
     /// Places vias.
     Via,
     /// Places holes without copper.
     Hole,
+    /// Shows the net that is clicked apart from the others.
+    Highlight,
     /// Draws figures. See [`BoardEditor::pen_tool`].
     Draw {
         /// What draws them.
         pen: Pen,
         /// What becomes of them.
         what: DrawnAs,
+    },
+    /// Writes sizes on the board: a click at each end of what is measured, or
+    /// in the middle of a circle and on its edge, and one where the line goes.
+    /// See [`BoardEditor::measure_tool`].
+    Measure {
+        /// What it measures.
+        measure: Measure,
+        /// Whether it is printed, or only there for the reader.
+        is_ink: bool,
+        /// The points of the one that is begun.
+        points: Vec<Point>,
     },
 }
 
@@ -75,6 +102,33 @@ pub struct Preview {
     pub marks: Vec<Mark>,
     /// Why it cannot be there, if it cannot.
     pub clash: Option<String>,
+    /// What else there is to say about it, such as how long a net is then.
+    pub note: Option<String>,
+    /// The tracks and vias that are pushed aside, and are not where they were.
+    pub gone: BTreeSet<Id>,
+    /// How those look then.
+    pub instead: Vec<Mark>,
+}
+
+/// What is being led.
+#[derive(Debug, Clone, PartialEq)]
+enum Begun {
+    One(Route),
+    Pair(PairRoute),
+    Bends(Tuning, Option<(Id, Point)>),
+}
+
+/// All that the way of a route depends on, besides the board.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Asked {
+    cursor: Point,
+    reach: i64,
+    route: Begun,
+    width: Option<i64>,
+    grid: i64,
+    layer: Layer,
+    straight_first: bool,
+    mode: RouteMode,
 }
 
 impl BoardEditor {
@@ -102,6 +156,15 @@ impl BoardEditor {
         }
     }
 
+    /// The tool that writes sizes on the board, printed or for the reader only.
+    pub fn measure_tool(&self, measure: Measure, is_ink: bool) -> BoardTool {
+        BoardTool::Measure {
+            measure,
+            is_ink,
+            points: Vec::new(),
+        }
+    }
+
     /// The width of new tracks, if it is not that of the rules.
     pub fn width(&self) -> Option<i64> {
         self.width
@@ -117,6 +180,16 @@ impl BoardEditor {
         self.straight_first = !self.straight_first;
     }
 
+    /// What tracks do where something is in their way.
+    pub fn mode(&self) -> RouteMode {
+        self.mode
+    }
+
+    /// Lets tracks do something else where something is in their way.
+    pub fn set_mode(&mut self, mode: RouteMode) {
+        self.mode = mode;
+    }
+
     /// The route that is begun.
     pub fn route(&self) -> Option<&Route> {
         match &self.tool {
@@ -125,9 +198,17 @@ impl BoardEditor {
         }
     }
 
-    /// Whether a route is begun.
+    /// Whether a route is begun, of one net or of a pair.
     pub fn is_routing(&self) -> bool {
-        self.route().is_some()
+        self.led_to().is_some()
+    }
+
+    /// Where the route that is begun goes on from.
+    pub fn led_to(&self) -> Option<Point> {
+        match &self.tool {
+            BoardTool::Pair(route) => route.as_ref().map(PairRoute::end),
+            _ => self.route().map(Route::end),
+        }
     }
 
     pub(super) fn set_route(&mut self, route: Route) {
@@ -160,6 +241,10 @@ impl BoardEditor {
                 self.pick(at, reach, add);
                 Ok(None)
             }
+            BoardTool::Highlight => {
+                self.highlight = self.net_at(project, at, reach);
+                Ok(None)
+            }
             BoardTool::Route(None) => {
                 let route = self.begin_route(project, at, reach);
                 self.set_route(route);
@@ -178,13 +263,43 @@ impl BoardEditor {
                 self.set_route(led);
                 Ok(is_end.then(|| self.finish(project)).flatten())
             }
+            BoardTool::Pair(None) => {
+                let route = self.begin_pair(project, at, reach)?;
+                self.tool = BoardTool::Pair(Some(route));
+                Ok(None)
+            }
+            BoardTool::Pair(Some(route)) => {
+                let route = route.clone();
+                let (led, is_end, clash) = self.pair_led(project, &route, at, reach);
+                if let Some(clash) = clash {
+                    return Err(clash);
+                }
+                if led == route {
+                    // A second click in one place ends it there.
+                    return Ok(self.finish(project));
+                }
+                self.tool = BoardTool::Pair(Some(led));
+                Ok(is_end.then(|| self.finish(project)).flatten())
+            }
+            BoardTool::Tune { how, from } => {
+                let (how, from) = (*how, *from);
+                let (from, step) = match from {
+                    None => {
+                        let from = self.begin_tuning(project, &how, at, reach)?;
+                        (Some(from), None)
+                    }
+                    Some(from) => (None, Some(self.tune(project, &how, from, at)?)),
+                };
+                self.tool = BoardTool::Tune { how, from };
+                Ok(step)
+            }
             BoardTool::Via => {
                 let (at, net) = self.via_at(project, at, reach);
                 let planned = self.planned_via(project, at, net.as_deref());
                 if let Some(clash) = self.scene.clash(project, &planned) {
                     return Err(clash);
                 }
-                let sizes = self.sizes(project, net.as_deref());
+                let sizes = self.via_sizes(project, net.as_deref(), at);
                 let name = match &net {
                     Some(net) => format!("Place via {net}"),
                     None => "Place via".to_string(),
@@ -207,11 +322,36 @@ impl BoardEditor {
                 let shape = pen.click(on_grid);
                 Ok(shape.and_then(|shape| self.drawn(project, shape, what)))
             }
+            BoardTool::Measure { points, .. } if points.len() < 2 => {
+                let known = points.first().copied();
+                let spot = self.spot(project, at, reach);
+                if let BoardTool::Measure { points, .. } = &mut self.tool
+                    && known != Some(spot)
+                {
+                    points.push(spot);
+                }
+                Ok(None)
+            }
+            BoardTool::Measure { .. } => {
+                let dimension = self.next_dimension(project, at, reach);
+                if let BoardTool::Measure { points, .. } = &mut self.tool {
+                    points.clear();
+                }
+                Ok(dimension.map(|dimension| {
+                    let name = "Add dimension".to_string();
+                    self.added(name, Object::Dimension(dimension))
+                }))
+            }
         }
     }
 
     /// Where a click puts a via, and its net.
-    fn via_at(&self, project: &Project, at: Point, reach: i64) -> (Point, Option<String>) {
+    pub(super) fn via_at(
+        &self,
+        project: &Project,
+        at: Point,
+        reach: i64,
+    ) -> (Point, Option<String>) {
         let target = self.target(at, reach, |_| true);
         match target.on {
             Some((net, _)) => (target.at, net),
@@ -232,13 +372,7 @@ impl BoardEditor {
     /// The step that puts a figure on the board.
     fn drawn(&mut self, project: &Project, shape: InkShape, what: DrawnAs) -> Option<Step> {
         if !what.is_area() {
-            let kind = match &shape {
-                InkShape::Line { .. } => "line",
-                InkShape::Arc { .. } => "arc",
-                InkShape::Circle { .. } => "circle",
-                InkShape::Polygon { .. } => "polygon",
-                InkShape::Text(_) => "text",
-            };
+            let kind = shape.name();
             let plane = self.plane_of(what);
             let ink = ink_like(project, shape, plane);
             let net = None;
@@ -271,6 +405,7 @@ impl BoardEditor {
                     contour,
                     layers,
                     barred: barred.into(),
+                    ..Keepout::default()
                 });
                 self.added("Draw keepout".to_string(), keepout)
             }
@@ -292,6 +427,37 @@ impl BoardEditor {
         })
     }
 
+    /// The size that is measured if the next click is there: once both of its
+    /// points are known the line goes there.
+    fn next_dimension(&self, project: &Project, at: Point, reach: i64) -> Option<Dimension> {
+        let BoardTool::Measure {
+            measure,
+            is_ink,
+            points,
+        } = &self.tool
+        else {
+            return None;
+        };
+        let what = if *is_ink { DrawnAs::Ink } else { DrawnAs::Note };
+        let like = project.board.dimensions.values().next();
+        let mut dimension = Dimension {
+            plane: self.plane_of(what),
+            measure: *measure,
+            from: *points.first()?,
+            to: match points.get(1) {
+                Some(to) => *to,
+                None => self.spot(project, at, reach),
+            },
+            away: 0,
+            size: like.map_or(LETTERS, |like| like.size),
+            width: like.map_or(INK, |like| like.width),
+        };
+        if points.len() > 1 {
+            dimension.away = dimension.away_at(snap(at, self.grid));
+        }
+        Some(dimension)
+    }
+
     /// A zone like the last one that was drawn, or like any there is. Where it
     /// is over others it goes first.
     fn next_zone(&self, project: &Project, contour: Contour) -> Zone {
@@ -300,7 +466,7 @@ impl BoardEditor {
         let like = last.or_else(|| board.zones.values().next());
         let mut zone = like.cloned().unwrap_or_else(|| Zone {
             net: self.widest_net(project),
-            clearance: self.sizes(project, None).clearance,
+            clearance: (self.sizes(Kind::Zone, None, &[], Layers::default())).clearance,
             width: ZONE,
             joint: Joint::Thermal {
                 gap: ZONE,
@@ -346,18 +512,31 @@ impl BoardEditor {
     pub fn preview(&self, project: &Project, cursor: Point, reach: i64) -> Preview {
         let on_grid = snap(cursor, self.grid);
         let marks = match &self.tool {
-            BoardTool::Select | BoardTool::Route(None) => Vec::new(),
+            BoardTool::Select
+            | BoardTool::Highlight
+            | BoardTool::Route(None)
+            | BoardTool::Pair(None) => Vec::new(),
             BoardTool::Route(Some(route)) => {
-                let (led, _, clash) = self.led(project, route, cursor, reach);
-                let marks = self.route_marks(project, &led);
-                return Preview { marks, clash };
+                let begun = Begun::One(route.clone());
+                return self.preview_of(project, begun, cursor, reach);
+            }
+            BoardTool::Pair(Some(route)) => {
+                let begun = Begun::Pair(route.clone());
+                return self.preview_of(project, begun, cursor, reach);
+            }
+            BoardTool::Tune { how, from } => {
+                let begun = Begun::Bends(*how, *from);
+                return self.preview_of(project, begun, cursor, reach);
             }
             BoardTool::Via => {
                 let (at, net) = self.via_at(project, cursor, reach);
                 let planned = self.planned_via(project, at, net.as_deref());
                 let clash = self.scene.clash(project, &planned);
-                let marks = via_marks(planned).collect();
-                return Preview { marks, clash };
+                return Preview {
+                    marks: via_marks(planned.blob, planned.drill).collect(),
+                    clash,
+                    ..Preview::default()
+                };
             }
             BoardTool::Hole => vec![hole_mark(&next_hole(project, on_grid), &Place::LIBRARY)],
             BoardTool::Draw { pen, what } => {
@@ -378,8 +557,56 @@ impl BoardEditor {
                 });
                 shapes.collect()
             }
+            BoardTool::Measure { .. } => {
+                let dimension = self.next_dimension(project, cursor, reach);
+                (dimension.iter())
+                    .flat_map(|own| own.inks().into_iter().map(|ink| drawn_mark(own.plane, ink)))
+                    .collect()
+            }
         };
-        Preview { marks, clash: None }
+        Preview {
+            marks,
+            ..Preview::default()
+        }
+    }
+
+    /// What is shown of a route that is led to the cursor. It is only looked for
+    /// once.
+    fn preview_of(&self, project: &Project, route: Begun, cursor: Point, reach: i64) -> Preview {
+        let asked = Asked {
+            cursor,
+            reach,
+            route,
+            width: self.width,
+            grid: self.grid,
+            layer: self.layer,
+            straight_first: self.straight_first,
+            mode: self.mode,
+        };
+        let mut shown = self.shown.borrow_mut();
+        if let Some((_, preview)) = shown.as_ref().filter(|(known, _)| *known == asked) {
+            return preview.clone();
+        }
+        let of = |marks, clash, shoved: &Shoved| Preview {
+            marks,
+            clash,
+            gone: shoved.gone().collect(),
+            instead: self.shoved_marks(project, shoved),
+            ..Preview::default()
+        };
+        let preview = match &asked.route {
+            Begun::One(route) => {
+                let (led, _, clash) = self.led(project, route, cursor, reach);
+                of(self.route_marks(project, &led), clash, led.shoved())
+            }
+            Begun::Pair(route) => {
+                let (led, _, clash) = self.pair_led(project, route, cursor, reach);
+                of(self.pair_marks(project, &led), clash, led.shoved())
+            }
+            Begun::Bends(how, from) => self.tuning_shown(project, how, *from, cursor, reach),
+        };
+        *shown = Some((asked, preview.clone()));
+        preview
     }
 
     /// Takes back the last place that was fixed. Returns whether there was
@@ -387,11 +614,14 @@ impl BoardEditor {
     pub fn step_back(&mut self) -> bool {
         let layer = match &mut self.tool {
             BoardTool::Route(Some(route)) => route.step_back(),
+            BoardTool::Pair(Some(route)) => route.step_back(),
+            BoardTool::Tune { from, .. } => return from.take().is_some(),
             _ => return false,
         };
-        match layer {
-            Some(layer) => self.set_layer(layer),
-            None => self.tool = BoardTool::Route(None),
+        match (layer, &mut self.tool) {
+            (Some(layer), _) => self.set_layer(layer),
+            (None, BoardTool::Pair(route)) => *route = None,
+            (None, tool) => *tool = BoardTool::Route(None),
         }
         true
     }
@@ -401,11 +631,16 @@ impl BoardEditor {
     pub fn cancel(&mut self) {
         let had_begun = match &mut self.tool {
             BoardTool::Route(route) => route.take().is_some(),
+            BoardTool::Pair(route) => route.take().is_some(),
+            BoardTool::Tune { from, .. } => from.take().is_some(),
             BoardTool::Draw { pen, .. } => pen.cancel(),
+            BoardTool::Measure { points, .. } => !std::mem::take(points).is_empty(),
             _ => false,
         };
         if !had_begun && std::mem::take(&mut self.tool) == BoardTool::Select {
+            // Both are put away at once, as on the schematic.
             self.select([]);
+            self.highlight = None;
         }
     }
 }

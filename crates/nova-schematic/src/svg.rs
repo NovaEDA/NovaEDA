@@ -66,13 +66,17 @@ pub fn to_svg(drawing: &Drawing) -> String {
             let [red, green, blue] = item.layer.color();
             color = format!("#{red:02x}{green:02x}{blue:02x}");
         }
+        let wide = match item.width {
+            0 => String::new(),
+            width => format!(" stroke-width=\"{}\"", mm(width)),
+        };
         // Writing to a string cannot fail.
         let _ = match &item.figure {
             Figure::Line { from, to } => {
                 let ((x1, y1), (x2, y2)) = (at(*from), at(*to));
                 writeln!(
                     svg,
-                    "<line x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\" stroke=\"{color}\"/>"
+                    "<line x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\" stroke=\"{color}\"{wide}/>"
                 )
             }
             Figure::Circle {
@@ -85,7 +89,7 @@ pub fn to_svg(drawing: &Drawing) -> String {
                 let fill = if *filled { color.as_str() } else { "none" };
                 writeln!(
                     svg,
-                    "<circle cx=\"{x}\" cy=\"{y}\" r=\"{r}\" stroke=\"{color}\" fill=\"{fill}\"/>"
+                    "<circle cx=\"{x}\" cy=\"{y}\" r=\"{r}\" stroke=\"{color}\" fill=\"{fill}\"{wide}/>"
                 )
             }
             Figure::Path {
@@ -104,7 +108,7 @@ pub fn to_svg(drawing: &Drawing) -> String {
                 let points = points.join(" ");
                 writeln!(
                     svg,
-                    "<{name} points=\"{points}\" stroke=\"{color}\" fill=\"{fill}\"/>"
+                    "<{name} points=\"{points}\" stroke=\"{color}\" fill=\"{fill}\"{wide}/>"
                 )
             }
             Figure::Text {

@@ -8,17 +8,25 @@ mod board;
 mod check;
 mod copper;
 mod draw;
+pub mod fab;
 mod footprint;
+mod letters;
+pub mod packages;
 mod shape;
 mod update;
 
 pub use board::{
-    BoardEditor, BoardItem, BoardMark, BoardTool, DrawnAs, Preview, Route, Scene, Step, films_of,
-    object_of,
+    BoardEditor, BoardItem, BoardMark, BoardTool, Dragged, DrawnAs, Explained, LengthGoal, NetRow,
+    PairRoute, Preview, Route, RouteMode, Scene, Standing, Step, Trails, Tuning, Twin, copy_layout,
+    films_of, object_of, twins,
 };
 pub use check::{Fault, Level, Rule, drc};
-pub use copper::{Air, Bore, Copper, Fill, Filler, Layers, Links, Metal, Owner, fill};
-pub use draw::{Figure, Film, Mark, Place, area_of, drill, footprint_marks, land};
+pub use copper::{
+    Air, Bore, By, Copper, Demand, Fill, Filler, Layers, Links, Metal, NetLength, Owner, fill,
+    net_lengths,
+};
+pub use draw::{Figure, Film, Mark, Place, area_of, drill, footprint_marks, land, track_mark};
 pub use footprint::{FootprintEditor, FootprintError, FootprintTool, Piece, PieceId};
+pub use letters::{letters, letters_on};
 pub use shape::{Blob, Gap, Island};
 pub use update::{BoardUpdate, Change, UpdateOptions, caption_of, update_board};

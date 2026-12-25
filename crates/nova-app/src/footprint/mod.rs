@@ -2,6 +2,7 @@
 
 mod canvas;
 mod fields;
+mod make;
 mod panels;
 
 use nova_core::{Footprint, LandKind, PenKind};
@@ -10,10 +11,12 @@ use nova_layout::{FootprintEditor, FootprintTool, PieceId};
 use crate::app::{Action, Dialog, NovaApp, Page};
 use crate::canvas::View;
 use crate::chooser::{Chooser, Purpose};
+use crate::keys::Deed;
 use crate::language::Texts;
 use crate::panels::{Target, ToolButton, Values};
 
-pub(crate) use fields::{read_ink, rows_of_ink, shape_name};
+pub(crate) use fields::{read_ink, read_sketch, rows_of_ink, shape_name};
+pub(crate) use make::{Made, Making};
 
 /// What says how large footprints are shown at first, `0.1mm`.
 pub(crate) const UNIT: i64 = 100_000;
@@ -37,8 +40,8 @@ impl FootprintPage {
     /// The drawing tools, in the order they are listed.
     pub(crate) fn tools<'t>(&self, texts: &'t Texts) -> Vec<ToolButton<'t>> {
         let present = ToolKind::of(self.editor.tool());
-        let tools = TOOLS.iter().map(|(key, kind)| ToolButton {
-            key,
+        let tools = TOOLS.iter().map(|(deed, kind)| ToolButton {
+            deed: *deed,
             name: kind.name(texts),
             is_present: *kind == present,
             action: Action::FootprintTool(kind.tool(&self.editor)),
@@ -60,7 +63,7 @@ impl NovaApp {
         }
     }
 
-    fn footprint(&self, name: &str) -> Option<&Footprint> {
+    pub(crate) fn footprint(&self, name: &str) -> Option<&Footprint> {
         self.editor()?.project().libraries.footprint(name)
     }
 
@@ -81,8 +84,10 @@ impl NovaApp {
     }
 
     fn show_footprint(&mut self, footprint: Footprint) {
+        let mut editor = FootprintEditor::new(footprint);
+        editor.set_grid(self.settings.grid);
         self.show_page(Page::Footprint(FootprintPage {
-            editor: FootprintEditor::new(footprint),
+            editor,
             beside: None,
             view: View::new(UNIT),
             values: Values::default(),
@@ -108,22 +113,27 @@ impl NovaApp {
             (Some(only), None) => symbols.get(only).and_then(|part| part.footprint.clone()),
             _ => None,
         };
-        let libraries = &editor.project().libraries;
-        let chooser = Chooser::of_footprints(libraries, Purpose::DrawFootprint, chosen);
+        let catalog = self.footprint_catalog();
+        let chooser = Chooser::new(catalog, Purpose::DrawFootprint, chosen);
         self.dialog = Some(Dialog::Choose(chooser));
     }
 
-    /// Opens a new footprint of the name the user gave, or saves the open one
-    /// under it.
-    pub(crate) fn go_to_footprint(&mut self, target: &Target) -> Result<(), String> {
-        let name = target.name.trim();
+    /// Checks that a footprint of this name can be added to the project.
+    fn check_new_footprint(&self, name: &str) -> Result<(), String> {
         if self.footprint(name).is_some() {
             return Err(self.texts.footprint.taken.replace("{name}", name));
         }
         let Some(document) = &self.document else {
             return Err(self.texts.files.no_project.clone());
         };
-        document.check_footprint(name)?;
+        document.check_footprint(name)
+    }
+
+    /// Opens a new footprint of the name the user gave, or saves the open one
+    /// under it.
+    pub(crate) fn go_to_footprint(&mut self, target: &Target) -> Result<(), String> {
+        let name = target.name.trim();
+        self.check_new_footprint(name)?;
         if !target.is_move {
             self.show_footprint(Footprint {
                 name: name.to_string(),
@@ -176,18 +186,18 @@ impl NovaApp {
 }
 
 /// The drawing tools with their keys, in the order they are listed.
-const TOOLS: [(&str, ToolKind); 11] = [
-    ("Esc", ToolKind::Select),
-    ("P", ToolKind::Land(LandKind::Smd)),
-    ("T", ToolKind::Land(LandKind::Thru)),
-    ("H", ToolKind::Hole),
-    ("L", ToolKind::Pen(PenKind::Line)),
-    ("A", ToolKind::Pen(PenKind::Arc)),
-    ("C", ToolKind::Pen(PenKind::Circle)),
-    ("B", ToolKind::Pen(PenKind::Box)),
-    ("G", ToolKind::Pen(PenKind::Polygon)),
-    ("X", ToolKind::Pen(PenKind::Text)),
-    ("K", ToolKind::Courtyard),
+const TOOLS: [(Deed, ToolKind); 11] = [
+    (Deed::Cancel, ToolKind::Select),
+    (Deed::Pad, ToolKind::Land(LandKind::Smd)),
+    (Deed::ThroughPad, ToolKind::Land(LandKind::Thru)),
+    (Deed::Hole, ToolKind::Hole),
+    (Deed::Line, ToolKind::Pen(PenKind::Line)),
+    (Deed::Arc, ToolKind::Pen(PenKind::Arc)),
+    (Deed::Circle, ToolKind::Pen(PenKind::Circle)),
+    (Deed::Box, ToolKind::Pen(PenKind::Box)),
+    (Deed::Polygon, ToolKind::Pen(PenKind::Polygon)),
+    (Deed::Text, ToolKind::Pen(PenKind::Text)),
+    (Deed::Courtyard, ToolKind::Courtyard),
 ];
 
 /// What a tool is for, whatever is in it.

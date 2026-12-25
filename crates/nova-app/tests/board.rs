@@ -7,18 +7,22 @@ use std::path::PathBuf;
 
 use common::TempDir;
 use common::window::{
-    Window, button, click_at, command, drag, is_dialog_open, press, retype, screen, shows, window,
+    Window, button, click_at, command, drag, is_dialog_open, press, retype, right_click_at, screen,
+    shows, window,
 };
-use eframe::egui::{Key, Role};
+use eframe::egui::{Key, Modifiers, Role, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nova_app::NovaApp;
 use nova_core::{
-    Command, Contour, Drawing, Footprint, Id, Ink, InkShape, Joint, Land, Layer, NetClass, Object,
-    Part, PlacedSymbol, Plane, Point, Project, Rules, Side, Size, Sizes, Text, Track, Via, Zone,
+    Barred, Command, Contour, CustomRule, Dimension, Drawing, FIRST_SHEET, Footprint, Id, Ink,
+    InkShape, Joint, Keepout, Kind, LabelKind, Land, Layer, Making, Measure, NetClass, Object,
+    Part, PlacedSymbol, Plane, Point, Project, Quantity, Rules, Side, Size, Sizes, Span, Teardrops,
+    Text, Track, Via, Which, Zone,
 };
-use nova_layout::{BoardEditor, BoardItem, BoardTool, Film};
+use nova_layout::{BoardEditor, BoardItem, BoardTool, Film, RouteMode, Tuning};
 use nova_parser::parser::fp_parser::save_fp;
 use nova_parser::parser::pcb_parser::parse_pcb;
+use nova_schematic::{Editor, GRID};
 
 const MM: i64 = 1_000_000;
 
@@ -109,6 +113,17 @@ fn board(dir: &TempDir) -> Window {
     let mut window = design(dir);
     button(&mut window, "Show board");
     window
+}
+
+/// Changes the design as if it had been done by hand.
+fn execute(window: &mut Window, command: Command) {
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.execute("Change", vec![command]).unwrap();
+    window.run();
+}
+
+fn add(window: &mut Window, number: u128, object: Object) {
+    execute(window, Command::Add(id(number), object));
 }
 
 fn editor(window: &Window) -> &BoardEditor {
@@ -276,6 +291,7 @@ fn project(window: &Window) -> &Project {
 fn draw_symbols(window: &mut Window) {
     let symbol = |reference: &str, x| {
         Object::Symbol(PlacedSymbol {
+            sheet: FIRST_SHEET,
             lib: Some("std/Passive/R".into()),
             reference: reference.into(),
             value: String::new(),
@@ -283,6 +299,7 @@ fn draw_symbols(window: &mut Window) {
             at: Point { x, y: 0 },
             turn: 0,
             flip: false,
+            build: Default::default(),
         })
     };
     let symbols = vec![
@@ -537,6 +554,15 @@ fn pictures_of_the_board() {
         window.render().unwrap().save(folder.join(name)).unwrap();
     };
     let dir = TempDir::new();
+    let (mut window, _) = linked(&dir);
+    window.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::B);
+    window.run();
+    command(&mut window, Key::B);
+    click(&mut window, mm(12, 10));
+    point_at(&mut window, mm(12, 10));
+    press(&mut window, Key::Backtick);
+    write(&mut window, "board-beside.png");
+    let dir = TempDir::new();
     let mut window = board(&dir);
     draw_symbols(&mut window);
     click(&mut window, mm(2, 20));
@@ -563,6 +589,96 @@ fn pictures_of_the_board() {
     button(&mut window, "New class");
     retype(&mut window, "Name", "Power");
     write(&mut window, "board-setup.png");
+    button(&mut window, "New rule");
+    retype(&mut window, "Name", "High voltage");
+    retype(&mut window, "Nets (For)", "HV*");
+    button(&mut window, "Track (For)");
+    retype(&mut window, "Clearance (Least)", "1.5");
+    retype(&mut window, "Track width (Usual)", "0.5");
+    write(&mut window, "board-rule.png");
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    // Another track makes room for the one that is led.
+    press(&mut window, Key::X);
+    choose(&mut window, "In its way", "Push");
+    click(&mut window, mm(12, 10));
+    click(&mut window, mm(12, 30));
+    point_at(&mut window, mm(24, 30));
+    write(&mut window, "board-push.png");
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::Escape);
+    add_plugs(&mut window);
+    button(&mut window, "Route pair");
+    choose(&mut window, "In its way", "Go around");
+    click(&mut window, mm(6, 18));
+    click(&mut window, mm(14, 24));
+    point_at(&mut window, mm(24, 16));
+    write(&mut window, "board-pair.png");
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::Escape);
+    add_clock(&mut window);
+    button(&mut window, "Design");
+    button(&mut window, "Net lengths");
+    button(&mut window, "Match length");
+    click(&mut window, mm(7, 20));
+    point_at(&mut window, mm(26, 20));
+    write(&mut window, "board-lengths.png");
+    let rules = Rules {
+        making: Making {
+            teardrops: Teardrops {
+                pads: true,
+                vias: true,
+                ..Teardrops::default()
+            },
+            ..Making::default()
+        },
+        ..Rules::default()
+    };
+    execute(&mut window, Command::SetRules(rules));
+    press(&mut window, Key::Escape);
+    let lead = |from: Point, to: Point| {
+        Object::Track(Track {
+            from,
+            to,
+            width: MM / 4,
+            layer: Layer::Top,
+            net: Some("IN".into()),
+        })
+    };
+    let via = Object::Via(Via {
+        at: mm(20, 14),
+        size: 3 * MM / 2,
+        drill: MM / 2,
+        from: Layer::Top,
+        to: Layer::Bottom,
+        net: Some("IN".into()),
+    });
+    for (number, object) in [
+        (31, lead(mm(8, 10), mm(12, 14))),
+        (32, lead(mm(12, 14), mm(20, 14))),
+        (33, via),
+        (34, lead(mm(20, 14), mm(24, 14))),
+        (35, lead(mm(24, 14), mm(28, 10))),
+    ] {
+        add(&mut window, number, object);
+    }
+    write(&mut window, "board-teardrops.png");
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::D);
+    for point in [mm(0, 0), mm(40, 0), mm(20, 4)] {
+        click(&mut window, point);
+    }
+    choose(&mut window, "Measure as", "Vertical");
+    for point in [mm(0, 0), mm(0, 40)] {
+        click(&mut window, point);
+    }
+    point_at(&mut window, mm(6, 20));
+    write(&mut window, "board-dimension.png");
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::Escape);
+    click(&mut window, mm(8, 4));
+    write(&mut window, "board-dimension-values.png");
 }
 
 /// Points at a place without a click.
@@ -581,6 +697,7 @@ fn a_track_is_led_with_the_mouse() {
     let dir = TempDir::new();
     let mut window = board(&dir);
     button(&mut window, "Route");
+    choose(&mut window, "In its way", "Stop");
     click(&mut window, mm(12, 10));
     assert!(editor(&window).is_routing());
     // Straight ahead is a pad of another net, and that is said.
@@ -597,6 +714,190 @@ fn a_track_is_led_with_the_mouse() {
     // One step takes all of it back.
     command(&mut window, Key::Z);
     assert_eq!(tracks(&window).len(), 1);
+}
+
+#[test]
+fn a_track_goes_around_what_is_in_its_way() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Route");
+    click(&mut window, mm(12, 10));
+    // Straight ahead is a pad of another net.
+    click(&mut window, mm(32, 10));
+    assert!(!editor(&window).is_routing());
+    assert_eq!(last_step(&window), Some("Route OUT"));
+    assert!(tracks(&window).len() > 3);
+    window.get_by_label("Open connections (1)");
+}
+
+/// Puts two plugs with a pair of nets on the board, `D+` over `D-`.
+fn add_plugs(window: &mut Window) {
+    for (number, x) in [(20, 6), (21, 34)] {
+        let nets = [("1", "D-"), ("2", "D+")];
+        let part = Part {
+            footprint: Some("CHIP".into()),
+            reference: format!("J{number}"),
+            at: mm(x, 20),
+            turn: 90_000,
+            nets: (nets.map(|(land, net)| (land.to_string(), net.to_string()))).into(),
+            ..Part::default()
+        };
+        add(window, number, Object::Part(part));
+    }
+}
+
+#[test]
+fn a_pair_is_led_with_the_mouse() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    add_plugs(&mut window);
+    button(&mut window, "Route pair");
+    assert_eq!(*editor(&window).tool(), BoardTool::Pair(None));
+    // It says what is missing where there is no pair.
+    click(&mut window, mm(12, 10));
+    assert!(window.state().message().contains("no pair of nets"));
+    choose(&mut window, "In its way", "Go around");
+    click(&mut window, mm(6, 18));
+    assert!(editor(&window).is_routing());
+    // Each click is a place, and Delete takes it back.
+    click(&mut window, mm(16, 20));
+    press(&mut window, Key::Delete);
+    assert!(editor(&window).is_routing());
+    let before = tracks(&window).len();
+    click(&mut window, mm(34, 18));
+    assert!(!editor(&window).is_routing());
+    assert_eq!(last_step(&window), Some("Route pair D"));
+    assert!(tracks(&window).len() >= before + 2);
+    let nets = tracks(&window)
+        .into_iter()
+        .filter_map(|track| track.net.clone());
+    let nets: BTreeSet<String> = nets.collect();
+    assert_eq!(nets, ["D+", "D-"].map(str::to_string).into());
+    // The key for it, and one step takes all of it back.
+    command(&mut window, Key::Z);
+    assert_eq!(tracks(&window).len(), before);
+    press(&mut window, Key::Escape);
+    window.key_press_modifiers(Modifiers::SHIFT, Key::X);
+    window.run();
+    assert_eq!(*editor(&window).tool(), BoardTool::Pair(None));
+}
+
+#[test]
+fn a_via_leads_a_pair_to_the_other_side() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    add_plugs(&mut window);
+    window.key_press_modifiers(Modifiers::SHIFT, Key::X);
+    click(&mut window, mm(6, 18));
+    point_at(&mut window, mm(16, 20));
+    press(&mut window, Key::V);
+    assert_eq!(editor(&window).layer(), Layer::Bottom);
+    assert!(editor(&window).is_routing());
+    click(&mut window, mm(24, 20));
+    press(&mut window, Key::Enter);
+    assert_eq!(last_step(&window), Some("Route pair D"));
+    let board = &window.state().editor().unwrap().project().board;
+    assert_eq!(board.vias.len(), 2);
+}
+
+/// Adds a net from left to right that a rule wants to be 40 mm long.
+fn add_clock(window: &mut Window) {
+    let track = Track {
+        from: mm(5, 20),
+        to: mm(35, 20),
+        width: MM / 4,
+        layer: Layer::Top,
+        net: Some("CLK".into()),
+    };
+    add(window, 30, Object::Track(track));
+    let mut rule = CustomRule {
+        name: "clock".into(),
+        one: Which {
+            nets: vec!["CLK".into()],
+            ..Which::default()
+        },
+        ..CustomRule::default()
+    };
+    rule.set(
+        Quantity::Length,
+        Span {
+            least: Some(39 * MM),
+            most: Some(41 * MM),
+            ..Span::default()
+        },
+    );
+    let rules = Rules {
+        custom: vec![rule],
+        ..Rules::default()
+    };
+    execute(window, Command::SetRules(rules));
+}
+
+#[test]
+fn a_net_is_made_as_long_as_it_should_be() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    add_clock(&mut window);
+    assert!(!shows(&window, "Net lengths"));
+    button(&mut window, "Design");
+    button(&mut window, "Net lengths");
+    assert!(shows(&window, "CLK: 30mm of 40mm"));
+    // Only nets with a rule are listed, unless all are wanted.
+    assert!(!shows(&window, "OUT"));
+    button(&mut window, "Match length");
+    click(&mut window, mm(7, 20));
+    click(&mut window, mm(33, 20));
+    assert_eq!(last_step(&window), Some("Match length of CLK"));
+    assert!(shows(&window, "CLK: 40mm of 40mm"));
+    assert!(tracks(&window).len() > 10);
+    // A click on the line shows the net apart from the others.
+    button(&mut window, "CLK: 40mm of 40mm");
+    assert_eq!(editor(&window).highlight(), Some("CLK"));
+    button(&mut window, "CLK: 40mm of 40mm");
+    assert_eq!(editor(&window).highlight(), None);
+}
+
+#[test]
+fn how_tracks_are_bent_can_be_chosen() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    add_clock(&mut window);
+    assert!(window.query_by_label("Target").is_none());
+    press(&mut window, Key::U);
+    retype(&mut window, "Target", "36");
+    retype(&mut window, "Height", "2.5");
+    retype(&mut window, "Gap", "1");
+    button(&mut window, "One side");
+    let how = Tuning {
+        target: Some(36 * MM),
+        height: 5 * MM / 2,
+        gap: Some(MM),
+        is_one_sided: true,
+        is_alone: false,
+    };
+    let is_so = |window: &Window, how| match editor(window).tool() {
+        BoardTool::Tune { how: own, .. } => *own == how,
+        _ => false,
+    };
+    assert!(is_so(&window, how));
+    // What cannot be read changes nothing, and an empty one is as usual.
+    retype(&mut window, "Gap", "x");
+    retype(&mut window, "Height", "");
+    let height = Tuning::default().height;
+    let gap = None;
+    assert!(is_so(&window, Tuning { height, gap, ..how }));
+    click(&mut window, mm(7, 20));
+    click(&mut window, mm(33, 20));
+    let bent = tracks(&window).into_iter();
+    let bent = bent.filter(|track| track.net.as_deref() == Some("CLK"));
+    let ys: BTreeSet<i64> = bent.map(|track| track.to.y).collect();
+    let is_above = ys.iter().all(|y| *y <= 20 * MM);
+    assert!(is_above != ys.iter().all(|y| *y >= 20 * MM));
+    // It is still so the next time.
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::X);
+    press(&mut window, Key::U);
+    assert!(is_so(&window, Tuning { height, gap, ..how }));
 }
 
 #[test]
@@ -668,6 +969,78 @@ fn the_width_of_tracks_is_chosen() {
 }
 
 #[test]
+fn a_track_pushes_others_aside_if_that_is_chosen() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    assert!(window.query_by_label("In its way").is_none());
+    button(&mut window, "Route");
+    assert_eq!(editor(&window).mode(), RouteMode::Around);
+    choose(&mut window, "In its way", "Push");
+    assert_eq!(editor(&window).mode(), RouteMode::Push);
+    click(&mut window, mm(12, 10));
+    // The other track is a millimeter wide, and in the middle of this.
+    click(&mut window, mm(12, 30));
+    click(&mut window, mm(20, 30));
+    let before = project(&window).board.tracks[&id(TRACK)].clone();
+    assert_eq!(before.from, mm(5, 30));
+    press(&mut window, Key::Enter);
+    assert_eq!(last_step(&window), Some("Route OUT"));
+    let board = &project(&window).board;
+    assert_ne!(board.tracks.get(&id(TRACK)), Some(&before));
+    let is_there = |track: &&Track| track.net.as_deref() == Some("OUT") && track.to == mm(20, 30);
+    assert_eq!(board.tracks.values().filter(is_there).count(), 1);
+    command(&mut window, Key::Z);
+    assert_eq!(project(&window).board.tracks[&id(TRACK)], before);
+
+    choose(&mut window, "In its way", "Stop");
+    click(&mut window, mm(12, 10));
+    click(&mut window, mm(12, 30));
+    assert!(!window.state().message().is_empty());
+}
+
+#[test]
+fn a_track_is_dragged_with_those_beside_it() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let led = |from, to| {
+        Object::Track(Track {
+            from,
+            to,
+            width: MM / 4,
+            layer: Layer::Top,
+            net: Some("OUT".into()),
+        })
+    };
+    add(&mut window, 20, led(mm(12, 10), mm(12, 16)));
+    add(&mut window, 21, led(mm(12, 16), mm(16, 20)));
+    add(&mut window, 22, led(mm(16, 20), mm(32, 20)));
+    add(&mut window, 23, led(mm(32, 20), mm(32, 10)));
+    let (from, to) = (screen(&window, mm(24, 20)), screen(&window, mm(24, 23)));
+    drag(&mut window, from, to);
+    assert_eq!(last_step(&window), Some("Move track OUT"));
+    let tracks = &project(&window).board.tracks;
+    let ends = |number: u128| {
+        let track = &tracks[&id(number)];
+        (track.from, track.to)
+    };
+    assert_eq!(ends(20), (mm(12, 10), mm(12, 16)));
+    assert_eq!(ends(21), (mm(12, 16), mm(19, 23)));
+    assert_eq!(ends(22), (mm(19, 23), mm(32, 23)));
+    assert_eq!(ends(23), (mm(32, 23), mm(32, 10)));
+
+    // Nothing can be on the edge of the board.
+    execute(&mut window, Command::Remove(id(TRACK)));
+    add(&mut window, 24, led(mm(5, 30), mm(35, 30)));
+    press(&mut window, Key::X);
+    choose(&mut window, "In its way", "Push");
+    press(&mut window, Key::Escape);
+    let (from, to) = (screen(&window, mm(10, 30)), screen(&window, mm(10, 40)));
+    drag(&mut window, from, to);
+    assert!(!window.state().message().is_empty());
+    assert_eq!(project(&window).board.tracks[&id(24)].from, mm(5, 30));
+}
+
+#[test]
 fn vias_and_areas_are_drawn_on_the_board() {
     let dir = TempDir::new();
     let mut window = board(&dir);
@@ -706,6 +1079,85 @@ fn a_figure_is_drawn_by_dragging() {
     let drawings = &project(&window).board.drawings;
     let drawing = drawings.values().next().expect("the line");
     assert_eq!(drawing.plane, Plane::Ink(Side::Top));
+}
+
+/// The only dimension on the board.
+fn dimension(window: &Window) -> &Dimension {
+    let dimensions = &project(window).board.dimensions;
+    assert_eq!(dimensions.len(), 1);
+    dimensions.values().next().unwrap()
+}
+
+/// Chooses one of the entries of a list of the panel.
+fn choose(window: &mut Window, field: &str, choice: &str) {
+    (window.get_by_role_and_label(Role::ComboBox, field)).click();
+    window.run();
+    // The list of layers has the same names, which are no buttons.
+    let choices = window.get_all_by_role_and_label(Role::Button, choice);
+    choices.last().unwrap().click();
+    window.run();
+}
+
+#[test]
+fn the_size_of_the_board_is_written_on_it() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    press(&mut window, Key::D);
+    for point in [mm(0, 0), mm(40, 0), mm(20, 4)] {
+        click(&mut window, point);
+    }
+    assert_eq!(last_step(&window), Some("Add dimension"));
+    let own = dimension(&window);
+    assert_eq!(
+        (own.measure, own.plane, own.away),
+        (Measure::Level, Plane::Note, 4 * MM)
+    );
+    assert_eq!(own.text(), "40");
+
+    // Its line is what is clicked, and the panel has its values.
+    press(&mut window, Key::Escape);
+    click(&mut window, mm(8, 4));
+    assert!(shows(&window, "Dimension"));
+    retype(&mut window, "Letter size", "2");
+    press(&mut window, Key::Enter);
+    choose(&mut window, "Layer", "Print, top");
+    let own = dimension(&window);
+    assert_eq!((own.size, own.plane), (2 * MM, Plane::Ink(Side::Top)));
+    choose(&mut window, "Measures", "Direct");
+    assert_eq!(dimension(&window).measure, Measure::Direct);
+}
+
+#[test]
+fn it_is_chosen_what_a_dimension_measures() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    assert!(window.query_by_label("Measure as").is_none());
+    button(&mut window, "Dimension");
+    choose(&mut window, "Measure as", "Vertical");
+    button(&mut window, "Printed");
+    for point in [mm(0, 0), mm(40, 40), mm(-4, 20)] {
+        click(&mut window, point);
+    }
+    let own = dimension(&window);
+    assert_eq!(
+        (own.measure, own.plane),
+        (Measure::Upright, Plane::Ink(Side::Top))
+    );
+    // The next ones are like it.
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::D);
+    let tool = editor(&window).tool();
+    assert!(
+        matches!(
+            tool,
+            BoardTool::Measure {
+                measure: Measure::Upright,
+                is_ink: true,
+                ..
+            }
+        ),
+        "{tool:?}"
+    );
 }
 
 /// Puts a track that is too narrow on the back.
@@ -804,13 +1256,19 @@ fn the_board_is_set_up() {
     // What was typed stays while others are looked at.
     button(&mut window, "All other nets");
     retype(&mut window, "Track width", "0.3");
+    retype(&mut window, "Gap in pairs", "0.15");
     button(&mut window, "Layers and limits");
     button(&mut window, "OK");
     assert!(!is_dialog_open(&window));
     let board = &project(&window).board;
     assert_eq!(board.layers, 4);
     assert_eq!(board.rules.limits.hole_gap, 400_000);
-    assert_eq!(board.rules.defaults.width, 300_000);
+    let defaults = board.rules.defaults;
+    assert_eq!(defaults.width, 300_000);
+    assert_eq!(
+        (defaults.pair_width, defaults.pair_gap),
+        (None, Some(150_000))
+    );
     assert_eq!(last_step(&window), Some("Set up the board"));
     button(&mut window, "Inner 1");
     assert_eq!(editor(&window).layer(), Layer::Inner(1));
@@ -818,6 +1276,65 @@ fn the_board_is_set_up() {
     command(&mut window, Key::Z);
     assert_eq!(project(&window).board.layers, 2);
     assert_eq!(project(&window).board.rules, Rules::default());
+}
+
+#[test]
+fn it_is_said_how_the_board_is_made() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Board setup…");
+    button(&mut window, "Making");
+    retype(&mut window, "Thickness of the board", "0");
+    button(&mut window, "OK");
+    assert!(is_dialog_open(&window));
+    retype(&mut window, "Thickness of the board", "0.8");
+    retype(&mut window, "Paste inside of pads", "0.05");
+    button(&mut window, "No mask on vias");
+    button(&mut window, "OK");
+    assert!(!is_dialog_open(&window));
+    let making = Making {
+        thickness: 800_000,
+        paste: 50_000,
+        open_vias: true,
+        ..Making::default()
+    };
+    assert_eq!(project(&window).board.rules.making, making);
+}
+
+#[test]
+fn tracks_can_get_wider_at_pads() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let track = Track {
+        from: mm(8, 10),
+        to: mm(8, 14),
+        width: MM / 4,
+        layer: Layer::Top,
+        net: Some("IN".into()),
+    };
+    add(&mut window, 30, Object::Track(track));
+    button(&mut window, "Board setup…");
+    button(&mut window, "Making");
+    button(&mut window, "Teardrops at pads");
+    button(&mut window, "Teardrops at vias");
+    retype(&mut window, "Teardrop length (%)", "0");
+    button(&mut window, "OK");
+    assert!(shows(
+        &window,
+        "Teardrop length (%): a number from 1 to 400"
+    ));
+    retype(&mut window, "Teardrop length (%)", "80");
+    retype(&mut window, "Teardrop width (%)", "75");
+    button(&mut window, "OK");
+    assert!(!is_dialog_open(&window));
+    let teardrops = Teardrops {
+        pads: true,
+        vias: true,
+        length: 80,
+        width: 75,
+    };
+    assert_eq!(project(&window).board.rules.making.teardrops, teardrops);
+    assert_eq!(editor(&window).scene().metal.drops.len(), 1);
 }
 
 #[test]
@@ -863,6 +1380,171 @@ fn classes_of_nets_are_added_and_removed() {
 }
 
 #[test]
+fn rules_for_some_of_the_copper_are_written() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Board setup…");
+    button(&mut window, "New rule");
+    retype(&mut window, "Name", "mains");
+    button(&mut window, "Track (For)");
+    button(&mut window, "Via (For)");
+    retype(&mut window, "Nets (For)", "HV*, !HV_GND,");
+    retype(&mut window, "Classes (Against)", "!Power");
+    retype(&mut window, "Areas (For)", "left side");
+    button(&mut window, "Layer Top");
+    retype(&mut window, "Clearance (Least)", "1.5");
+    retype(&mut window, "Track width (Least)", "0.4");
+    retype(&mut window, "Track width (Most)", "0.2");
+    button(&mut window, "OK");
+    let message = "Track width: the least, the usual and the most have to go up";
+    assert!(shows(&window, message));
+    retype(&mut window, "Track width (Most)", "0.5mm");
+    button(&mut window, "OK");
+    assert!(!is_dialog_open(&window));
+    let words = |words: &[&str]| words.iter().map(|word| word.to_string()).collect();
+    let mut expected = CustomRule {
+        name: "mains".into(),
+        one: Which {
+            kinds: [Kind::Track, Kind::Via].into(),
+            nets: words(&["HV*", "!HV_GND"]),
+            areas: words(&["left side"]),
+            ..Which::default()
+        },
+        other: Which {
+            classes: words(&["!Power"]),
+            ..Which::default()
+        },
+        layers: [Layer::Top].into(),
+        ..CustomRule::default()
+    };
+    expected.set(Quantity::Clearance, Span::from(1_500_000));
+    let width = Span {
+        least: Some(400_000),
+        usual: None,
+        most: Some(500_000),
+    };
+    expected.set(Quantity::Width, width);
+    assert_eq!(project(&window).board.rules.custom, [expected]);
+}
+
+#[test]
+fn rules_for_pairs_and_lengths_are_written() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Board setup…");
+    button(&mut window, "New rule");
+    retype(&mut window, "Name", "usb");
+    retype(&mut window, "Pairs (For)", "USB*");
+    retype(&mut window, "Gap in pairs (Usual)", "0.15");
+    retype(&mut window, "Pair not side by side (Most)", "5");
+    retype(&mut window, "Length of net (Most)", "40");
+    retype(&mut window, "Difference in pair (Most)", "0.1");
+    button(&mut window, "OK");
+    assert!(!is_dialog_open(&window));
+    let rules = &project(&window).board.rules.custom;
+    assert_eq!(rules[0].one.pairs, ["USB*"]);
+    let most = |quantity| rules[0].values[&quantity].most;
+    assert_eq!(rules[0].values[&Quantity::PairGap].usual, Some(150_000));
+    assert_eq!(most(Quantity::Uncoupled), Some(5_000_000));
+    assert_eq!(most(Quantity::Length), Some(40_000_000));
+    assert_eq!(most(Quantity::Skew), Some(100_000));
+}
+
+#[test]
+fn rules_are_put_in_order_and_removed() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Board setup…");
+    for name in ["first", "second", "third"] {
+        button(&mut window, "New rule");
+        retype(&mut window, "Name", name);
+        // It has to say something.
+        button(&mut window, "OK");
+        assert!(shows(&window, "A rule needs a length"));
+        retype(&mut window, "Hole size (Usual)", "0.3");
+    }
+    button(&mut window, "Move up");
+    button(&mut window, "Move up");
+    assert!((window.get_by_label("Move up").accesskit_node()).is_disabled());
+    button(&mut window, "second");
+    assert!((window.get_by_label("Move down").accesskit_node()).is_disabled());
+    button(&mut window, "first");
+    button(&mut window, "Move down");
+    button(&mut window, "second");
+    button(&mut window, "Remove rule");
+    button(&mut window, "OK");
+    let custom = &project(&window).board.rules.custom;
+    let names: Vec<&str> = custom.iter().map(|rule| &*rule.name).collect();
+    assert_eq!(names, ["third", "first"]);
+}
+
+#[test]
+fn a_keepout_that_bars_nothing_is_an_area_for_rules() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let keepout = Keepout {
+        contour: Contour::rectangle(mm(5, 20), mm(15, 30)),
+        layers: [Layer::Top].into(),
+        barred: [Barred::Tracks].into(),
+        ..Keepout::default()
+    };
+    add(&mut window, 7, Object::Keepout(keepout));
+    click(&mut window, mm(5, 25));
+    assert_eq!(selected(&window), [item(7)]);
+    assert!(shows(&window, "Keepout"));
+    // Without a name it is good for nothing.
+    button(&mut window, "No tracks");
+    assert!(shows(&window, "It has to bar something or have a name"));
+    retype(&mut window, "Name", "fine pitch");
+    press(&mut window, Key::Enter);
+    button(&mut window, "No tracks");
+    let area = &project(&window).board.keepouts[&id(7)];
+    assert_eq!((&*area.name, area.barred.len()), ("fine pitch", 0));
+    assert!(shows(&window, "Area fine pitch"));
+}
+
+#[test]
+fn it_is_shown_which_rules_count_for_what_is_selected() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let track = |y, net: &str| Track {
+        from: mm(5, y),
+        to: mm(35, y),
+        width: 200_000,
+        layer: Layer::Top,
+        net: Some(net.into()),
+    };
+    add(&mut window, 7, Object::Track(track(25, "HV")));
+    add(&mut window, 8, Object::Track(track(28, "LV")));
+    let mut rule = CustomRule {
+        name: "mains".into(),
+        ..CustomRule::default()
+    };
+    rule.one.nets.push("HV".into());
+    rule.set(Quantity::Clearance, Span::from(3 * MM));
+    let width = Span {
+        least: Some(100_000),
+        usual: Some(200_000),
+        most: Some(1_000_000),
+    };
+    rule.set(Quantity::Width, width);
+    let mut rules = Rules::default();
+    rules.custom.push(rule);
+    execute(&mut window, Command::SetRules(rules));
+    click(&mut window, mm(20, 25));
+    button(&mut window, "Rules that count");
+    assert!(shows(&window, "0.1mm to 1mm, usually 0.2mm"));
+    assert!(shows(&window, "At least 3mm"));
+    assert!(shows(&window, "Rule mains"));
+    // From copper to the edge.
+    assert!(shows(&window, "Limit of the board"));
+    let (from, to) = (screen(&window, mm(3, 24)), screen(&window, mm(37, 29)));
+    drag(&mut window, from, to);
+    assert_eq!(selected(&window), [item(7), item(8)]);
+    assert!(shows(&window, "At least 3mm, it is 2.8mm"));
+}
+
+#[test]
 fn a_layer_in_use_stays() {
     let dir = TempDir::new();
     let mut window = board(&dir);
@@ -887,4 +1569,263 @@ fn a_layer_in_use_stays() {
     retype(&mut window, "Copper layers", "4");
     button(&mut window, "OK");
     assert_eq!(project(&window).board.layers, 4);
+}
+
+/// The same as the design, with two symbols of which its parts are.
+fn linked(dir: &TempDir) -> (Window, [Id; 2]) {
+    let mut window = design(dir);
+    let editor = window.state_mut().editor_mut().unwrap();
+    let place = |editor: &mut Editor, x| {
+        let at = Point { x: x * GRID, y: 0 };
+        editor.place_symbol("std/Passive/R", at, 0, false).unwrap()
+    };
+    let symbols = [place(editor, 0), place(editor, 10)];
+    let lower = |x| Point {
+        x: x * GRID,
+        y: 3 * GRID,
+    };
+    editor.add_wire(lower(0), lower(10)).unwrap();
+    editor
+        .add_label("OUT", LabelKind::Signal, lower(5))
+        .unwrap();
+    let project = editor.project();
+    let commands = [(ONE, symbols[0]), (TWO, symbols[1])].map(|(number, symbol)| {
+        let part = Part {
+            symbol: Some(symbol),
+            ..project.board.parts[&id(number)].clone()
+        };
+        Command::Replace(id(number), Object::Part(part))
+    });
+    editor.execute("Link", commands.to_vec()).unwrap();
+    window.run();
+    (window, symbols)
+}
+
+fn on_sheet(window: &Window) -> Vec<Id> {
+    let editor = window.state().editor().unwrap();
+    editor.selection().iter().copied().collect()
+}
+
+#[test]
+fn what_is_selected_is_selected_on_the_other_side_too() {
+    let dir = TempDir::new();
+    let (mut window, [first, second]) = linked(&dir);
+    window.state_mut().editor_mut().unwrap().select([first]);
+    window.run();
+    command(&mut window, Key::B);
+    assert_eq!(selected(&window), [item(ONE)]);
+    click(&mut window, mm(30, 10));
+    assert_eq!(selected(&window), [item(TWO)]);
+    command(&mut window, Key::B);
+    assert_eq!(on_sheet(&window), [second]);
+    // Something that only one side has changes nothing on the other.
+    command(&mut window, Key::B);
+    click(&mut window, mm(20, 30));
+    assert_eq!(selected(&window), [item(TRACK)]);
+    command(&mut window, Key::B);
+    assert!(on_sheet(&window).is_empty());
+    command(&mut window, Key::B);
+    assert_eq!(selected(&window), [item(TRACK)]);
+}
+
+#[test]
+fn what_is_out_of_sight_on_the_other_side_is_gone_to() {
+    let dir = TempDir::new();
+    let (mut window, [first, _]) = linked(&dir);
+    button(&mut window, "Show board");
+    for _ in 0..12 {
+        command(&mut window, Key::Plus);
+    }
+    let canvas = window.get_by_label("Board drawing").rect();
+    assert!(!canvas.contains(screen(&window, mm(10, 10))));
+    command(&mut window, Key::B);
+    window.state_mut().editor_mut().unwrap().select([first]);
+    window.run();
+    command(&mut window, Key::B);
+    assert!(canvas.contains(screen(&window, mm(10, 10))));
+}
+
+#[test]
+fn a_net_is_highlighted_on_both_sides() {
+    let dir = TempDir::new();
+    let (mut window, _) = linked(&dir);
+    window
+        .state_mut()
+        .editor_mut()
+        .unwrap()
+        .highlight_net("OUT");
+    window.run();
+    command(&mut window, Key::B);
+    assert_eq!(editor(&window).highlight(), Some("OUT"));
+    press(&mut window, Key::Escape);
+    assert_eq!(editor(&window).highlight(), None);
+    // The key takes what is under the pointer.
+    let pad = screen(&window, mm(12, 10));
+    window.hover_at(pad);
+    window.run();
+    press(&mut window, Key::Backtick);
+    assert_eq!(editor(&window).highlight(), Some("OUT"));
+    assert_eq!(*editor(&window).tool(), BoardTool::Select);
+    command(&mut window, Key::B);
+    let on_sheet = window.state().editor().unwrap().highlight();
+    assert_eq!(on_sheet.unwrap().net().name, "OUT");
+}
+
+#[test]
+fn a_tool_highlights_nets_of_the_board() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Highlight");
+    click(&mut window, mm(8, 10));
+    assert_eq!(editor(&window).highlight(), Some("IN"));
+    // The schematic has no such net, which is no reason to forget it.
+    command(&mut window, Key::B);
+    command(&mut window, Key::B);
+    assert_eq!(editor(&window).highlight(), Some("IN"));
+}
+
+#[test]
+fn the_sheet_and_the_board_are_shown_side_by_side() {
+    let dir = TempDir::new();
+    let (mut window, [first, second]) = linked(&dir);
+    window.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::B);
+    window.run();
+    let sheet = window.get_by_label("Schematic").rect();
+    let board = window.get_by_label("Board drawing").rect();
+    assert!(sheet.max.x <= board.min.x && board.width() > 300.0);
+    assert!(
+        window.state().board_editor().is_none(),
+        "the sheet is worked on"
+    );
+    window.state_mut().editor_mut().unwrap().select([first]);
+    window.run();
+
+    // A click on the other side works there at once.
+    let state = window.state();
+    let at = state.board_position(mm(30, 10)).unwrap();
+    click_at(&mut window, at);
+    assert_eq!(selected(&window), [item(TWO)]);
+    assert_eq!(on_sheet(&window), [second]);
+    window.get_by_label("Schematic");
+    click_at(&mut window, sheet.left_bottom() + Vec2::new(20.0, -20.0));
+    assert!(window.state().board_editor().is_none());
+    assert!(on_sheet(&window).is_empty());
+    button(&mut window, "View");
+    window.get_by_label_contains("Show one at a time").click();
+    window.run();
+    assert!(window.query_by_label("Board drawing").is_none());
+}
+
+#[test]
+fn parts_and_nets_of_the_board_are_found() {
+    let dir = TempDir::new();
+    let (mut window, symbols) = linked(&dir);
+    let sheet = window.state_mut().editor_mut().unwrap();
+    sheet.set_values([symbols[1]], "4k7").unwrap();
+    button(&mut window, "Show board");
+    command(&mut window, Key::F);
+    retype(&mut window, "Look for", "4k7");
+    press(&mut window, Key::Enter);
+    assert_eq!(selected(&window), [item(TWO)]);
+    retype(&mut window, "Look for", "out");
+    window.get_by_label_contains("OUT  ").click();
+    window.run();
+    assert_eq!(editor(&window).highlight(), Some("OUT"));
+}
+
+#[test]
+fn a_locked_part_cannot_be_dragged_away() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    click(&mut window, mm(10, 10));
+    press(&mut window, Key::K);
+    assert_eq!(last_step(&window), Some("Lock R1"));
+    let (from, to) = (screen(&window, mm(10, 10)), screen(&window, mm(15, 14)));
+    drag(&mut window, from, to);
+    assert_eq!(part(&window, ONE).at, mm(10, 10));
+    assert!(shows(&window, "This part is locked"));
+    press(&mut window, Key::R);
+    assert_eq!(last_step(&window), Some("Lock R1"));
+
+    window
+        .get_by_role_and_label(Role::CheckBox, "Locked")
+        .click();
+    window.run();
+    assert!(!part(&window, ONE).locked);
+    drag(&mut window, from, to);
+    assert_ne!(part(&window, ONE).at, mm(10, 10));
+}
+
+#[test]
+fn the_right_button_opens_a_menu_on_the_board() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let at = screen(&window, mm(10, 10));
+    right_click_at(&mut window, at);
+    assert_eq!(selected(&window), [item(ONE)]);
+    window
+        .get_by_role_and_label(Role::Button, "Select alike")
+        .click();
+    window.run();
+    window.get_by_label("Same footprint").click();
+    window.run();
+    assert_eq!(selected(&window), [item(ONE), item(TWO)]);
+    right_click_at(&mut window, at);
+    window.get_by_label_contains("Lock or unlock").click();
+    window.run();
+    assert_eq!(last_step(&window), Some("Lock 2 parts"));
+    // The net under the pointer is known, though that is on the menu.
+    click(&mut window, mm(10, 10));
+    let at = screen(&window, mm(12, 10));
+    right_click_at(&mut window, at);
+    window.get_by_label_contains("Highlight net").click();
+    window.run();
+    assert_eq!(editor(&window).highlight(), Some("OUT"));
+
+    right_click_at(&mut window, at);
+    window.get_by_label("Edit footprint…").click();
+    window.run();
+    let page = window.state().footprint_editor().expect("a footprint");
+    assert_eq!(page.footprint().name, "CHIP");
+    let at = screen(&window, mm(2, 0));
+    right_click_at(&mut window, at);
+    window.get_by_label_contains("Duplicate").click();
+    window.run();
+    let page = window.state().footprint_editor().unwrap();
+    assert_eq!(page.footprint().lands.len(), 3);
+}
+
+#[test]
+fn a_distance_on_the_board_goes_from_pad_to_pad() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    button(&mut window, "Measure");
+    for pad in [mm(12, 10), mm(28, 10)] {
+        let near = screen(&window, pad) + Vec2::new(2.0, 1.0);
+        click_at(&mut window, near);
+    }
+    assert!(shows(&window, "16 mm, x 16 mm, y 0 mm, 0\u{b0}"));
+    assert!(selected(&window).is_empty());
+    button(&mut window, "Select");
+    click(&mut window, mm(10, 10));
+    assert_eq!(selected(&window), [item(ONE)]);
+}
+
+#[test]
+fn a_pad_leads_to_its_pin() {
+    let dir = TempDir::new();
+    let (mut window, [first, _]) = linked(&dir);
+    button(&mut window, "Show board");
+    click(&mut window, mm(12, 10));
+    let pin = window.state().picked_pin().unwrap();
+    assert_eq!((pin.symbol, pin.number.as_str()), (first, "2"));
+    // It stays while nothing else is picked.
+    command(&mut window, Key::B);
+    assert!(window.state().picked_pin().is_some());
+    let upper = screen(&window, Point { x: 0, y: -3 * GRID });
+    click_at(&mut window, upper);
+    assert_eq!(window.state().picked_pin().unwrap().number, "1");
+    window.state_mut().editor_mut().unwrap().select([]);
+    window.run();
+    assert!(window.state().picked_pin().is_none());
 }

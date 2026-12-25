@@ -1,25 +1,31 @@
 //! The tools of the board, in the column on its left.
 
-use eframe::egui::{self, Button, ComboBox, Key, Modifiers};
+use eframe::egui::{self, Button, ComboBox};
 use nova_core::units::format_mm;
-use nova_core::{Layer, PenKind, Project};
-use nova_layout::{BoardEditor, BoardTool, DrawnAs};
+use nova_core::{Layer, Measure, PenKind, Project};
+use nova_layout::{BoardEditor, BoardTool, DrawnAs, RouteMode, Tuning};
 
 use crate::app::{Action, NovaApp};
-use crate::language::Texts;
+use crate::keys::Deed;
+use crate::language::{BoardTexts, Texts};
+use crate::panels::on_hover;
 
 /// The tools with their keys, in the order they are listed.
-const TOOLS: [(&str, ToolKind); 10] = [
-    ("Esc", ToolKind::Select),
-    ("X", ToolKind::Route),
-    ("V", ToolKind::Via),
-    ("H", ToolKind::Hole),
-    ("L", ToolKind::Pen(PenKind::Line)),
-    ("A", ToolKind::Pen(PenKind::Arc)),
-    ("C", ToolKind::Pen(PenKind::Circle)),
-    ("B", ToolKind::Pen(PenKind::Box)),
-    ("G", ToolKind::Pen(PenKind::Polygon)),
-    ("T", ToolKind::Pen(PenKind::Text)),
+const TOOLS: [(Deed, ToolKind); 14] = [
+    (Deed::Cancel, ToolKind::Select),
+    (Deed::Route, ToolKind::Route),
+    (Deed::Pair, ToolKind::Pair),
+    (Deed::Tune, ToolKind::Tune),
+    (Deed::Via, ToolKind::Via),
+    (Deed::Hole, ToolKind::Hole),
+    (Deed::Highlight, ToolKind::Highlight),
+    (Deed::Dimension, ToolKind::Dimension),
+    (Deed::Line, ToolKind::Pen(PenKind::Line)),
+    (Deed::Arc, ToolKind::Pen(PenKind::Arc)),
+    (Deed::Circle, ToolKind::Pen(PenKind::Circle)),
+    (Deed::Box, ToolKind::Pen(PenKind::Box)),
+    (Deed::Polygon, ToolKind::Pen(PenKind::Polygon)),
+    (Deed::BoardText, ToolKind::Pen(PenKind::Text)),
 ];
 
 /// What a figure can become, in the order it is listed.
@@ -37,13 +43,41 @@ const WIDTHS: [i64; 13] = [
     1_500_000, 2_000_000, 3_000_000,
 ];
 
+/// What the tools did last, which they do again.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Last {
+    /// What became of figures that were drawn.
+    pub drawn_as: DrawnAs,
+    /// What dimensions measured.
+    pub measure: Measure,
+    /// Whether they were printed.
+    pub is_ink: bool,
+    /// How tracks were bent.
+    pub how: Tuning,
+}
+
+impl Default for Last {
+    fn default() -> Self {
+        Last {
+            drawn_as: DrawnAs::Ink,
+            measure: Measure::default(),
+            is_ink: false,
+            how: Tuning::default(),
+        }
+    }
+}
+
 /// What a tool is for, whatever is in it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum ToolKind {
     Select,
     Route,
+    Pair,
+    Tune,
     Via,
     Hole,
+    Highlight,
+    Dimension,
     Pen(PenKind),
 }
 
@@ -52,21 +86,38 @@ impl ToolKind {
         match tool {
             BoardTool::Select => ToolKind::Select,
             BoardTool::Route(_) => ToolKind::Route,
+            BoardTool::Pair(_) => ToolKind::Pair,
+            BoardTool::Tune { .. } => ToolKind::Tune,
             BoardTool::Via => ToolKind::Via,
             BoardTool::Hole => ToolKind::Hole,
+            BoardTool::Highlight => ToolKind::Highlight,
+            BoardTool::Measure { .. } => ToolKind::Dimension,
             BoardTool::Draw { pen, .. } => ToolKind::Pen(pen.kind()),
         }
     }
 
-    /// Such a tool.
-    pub(super) fn tool(self, editor: &BoardEditor, project: &Project, what: DrawnAs) -> BoardTool {
+    /// Such a tool, which does what was done with it last.
+    pub(super) fn tool(self, editor: &BoardEditor, project: &Project, last: Last) -> BoardTool {
         match self {
             ToolKind::Select => BoardTool::Select,
             ToolKind::Route => BoardTool::Route(None),
+            ToolKind::Pair => BoardTool::Pair(None),
+            ToolKind::Tune => BoardTool::Tune {
+                how: last.how,
+                from: None,
+            },
             ToolKind::Via => BoardTool::Via,
             ToolKind::Hole => BoardTool::Hole,
-            ToolKind::Pen(kind) => editor.pen_tool(project, kind, what),
+            ToolKind::Highlight => BoardTool::Highlight,
+            ToolKind::Dimension => editor.measure_tool(last.measure, last.is_ink),
+            ToolKind::Pen(kind) => editor.pen_tool(project, kind, last.drawn_as),
         }
+    }
+
+    /// The tool that something with a key takes in hand.
+    pub(crate) fn with_key(deed: Deed) -> Option<Self> {
+        let tool = TOOLS.iter().find(|(own, _)| *own == deed)?;
+        Some(tool.1)
     }
 
     /// The tool to go on with if figures become something else from now on.
@@ -79,7 +130,7 @@ impl ToolKind {
     }
 
     /// Whether what it draws can become this.
-    pub(super) fn can_draw(self, what: DrawnAs) -> bool {
+    pub(crate) fn can_draw(self, what: DrawnAs) -> bool {
         let is_closed = !matches!(
             self,
             ToolKind::Pen(PenKind::Line | PenKind::Arc | PenKind::Text)
@@ -92,8 +143,12 @@ impl ToolKind {
         match self {
             ToolKind::Select => &texts.tools.select,
             ToolKind::Route => &words.route,
+            ToolKind::Pair => &words.route_pair,
+            ToolKind::Tune => &words.match_length,
             ToolKind::Via => &words.add_via,
             ToolKind::Hole => &words.add_hole,
+            ToolKind::Highlight => &texts.tools.highlight,
+            ToolKind::Dimension => &words.dimension,
             ToolKind::Pen(kind) => texts.shapes.of(kind),
         }
     }
@@ -110,6 +165,17 @@ fn drawn_name(what: DrawnAs, texts: &Texts) -> &str {
     }
 }
 
+/// What the panel says that a dimension measures.
+pub(super) fn measure_name(measure: Measure, words: &BoardTexts) -> &str {
+    match measure {
+        Measure::Level => &words.level,
+        Measure::Upright => &words.upright,
+        Measure::Direct => &words.direct,
+        Measure::Radius => &words.radius,
+        Measure::Diameter => &words.diameter,
+    }
+}
+
 /// The layer on the other side, to which a via leads.
 pub(super) fn beyond(layer: Layer) -> Layer {
     match layer {
@@ -119,53 +185,29 @@ pub(super) fn beyond(layer: Layer) -> Layer {
 }
 
 impl NovaApp {
-    /// The keys that only a board has.
-    pub(crate) fn board_keys(&self) -> Vec<(Modifiers, Key, Action)> {
-        let Some(page) = self.board_page() else {
-            return Vec::new();
-        };
-        let layers = page.editor.layers();
-        let present = (layers.iter()).position(|layer| *layer == page.editor.layer());
-        let present = present.unwrap_or_default();
-        let next = (present + 1) % layers.len();
-        let before = (present + layers.len() - 1) % layers.len();
-        let keys = [
-            (Key::PageUp, Action::WorkOn(layers[0])),
-            (Key::PageDown, Action::WorkOn(layers[layers.len() - 1])),
-            (Key::Plus, Action::WorkOn(layers[next])),
-            (Key::Minus, Action::WorkOn(layers[before])),
-            (Key::Slash, Action::Bend),
-            (Key::Enter, Action::Finish),
-        ];
-        let tools = TOOLS.iter().filter_map(|(key, kind)| {
-            // Escape does more than to put the tool away.
-            let key = Key::from_name(key).filter(|key| *key != Key::Escape)?;
-            (kind.can_draw(page.drawn_as)).then_some((key, Action::BoardTool(*kind)))
-        });
-        let keys = keys.into_iter().chain(tools);
-        keys.map(|(key, action)| (Modifiers::NONE, key, action))
-            .collect()
-    }
-
     pub(super) fn board_tools(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let Some(page) = self.board_page() else {
             return;
         };
         let texts = &self.texts;
-        let present = ToolKind::of(page.editor.tool());
+        let present = (!self.is_measuring()).then(|| ToolKind::of(page.editor.tool()));
         ui.add_space(4.0);
         ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
-            for (key, kind) in TOOLS {
+            for (deed, kind) in TOOLS {
                 if kind == ToolKind::Pen(PenKind::Line) {
+                    self.measure_button(ui, actions);
                     ui.separator();
                     let title = ui.label(&texts.board.draw_as).id;
                     ComboBox::from_id_salt("drawn")
                         .width(ui.available_width())
-                        .selected_text(drawn_name(page.drawn_as, texts))
+                        .selected_text(drawn_name(page.last.drawn_as, texts))
                         .show_ui(ui, |ui| {
                             for what in DRAWN {
                                 let name = drawn_name(what, texts);
-                                if ui.selectable_label(what == page.drawn_as, name).clicked() {
+                                if ui
+                                    .selectable_label(what == page.last.drawn_as, name)
+                                    .clicked()
+                                {
                                     actions.push(Action::DrawAs(what));
                                 }
                             }
@@ -173,13 +215,64 @@ impl NovaApp {
                         .response
                         .labelled_by(title);
                 }
-                let button = Button::selectable(kind == present, kind.name(texts));
-                let button = ui.add_enabled(kind.can_draw(page.drawn_as), button);
-                if button.on_hover_text(key).clicked() {
+                let button = Button::selectable(Some(kind) == present, kind.name(texts));
+                let button = ui.add_enabled(kind.can_draw(page.last.drawn_as), button);
+                let keys = self.settings.keys.text(ui.ctx(), deed);
+                if on_hover(button, &keys).clicked() {
                     actions.push(Action::BoardTool(kind));
+                }
+                if Some(kind) == present && kind == ToolKind::Dimension {
+                    self.choose_measure(ui, actions);
+                }
+                if Some(kind) == present && matches!(kind, ToolKind::Route | ToolKind::Pair) {
+                    self.choose_mode(ui, actions);
+                }
+                if Some(kind) == present && kind == ToolKind::Tune {
+                    self.choose_bends(ui, actions);
                 }
             }
         });
+    }
+
+    /// What the dimensions that are written measure, and whether they are
+    /// printed. It is in the column of the tools, as the board would move if
+    /// the row above it became longer.
+    fn choose_measure(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let Some(BoardTool::Measure {
+            measure, is_ink, ..
+        }) = self.board_editor().map(BoardEditor::tool)
+        else {
+            return;
+        };
+        let texts = &self.texts.board;
+        let title = ui.label(&texts.measure_as).id;
+        ComboBox::from_id_salt("measures")
+            .width(ui.available_width())
+            .selected_text(measure_name(*measure, texts))
+            .show_ui(ui, |ui| {
+                for other in Measure::ALL {
+                    let name = measure_name(other, texts);
+                    if ui.selectable_label(other == *measure, name).clicked() {
+                        actions.push(Action::MeasureAs(other, *is_ink));
+                    }
+                }
+            })
+            .response
+            .labelled_by(title);
+        let mut is_ink = *is_ink;
+        if ui.checkbox(&mut is_ink, &texts.printed).changed() {
+            actions.push(Action::MeasureAs(*measure, is_ink));
+        }
+    }
+
+    /// What a track does where something is in its way.
+    fn choose_mode(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let title = ui.label(&self.texts.board.in_its_way).id;
+        let mut mode = self.settings.mode;
+        let list = ComboBox::from_id_salt("mode").width(ui.available_width());
+        if modes(ui, list, title, &mut mode, &self.texts.board) {
+            actions.push(Action::SetMode(mode));
+        }
     }
 
     /// A list of widths for new tracks.
@@ -209,4 +302,30 @@ impl NovaApp {
             .response
             .labelled_by(title);
     }
+}
+
+/// A list of all that a track can do where something is in its way. Returns
+/// whether another one was chosen.
+pub(crate) fn modes(
+    ui: &mut egui::Ui,
+    list: ComboBox,
+    title: egui::Id,
+    mode: &mut RouteMode,
+    texts: &BoardTexts,
+) -> bool {
+    let name = |mode: RouteMode| match mode {
+        RouteMode::Stop => &texts.stop,
+        RouteMode::Around => &texts.go_around,
+        RouteMode::Push => &texts.push_aside,
+    };
+    let before = *mode;
+    list.selected_text(name(before))
+        .show_ui(ui, |ui| {
+            for other in [RouteMode::Stop, RouteMode::Around, RouteMode::Push] {
+                ui.selectable_value(mode, other, name(other));
+            }
+        })
+        .response
+        .labelled_by(title);
+    *mode != before
 }

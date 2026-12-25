@@ -2,22 +2,22 @@
 
 use std::path::Path;
 
+use nova_core::FIRST_SHEET;
 use nova_parser::parser::netlist::serialize_netlist;
 use nova_parser::parser::project::lock_path;
 use nova_parser::utils::fs::write_replacing;
-use nova_schematic::{to_pdf, to_svg};
+use nova_schematic::{draw, to_pdf, to_svg};
 
 use super::{Dialog, Fields, NovaApp};
 use crate::Document;
 use crate::canvas::{Gesture, View};
-use crate::chooser::catalog;
 
 /// What a schematic can be written as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Export {
-    /// A vector picture.
+    /// A vector picture of the shown sheet.
     Svg,
-    /// A page to print.
+    /// Pages to print, one for each sheet.
     Pdf,
     /// The parts and what connects them.
     Netlist,
@@ -33,6 +33,12 @@ impl Export {
     }
 }
 
+/// Whether a file is a part of a design by its name.
+pub(crate) fn is_design_file(path: &Path) -> bool {
+    let extension = path.extension().and_then(|found| found.to_str());
+    extension.is_some_and(|found| found.to_ascii_lowercase().starts_with("nva"))
+}
+
 impl NovaApp {
     /// Opens a project, given its folder or its `.nva_prj` file.
     pub fn open(&mut self, path: &Path) {
@@ -45,9 +51,7 @@ impl NovaApp {
             .ok()
             .and_then(|lock| lock.canonicalize().ok());
         if wanted.is_some() && open == Some(wanted) {
-            self.leave_page();
-            self.board = None;
-            self.document = None;
+            self.close_document();
         }
         match Document::open(path) {
             Ok(document) => self.adopt(document),
@@ -78,18 +82,22 @@ impl NovaApp {
     }
 
     fn adopt(&mut self, document: Document) {
-        self.leave_page();
-        self.board = None;
+        self.close_document();
         self.recent.add(document.manifest());
-        self.catalog = catalog(&document.editor.project().libraries).into();
+        self.catalog = None;
         self.last_symbol = None;
         self.message = self.texts.files.opened.replace("{name}", document.name());
+        if document.lost().is_some() {
+            self.dialog = Some(Dialog::Lost);
+        }
         self.document = Some(document);
         self.findings = None;
         self.fields = Fields::default();
         self.gesture = Gesture::None;
         self.view = View::default();
         self.view.fit_pending = true;
+        self.viewed = FIRST_SHEET;
+        self.views.clear();
     }
 
     /// Saves the open project. Returns whether it is saved.
@@ -124,14 +132,18 @@ impl NovaApp {
     fn try_export(&self, kind: Export, path: &Path) -> Result<(), String> {
         let texts = &self.texts.files;
         let editor = self.editor().ok_or(&*texts.no_project)?;
-        let extension = path.extension().and_then(|found| found.to_str());
-        if extension.is_some_and(|found| found.to_ascii_lowercase().starts_with("nva")) {
+        if is_design_file(path) {
             let file = path.display().to_string();
             return Err(texts.over_design.replace("{file}", &file));
         }
         let text = match kind {
             Export::Svg => to_svg(editor.drawing()),
-            Export::Pdf => to_pdf(editor.drawing()),
+            Export::Pdf => {
+                let project = editor.project().in_variant(editor.variant());
+                let places = editor.places().iter();
+                let drawings = places.map(|(place, title)| (title, draw(&project, place)));
+                to_pdf(drawings).map_err(|error| error.to_string())?
+            }
             Export::Netlist => {
                 let problems = nova_core::netlist_errors(editor.project());
                 if !problems.is_empty() {

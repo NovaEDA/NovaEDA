@@ -36,6 +36,9 @@ pub struct Conflict {
 /// - changed one property in different ways. The design has that of `ours`,
 /// - deleted and changed an object. The design still has it, changed,
 /// - gave a reference such as `R5` to different symbols. The design has both.
+///
+/// The names and the order of the sheets are one property, and so is the list
+/// of the variants.
 pub fn merge_schematics(
     base: &Schematic,
     ours: &Schematic,
@@ -43,9 +46,14 @@ pub fn merge_schematics(
 ) -> Merged<Schematic> {
     let mut conflicts = Vec::new();
     let found = &mut conflicts;
+    let sheets = [&base.sheets, &ours.sheets, &theirs.sheets];
+    let variants = [&base.variants, &ours.variants, &theirs.variants];
     let design = Schematic {
+        sheets: whole(sheets, "sheets: they are", found),
+        variants: whole(variants, "variants: they are", found),
         symbols: merge_maps(&base.symbols, &ours.symbols, &theirs.symbols, found),
         wires: merge_maps(&base.wires, &ours.wires, &theirs.wires, found),
+        buses: merge_maps(&base.buses, &ours.buses, &theirs.buses, found),
         labels: merge_maps(&base.labels, &ours.labels, &theirs.labels, found),
         no_connects: merge_maps(
             &base.no_connects,
@@ -53,6 +61,8 @@ pub fn merge_schematics(
             &theirs.no_connects,
             found,
         ),
+        blocks: merge_maps(&base.blocks, &ours.blocks, &theirs.blocks, found),
+        sketches: merge_maps(&base.sketches, &ours.sketches, &theirs.sketches, found),
     };
     shared_references(ours, theirs, &design, &mut conflicts);
     Merged { design, conflicts }
@@ -62,21 +72,6 @@ pub fn merge_schematics(
 /// [`merge_schematics`] does. The outline is one property, and so are the
 /// number of layers and the rules.
 pub fn merge_boards(base: &Board, ours: &Board, theirs: &Board) -> Merged<Board> {
-    /// The value with the changes of both sides, or a conflict.
-    fn whole<T: Clone + PartialEq>(
-        [base, ours, theirs]: [&T; 3],
-        message: &str,
-        conflicts: &mut Vec<Conflict>,
-    ) -> T {
-        let picked = pick(base, ours, theirs);
-        if picked.is_none() {
-            conflicts.push(Conflict {
-                id: None,
-                message: format!("{message} different in ours and theirs"),
-            });
-        }
-        picked.unwrap_or(ours).clone()
-    }
     let sides = [base, ours, theirs];
     let mut conflicts = Vec::new();
     let found = &mut conflicts;
@@ -92,8 +87,30 @@ pub fn merge_boards(base: &Board, ours: &Board, theirs: &Board) -> Merged<Board>
         keepouts: merge_maps(&base.keepouts, &ours.keepouts, &theirs.keepouts, found),
         holes: merge_maps(&base.holes, &ours.holes, &theirs.holes, found),
         drawings: merge_maps(&base.drawings, &ours.drawings, &theirs.drawings, found),
+        dimensions: merge_maps(
+            &base.dimensions,
+            &ours.dimensions,
+            &theirs.dimensions,
+            found,
+        ),
     };
     Merged { design, conflicts }
+}
+
+/// The value with the changes of both sides, or a conflict.
+fn whole<T: Clone + PartialEq>(
+    [base, ours, theirs]: [&T; 3],
+    message: &str,
+    conflicts: &mut Vec<Conflict>,
+) -> T {
+    let picked = pick(base, ours, theirs);
+    if picked.is_none() {
+        conflicts.push(Conflict {
+            id: None,
+            message: format!("{message} different in ours and theirs"),
+        });
+    }
+    picked.unwrap_or(ours).clone()
 }
 
 fn merge_maps<T: Compared>(

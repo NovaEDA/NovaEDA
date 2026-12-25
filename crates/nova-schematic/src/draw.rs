@@ -4,8 +4,9 @@ use std::collections::HashMap;
 
 use nova_core::reference::natural_cmp;
 use nova_core::{
-    Align, Area, Direction, Id, Label, LabelKind, PlacedSymbol, Point, PointIndex, Project, Shape,
-    SymbolInfo, arc_points, beside, text_width,
+    Align, Area, Block, Direction, Id, Ink, InkShape, Label, LabelKind, Libraries, Place,
+    PlacedSymbol, Point, PointIndex, Project, Schematic, Shape, Sheet, SymbolInfo, Text, Wire,
+    arc_points, beside, text_width,
 };
 
 /// One millimeter in nanometers.
@@ -20,6 +21,9 @@ pub(crate) const PIN_TEXT: i64 = 900_000;
 /// The radius of the dot where wires join.
 const DOT: i64 = 350_000;
 
+/// The width of the line of a bus.
+pub(crate) const BUS: i64 = 450_000;
+
 /// What a figure is part of, which says how it is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layer {
@@ -27,6 +31,10 @@ pub enum Layer {
     Wire,
     /// The dot where wires join.
     Junction,
+    /// A bus.
+    Bus,
+    /// The outline of a block that shows a sheet.
+    Block,
     /// The body of a symbol.
     Symbol,
     /// A pin.
@@ -43,6 +51,10 @@ pub enum Layer {
     Power,
     /// A no-connect mark.
     NoConnect,
+    /// A text or a figure for the reader.
+    Sketch,
+    /// The cross over what is not put on the board.
+    LeftOut,
 }
 
 impl Layer {
@@ -51,10 +63,14 @@ impl Layer {
         match self {
             Layer::Wire | Layer::Junction => [0x00, 0x72, 0x2c],
             Layer::Symbol | Layer::Pin | Layer::Power => [0x8a, 0x1c, 0x1c],
+            Layer::Bus => [0x1d, 0x4a, 0x9e],
+            Layer::Block => [0x7a, 0x2a, 0x7a],
             Layer::PinText => [0x55, 0x55, 0x55],
             Layer::Reference | Layer::Value => [0x1a, 0x2e, 0x8c],
             Layer::Label => [0x00, 0x00, 0x00],
             Layer::NoConnect => [0x1d, 0x4e, 0xd8],
+            Layer::Sketch => [0x5b, 0x4b, 0x8a],
+            Layer::LeftOut => [0xd0, 0x3a, 0x3a],
         }
     }
 }
@@ -171,6 +187,8 @@ pub struct Item {
     pub pin: Option<usize>,
     /// What the figure is part of.
     pub layer: Layer,
+    /// How wide its lines are, or 0 for lines like the others.
+    pub width: i64,
     /// The shape.
     pub figure: Figure,
 }
@@ -217,26 +235,41 @@ fn offset(point: Point, x: i64, y: i64) -> Point {
     }
 }
 
-/// Draws the whole schematic: wires, symbols, dots, labels and marks.
+/// Draws a sheet of the schematic with the references that its symbols have at
+/// this place: texts and figures, wires, symbols, blocks, dots, labels and
+/// marks.
 ///
 /// # Examples
 ///
 /// ```
-/// use nova_core::Project;
+/// use nova_core::{Place, Project};
 /// use nova_schematic::draw;
 ///
-/// assert!(draw(&Project::default()).items.is_empty());
+/// assert!(draw(&Project::default(), &Place::default()).items.is_empty());
 /// ```
-pub fn draw(project: &Project) -> Drawing {
+pub fn draw(project: &Project, place: &Place) -> Drawing {
     let schematic = &project.schematic;
+    let page = schematic.page_at(place);
+    draw_page(&project.libraries, &page, &schematic.sheets)
+}
+
+/// Draws a schematic of one sheet. `sheets` are all of the design.
+pub(crate) fn draw_page(libraries: &Libraries, schematic: &Schematic, sheets: &[Sheet]) -> Drawing {
     let mut items = Vec::new();
 
+    // What is connected is drawn over what is filled.
+    for (id, sketch) in &schematic.sketches {
+        ink_items(Some(*id), &sketch.ink, &mut items);
+    }
     for (id, wire) in &schematic.wires {
         let figure = Figure::Line {
             from: wire.from,
             to: wire.to,
         };
         push(&mut items, Some(*id), Layer::Wire, figure);
+    }
+    for (id, bus) in &schematic.buses {
+        items.push(bus_item(Some(*id), bus.from, bus.to));
     }
 
     // Many parts share a symbol, which is then resolved once.
@@ -248,7 +281,7 @@ pub fn draw(project: &Project) -> Drawing {
         let info = symbol.lib.as_deref().and_then(|lib| {
             known
                 .entry(lib)
-                .or_insert_with(|| project.libraries.symbol(lib))
+                .or_insert_with(|| libraries.symbol(lib))
                 .as_ref()
         });
         if let Some(info) = info {
@@ -259,8 +292,22 @@ pub fn draw(project: &Project) -> Drawing {
         }
         symbol_items(info, symbol, Some(*id), &mut items);
     }
+    for (id, block) in &schematic.blocks {
+        let sheet = sheets.iter().find(|sheet| sheet.file == block.file);
+        let title = sheet.map_or(block.file.as_str(), Sheet::title);
+        block_items(Some(*id), block, title, &mut items);
+        pin_ends.extend(block.pins.iter().map(|pin| pin.at));
+    }
 
-    for point in junctions(project, &pin_ends) {
+    for point in junctions(schematic.buses.values(), &[]) {
+        let figure = Figure::Circle {
+            center: point,
+            radius: DOT,
+            filled: true,
+        };
+        push(&mut items, None, Layer::Bus, figure);
+    }
+    for point in junctions(schematic.wires.values(), &pin_ends) {
         let figure = Figure::Circle {
             center: point,
             radius: DOT,
@@ -276,6 +323,163 @@ pub fn draw(project: &Project) -> Drawing {
         mark_items(Some(*id), mark.at, &mut items);
     }
     Drawing { items }
+}
+
+/// A line of a bus.
+pub(crate) fn bus_item(id: Option<Id>, from: Point, to: Point) -> Item {
+    Item {
+        id,
+        pin: None,
+        layer: Layer::Bus,
+        width: BUS,
+        figure: Figure::Line { from, to },
+    }
+}
+
+/// A block: its outline, its name above and the title of its sheet below, and
+/// its pins with their names inside.
+pub(crate) fn block_items(id: Option<Id>, block: &Block, title: &str, items: &mut Vec<Item>) {
+    let (from, to) = (block.at, block.end());
+    let corners = vec![
+        from,
+        Point { x: to.x, y: from.y },
+        to,
+        Point { x: from.x, y: to.y },
+    ];
+    let outline = Figure::Path {
+        points: corners,
+        closed: true,
+        filled: false,
+    };
+    push(items, id, Layer::Block, outline);
+    if block.build.is_left_out {
+        cross(from, to, id, items);
+    }
+    let gap = MM / 2;
+    for (y, text, layer) in [
+        (-gap, block.name.as_str(), Layer::Reference),
+        (
+            block.size.height.saturating_add(gap + TEXT),
+            title,
+            Layer::Value,
+        ),
+    ] {
+        if !text.is_empty() {
+            let at = offset(from, 0, y);
+            push(
+                items,
+                id,
+                layer,
+                text_figure(at, text.to_string(), TEXT, Anchor::Start),
+            );
+        }
+    }
+    for (number, pin) in block.pins.iter().enumerate() {
+        let of_pin = |layer, figure| Item {
+            id,
+            pin: Some(number),
+            layer,
+            width: 0,
+            figure,
+        };
+        // Which way is into the block.
+        let (x, y) = match pin.at {
+            at if at.x == from.x => (1, 0),
+            at if at.x == to.x => (-1, 0),
+            at if at.y == from.y => (0, 1),
+            _ => (0, -1),
+        };
+        // A mark that is as deep as it is wide, with its tip at the edge.
+        let half = PIN_TEXT / 2;
+        let point = |deep: i64, side: i64| offset(pin.at, x * deep + y * side, y * deep + x * side);
+        let mark = Figure::Path {
+            points: vec![
+                point(0, 0),
+                point(half, half),
+                point(2 * half, 0),
+                point(half, -half),
+            ],
+            closed: true,
+            filled: false,
+        };
+        items.push(of_pin(Layer::Pin, mark));
+        let start = offset(pin.at, x * (2 * half + MM / 4), y * (2 * half + MM / 4));
+        let name = Figure::Text {
+            at: match y {
+                0 => offset(start, 0, PIN_TEXT / 3),
+                _ => offset(start, PIN_TEXT / 3, 0),
+            },
+            text: pin.name.clone(),
+            size: PIN_TEXT,
+            anchor: match (x, y) {
+                (1, _) | (_, -1) => Anchor::Start,
+                _ => Anchor::End,
+            },
+            turn: if y == 0 { 0 } else { 90_000 },
+        };
+        items.push(of_pin(Layer::PinText, name));
+    }
+}
+
+/// A text or a figure for the reader.
+pub(crate) fn ink_items(id: Option<Id>, ink: &Ink, items: &mut Vec<Item>) {
+    let first = items.len();
+    match &ink.shape {
+        InkShape::Line { from, to } => {
+            let (from, to) = (*from, *to);
+            push(items, id, Layer::Sketch, Figure::Line { from, to });
+        }
+        InkShape::Arc { from, over, to } => {
+            let figure = Figure::Path {
+                points: arc_points(*from, *over, *to),
+                closed: false,
+                filled: false,
+            };
+            push(items, id, Layer::Sketch, figure);
+        }
+        InkShape::Circle { at, radius, filled } => {
+            let figure = Figure::Circle {
+                center: *at,
+                radius: *radius,
+                filled: *filled,
+            };
+            push(items, id, Layer::Sketch, figure);
+        }
+        InkShape::Polygon { contour, filled } => {
+            let figure = Figure::Path {
+                points: contour.points(),
+                closed: true,
+                filled: *filled,
+            };
+            push(items, id, Layer::Sketch, figure);
+        }
+        InkShape::Text(text) => {
+            for figure in text_figures(text) {
+                push(items, id, Layer::Sketch, figure);
+            }
+        }
+    }
+    for item in &mut items[first..] {
+        item.width = ink.width;
+    }
+}
+
+/// The lines of a text.
+fn text_figures(text: &Text) -> impl Iterator<Item = Figure> {
+    // A line of text is higher than its capital letters.
+    let size = text.line_size();
+    text.lines().map(move |line| Figure::Text {
+        // Its middle is at the point, and it stands half its height below that.
+        at: beside(line.at, line.turn, 0, line.size / 2),
+        text: line.text,
+        size,
+        anchor: match line.align {
+            Align::Left => Anchor::Start,
+            Align::Middle => Anchor::Middle,
+            Align::Right => Anchor::End,
+        },
+        turn: line.turn,
+    })
 }
 
 /// A cross over the end of a pin.
@@ -295,15 +499,15 @@ fn push(items: &mut Vec<Item>, id: Option<Id>, layer: Layer, figure: Figure) {
         id,
         pin: None,
         layer,
+        width: 0,
         figure,
     });
 }
 
 /// The points where three or more ends of wires and pins meet, counting a wire
 /// that runs through a point as two.
-fn junctions(project: &Project, pin_ends: &[Point]) -> Vec<Point> {
-    let wires = &project.schematic.wires;
-    let wire_ends = wires.values().flat_map(|wire| [wire.from, wire.to]);
+fn junctions<'a>(wires: impl Iterator<Item = &'a Wire> + Clone, pin_ends: &[Point]) -> Vec<Point> {
+    let wire_ends = wires.clone().flat_map(|wire| [wire.from, wire.to]);
     let mut all: Vec<Point> = wire_ends.chain(pin_ends.iter().copied()).collect();
     all.sort_unstable_by_key(|point| (point.x, point.y));
     // Each point with how many lines leave it.
@@ -312,7 +516,7 @@ fn junctions(project: &Project, pin_ends: &[Point]) -> Vec<Point> {
         .collect();
     let numbers = (ends.iter().enumerate()).map(|(number, (point, _))| (*point, number));
     let index = PointIndex::new(numbers);
-    for wire in wires.values() {
+    for wire in wires {
         for (point, number) in index.on(wire) {
             if point != wire.from && point != wire.to {
                 ends[number].1 += 2;
@@ -364,6 +568,13 @@ pub fn symbol_items(
             let name = symbol.lib.clone().unwrap_or_else(|| "?".to_string());
             let name = text_figure(symbol.at, name, PIN_TEXT, Anchor::Middle);
             push(&mut texts, id, Layer::PinText, name);
+        }
+    }
+    if symbol.build.is_left_out {
+        let lines = items[first..].iter();
+        let body = around(lines.filter(|item| item.layer == Layer::Symbol));
+        if let Some((from, to)) = body.or(around(items[first..].iter())) {
+            cross(from, to, id, items);
         }
     }
     // The reference and value are put clear of the lines.
@@ -426,23 +637,13 @@ pub(crate) fn shape_items(
         }
         Shape::Text(text) => {
             let at = shown(symbol, text.at);
-            let text = text.turned(symbol.turn, symbol.flip);
-            // A line of text is higher than its capital letters.
-            let size = text.line_size();
-            let figure = Figure::Text {
-                // Its middle is at the point, and it stands half its height
-                // below that.
-                at: beside(at, text.turn, 0, text.size / 2),
-                text: text.text,
-                size,
-                anchor: match text.align {
-                    Align::Left => Anchor::Start,
-                    Align::Middle => Anchor::Middle,
-                    Align::Right => Anchor::End,
-                },
-                turn: text.turn,
+            let text = Text {
+                at,
+                ..text.turned(symbol.turn, symbol.flip)
             };
-            push(items, id, Layer::Symbol, figure);
+            for figure in text_figures(&text) {
+                push(items, id, Layer::Symbol, figure);
+            }
         }
         Shape::Pin(info) => {
             let (x, y) = match info.toward {
@@ -457,6 +658,7 @@ pub(crate) fn shape_items(
                 id,
                 pin: Some(pin),
                 layer,
+                width: 0,
                 figure,
             };
             let line = Figure::Line {
@@ -478,6 +680,17 @@ fn outline(corners: [Point; 4], id: Option<Id>, items: &mut Vec<Item>) {
             to: corners[(index + 1) % 4],
         };
         push(items, id, Layer::Symbol, figure);
+    }
+}
+
+/// Crosses out what is within a rectangle.
+fn cross(from: Point, to: Point, id: Option<Id>, items: &mut Vec<Item>) {
+    let ends = [
+        (from, to),
+        (Point { x: from.x, y: to.y }, Point { x: to.x, y: from.y }),
+    ];
+    for (from, to) in ends {
+        push(items, id, Layer::LeftOut, Figure::Line { from, to });
     }
 }
 
@@ -575,7 +788,8 @@ fn pin_texts(end: Point, body: Point, number: &str, name: Option<&str>) -> Vec<F
     figures
 }
 
-/// A signal's name beside its point, or the symbol of a supply or of ground.
+/// A signal's name beside its point, in a flag if it is for every sheet, or
+/// the symbol of a supply or of ground.
 pub(crate) fn label_items(id: Option<Id>, label: &Label, items: &mut Vec<Item>) {
     let at = label.at;
     let line = |from: (i64, i64), to: (i64, i64), items: &mut Vec<Item>| {
@@ -594,6 +808,47 @@ pub(crate) fn label_items(id: Option<Id>, label: &Label, items: &mut Vec<Item>) 
             };
             push(items, id, Layer::Label, figure);
             (Layer::Label, offset(at, MM / 3, -MM / 3), Anchor::Start)
+        }
+        LabelKind::Global => {
+            // Letters stand on their line, and a few go below it.
+            let (half, wide) = (TEXT, text_width(&label.name, TEXT) + MM / 2);
+            let corners = [
+                (0, 0),
+                (half, -half),
+                (half + wide, -half),
+                (half + wide, half),
+                (half, half),
+            ];
+            let figure = Figure::Path {
+                points: corners.map(|(x, y)| offset(at, x, y)).to_vec(),
+                closed: true,
+                filled: false,
+            };
+            push(items, id, Layer::Label, figure);
+            (
+                Layer::Label,
+                offset(at, half + MM / 4, TEXT / 3),
+                Anchor::Start,
+            )
+        }
+        LabelKind::Port => {
+            // A small flag before the name, which leads out of the sheet.
+            let half = TEXT / 2;
+            let corners = [
+                (0, 0),
+                (half, -half),
+                (3 * half, -half),
+                (3 * half, half),
+                (half, half),
+            ];
+            let figure = Figure::Path {
+                points: corners.map(|(x, y)| offset(at, x, y)).to_vec(),
+                closed: true,
+                filled: false,
+            };
+            push(items, id, Layer::Label, figure);
+            let start = offset(at, 3 * half + MM / 4, TEXT / 3);
+            (Layer::Label, start, Anchor::Start)
         }
         LabelKind::Power => {
             line((0, 0), (0, -TEXT), items);

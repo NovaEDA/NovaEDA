@@ -48,6 +48,16 @@ impl Side {
 /// assert_eq!(slabs(&[triangle]), [[at(0, 0), at(0, 0), at(10, 10), at(0, 10)]]);
 /// ```
 pub fn slabs<L: AsRef<[Point]>>(lines: &[L]) -> Vec<[Point; 4]> {
+    slabs_while(lines, |_| true).unwrap_or_default()
+}
+
+/// Cuts like [`slabs`], and gives up as soon as `goes_on` returns `false`. It
+/// is told again and again how many sides were looked at since the last time,
+/// which can be very many for lines with a lot of corners side by side.
+pub fn slabs_while<L: AsRef<[Point]>>(
+    lines: &[L],
+    mut goes_on: impl FnMut(usize) -> bool,
+) -> Option<Vec<[Point; 4]>> {
     let mut sides = Vec::new();
     for line in lines {
         let points = line.as_ref();
@@ -71,9 +81,12 @@ pub fn slabs<L: AsRef<[Point]>>(lines: &[L]) -> Vec<[Point; 4]> {
         pieces.push([at(left, from), at(right, from), at(right, to), at(left, to)]);
     };
     // The sides that cross the level, from left to right, and the pieces
-    // between them, each with the level it begins at.
+    // between them, each with the level it begins at. Which piece begins at a
+    // side is also kept with that side, together with the level it was seen at
+    // last, so that it need not be looked for.
     let mut crossing: Vec<(f64, usize)> = Vec::new();
     let mut open: Vec<(usize, usize, i64)> = Vec::new();
+    let mut begun: Vec<Option<(usize, i64, i64)>> = vec![None; sides.len()];
     let mut next = 0;
     for ends in levels.windows(2) {
         let (from, to) = (ends[0], ends[1]);
@@ -88,28 +101,36 @@ pub fn slabs<L: AsRef<[Point]>>(lines: &[L]) -> Vec<[Point; 4]> {
         }
         crossing.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         // Those that go on between the same sides stay one piece.
-        let mut before = std::mem::take(&mut open).into_iter().peekable();
+        let before = std::mem::take(&mut open);
         for [(_, left), (_, right)] in crossing.as_chunks().0 {
             let (left, right) = (*left, *right);
-            let is_same = |piece: &(usize, usize, i64)| (piece.0, piece.1) == (left, right);
-            let known = before.clone().position(|piece| is_same(&piece));
-            open.push(match known {
-                Some(count) => {
-                    before
-                        .by_ref()
-                        .take(count)
-                        .for_each(|piece| close(piece, from));
-                    before.next().expect("it was found")
-                }
-                None => (left, right, from),
-            });
+            let since = match begun[left] {
+                Some((same, since, _)) if same == right => since,
+                _ => from,
+            };
+            begun[left] = Some((right, since, from));
+            open.push((left, right, since));
         }
-        before.for_each(|piece| close(piece, from));
+        for piece in &before {
+            let (left, right, since) = *piece;
+            if begun[left] != Some((right, since, from)) {
+                close(*piece, from);
+            }
+        }
+        // A piece that ends must not be taken up again further down.
+        for (left, ..) in &before {
+            if begun[*left].is_some_and(|(_, _, seen)| seen != from) {
+                begun[*left] = None;
+            }
+        }
+        if !goes_on(crossing.len() + before.len()) {
+            return None;
+        }
     }
     if let Some(end) = levels.last() {
         open.into_iter().for_each(|piece| close(piece, *end));
     }
-    pieces
+    Some(pieces)
 }
 
 #[cfg(test)]
@@ -124,6 +145,27 @@ mod tests {
     fn doubled(pieces: &[[Point; 4]]) -> i64 {
         let of = |[a, b, c, d]: &[Point; 4]| ((b.x - a.x) + (c.x - d.x)) * (d.y - a.y);
         pieces.iter().map(of).sum()
+    }
+
+    #[test]
+    fn cutting_is_given_up_when_told_so() {
+        // Teeth of which all reach from the top to the bottom.
+        let teeth: Vec<Vec<Point>> = (0..100)
+            .map(|x| {
+                vec![
+                    at(10 * x, x),
+                    at(10 * x + 5, 1000 + x),
+                    at(10 * x, 1000 + x),
+                ]
+            })
+            .collect();
+        let mut left = 500;
+        let cut = slabs_while(&teeth, |much| {
+            left -= i64::try_from(much).unwrap();
+            left > 0
+        });
+        assert!(cut.is_none());
+        assert_eq!(slabs_while(&teeth, |_| true).unwrap(), slabs(&teeth));
     }
 
     #[test]

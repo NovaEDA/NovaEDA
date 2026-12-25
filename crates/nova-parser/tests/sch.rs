@@ -91,7 +91,7 @@ fn rejects_mistakes() {
             wire(ID1).replace("1mm 0mm", "1mm 0mm :width 1mm"),
             "unexpected `:width`",
         ),
-        ("(bus \"a\")".into(), "unknown"),
+        ("(coil \"a\")".into(), "unknown"),
     ] {
         match parse_sch_str(&schematic(&body)) {
             Err(FileError::Parse(error)) => {
@@ -115,4 +115,78 @@ fn saves_and_reloads() {
     save_sch(&path, &schematic).unwrap();
     assert_eq!(parse_sch(&path).unwrap(), schematic);
     fs::remove_file(path).unwrap();
+}
+
+const DRAWINGS: &str = concat!(
+    r#"(drawing "11111111-1111-4111-8111-111111111111" :from 0mm 0mm :to 5mm 0mm)"#,
+    "\n  ",
+    r#"(drawing "22222222-2222-4222-8222-222222222222" :circle :at 5mm 5mm :radius 2mm :filled :width 0.3mm)"#,
+    "\n  ",
+    r#"(drawing "33333333-3333-4333-8333-333333333333" :text "Input stage" :at 5mm 5mm :size 2mm :align left)"#,
+);
+
+#[test]
+fn texts_and_figures_come_back_as_they_were() {
+    let text = schematic(DRAWINGS);
+    let read = parse_sch_str(&text).unwrap();
+    let widths: Vec<i64> = read.sketches.values().map(|it| it.ink.width).collect();
+    // One without a width is as wide as the other lines.
+    assert_eq!(widths, [0, 300_000, 0]);
+    assert_eq!(serialize_sch(&read).unwrap(), text);
+}
+
+#[test]
+fn a_drawing_cannot_be_nothing() {
+    for (wrong, says) in [
+        (r#":from 0mm 0mm :to 5mm 0mm :width 0mm"#, "more than"),
+        (r#":circle :at 0mm 0mm :radius 0mm"#, "more than"),
+        (r#":text "A" :at 0mm 0mm"#, ":size"),
+        (r#":from 0mm 0mm"#, ":to"),
+        (r#":from 0mm 0mm :to 1mm 0mm :side top"#, ":side"),
+    ] {
+        let text = schematic(&format!("(drawing \"{ID1}\" {wrong})"));
+        let error = parse_sch_str(&text).unwrap_err().to_string();
+        assert!(error.contains(says), "{wrong}: {error}");
+    }
+}
+
+#[test]
+fn says_what_is_built_in_variants() {
+    let text = format!(
+        "(schematic\n  (format 1)\n  \
+         (symbol \"{ID1}\" :ref \"R1\" :value \"1k\" :at 0mm 0mm :turn 90deg :fit no\n    \
+         (variant \"Lite\" :fit yes)\n    \
+         (variant \"Pro\" :value \"10k\" :lib \"basic/R\"))\n  \
+         (block \"{ID2}\" :sheet \"a.nva_sch\" :at 0mm 0mm :size 5mm 5mm\n    \
+         (variant \"Lite\" :fit no)))\n"
+    );
+    let schematic = parse_sch_str(&text).unwrap();
+    let built = &schematic.symbols[&id(ID1)].build;
+    assert!(built.is_left_out);
+    assert_eq!(built.variants["Lite"].is_fitted, Some(true));
+    assert_eq!(built.variants["Pro"].value.as_deref(), Some("10k"));
+    assert_eq!(built.variants["Pro"].lib.as_deref(), Some("basic/R"));
+    let block = &schematic.blocks[&id(ID2)].build;
+    assert!(!block.is_left_out);
+    assert!(block.is_left_out_in(Some("Lite")));
+    assert_eq!(serialize_sch(&schematic).unwrap(), text);
+
+    for (old, new, expected) in [
+        (":fit yes", ":fit maybe", "`yes` or `no`"),
+        (":fit no\n", ":fit yes\n", "only ever `no`"),
+        (" :fit yes", "", "nothing is different in the variant"),
+        ("\"Lite\" :fit yes", "\"Pro\" :fit yes", "is there twice"),
+        ("\"Lite\" :fit yes", "\"\" :fit yes", "must not be empty"),
+        (
+            "(variant \"Lite\" :fit no)",
+            "(variant \"Lite\" :value \"1\")",
+            "unexpected",
+        ),
+    ] {
+        assert!(text.contains(old), "{old}");
+        let error = parse_sch_str(&text.replace(old, new))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(expected), "{new}: {error}");
+    }
 }

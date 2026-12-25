@@ -1,6 +1,7 @@
 use nova_core::{
-    Board, Caption, Change, ChangeKind, Contour, Id, Label, LabelKind, Layer, Merged, NoConnect,
-    Part, PlacedSymbol, Point, Rules, Schematic, Side, Track, Via, Wire, Zone, diff_boards,
+    Board, Caption, Change, ChangeKind, Contour, CustomRule, Dimension, Id, Ink, InkShape, Keepout,
+    Kind, Label, LabelKind, Layer, Measure, Merged, NoConnect, Part, PlacedSymbol, Plane, Point,
+    Quantity, Rules, Schematic, Side, Sketch, Span, Track, Via, Which, Wire, Zone, diff_boards,
     diff_schematics, merge_boards, merge_schematics,
 };
 
@@ -17,6 +18,7 @@ fn mm(x: i64, y: i64) -> Point {
 
 fn symbol(reference: &str, value: &str, at: Point) -> PlacedSymbol {
     PlacedSymbol {
+        sheet: Id::nil(),
         lib: Some("std/Passive/R".into()),
         reference: reference.into(),
         value: value.into(),
@@ -24,6 +26,7 @@ fn symbol(reference: &str, value: &str, at: Point) -> PlacedSymbol {
         at,
         turn: 0,
         flip: false,
+        build: Default::default(),
     }
 }
 
@@ -43,7 +46,14 @@ fn schematic() -> Schematic {
         .symbols
         .insert(id(1), symbol("R1", "330", mm(10, 10)));
     let (from, to) = (mm(0, 0), mm(5, 0));
-    schematic.wires.insert(id(2), Wire { from, to });
+    schematic.wires.insert(
+        id(2),
+        Wire {
+            sheet: Id::nil(),
+            from,
+            to,
+        },
+    );
     schematic
 }
 
@@ -74,12 +84,19 @@ fn schematic_changes_are_told_by_what_the_objects_are_called() {
     new.symbols.insert(id(11), symbol("R2", "1k", mm(2, 2)));
     new.wires.clear();
     let label = Label {
+        sheet: Id::nil(),
         name: "VCC".into(),
         kind: LabelKind::Power,
         at: mm(0, 0),
     };
     new.labels.insert(id(3), label);
-    new.no_connects.insert(id(4), NoConnect { at: mm(7, 8) });
+    new.no_connects.insert(
+        id(4),
+        NoConnect {
+            sheet: Id::nil(),
+            at: mm(7, 8),
+        },
+    );
 
     let changes = diff_schematics(&old, &new);
     assert_eq!(
@@ -261,6 +278,51 @@ fn one_reference_given_on_both_sides_is_a_conflict() {
 }
 
 #[test]
+fn rules_and_the_areas_they_are_about_are_compared() {
+    let mut old = Board::default();
+    let area = Keepout {
+        contour: Contour::rectangle(mm(0, 0), mm(5, 5)),
+        layers: [Layer::Top].into(),
+        ..Keepout::default()
+    };
+    old.keepouts.insert(id(1), area);
+    let mut new = old.clone();
+    new.keepouts.get_mut(&id(1)).unwrap().name = "BGA".into();
+    let mut rule = CustomRule {
+        name: "HV".into(),
+        one: Which {
+            kinds: [Kind::Track, Kind::Pad].into(),
+            classes: vec!["HV".into()],
+            ..Which::default()
+        },
+        other: Which {
+            nets: vec!["!HV*".into(), "GND".into()],
+            parts: vec!["U1".into()],
+            areas: vec!["BGA".into()],
+            ..Which::default()
+        },
+        layers: [Layer::Top].into(),
+        ..CustomRule::default()
+    };
+    rule.set(Quantity::Clearance, Span::from(1_500_000));
+    let width = Span {
+        least: None,
+        usual: Some(400_000),
+        most: Some(500_000),
+    };
+    rule.set(Quantity::Width, width);
+    new.rules.custom = vec![rule, CustomRule::default()];
+    assert_eq!(
+        lines(&diff_boards(&old, &new)),
+        [
+            "~ board: rules none -> HV: kinds track pad, classes HV, to nets !HV* GND, to parts U1, \
+             to areas BGA, layers top, clearance min 1.5mm, width usual 0.4mm max 0.5mm; : ",
+            "~ keepout: called none -> BGA",
+        ]
+    );
+}
+
+#[test]
 fn boards_are_merged_like_schematics() {
     let area = |x| Some(Contour::rectangle(mm(0, 0), mm(x, 10)));
     let mut base = Board {
@@ -274,6 +336,7 @@ fn boards_are_merged_like_schematics() {
     let mut theirs = base.clone();
     let theirs_part = theirs.parts.get_mut(&id(1)).unwrap();
     theirs_part.at = mm(3, 3);
+    theirs_part.locked = true;
     theirs_part.nets.insert("1".into(), "GND".into());
     theirs.layers = 4;
     theirs.rules.limits.width = 1;
@@ -286,6 +349,7 @@ fn boards_are_merged_like_schematics() {
     let merged_part = &merged.design.parts[&id(1)];
     assert_eq!(merged_part.footprint.as_deref(), Some("R_0402"));
     assert_eq!((merged_part.at, merged_part.nets.len()), (mm(3, 3), 1));
+    assert!(merged_part.locked);
     assert_eq!((merged.design.layers, merged.design.vias.len()), (4, 2));
     assert_eq!(merged.design.rules, theirs.rules);
 
@@ -303,4 +367,54 @@ fn boards_are_merged_like_schematics() {
         ]
     );
     assert_eq!(merged.design.outline, area(20));
+}
+
+#[test]
+fn drawings_of_a_schematic_are_compared_and_merged() {
+    let line = |to| Sketch {
+        sheet: Id::nil(),
+        ink: Ink {
+            shape: InkShape::Line { from: mm(0, 0), to },
+            width: 0,
+        },
+    };
+    let mut base = Schematic::default();
+    base.sketches.insert(id(1), line(mm(5, 0)));
+    let mut ours = base.clone();
+    ours.sketches.insert(id(1), line(mm(6, 0)));
+    let mut theirs = base.clone();
+    theirs.sketches.insert(id(2), line(mm(0, 7)));
+    let changes = diff_schematics(&base, &ours);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].to_string(), "~ drawing: to 5mm 0mm -> 6mm 0mm");
+
+    let merged = merge_schematics(&base, &ours, &theirs);
+    assert!(merged.conflicts.is_empty());
+    assert_eq!(merged.design.sketches[&id(1)], line(mm(6, 0)));
+    assert_eq!(merged.design.sketches.len(), 2);
+}
+
+#[test]
+fn dimensions_of_a_board_are_compared_and_merged() {
+    let level = Dimension {
+        plane: Plane::Note,
+        measure: Measure::Level,
+        from: mm(0, 0),
+        to: mm(5, 0),
+        away: 2_000_000,
+        size: 1_000_000,
+        width: 100_000,
+    };
+    let mut base = Board::default();
+    base.dimensions.insert(id(1), level.clone());
+    let mut ours = base.clone();
+    ours.dimensions.get_mut(&id(1)).unwrap().to = mm(8, 0);
+    let mut theirs = base.clone();
+    theirs.dimensions.insert(id(2), level);
+    let changes = diff_boards(&base, &ours);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].to_string(), "~ dimension: to 5mm 0mm -> 8mm 0mm");
+    let merged = merge_boards(&base, &ours, &theirs);
+    assert!(merged.conflicts.is_empty());
+    assert_eq!(merged.design.dimensions.len(), 2);
 }

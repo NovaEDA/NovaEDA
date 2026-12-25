@@ -3,15 +3,34 @@
 //! Since KiCad 6 it is in the `.kicad_pro` file of the project, and before
 //! that it was in the board.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use nova_core::{NetClass, Rules};
+use nova_core::{NetClass, Rules, Variant};
 use serde_json::Value;
 
 use super::names::board_net_name;
 use super::{children, find, word};
 use crate::import::build::{Room, clean, length};
 use crate::parser::sexpr::{Node, ParseError};
+
+/// Puts the variants that a `.kicad_pro` file lists in front of those that were
+/// only found in the schematic.
+pub(super) fn list_variants(text: &str, variants: &mut Vec<Variant>) {
+    let project: Value = serde_json::from_str(text).unwrap_or_default();
+    let listed = project["schematic"]["variants"].as_array();
+    let mut names = HashSet::new();
+    let listed = listed.into_iter().flatten().filter_map(|variant| {
+        let name = variant.as_str().or_else(|| variant["name"].as_str());
+        let name = clean(name?);
+        let about = clean(variant["description"].as_str().unwrap_or_default());
+        let is_new = !name.is_empty() && names.insert(name.clone());
+        is_new.then_some(Variant { name, about })
+    });
+    let mut all: Vec<Variant> = listed.collect();
+    variants.retain(|variant| !names.contains(&variant.name));
+    all.append(variants);
+    *variants = all;
+}
 
 /// Reads the text of a `.kicad_pro` file. Returns `None` if it says nothing
 /// about them. The error says that they are too large for `room`.
@@ -55,6 +74,12 @@ pub(super) fn read(text: &str, room: &mut Room) -> Result<Option<Rules>, &'stati
             // Only the clearance can be nothing.
             let found = found.filter(|size| *size > 0 || name == "clearance");
             *slot = found.unwrap_or(*slot);
+        }
+        for (name, slot) in [
+            ("diff_pair_width", &mut sizes.pair_width),
+            ("diff_pair_gap", &mut sizes.pair_gap),
+        ] {
+            *slot = size(&class[name]).filter(|size| *size > 0).or(*slot);
         }
         if name(class) == DEFAULT {
             rules.defaults = sizes;
@@ -106,7 +131,7 @@ pub(super) fn read(text: &str, room: &mut Room) -> Result<Option<Rules>, &'stati
 }
 
 /// The class that has all nets of no other.
-const DEFAULT: &str = "Default";
+pub(super) const DEFAULT: &str = "Default";
 
 /// A length in nanometers, given as a number of millimeters.
 fn size(value: &Value) -> Option<i64> {
@@ -132,6 +157,14 @@ pub(super) fn add_classes<'n>(
             if let Some([size, ..]) = find(items, label) {
                 let size = length(super::number(size)?);
                 *slot = size.max(if label == "clearance" { 0 } else { 1 });
+            }
+        }
+        for (label, slot) in [
+            ("diff_pair_width", &mut sizes.pair_width),
+            ("diff_pair_gap", &mut sizes.pair_gap),
+        ] {
+            if let Some([size, ..]) = find(items, label) {
+                *slot = Some(length(super::number(size)?).max(1));
             }
         }
         if name == DEFAULT {

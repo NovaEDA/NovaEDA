@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
-use nova_core::{Area, Contour, Footprint, Layer, Part, Plane, Point, Project, Side, Text};
+use nova_core::{Area, Contour, Footprint, Ink, Layer, Part, Plane, Point, Project, Side, Text};
 
 use super::BoardItem;
 use super::room::Bounds;
@@ -45,6 +45,27 @@ pub struct Scene {
     pub links: Links,
     /// What is not connected yet.
     pub air: Vec<Air>,
+}
+
+/// How something looks that is drawn on a plane.
+pub(super) fn drawn_mark(plane: Plane, mut ink: Ink) -> Mark {
+    let film = match plane {
+        Plane::Copper(layer) => Film::Copper(layer),
+        Plane::Ink(side) => Film::Ink(side),
+        Plane::Note => Film::Note,
+    };
+    if ink.width == 0 && !ink.shape.is_filled() {
+        ink.width = THIN;
+    }
+    let mut figure = ink_figure(&ink, &Place::LIBRARY);
+    if let Figure::Letters { side, .. } = &mut figure {
+        *side = match plane {
+            Plane::Copper(layer) => layer.side().unwrap_or_default(),
+            Plane::Ink(side) => side,
+            Plane::Note => Side::Top,
+        };
+    }
+    Mark { film, figure }
 }
 
 impl Scene {
@@ -90,21 +111,27 @@ impl Scene {
             sketch.add(BoardItem::Object(*id), hole_mark(hole, &Place::LIBRARY));
         }
         for (id, drawing) in &board.drawings {
-            let film = match drawing.plane {
-                Plane::Copper(layer) => Film::Copper(layer),
-                Plane::Ink(side) => Film::Ink(side),
-                Plane::Note => Film::Note,
-            };
-            let mut ink = drawing.ink.clone();
-            if ink.width == 0 && !ink.shape.is_filled() {
-                ink.width = THIN;
+            let mark = drawn_mark(drawing.plane, drawing.ink.clone());
+            sketch.add(BoardItem::Object(*id), mark);
+        }
+        for (id, dimension) in &board.dimensions {
+            for ink in dimension.inks() {
+                let mark = drawn_mark(dimension.plane, ink);
+                sketch.add(BoardItem::Object(*id), mark);
             }
-            let figure = ink_figure(&ink, &Place::LIBRARY);
-            sketch.add(BoardItem::Object(*id), Mark { film, figure });
         }
         for (id, contour) in board.edges() {
             let item = id.map_or(BoardItem::Outline, BoardItem::Object);
             sketch.line(item, Film::Edge, contour, 2 * THIN);
+        }
+
+        let metal = Metal::new(project);
+        for drop in &metal.drops {
+            let track = board.tracks.get(&drop.owner.id());
+            if let Some(track) = track {
+                let item = BoardItem::Object(drop.owner.id());
+                sketch.blob(item, Film::Copper(track.layer), drop.blob.clone());
+            }
         }
 
         let mut marks = sketch.marks;
@@ -121,7 +148,6 @@ impl Scene {
         }
         let areas: Vec<Area> = marks.iter().map(|mark| mark.area).collect();
         let body_areas: Vec<Area> = bodies.iter().map(|(_, body)| body.area()).collect();
-        let metal = Metal::new(project);
         let fills = filler.fill(project, &metal);
         let links = Links::new(&metal, &fills);
         let air = links.air(&metal);
@@ -306,9 +332,10 @@ impl Sketch {
         }
         // The area as the footprint says it, or else what is around it.
         let own = footprint_marks(footprint, &Place::LIBRARY);
-        let around = area_of(own.iter().filter(|mark| {
-            !matches!(mark.figure, Figure::Text(_)) || matches!(mark.film, Film::Number(_))
-        }));
+        let around = area_of(
+            own.iter()
+                .filter(|mark| !matches!(mark.figure, Figure::Letters { .. })),
+        );
         let points = match &footprint.keepout {
             Some(area) => area.points(),
             None => corners(around.unwrap_or_default()),
@@ -329,8 +356,11 @@ fn corners(area: Area) -> Vec<Point> {
     Contour::rectangle(area.from, area.to).points()
 }
 
+/// How wide the pen is that prints references, in hundredths of their size.
+const CAPTION_PEN: i64 = 15;
+
 /// The reference that is printed beside a part.
-fn caption_mark(part: &Part) -> Option<Mark> {
+pub(crate) fn caption_mark(part: &Part) -> Option<Mark> {
     let caption = part.caption?;
     let text = Text {
         text: part.reference.clone(),
@@ -341,6 +371,10 @@ fn caption_mark(part: &Part) -> Option<Mark> {
     };
     Some(Mark {
         film: Film::Ink(part.side),
-        figure: Figure::Text(Place::from(part).text(&text)),
+        figure: Figure::Letters {
+            text: Place::from(part).text(&text),
+            width: caption.size.saturating_mul(CAPTION_PEN) / 100,
+            side: part.side,
+        },
     })
 }

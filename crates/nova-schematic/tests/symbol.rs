@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use nova_core::{Align, Contour, Direction, PenKind, Pin, PinKind, Point, Shape, SymbolInfo, Text};
+use nova_core::{
+    Align, Arrangement, Contour, Direction, PenKind, Pin, PinKind, Point, Shape, SymbolInfo, Text,
+};
 use nova_schematic::{
     FINE_GRID as FINE, GRID, PinLine, SymbolEditor, SymbolError, SymbolTool, read_pin_lines,
 };
@@ -526,6 +528,21 @@ fn line(number: &str, name: &str, kind: PinKind, toward: Direction) -> PinLine {
         kind,
         toward,
     }
+}
+
+#[test]
+fn pins_are_lined_up_and_spread_on_the_grid() {
+    let right = Direction::Right;
+    let shapes = [g(0, 0), g(1, 3), g(-1, 7)]
+        .into_iter()
+        .zip(["1", "2", "3"]);
+    let mut editor = with_shapes(shapes.map(|(at, number)| pin(number, at, right)).collect());
+    editor.select_all();
+    editor.arrange(Arrangement::Left);
+    editor.arrange(Arrangement::Down);
+    let places: Vec<Point> = pins(&editor).into_iter().map(|(_, at, _)| at).collect();
+    assert_eq!(places, [g(-1, 0), g(-1, 4), g(-1, 7)]);
+    assert_eq!(names(&editor)[..2], ["Align 3 shapes", "Spread 3 shapes"]);
 }
 
 #[test]

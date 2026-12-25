@@ -8,7 +8,7 @@ fn init_makes_a_folder_ready_for_git() {
     let run = dir.nova(&["git", "init"]);
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert!(dir.path(".git").is_dir());
-    assert_eq!(dir.read(".gitignore"), "*.nva_lck\n*.tmp\n");
+    assert_eq!(dir.read(".gitignore"), "*.nva_lck\n*.autosave\n*.tmp\n");
     let attributes = dir.read(".gitattributes");
     for kind in ["prj", "sch", "pcb", "sym", "fp", "mod"] {
         let line = format!("*.nva_{kind} text eol=lf\n");
@@ -22,13 +22,19 @@ fn init_keeps_what_is_there_and_can_be_run_again() {
     // The last line has no newline.
     dir.write(".gitignore", "/output\n*.tmp");
     assert_eq!(dir.nova(&["git", "init"]).code, 0);
-    assert_eq!(dir.read(".gitignore"), "/output\n*.tmp\n*.nva_lck\n");
+    assert_eq!(
+        dir.read(".gitignore"),
+        "/output\n*.tmp\n*.nva_lck\n*.autosave\n"
+    );
 
     let attributes = dir.read(".gitattributes");
     let again = dir.nova(&["git", "init"]);
     assert_eq!(again.code, 0, "{}", again.stderr);
     assert_eq!(again.stdout, "git is already set up\n");
-    assert_eq!(dir.read(".gitignore"), "/output\n*.tmp\n*.nva_lck\n");
+    assert_eq!(
+        dir.read(".gitignore"),
+        "/output\n*.tmp\n*.nva_lck\n*.autosave\n"
+    );
     assert_eq!(dir.read(".gitattributes"), attributes);
 }
 

@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use nova_core::whole;
 use serde_json::json;
 
 use crate::{Outcome, labeled, open};
@@ -10,7 +11,8 @@ use crate::{Outcome, labeled, open};
 /// name.
 pub(crate) fn run(path: &Path, verbose: bool) -> Result<Outcome, String> {
     let project = open(path)?;
-    let (schematic, board) = (&project.schematic, &project.board);
+    let schematic = whole(&project.schematic).schematic;
+    let board = &project.board;
     let libraries = &project.libraries;
     let symbols: Vec<_> = libraries.symbols.iter().map(|found| &found.name).collect();
     let footprints: Vec<_> = libraries
@@ -23,9 +25,13 @@ pub(crate) fn run(path: &Path, verbose: bool) -> Result<Outcome, String> {
         .collect();
     let outline = board.outline.is_some();
 
+    let variants = project.schematic.variants.iter();
+    let variants: Vec<_> = variants.map(|variant| variant.name.as_str()).collect();
+
     let rows = [
         ("name", project.name.clone()),
         ("id", project.id.to_string()),
+        ("sheets", schematic.sheets.len().to_string()),
         ("symbols", schematic.symbols.len().to_string()),
         ("wires", schematic.wires.len().to_string()),
         ("parts", board.parts.len().to_string()),
@@ -48,6 +54,9 @@ pub(crate) fn run(path: &Path, verbose: bool) -> Result<Outcome, String> {
         .iter()
         .map(|(label, value)| labeled(label, value))
         .collect();
+    if !variants.is_empty() {
+        lines.push(labeled("variants", &variants.join(", ")));
+    }
     if verbose {
         for (what, names) in [
             ("symbol library", &symbols),
@@ -64,6 +73,7 @@ pub(crate) fn run(path: &Path, verbose: bool) -> Result<Outcome, String> {
         json: json!({
             "name": project.name,
             "id": project.id.to_string(),
+            "sheets": schematic.sheets.len(),
             "symbols": schematic.symbols.len(),
             "wires": schematic.wires.len(),
             "parts": board.parts.len(),
@@ -72,6 +82,7 @@ pub(crate) fn run(path: &Path, verbose: bool) -> Result<Outcome, String> {
             "zones": board.zones.len(),
             "layers": board.layers,
             "outline": outline,
+            "variants": variants,
             "libraries": {
                 "symbols": symbols,
                 "footprints": footprints,

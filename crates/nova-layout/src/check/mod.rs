@@ -5,7 +5,10 @@
 
 mod edges;
 mod ends;
+mod lengths;
 mod metal;
+mod names;
+mod pairs;
 mod parts;
 mod print;
 mod sizes;
@@ -13,9 +16,11 @@ mod sizes;
 use std::collections::HashMap;
 
 use nova_core::units::format_mm;
-use nova_core::{Board, FindingKind, Footprint, Id, Layer, Limits, Point, Project, parallel};
+use nova_core::{
+    Board, FindingKind, Footprint, Id, Layer, Limits, Point, Project, Quantity, parallel,
+};
 
-use crate::copper::{Copper, Metal, Owner};
+use crate::copper::{Case, Copper, Demand, Metal, Owner};
 use crate::{BoardItem, Filler, Layers, Scene};
 
 /// How much less than what is asked for is still enough, in nanometers. Places
@@ -47,6 +52,16 @@ pub enum Rule {
     Drill,
     /// There is enough copper around holes.
     Ring,
+    /// The tracks of a pair of nets are as far apart as they should be.
+    PairGap,
+    /// The tracks of a pair of nets are side by side.
+    Uncoupled,
+    /// Nets are as long as they should be.
+    Length,
+    /// The two nets of a pair are as long as each other.
+    Skew,
+    /// Nets that belong together are about as long.
+    Spread,
     /// Nothing is where it is kept out.
     Keepout,
     /// Parts do not overlap.
@@ -73,6 +88,8 @@ pub enum Rule {
     Print,
     /// The rules of nets do not go below the limits.
     Limits,
+    /// What rules are about is there.
+    UnknownName,
     /// The board is as the schematic says.
     Schematic,
 }
@@ -101,6 +118,11 @@ impl Rule {
             Rule::ViaSize,
             Rule::Drill,
             Rule::Ring,
+            Rule::PairGap,
+            Rule::Uncoupled,
+            Rule::Length,
+            Rule::Skew,
+            Rule::Spread,
             Rule::Keepout,
             Rule::Courtyard,
             Rule::Open,
@@ -113,6 +135,7 @@ impl Rule {
             Rule::MaskBridge,
             Rule::Print,
             Rule::Limits,
+            Rule::UnknownName,
             Rule::Schematic,
         ]
         .into_iter()
@@ -132,6 +155,11 @@ impl Rule {
             | Rule::ViaSize
             | Rule::Drill
             | Rule::Ring
+            | Rule::PairGap
+            | Rule::Uncoupled
+            | Rule::Length
+            | Rule::Skew
+            | Rule::Spread
             | Rule::Keepout
             | Rule::Courtyard
             | Rule::Open
@@ -145,6 +173,7 @@ impl Rule {
             | Rule::MaskBridge
             | Rule::Print
             | Rule::Limits
+            | Rule::UnknownName
             | Rule::Schematic => Level::Warning,
         }
     }
@@ -164,6 +193,11 @@ impl Rule {
             Rule::ViaSize => "via-size",
             Rule::Drill => "drill",
             Rule::Ring => "ring",
+            Rule::PairGap => "pair-gap",
+            Rule::Uncoupled => "uncoupled",
+            Rule::Length => "length",
+            Rule::Skew => "skew",
+            Rule::Spread => "spread",
             Rule::Keepout => "keepout",
             Rule::Courtyard => "courtyard",
             Rule::Open => "open",
@@ -177,6 +211,7 @@ impl Rule {
             Rule::MaskBridge => "mask-bridge",
             Rule::Print => "print",
             Rule::Limits => "limits",
+            Rule::UnknownName => "unknown-name",
             Rule::Schematic => "schematic",
         }
     }
@@ -261,7 +296,7 @@ impl Scene {
     /// As [`drc`], for a design whose board is already looked at.
     pub fn check(&self, project: &Project) -> Vec<Fault> {
         let check = Check::new(project, self);
-        let rules: [fn(&Check) -> Vec<Fault>; 19] = [
+        let rules: [fn(&Check) -> Vec<Fault>; 25] = [
             edges::outline,
             edges::outside,
             edges::clearance,
@@ -271,6 +306,12 @@ impl Scene {
             sizes::copper,
             sizes::holes,
             sizes::limits,
+            pairs::gaps,
+            pairs::uncoupled,
+            lengths::lengths,
+            lengths::skews,
+            lengths::spreads,
+            names::unknown,
             parts::keepouts,
             parts::courtyards,
             parts::design,
@@ -342,6 +383,35 @@ impl<'p> Check<'p> {
         }
     }
 
+    /// What is wanted between two things.
+    fn between(&self, quantity: Quantity, one: &Case, two: &Case, layers: Layers) -> Demand {
+        self.metal.demands().between(quantity, one, two, layers)
+    }
+
+    /// What is wanted of something.
+    fn of(&self, quantity: Quantity, one: &Case, layers: Layers) -> Demand {
+        self.metal.demands().of(quantity, one, layers)
+    }
+
+    /// The most that this quantity is anywhere.
+    fn most(&self, quantity: Quantity) -> i64 {
+        self.metal.demands().most(quantity)
+    }
+
+    /// Which rule wants something, as it is added to a message.
+    fn by(&self, demand: &Demand) -> String {
+        let name = demand.rule.map(|rule| self.rule_name(rule));
+        name.map_or(String::new(), |name| format!(" (rule {name})"))
+    }
+
+    /// What a custom rule is called, which is its number if it has no name.
+    fn rule_name(&self, number: usize) -> String {
+        match &*self.board.rules.custom[number].name {
+            "" => (number + 1).to_string(),
+            name => name.to_string(),
+        }
+    }
+
     /// The first of some layers, from the front.
     fn layer(&self, layers: Layers) -> Option<Layer> {
         let mut copper = self.board.copper().enumerate();
@@ -368,6 +438,17 @@ impl<'p> Check<'p> {
             (one, two) => one == two,
         }
     }
+}
+
+/// Such as `0.3mm where 0.2mm is the most`, for what is more than it may be.
+fn more(is: f64, most: i64) -> String {
+    let is = format_mm(is.round() as i64);
+    format!("{is} where {} is the most", format_mm(most))
+}
+
+/// Whether something is more than it may be.
+fn is_more(is: f64, demand: &Demand) -> bool {
+    demand.most.is_some_and(|most| is > most as f64 + SLACK)
 }
 
 /// Such as `0.1mm of 0.2mm`, for what is less than it has to be.

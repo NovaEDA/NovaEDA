@@ -1,7 +1,8 @@
 use std::fs;
 
 use nova_core::{
-    Barred, Board, Caption, InkShape, Joint, Layer, Plane, Point, Side, Size, Sizes, Via,
+    Barred, Board, Caption, InkShape, Joint, Kind, Layer, Making, Plane, Point, Quantity, Side,
+    Size, Sizes, Span, Teardrops, Via,
 };
 use nova_parser::parser::pcb_parser::{parse_pcb, parse_pcb_str, save_pcb, serialize_pcb};
 use nova_parser::parser::sexpr::FileError;
@@ -30,14 +31,28 @@ fn full() -> String {
         "(class \"Power\" :nets \"VCC\" \"GND*\" :clearance 0.2mm :width 0.5mm :via 0.8mm \
          :drill 0.4mm)"
             .into(),
+        "(class \"USB\" :nets \"D+\" \"D-\" :clearance 0.2mm :width 0.25mm :via 0.6mm :drill 0.3mm \
+         :pair-width 0.3mm :pair-gap 0.15mm)"
+            .into(),
+        "(rule \"High voltage\" :kinds track pad :nets \"HV*\" :classes \"!Power\" :parts \"U1\" \
+         :areas \"BGA\" :to-kinds hole :to-nets \"GND\" :to-pairs \"!*\" :to-classes \"Power\" :to-parts \"R?\" \
+         :to-areas \"!BGA\" :layers top inner1 :clearance min 1.5mm :hole-clearance min 0mm)"
+            .into(),
+        "(rule \"pairs\" :pairs \"D\" :pair-gap min 0.1mm usual 0.15mm max 0.2mm :uncoupled max 5mm \
+         :length min 10mm usual 12mm max 13mm :skew max 0.1mm :spread max 1mm)"
+            .into(),
+        "(rule \"\" :width min 0.1mm usual 0.2mm max 0.3mm :via usual 0.5mm :drill max 0.4mm)"
+            .into(),
         "(limits :clearance 0.1mm :width 0.1mm :via 0.4mm :drill 0.2mm :ring 0.1mm \
          :hole-gap 0.25mm :hole-clearance 0.2mm :edge-clearance 0.25mm :mask 0.05mm)"
             .into(),
+        "(making :thickness 1mm :paste 0.03mm :vias open)".into(),
+        "(teardrops :on pads vias :length 60 :width 80)".into(),
         "(outline :points 0mm 0mm 40mm 0mm over 45mm 10mm 40mm 20mm 0mm 20mm)".into(),
         format!("(cut \"{}\" :from 5mm 5mm :to 6mm 6mm)", id(1)),
         format!(
             "(part \"{}\" :ref \"R1\" :at 0mm 0mm :turn 0deg :side bottom \
-             :caption 0mm -1.5mm 1mm 90deg :nets 1 \"GND\" 2 \"Net (1)\")",
+             :caption 0mm -1.5mm 1mm 90deg :locked :nets 1 \"GND\" 2 \"Net (1)\")",
             id(2)
         ),
         format!(
@@ -75,6 +90,10 @@ fn full() -> String {
             "(keepout \"{}\" :no tracks vias fill :layers top :from 0mm 0mm :to 9mm 9mm)",
             id(10)
         ),
+        format!(
+            "(keepout \"{}\" :name \"BGA\" :no :layers top :from 0mm 0mm :to 9mm 9mm)",
+            id(20)
+        ),
         format!("(hole \"{}\" :at 3mm 3mm :drill 3.2mm)", id(11)),
         format!(
             "(hole \"{}\" :at 3mm 3mm :turn 45deg :drill 3.2mm 4mm)",
@@ -111,9 +130,49 @@ fn everything_on_a_board_is_read_and_written_as_it_was() {
         width: 500_000,
         via: 800_000,
         drill: 400_000,
+        ..Sizes::default()
     };
     assert_eq!(power, expected);
     assert_eq!(board.rules.limits.edge_clearance, 250_000);
+    let usb = board.rules.sizes_of(Some("D-"));
+    assert_eq!((usb.width_in_pair(), usb.gap_in_pair()), (300_000, 150_000));
+    assert_eq!(
+        (power.width_in_pair(), power.gap_in_pair()),
+        (500_000, 200_000)
+    );
+    let [rule, pairs, sizes] = &board.rules.custom[..] else {
+        panic!("{:?}", board.rules.custom);
+    };
+    assert_eq!(
+        (&*rule.name, &*rule.one.nets),
+        ("High voltage", &["HV*".to_string()][..])
+    );
+    assert_eq!(rule.one.kinds, [Kind::Track, Kind::Pad].into());
+    assert_eq!(rule.other.areas, ["!BGA"]);
+    assert_eq!(rule.layers, [Layer::Top, Layer::Inner(1)].into());
+    assert_eq!(rule.values[&Quantity::Clearance], Span::from(1_500_000));
+    assert_eq!(pairs.values[&Quantity::Skew].most, Some(100_000));
+    assert_eq!(pairs.values[&Quantity::Length].usual, Some(12_000_000));
+    let width = Span {
+        least: Some(100_000),
+        usual: Some(200_000),
+        most: Some(300_000),
+    };
+    assert!(sizes.one.is_all() && sizes.values[&Quantity::Width] == width);
+    let area = board.keepouts.values().find(|area| area.name == "BGA");
+    assert!(area.unwrap().barred.is_empty());
+    let making = Making {
+        thickness: 1_000_000,
+        paste: 30_000,
+        open_vias: true,
+        teardrops: Teardrops {
+            pads: true,
+            vias: true,
+            length: 60,
+            width: 80,
+        },
+    };
+    assert_eq!(board.rules.making, making);
     let outline = board.outline.as_ref().unwrap();
     assert!(outline.corners[1].over.is_some() && board.cuts.len() == 1);
 
@@ -219,8 +278,28 @@ fn rejects_mistakes() {
         ("(layers 33)".into(), "2 to 32"),
         ("(layers 4) (layers 4)".into(), "only once"),
         ("(limits :clearance -1mm)".into(), "negative"),
+        ("(making :thickness 0mm)".into(), "more than zero"),
+        ("(making :vias shut)".into(), "covered, open"),
+        ("(teardrops :on holes)".into(), "pads, vias"),
+        ("(teardrops :on pads :length 0)".into(), "1 to 400"),
+        ("(teardrops :on pads :width 101)".into(), "1 to 100"),
         ("(defaults :width 0mm)".into(), "more than zero"),
         ("(class \"a\" :width 1mm)".into(), "needs `:nets`"),
+        (
+            "(rule \"a\" :kinds wing)".into(),
+            "track, via, pad, zone, drawing, hole",
+        ),
+        ("(rule \"a\" :width 1mm)".into(), "min, usual, max"),
+        ("(rule \"a\" :width min)".into(), "a length after"),
+        ("(rule \"a\" :width)".into(), "needs a length"),
+        ("(rule \"a\" :width min 1mm min 2mm)".into(), "twice"),
+        ("(rule \"a\" :width min 1mm max 0.5mm)".into(), "in order"),
+        ("(rule \"a\" :width usual 0mm)".into(), "more than zero"),
+        ("(rule \"a\" :clearance max 1mm)".into(), "only `min`"),
+        ("(rule \"a\" :skew min 1mm)".into(), "only `max` goes with"),
+        ("(defaults :pair-gap 0mm)".into(), "more than zero"),
+        ("(rule \"a\" :clearance min -1mm)".into(), "negative"),
+        ("(rule \"a\" :wings min 1mm)".into(), "unexpected `:wings`"),
         (
             format!("(via \"{ID1}\" :at 0mm 0mm :size 1mm :drill 1mm :layers bottom top)"),
             "front to the back",
@@ -250,7 +329,9 @@ fn rejects_mistakes() {
             "`:side` and `:layer`",
         ),
         (
-            format!("(drawing \"{ID1}\" :side top :net \"A\" :from 0mm 0mm :to 1mm 1mm :width 1mm)"),
+            format!(
+                "(drawing \"{ID1}\" :side top :net \"A\" :from 0mm 0mm :to 1mm 1mm :width 1mm)"
+            ),
             "unexpected `:net`",
         ),
         ("(rail)".into(), "unknown"),
@@ -268,9 +349,14 @@ fn rejects_mistakes() {
 
 #[test]
 fn a_rule_that_is_not_there_is_the_usual_one() {
-    let text = board("(limits :width 0.2mm) (defaults :via 0.7mm)");
+    let text = board("(limits :width 0.2mm) (defaults :via 0.7mm) (making :paste 0.1mm)");
     let rules = parse_pcb_str(&text).unwrap().rules;
     let usual = Board::default().rules;
+    assert_eq!(
+        (rules.making.paste, rules.making.thickness),
+        (100_000, 1_600_000)
+    );
+    assert!(!rules.making.open_vias);
     assert_eq!((rules.limits.width, rules.defaults.via), (200_000, 700_000));
     assert_eq!(rules.limits.clearance, usual.limits.clearance);
     assert_eq!(rules.defaults.drill, usual.defaults.drill);
@@ -291,4 +377,31 @@ fn saves_and_reloads() {
         Err(FileError::Invalid(_))
     ));
     fs::remove_file(path).unwrap();
+}
+
+const DIMENSIONS: &str = concat!(
+    r#"(dimension "11111111-1111-4111-8111-111111111111" :measure level :from 0mm 0mm :to 40mm 0mm :away -5mm :size 1.5mm :width 0.15mm)"#,
+    "\n  ",
+    r#"(dimension "22222222-2222-4222-8222-222222222222" :side top :measure diameter :from 5mm 5mm :to 6.6mm 5mm :away 2mm :size 1mm :width 0.12mm)"#,
+);
+
+#[test]
+fn dimensions_come_back_as_they_were() {
+    let text = format!("(board\n  (format 1)\n  {DIMENSIONS})\n");
+    let board = parse_pcb_str(&text).unwrap();
+    let said: Vec<String> = board.dimensions.values().map(|it| it.text()).collect();
+    assert_eq!(said, ["40", "\u{2300}3.2"]);
+    let planes = board.dimensions.values().map(|it| it.plane);
+    assert!(planes.eq([Plane::Note, Plane::Ink(Side::Top)]));
+    assert_eq!(serialize_pcb(&board).unwrap(), text);
+
+    for (from, to, says) in [
+        (":measure level", ":measure width", "one of level, upright"),
+        (":size 1.5mm", ":size 0mm", "more than"),
+        (":away -5mm ", "", ":away"),
+        (":side top", ":layer top", ":layer"),
+    ] {
+        let error = parse_pcb_str(&text.replace(from, to)).unwrap_err();
+        assert!(error.to_string().contains(says), "{to}: {error}");
+    }
 }

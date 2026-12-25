@@ -1,10 +1,16 @@
 //! The popup with the layers and the rules of the board.
 
-use eframe::egui::{self, Key, ScrollArea};
-use nova_core::{Board, Command, Layer, Limits, NetClass, Rules, Sizes};
+use std::ops::RangeInclusive;
+
+use eframe::egui::{self, Button, Key, ScrollArea};
+use nova_core::units::format_mm;
+use nova_core::{
+    Board, Command, CustomRule, Layer, Limits, Making, NetClass, Rules, Sizes, Teardrops,
+};
 use nova_layout::Step;
 
 use super::fields::layer_name;
+use super::rules::RuleForm;
 use crate::app::{Dialog, NovaApp};
 use crate::language::{SetupTexts, Texts};
 use crate::panels::{Reader, Rows};
@@ -17,6 +23,8 @@ pub(crate) struct Setup {
     page: Page,
     /// The values on this page, once they were shown.
     rows: Option<Rows>,
+    /// The rule on this page, if it is about one and was shown.
+    form: Option<RuleForm>,
     /// Why it cannot be done.
     error: Option<String>,
 }
@@ -26,10 +34,14 @@ pub(crate) struct Setup {
 enum Page {
     /// The layers, and what nothing goes below.
     Board,
+    /// How the board is made.
+    Making,
     /// Nets that no class has.
     Defaults,
     /// The class with this place in the list.
     Class(usize),
+    /// The rule for some of the copper with this place in the list.
+    Rule(usize),
 }
 
 /// What was clicked.
@@ -38,6 +50,10 @@ enum Asked {
     Page(Page),
     New,
     Remove(usize),
+    NewRule,
+    RemoveRule(usize),
+    /// Puts the rule with the first place at the second one.
+    MoveRule(usize, usize),
     Cancel,
     So,
 }
@@ -60,6 +76,7 @@ impl Setup {
             rules: board.rules.clone(),
             page: Page::Board,
             rows: None,
+            form: None,
             error: None,
         }
     }
@@ -68,16 +85,16 @@ impl Setup {
         let words = &texts.setup;
         let modal = egui::Modal::new(egui::Id::unique("setup"));
         let shown = modal.show(ctx, |ui| {
-            ui.set_width(560.0);
+            ui.set_width(820.0);
             ui.heading(&words.title);
             ui.add_space(4.0);
             let mut asked = Asked::Nothing;
             ui.horizontal_top(|ui| {
                 // The same for every page, so that the buttons stay in place.
-                ui.set_height(270.0);
+                ui.set_height(470.0);
                 ui.vertical(|ui| {
-                    ui.set_width(160.0);
-                    self.pages(ui, words, &mut asked);
+                    ui.set_width(180.0);
+                    self.pages(ui, texts, &mut asked);
                 });
                 ui.separator();
                 ui.vertical(|ui| self.values(ui, texts, &mut asked));
@@ -129,7 +146,18 @@ impl Setup {
                 });
                 return Ok(SetUp::Open);
             }
-            Asked::Page(_) | Asked::New | Asked::So => self.take(texts, board)?,
+            Asked::RemoveRule(number) => {
+                self.rules.custom.remove(number);
+                self.go_to(match number.checked_sub(1) {
+                    Some(before) => Page::Rule(before),
+                    None if self.rules.custom.is_empty() => Page::Board,
+                    None => Page::Rule(0),
+                });
+                return Ok(SetUp::Open);
+            }
+            Asked::Page(_) | Asked::New | Asked::NewRule | Asked::MoveRule(..) | Asked::So => {
+                self.take(texts, board)?
+            }
         }
         match asked {
             Asked::So => return Ok(SetUp::So),
@@ -140,6 +168,14 @@ impl Setup {
                 });
                 self.go_to(Page::Class(self.rules.classes.len() - 1));
             }
+            Asked::NewRule => {
+                self.rules.custom.push(CustomRule::default());
+                self.go_to(Page::Rule(self.rules.custom.len() - 1));
+            }
+            Asked::MoveRule(from, to) => {
+                self.rules.custom.swap(from, to);
+                self.go_to(Page::Rule(to));
+            }
             Asked::Page(page) => self.go_to(page),
             _ => {}
         }
@@ -149,34 +185,62 @@ impl Setup {
     fn go_to(&mut self, page: Page) {
         self.page = page;
         self.rows = None;
+        self.form = None;
         self.error = None;
     }
 
     /// The list of the pages.
-    fn pages(&self, ui: &mut egui::Ui, words: &SetupTexts, asked: &mut Asked) {
+    fn pages(&self, ui: &mut egui::Ui, texts: &Texts, asked: &mut Asked) {
+        let words = &texts.setup;
         let mut line = |ui: &mut egui::Ui, page: Page, name: &str| {
             if ui.selectable_label(page == self.page, name).clicked() {
                 *asked = Asked::Page(page);
             }
         };
         line(ui, Page::Board, &words.board);
+        line(ui, Page::Making, &words.making);
         line(ui, Page::Defaults, &words.defaults);
-        ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+        let name = |name: &str| match name.is_empty() {
+            true => words.unnamed.clone(),
+            false => name.to_string(),
+        };
+        let classes = ScrollArea::vertical().id_salt("classes");
+        classes.max_height(150.0).show(ui, |ui| {
             for (number, class) in self.rules.classes.iter().enumerate() {
-                let name = match class.name.is_empty() {
-                    true => &words.unnamed,
-                    false => &class.name,
-                };
-                line(ui, Page::Class(number), name);
+                line(ui, Page::Class(number), &name(&class.name));
             }
         });
         if ui.button(&words.add).clicked() {
             *asked = Asked::New;
         }
+        ui.separator();
+        ui.label(&texts.rules.title);
+        let mut line = |ui: &mut egui::Ui, page: Page, name: &str| {
+            if ui.selectable_label(page == self.page, name).clicked() {
+                *asked = Asked::Page(page);
+            }
+        };
+        let custom = ScrollArea::vertical().id_salt("custom");
+        custom.max_height(150.0).show(ui, |ui| {
+            for (number, rule) in self.rules.custom.iter().enumerate() {
+                let typed = self
+                    .form
+                    .as_ref()
+                    .filter(|_| self.page == Page::Rule(number));
+                let typed = typed.map_or(&*rule.name, RuleForm::name);
+                line(ui, Page::Rule(number), &name(typed));
+            }
+        });
+        if ui.button(&texts.rules.add).clicked() {
+            *asked = Asked::NewRule;
+        }
     }
 
     /// What is on the present page.
     fn values(&mut self, ui: &mut egui::Ui, texts: &Texts, asked: &mut Asked) {
+        if let Page::Rule(number) = self.page {
+            return self.rule(ui, texts, number, asked);
+        }
         let words = &texts.setup;
         let (layers, rules, page) = (self.layers, &self.rules, self.page);
         let rows = self.rows.get_or_insert_with(|| {
@@ -188,6 +252,17 @@ impl Setup {
                         rows.length(title, *limit);
                     }
                 }
+                Page::Making => {
+                    let making = &rules.making;
+                    rows.length(&words.thickness, making.thickness);
+                    rows.length(&words.paste, making.paste);
+                    rows.flag(&words.open_vias, making.open_vias);
+                    let teardrops = &making.teardrops;
+                    rows.flag(&words.drops_at_pads, teardrops.pads);
+                    rows.flag(&words.drops_at_vias, teardrops.vias);
+                    rows.text(&words.drop_length, teardrops.length.to_string());
+                    rows.text(&words.drop_width, teardrops.width.to_string());
+                }
                 Page::Defaults => put_sizes(&mut rows, &rules.defaults, words),
                 Page::Class(number) => {
                     let class = &rules.classes[number];
@@ -195,6 +270,7 @@ impl Setup {
                     rows.lines(&words.nets, class.nets.join("\n"), &words.nets_hint);
                     put_sizes(&mut rows, &class.sizes, words);
                 }
+                Page::Rule(_) => {}
             }
             rows
         });
@@ -212,8 +288,42 @@ impl Setup {
         }
     }
 
+    /// The page of a rule for some of the copper.
+    fn rule(&mut self, ui: &mut egui::Ui, texts: &Texts, number: usize, asked: &mut Asked) {
+        let words = &texts.rules;
+        ui.horizontal(|ui| {
+            let last = self.rules.custom.len() - 1;
+            let up = ui.add_enabled(number > 0, Button::new(&words.up));
+            if up.clicked() {
+                *asked = Asked::MoveRule(number, number - 1);
+            }
+            let down = ui.add_enabled(number < last, Button::new(&words.down));
+            if down.clicked() {
+                *asked = Asked::MoveRule(number, number + 1);
+            }
+            if ui.button(&words.remove).clicked() {
+                *asked = Asked::RemoveRule(number);
+            }
+        });
+        ui.weak(&words.first);
+        ui.separator();
+        let rule = &self.rules.custom[number];
+        let form = self.form.get_or_insert_with(|| RuleForm::new(rule));
+        let board = Board {
+            layers: self.layers,
+            ..Board::default()
+        };
+        let layers: Vec<Layer> = board.copper().collect();
+        if form.show(ui, texts, &layers) {
+            self.error = None;
+        }
+    }
+
     /// Takes over what was typed on the present page.
     fn take(&mut self, texts: &Texts, board: &Board) -> Result<(), String> {
+        if let (Page::Rule(number), Some(form)) = (self.page, &self.form) {
+            self.rules.custom[number] = form.read(texts)?;
+        }
         let Some(rows) = &self.rows else {
             return Ok(());
         };
@@ -226,6 +336,29 @@ impl Setup {
                     *limit = form.gap()?;
                 }
                 self.rules.limits = limits;
+            }
+            Page::Making => {
+                self.rules.making = Making {
+                    thickness: form.size()?,
+                    paste: form.gap()?,
+                    open_vias: form.flag(),
+                    teardrops: Teardrops {
+                        pads: form.flag(),
+                        vias: form.flag(),
+                        length: read_percent(
+                            &mut form,
+                            texts,
+                            &texts.setup.drop_length,
+                            Teardrops::LENGTHS,
+                        )?,
+                        width: read_percent(
+                            &mut form,
+                            texts,
+                            &texts.setup.drop_width,
+                            Teardrops::WIDTHS,
+                        )?,
+                    },
+                };
             }
             Page::Defaults => self.rules.defaults = read_sizes(&mut form, texts)?,
             Page::Class(number) => {
@@ -240,6 +373,7 @@ impl Setup {
                     sizes: read_sizes(&mut form, texts)?,
                 };
             }
+            Page::Rule(_) => {}
         }
         Ok(())
     }
@@ -272,6 +406,13 @@ fn put_sizes(rows: &mut Rows, sizes: &Sizes, words: &SetupTexts) {
     rows.length(&words.width, sizes.width);
     rows.length(&words.via, sizes.via);
     rows.length(&words.drill, sizes.drill);
+    for (title, size) in [
+        (&words.pair_width, sizes.pair_width),
+        (&words.pair_gap, sizes.pair_gap),
+    ] {
+        let size = size.map(format_mm).unwrap_or_default();
+        rows.hinted(title, size, &words.as_others);
+    }
 }
 
 fn read_sizes(form: &mut Reader, texts: &Texts) -> Result<Sizes, String> {
@@ -280,11 +421,32 @@ fn read_sizes(form: &mut Reader, texts: &Texts) -> Result<Sizes, String> {
         width: form.size()?,
         via: form.size()?,
         drill: form.size()?,
+        pair_width: form.size_if_given()?,
+        pair_gap: form.size_if_given()?,
     };
     match sizes.drill < sizes.via {
         true => Ok(sizes),
         false => Err(texts.board.wide_hole.clone()),
     }
+}
+
+/// Reads a whole number of percent, which has to be one of those that there can
+/// be.
+fn read_percent(
+    form: &mut Reader,
+    texts: &Texts,
+    title: &str,
+    known: RangeInclusive<u32>,
+) -> Result<u32, String> {
+    let percent = form.text().trim_end_matches('%').trim().parse().ok();
+    percent
+        .filter(|percent| known.contains(percent))
+        .ok_or_else(|| {
+            let message = texts.setup.no_percent.replace("{title}", title);
+            message
+                .replace("{least}", &known.start().to_string())
+                .replace("{most}", &known.end().to_string())
+        })
 }
 
 /// How many layers there are to be, which are enough for what is there.

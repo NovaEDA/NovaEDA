@@ -3,29 +3,41 @@
 use std::collections::BTreeSet;
 
 use eframe::egui::{self, Color32, Rect, Stroke};
-use nova_core::{Pen, Point};
+use nova_core::{Pen, Point, snap};
 use nova_schematic::{FINE_GRID, GRID, SymbolEditor, SymbolTool};
 
-use crate::app::{NovaApp, Page};
+use crate::app::{Action, NovaApp, Page};
 use crate::canvas::{
-    Drawn, Gesture, SELECTED, color_of, follow_pointer, paint_area, paint_grid, paint_item,
-    shift_of, surface,
+    Drawn, Gesture, SELECTED, follow_pointer, paint_area, paint_grid, paint_item, shift_of, surface,
 };
+use crate::panels::menu_point;
 
 use super::SymbolPage;
 
 impl NovaApp {
     /// Draws the symbol and lets the pointer act on it.
-    pub(crate) fn symbol_canvas(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn symbol_canvas(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let Some(Page::Symbol(SymbolPage { editor, view, .. })) = &mut self.page else {
             return;
         };
         let response = surface(ui, &self.texts.symbol.canvas, view, || editor.bounds());
         self.cursor = response.hover_pos().map(|position| view.to_sheet(position));
+        if let Some(ruler) = &mut self.ruler {
+            let spot = |at| snap(at, FINE_GRID);
+            let cursor = ruler.follow(ui, &response, view, spot);
+            let view = *view;
+            self.cursor = None;
+            self.paint_symbol(ui, response.rect);
+            self.paint_ruler(ui, &response, &view, cursor);
+            self.cursor = cursor;
+            return;
+        }
+        let menu_at = menu_point(&response, view, editor);
         if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.gesture) {
             self.message = error;
         }
         self.paint_symbol(ui, response.rect);
+        self.context_menu(&response, menu_at, actions);
     }
 
     fn paint_symbol(&self, ui: &egui::Ui, rect: Rect) {
@@ -33,9 +45,10 @@ impl NovaApp {
             return;
         };
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, Color32::WHITE);
-        paint_grid(&painter, view, FINE_GRID, Color32::from_gray(0xe4));
-        paint_grid(&painter, view, GRID, Color32::from_gray(0xb4));
+        let colors = &self.settings.colors;
+        painter.rect_filled(rect, 0.0, colors.sheet());
+        paint_grid(&painter, view, FINE_GRID, colors.dot(0x1b));
+        paint_grid(&painter, view, GRID, colors.dot(0x4b));
         // The origin, about which a placed symbol turns.
         let origin = view.to_screen(Point::default());
         let stroke = Stroke::new(1.0, Color32::from_rgb(0x9c, 0xb8, 0xd8));
@@ -48,19 +61,19 @@ impl NovaApp {
             for item in &drawing.items {
                 let (by, color) = match selected {
                     true => (shift, SELECTED),
-                    false => (Point::default(), color_of(item, 255)),
+                    false => (Point::default(), colors.item(item, 255)),
                 };
                 paint_item(&painter, view, item, by, color, selected);
             }
         }
         // Not a part of the symbol, so they are pale.
         for item in &editor.titles().items {
-            let color = color_of(item, 90);
+            let color = colors.item(item, 90);
             paint_item(&painter, view, item, Point::default(), color, false);
         }
         if let Some(cursor) = self.cursor {
             for item in editor.preview(cursor) {
-                let color = color_of(&item, 140);
+                let color = colors.item(&item, 140);
                 paint_item(&painter, view, &item, Point::default(), color, false);
             }
         }

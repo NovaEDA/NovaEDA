@@ -1,7 +1,8 @@
-//! A drawing as a one-page PDF document, for printing.
+//! Drawings as a PDF document, for printing.
 //!
-//! The page is A4 landscape. The drawing keeps its true size if it fits, and
-//! is shrunk to fit otherwise. Text is in Helvetica, which every reader has
+//! Each is on a page of its own, which is A4 landscape. A drawing keeps its
+//! true size if it fits, and is shrunk to fit otherwise. If there are several,
+//! each page has its title, which a reader also lists. Text is in Helvetica, which every reader has
 //! built in; letters it lacks, such as Korean ones, become `?`.
 
 use std::fmt::Write;
@@ -14,44 +15,127 @@ use crate::{Anchor, Drawing, Figure};
 const PAGE: (f64, f64) = (297.0, 210.0);
 const MARGIN: f64 = 10.0;
 
+/// The width of lines that say none.
+const LINE: i64 = 150_000;
+
 /// PDF lengths are 72ths of an inch.
 const POINTS_PER_MM: f64 = 72.0 / 25.4;
 
-/// Writes the drawing as a PDF document. It holds ASCII only.
+/// How many bytes the pages of a document have at most, about.
+const MOST_BYTES: usize = 200_000_000;
+
+/// The drawings are more than a document holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the sheets are too large for one document")]
+pub struct TooLarge;
+
+/// Writes drawings, each with a title, as a PDF document. It holds ASCII only.
+/// Each drawing is asked for when the one before it is written.
+///
+/// # Errors
+///
+/// Returns [`TooLarge`] if there would be more than about 200 MB. A few small
+/// sheets that are used very often can be as much.
 ///
 /// # Examples
 ///
 /// ```
 /// use nova_schematic::{Drawing, to_pdf};
 ///
-/// assert!(to_pdf(&Drawing::default()).starts_with("%PDF-1.4"));
+/// let pdf = to_pdf([("Main", Drawing::default())]).unwrap();
+/// assert!(pdf.starts_with("%PDF-1.4"));
 /// ```
-pub fn to_pdf(drawing: &Drawing) -> String {
-    let content = content(drawing);
+pub fn to_pdf<T: AsRef<str>>(
+    drawings: impl IntoIterator<Item = (T, Drawing)>,
+) -> Result<String, TooLarge> {
+    let mut titles = Vec::new();
+    let mut contents: Vec<String> = Vec::new();
+    let mut bytes = 0;
+    for (title, drawing) in drawings {
+        let content = content(&drawing);
+        bytes += content.len();
+        if bytes > MOST_BYTES {
+            return Err(TooLarge);
+        }
+        contents.push(content);
+        titles.push(title);
+    }
+    Ok(document(&titles, contents))
+}
+
+/// The document with these pages.
+fn document<T: AsRef<str>>(titles: &[T], contents: Vec<String>) -> String {
     let (width, height) = (PAGE.0 * POINTS_PER_MM, PAGE.1 * POINTS_PER_MM);
-    let objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-        format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width:.2} {height:.2}] \
-             /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>"
-        ),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
-            .to_string(),
-        format!(
-            "<< /Length {} >>\nstream\n{content}endstream",
-            content.len()
-        ),
-    ];
+    let has_titles = titles.len() > 1;
+    // The first objects are for all pages. Then there are two for each page,
+    // and at last the list of the titles.
+    let page_number = |index: usize| 4 + 2 * index;
+    let titles_number = page_number(titles.len());
+    let outlines = match has_titles {
+        true => format!(" /Outlines {titles_number} 0 R /PageMode /UseOutlines"),
+        false => String::new(),
+    };
+    let pages: Vec<String> = (0..titles.len())
+        .map(|index| format!("{} 0 R", page_number(index)))
+        .collect();
 
     let mut pdf = "%PDF-1.4\n".to_string();
     let mut offsets = Vec::new();
-    for (index, object) in objects.iter().enumerate() {
+    let mut write = |object: &str| {
         offsets.push(pdf.len());
-        let _ = writeln!(pdf, "{} 0 obj\n{object}\nendobj", index + 1);
+        let _ = writeln!(pdf, "{} 0 obj\n{object}\nendobj", offsets.len());
+    };
+    write(&format!("<< /Type /Catalog /Pages 2 0 R{outlines} >>"));
+    write(&format!(
+        "<< /Type /Pages /Kids [{}] /Count {} >>",
+        pages.join(" "),
+        pages.len()
+    ));
+    write("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+    for (index, (title, mut content)) in titles.iter().zip(contents).enumerate() {
+        if has_titles {
+            write_title(&mut content, title.as_ref());
+        }
+        write(&format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width:.2} {height:.2}] \
+             /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
+            page_number(index) + 1
+        ));
+        write(&format!(
+            "<< /Length {} >>\nstream\n{content}endstream",
+            content.len()
+        ));
     }
+    if has_titles {
+        let title_number = |index: usize| titles_number + 1 + index;
+        let last = titles.len() - 1;
+        write(&format!(
+            "<< /Type /Outlines /First {} 0 R /Last {} 0 R /Count {} >>",
+            title_number(0),
+            title_number(last),
+            titles.len()
+        ));
+        for (index, title) in titles.iter().enumerate() {
+            let mut links = String::new();
+            if index > 0 {
+                let _ = write!(links, " /Prev {} 0 R", title_number(index - 1));
+            }
+            if index < last {
+                let _ = write!(links, " /Next {} 0 R", title_number(index + 1));
+            }
+            // Titles can have every letter.
+            let units = title.as_ref().encode_utf16();
+            let title: String = units.map(|unit| format!("{unit:04X}")).collect();
+            write(&format!(
+                "<< /Title <FEFF{title}> /Parent {titles_number} 0 R{links} \
+                 /Dest [{} 0 R /Fit] >>",
+                page_number(index)
+            ));
+        }
+    }
+
     let start = pdf.len();
-    let count = objects.len() + 1;
+    let count = offsets.len() + 1;
     let _ = writeln!(pdf, "xref\n0 {count}\n0000000000 65535 f ");
     for offset in offsets {
         let _ = writeln!(pdf, "{offset:010} 00000 n ");
@@ -80,8 +164,8 @@ fn content(drawing: &Drawing) -> String {
     };
     let length = |length: i64| length as f64 / 1e6 * scale * POINTS_PER_MM;
 
-    let mut content = format!("{:.3} w 1 J\n", length(150_000));
-    let mut last_color = None;
+    let mut content = format!("{:.3} w 1 J\n", length(LINE));
+    let (mut last_color, mut last_width) = (None, LINE);
     for item in &drawing.items {
         let color = item.layer.color();
         if last_color != Some(color) {
@@ -91,6 +175,11 @@ fn content(drawing: &Drawing) -> String {
                 content,
                 "{red:.3} {green:.3} {blue:.3} RG {red:.3} {green:.3} {blue:.3} rg"
             );
+        }
+        let width = if item.width == 0 { LINE } else { item.width };
+        if width != last_width {
+            last_width = width;
+            let _ = writeln!(content, "{:.3} w", length(width));
         }
         match &item.figure {
             Figure::Line { from, to } => {
@@ -162,6 +251,20 @@ fn content(drawing: &Drawing) -> String {
         }
     }
     content
+}
+
+/// The title of a page, at its bottom right.
+fn write_title(content: &mut String, title: &str) {
+    const SIZE: f64 = 9.0;
+    let title = readable(title);
+    let wide = text_width(&title, 1000) as f64 / 1000.0 * SIZE;
+    let x = (PAGE.0 - MARGIN) * POINTS_PER_MM - wide;
+    let y = MARGIN / 2.0 * POINTS_PER_MM;
+    let text = encode(&title);
+    let _ = writeln!(
+        content,
+        "0 0 0 rg BT /F1 {SIZE} Tf {x:.2} {y:.2} Td ({text}) Tj ET"
+    );
 }
 
 /// Four curves that look like a circle.

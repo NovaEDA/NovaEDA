@@ -1,5 +1,9 @@
 //! What the copper and the holes of a board have to keep to.
 
+use std::ops::RangeInclusive;
+
+use super::CustomRule;
+
 /// The rules of a board. Everything is in nanometers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rules {
@@ -7,8 +11,13 @@ pub struct Rules {
     pub defaults: Sizes,
     /// Nets that are drawn otherwise. The first class that has a net counts.
     pub classes: Vec<NetClass>,
+    /// What counts instead for some of the copper and the holes. The first one
+    /// that says something about a quantity counts.
+    pub custom: Vec<CustomRule>,
     /// What nothing may go below, whatever a class says.
     pub limits: Limits,
+    /// How the board is made.
+    pub making: Making,
 }
 
 /// How the copper of a net is drawn.
@@ -22,6 +31,12 @@ pub struct Sizes {
     pub via: i64,
     /// The diameter of the holes in its vias.
     pub drill: i64,
+    /// The width of its tracks where two nets carry a signal together, if that
+    /// is another one.
+    pub pair_width: Option<i64>,
+    /// How far the tracks of two such nets are apart, if it is not as far as
+    /// from others.
+    pub pair_gap: Option<i64>,
 }
 
 impl Default for Sizes {
@@ -31,7 +46,21 @@ impl Default for Sizes {
             width: 250_000,
             via: 600_000,
             drill: 300_000,
+            pair_width: None,
+            pair_gap: None,
         }
+    }
+}
+
+impl Sizes {
+    /// The width of the tracks of two nets that carry a signal together.
+    pub fn width_in_pair(&self) -> i64 {
+        self.pair_width.unwrap_or(self.width)
+    }
+
+    /// How far such tracks are apart.
+    pub fn gap_in_pair(&self) -> i64 {
+        self.pair_gap.unwrap_or(self.clearance)
     }
 }
 
@@ -86,10 +115,68 @@ impl Default for Limits {
     }
 }
 
+/// How a board is made, apart from what is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Making {
+    /// From the front to the back, more than zero.
+    pub thickness: i64,
+    /// How much further inside than the edge of a land the solder paste ends.
+    pub paste: i64,
+    /// Whether vias are left out of the solder mask, which else covers them.
+    pub open_vias: bool,
+    /// Where tracks get wider.
+    pub teardrops: Teardrops,
+}
+
+/// Copper that makes tracks wider where they come out of a land or a via, so
+/// that they hold better. It is made where there is room for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Teardrops {
+    /// Whether lands have it.
+    pub pads: bool,
+    /// Whether vias have it.
+    pub vias: bool,
+    /// How far it goes out, in percent of how wide the land or the via is
+    /// where it is narrow.
+    pub length: u32,
+    /// How wide it is there, in percent of the same.
+    pub width: u32,
+}
+
+impl Teardrops {
+    /// The lengths there can be.
+    pub const LENGTHS: RangeInclusive<u32> = 1..=400;
+
+    /// The widths there can be.
+    pub const WIDTHS: RangeInclusive<u32> = 1..=100;
+}
+
+impl Default for Teardrops {
+    fn default() -> Self {
+        Teardrops {
+            pads: false,
+            vias: false,
+            length: 50,
+            width: 90,
+        }
+    }
+}
+
+impl Default for Making {
+    fn default() -> Self {
+        Making {
+            thickness: 1_600_000,
+            paste: 0,
+            open_vias: false,
+            teardrops: Teardrops::default(),
+        }
+    }
+}
+
 impl Rules {
     /// The class that has a net of this name, if one has.
     pub fn class_of(&self, net: &str) -> Option<&NetClass> {
-        (self.classes.iter()).find(|class| class.nets.iter().any(|name| is_match(name, net)))
+        (self.classes.iter()).find(|class| class.nets.iter().any(|name| is_name_like(name, net)))
     }
 
     /// How the copper of a net is drawn.
@@ -100,7 +187,14 @@ impl Rules {
 
 /// Whether a name is like the pattern, in which `*` stands for any letters and
 /// `?` for one.
-fn is_match(pattern: &str, name: &str) -> bool {
+///
+/// # Examples
+///
+/// ```
+/// assert!(nova_core::is_name_like("GND*", "GNDA"));
+/// assert!(!nova_core::is_name_like("GND?", "GND"));
+/// ```
+pub fn is_name_like(pattern: &str, name: &str) -> bool {
     let (mut pattern, mut name) = (pattern.chars(), name.chars());
     // Where to go on if what follows the last `*` is not like the name.
     let mut last_star = None;
@@ -151,11 +245,11 @@ mod tests {
             ("*a*b", "xaxbxa", false),
             ("**x", "x", true),
         ] {
-            assert_eq!(is_match(pattern, name), expected, "{pattern} {name}");
+            assert_eq!(is_name_like(pattern, name), expected, "{pattern} {name}");
         }
         // Many stars do not make it slow.
         let stars = "*a".repeat(200) + "b";
-        assert!(!is_match(&stars, &"a".repeat(2_000)));
+        assert!(!is_name_like(&stars, &"a".repeat(2_000)));
     }
 
     #[test]

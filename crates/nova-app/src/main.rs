@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use eframe::egui;
 use nova_app::{NovaApp, config_folder};
+use nova_parser::parser::shelf::standard_folder;
 
 fn main() -> eframe::Result {
     let path = std::env::args_os().nth(1).map(PathBuf::from);
@@ -26,6 +27,9 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |_| {
             let mut app = NovaApp::new(config_folder());
+            if let Some(folder) = standard_folder() {
+                app.use_library(folder);
+            }
             if let Some(path) = path {
                 app.open(&path);
             }

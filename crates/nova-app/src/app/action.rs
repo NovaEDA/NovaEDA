@@ -3,15 +3,17 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use eframe::egui::{self, Event, Key, KeyboardShortcut, Modifiers, Popup, ViewportCommand};
-use nova_core::{Id, LabelKind, Layer, Point};
-use nova_layout::{DrawnAs, Film, FootprintTool, PieceId};
-use nova_schematic::{Editor, SymbolTool, Tool};
+use eframe::egui::{self, Event, Popup, ViewportCommand};
+use nova_core::{Alike, Arrangement, Id, LabelKind, Layer, Measure, PenKind, Point};
+use nova_layout::{DrawnAs, Film, FootprintTool, PieceId, RouteMode, Twin};
+use nova_schematic::{Editor, PinStep, SymbolTool, Tool};
 
 use super::{Dialog, Export, NovaApp};
-use crate::board::ToolKind;
+use crate::board::{ToolKind, Typed};
 use crate::canvas::Gesture;
-use crate::chooser::Chooser;
+use crate::chooser::{Chooser, Purpose};
+use crate::keys::Place;
+use crate::panels::Part;
 
 /// Something the user asked for, by a menu, a button or a key.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,7 +26,23 @@ pub(crate) enum Action {
     Save,
     CloseProject,
     Quit,
+    /// Asks how the program is to look and behave.
+    Settings,
+    /// Shows which keys do what.
+    ListKeys,
     Export(Export),
+    /// Asks which files to make for the factory.
+    Fabricate,
+    /// Looks at Gerber files.
+    OpenPlots,
+    /// Looks at the Gerber files of a folder.
+    OpenPlotFolder,
+    /// Shows or hides one of the files that are looked at.
+    ShowPlot(usize, bool),
+    /// Shows or hides all of them.
+    ShowPlots(bool),
+    /// Shows only this one, or all if it is so already.
+    ShowOnlyPlot(usize),
     Undo,
     Redo,
     Cut,
@@ -33,12 +51,48 @@ pub(crate) enum Action {
     Duplicate,
     Delete,
     SelectAll,
+    /// Selects everything that is like what is selected.
+    SelectAlike(Alike),
+    /// Looks for parts and nets by what is written on them.
+    Find,
     Rotate,
     Flip,
+    /// Lines up what is selected, or spreads it evenly.
+    Arrange(Arrangement),
+    /// Locks the selected parts of the board, or lets them go.
+    Lock,
+    /// Takes the ruler in hand, or puts it away.
+    Measure,
     Cancel,
     Tool(Tool),
     ChooseSymbol,
     Annotate,
+    /// Shows a sheet of the schematic.
+    ShowSheet(Id),
+    /// Shows the sheet after the shown one, or the one before it.
+    SheetBeside(bool),
+    /// Asks what a new sheet is called.
+    NewSheet,
+    RenameSheet(Id),
+    /// Moves a sheet to a place in the list.
+    MoveSheet(Id, usize),
+    DeleteSheet(Id),
+    /// Moves what is selected to another sheet.
+    MoveToSheet(Id),
+    /// Asks which sheet a new block is to show.
+    NewBlock,
+    /// Shows the sheet of the selected block.
+    GoIn,
+    /// Shows the sheet that the block of the shown one is on.
+    GoOut,
+    /// Gives the selected blocks a pin for each port of their sheets.
+    UpdatePins,
+    /// Moves a pin of a block, counted from 0.
+    MovePin(Id, usize, PinStep),
+    /// Draws wires out of a bus, beginning with the net of this name.
+    TakeOut(Id, String),
+    /// Lays out other blocks as the one of the selected part.
+    CopyLayout(Vec<Twin>),
     Check,
     ZoomIn,
     ZoomOut,
@@ -49,12 +103,18 @@ pub(crate) enum Action {
     Highlight,
     /// Selects and shows what a finding is about.
     Show(Vec<Id>),
+    /// Shows everything about a symbol.
+    Details(Id),
     /// Opens a link of a library symbol: the symbol and the target.
     OpenLink(String, String),
     NewSymbol,
     /// Opens a library symbol to draw it.
     EditSymbol(String),
     NewFootprint,
+    /// Asks for the numbers a new footprint is made from.
+    GenerateFootprint,
+    /// Opens a footprint to draw it.
+    EditFootprint(String),
     /// Asks which footprint of a library to draw.
     ChooseFootprint,
     /// Saves what is drawn in the place of the sheet under another name.
@@ -73,6 +133,8 @@ pub(crate) enum Action {
     SetGrid(i64),
     /// Goes to the board, or back to the sheet.
     ToggleBoard,
+    /// Shows the sheet and the board side by side, or one at a time.
+    ToggleSplit,
     /// Asks whether to bring the board up to date with the schematic.
     UpdateBoard,
     /// Asks for the layers and the rules of the board.
@@ -81,10 +143,20 @@ pub(crate) enum Action {
     WorkOn(Layer),
     /// Takes a tool for laying out the board in hand.
     BoardTool(ToolKind),
+    /// Takes a pen for texts and figures of the sheet in hand.
+    Draw(PenKind),
     /// Draws something else on the board.
     DrawAs(DrawnAs),
+    /// Writes such sizes on the board, printed or not.
+    MeasureAs(Measure, bool),
+    /// Bends tracks in another way to make nets longer.
+    BendAs(Typed),
+    /// Lists how long the nets of the board are, or stops that.
+    ListLengths,
     /// Makes new tracks this wide, or as the rules say.
     SetWidth(Option<i64>),
+    /// Chooses what tracks do where something is in their way.
+    SetMode(RouteMode),
     /// Lets a track bend at the other end of its way.
     Bend,
     /// Ends a track where it is.
@@ -101,6 +173,14 @@ pub(crate) enum Action {
     EditPins,
     /// Asks which footprint the symbol, or every selected part, has.
     PickFootprint,
+    /// Asks which symbol of a library every selected part is shown by.
+    PickSymbol,
+    /// Says whether the selected parts are put on the board.
+    SetFitted(bool),
+    /// Shows the design as it is built in a variant, or as it is.
+    SetVariant(Option<String>),
+    /// Asks which variants there are.
+    ListVariants,
 }
 
 impl NovaApp {
@@ -115,7 +195,7 @@ impl NovaApp {
                 | Action::CloseProject
                 | Action::Quit
         );
-        if discards || action == Action::ClosePage {
+        if discards || (action == Action::ClosePage && self.plots.is_none()) {
             self.commit_fields();
             if !self.commit_page() {
                 return;
@@ -129,7 +209,18 @@ impl NovaApp {
     }
 
     pub(crate) fn perform(&mut self, action: Action, ctx: &egui::Context) {
-        if self.perform_on_page(&action) || self.perform_on_board(&action) {
+        let is_covered = self.page.is_some() || self.plots.is_some();
+        if action == Action::Cancel && !is_covered && self.finder.take().is_some() {
+            return;
+        }
+        if self.perform_on_ruler(&action)
+            || self.perform_on_plots(&action)
+            || self.perform_on_page(&action)
+            || self.perform_on_sheets(&action)
+            || self.perform_on_blocks(&action)
+            || self.perform_on_variants(&action)
+            || self.perform_on_board(&action)
+        {
             return;
         }
         let texts = Rc::clone(&self.texts);
@@ -172,15 +263,18 @@ impl NovaApp {
                 self.save();
             }
             Action::CloseProject => {
-                self.leave_page();
-                self.board = None;
-                self.document = None;
+                self.close_document();
                 self.message.clear();
             }
             Action::Quit => {
                 self.quitting = true;
+                if let Some(document) = &mut self.document {
+                    document.let_go();
+                }
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
+            Action::Settings => self.ask_for_settings(Part::General),
+            Action::ListKeys => self.ask_for_settings(Part::Keys),
             Action::Export(kind) => {
                 let Some(document) = &self.document else {
                     return;
@@ -194,6 +288,19 @@ impl NovaApp {
                     self.export(kind, &file);
                 }
             }
+            Action::Fabricate => self.ask_to_fabricate(),
+            Action::OpenPlots => {
+                let dialog = rfd::FileDialog::new().set_title(&texts.plots.title);
+                if let Some(files) = dialog.pick_files() {
+                    self.open_plots(&files);
+                }
+            }
+            Action::OpenPlotFolder => {
+                let dialog = rfd::FileDialog::new().set_title(&texts.plots.title);
+                if let Some(folder) = dialog.pick_folder() {
+                    self.open_plots(&[folder]);
+                }
+            }
             Action::Undo => {
                 self.commit_fields();
                 if let Some(editor) = self.editor_mut() {
@@ -205,6 +312,7 @@ impl NovaApp {
                     editor.redo();
                 }
             }
+            Action::Find => self.ask_to_find(),
             Action::GoTo(position) => self.edit(|editor| editor.go_to(position)),
             Action::Copy => self.copy(ctx),
             Action::Cut => {
@@ -220,11 +328,18 @@ impl NovaApp {
             Action::Delete => self.edit(Editor::delete_selection),
             Action::Rotate => self.edit(Editor::rotate),
             Action::Flip => self.edit(Editor::flip),
+            Action::Arrange(how) => self.edit(|editor| editor.arrange_selection(how)),
             Action::SelectAll => {
                 if let Some(editor) = self.editor_mut() {
                     editor.select_all();
                 }
             }
+            Action::SelectAlike(how) => {
+                if let Some(editor) = self.editor_mut() {
+                    editor.select_alike(how);
+                }
+            }
+            Action::Details(id) => self.show_details(id),
             Action::Cancel => {
                 // What is being dragged is put back first.
                 if std::mem::take(&mut self.gesture) == Gesture::None
@@ -239,7 +354,9 @@ impl NovaApp {
                         let name = match kind {
                             LabelKind::Power => "VCC".to_string(),
                             LabelKind::Ground => "GND".to_string(),
-                            LabelKind::Signal => self.label_name.clone(),
+                            LabelKind::Signal | LabelKind::Global | LabelKind::Port => {
+                                self.label_name.clone()
+                            }
                         };
                         self.focus_label = name.is_empty();
                         Tool::Label { name, kind }
@@ -250,10 +367,15 @@ impl NovaApp {
                     editor.set_tool(tool);
                 }
             }
+            Action::Draw(kind) => {
+                if let Some(editor) = self.editor_mut() {
+                    editor.set_tool(editor.pen_tool(kind));
+                }
+            }
             Action::ChooseSymbol => {
                 self.commit_fields();
-                let chooser =
-                    Chooser::of_symbols(Rc::clone(&self.catalog), self.last_symbol.clone());
+                let catalog = self.symbol_catalog();
+                let chooser = Chooser::new(catalog, Purpose::Place, self.last_symbol.clone());
                 self.dialog = Some(Dialog::Choose(chooser));
             }
             Action::Annotate => self.edit(|editor| editor.annotate(false)),
@@ -279,7 +401,11 @@ impl NovaApp {
                 let Some(editor) = self.editor_mut() else {
                     return;
                 };
-                editor.select(ids);
+                editor.show(ids);
+                self.follow_sheet();
+                let Some(editor) = self.editor() else {
+                    return;
+                };
                 let selected: Vec<Id> = editor.selection().iter().copied().collect();
                 let middle = selected
                     .first()
@@ -299,10 +425,14 @@ impl NovaApp {
             Action::NewSymbol => self.ask_for_new_symbol(),
             Action::EditSymbol(lib) => self.edit_symbol(&lib),
             Action::NewFootprint => self.ask_for_new_footprint(),
+            Action::GenerateFootprint => self.ask_to_make_footprint(),
+            Action::EditFootprint(name) => self.edit_footprint(&name),
             Action::ChooseFootprint => self.choose_footprint(),
             Action::PickFootprint => self.pick_footprint(),
             // About a symbol, a footprint or the board, which is not open.
             Action::SaveAs
+            | Action::Lock
+            | Action::Measure
             | Action::ClosePage
             | Action::SymbolTool(_)
             | Action::SelectShape(_)
@@ -310,18 +440,44 @@ impl NovaApp {
             | Action::SelectPiece(_)
             | Action::SetGrid(_)
             | Action::ToggleBoard
+            | Action::ToggleSplit
             | Action::UpdateBoard
             | Action::SetUpBoard
             | Action::WorkOn(_)
             | Action::BoardTool(_)
             | Action::DrawAs(_)
+            | Action::MeasureAs(..)
+            | Action::BendAs(_)
+            | Action::ListLengths
+            | Action::ShowSheet(_)
+            | Action::SheetBeside(_)
+            | Action::NewSheet
+            | Action::RenameSheet(_)
+            | Action::MoveSheet(..)
+            | Action::DeleteSheet(_)
+            | Action::MoveToSheet(_)
+            | Action::NewBlock
+            | Action::GoIn
+            | Action::GoOut
+            | Action::UpdatePins
+            | Action::MovePin(..)
+            | Action::TakeOut(..)
+            | Action::CopyLayout(_)
+            | Action::PickSymbol
+            | Action::SetFitted(_)
+            | Action::SetVariant(_)
+            | Action::ListVariants
             | Action::SetWidth(_)
+            | Action::SetMode(_)
             | Action::Bend
             | Action::Finish
             | Action::ShowFilm(..)
             | Action::ShowFault(_)
             | Action::EditPins
-            | Action::Repeat => {}
+            | Action::Repeat
+            | Action::ShowPlot(..)
+            | Action::ShowPlots(_)
+            | Action::ShowOnlyPlot(_) => {}
         }
     }
 
@@ -343,79 +499,8 @@ impl NovaApp {
         if self.dialog.is_some() || Popup::is_any_open(ctx) {
             return;
         }
-        const COMMAND: Modifiers = Modifiers::COMMAND;
-        const SHIFT_COMMAND: Modifiers = Modifiers {
-            shift: true,
-            ..Modifiers::COMMAND
-        };
-        // Those with Shift come first, as a key without it matches them too.
-        let files = [
-            (SHIFT_COMMAND, Key::Z, Action::Redo),
-            (COMMAND, Key::N, Action::New),
-            (COMMAND, Key::O, Action::Open),
-            (COMMAND, Key::S, Action::Save),
-            (COMMAND, Key::Q, Action::Quit),
-        ];
-        let mut actions = Vec::new();
-        let mut take = |ctx: &egui::Context, keys: &[(Modifiers, Key, Action)]| {
-            for (modifiers, key, action) in keys {
-                let shortcut = KeyboardShortcut::new(*modifiers, *key);
-                if ctx.input_mut(|input| input.consume_shortcut(&shortcut)) {
-                    actions.push(action.clone());
-                }
-            }
-        };
-        take(ctx, &files);
-        if self.document.is_some() && self.page.is_none() {
-            let keys = [
-                (COMMAND, Key::B, Action::ToggleBoard),
-                (Modifiers::NONE, Key::F8, Action::UpdateBoard),
-            ];
-            take(ctx, &keys);
-        }
-        let typing = ctx.text_edit_focused();
-        let none = Modifiers::NONE;
-        if !typing && self.document.is_some() {
-            take(
-                ctx,
-                &[
-                    (COMMAND, Key::Z, Action::Undo),
-                    (COMMAND, Key::Y, Action::Redo),
-                    (COMMAND, Key::A, Action::SelectAll),
-                    (COMMAND, Key::Plus, Action::ZoomIn),
-                    (COMMAND, Key::Equals, Action::ZoomIn),
-                    (COMMAND, Key::Minus, Action::ZoomOut),
-                    (none, Key::Escape, Action::Cancel),
-                    (none, Key::Delete, Action::Delete),
-                    (none, Key::Backspace, Action::Delete),
-                    (none, Key::Home, Action::ZoomToFit),
-                    (none, Key::R, Action::Rotate),
-                    (none, Key::F, Action::Flip),
-                ],
-            );
-        }
-        if !typing && self.page.is_some() {
-            take(ctx, &self.page_keys());
-        } else if !typing && self.board_page().is_some() {
-            take(ctx, &self.board_keys());
-        } else if !typing && self.document.is_some() {
-            let label = |kind| {
-                Action::Tool(Tool::Label {
-                    name: String::new(),
-                    kind,
-                })
-            };
-            take(
-                ctx,
-                &[
-                    (COMMAND, Key::D, Action::Duplicate),
-                    (none, Key::W, Action::Tool(Tool::Wire { from: None })),
-                    (none, Key::L, label(LabelKind::Signal)),
-                    (none, Key::Q, Action::Tool(Tool::NoConnect)),
-                    (none, Key::Backtick, Action::Highlight),
-                    (none, Key::P, Action::ChooseSymbol),
-                ],
-            );
+        let mut actions = self.asked_by_keys(ctx);
+        if self.place() == Some(Place::Sheet) && !ctx.text_edit_focused() {
             // The system gives these instead of the keys.
             ctx.input(|input| {
                 for event in &input.events {

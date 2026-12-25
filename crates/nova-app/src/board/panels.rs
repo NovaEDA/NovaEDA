@@ -8,17 +8,17 @@ use nova_layout::Film;
 
 use super::fields::{layer_name, rows_of, title};
 use crate::app::{Action, NovaApp};
-use crate::canvas::mark_color;
-use crate::panels::{action_button, choose_grid};
+use crate::language::BoardTexts;
+use crate::panels::choose_grid;
 
 impl NovaApp {
     pub(crate) fn board_panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        if let (Some(document), Some(page)) = (&self.document, &mut self.board) {
-            let editor = &document.editor;
-            page.editor.follow(editor.project(), editor.revision());
-        }
         egui::Panel::top("actions").show(ui, |ui| self.board_actions(ui, actions));
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
+        if self.is_split {
+            // The same room is left for both sides, whichever is worked on.
+            egui::Panel::bottom("sheets").show(ui, |ui| self.sheet_tabs(ui, actions));
+        }
         egui::Panel::left("tools")
             .default_size(104.0)
             .resizable(false)
@@ -29,15 +29,17 @@ impl NovaApp {
             .show(ui, |ui| {
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     self.board_values(ui);
+                    self.counting_rules(ui);
                     ui.separator();
                     self.fault_list(ui, actions);
+                    self.length_list(ui);
                     ui.heading(&self.texts.board.layers);
                     self.layer_list(ui, actions);
                     ui.separator();
                     self.history_list(ui, actions);
                 });
             });
-        egui::CentralPanel::no_frame().show(ui, |ui| self.board_canvas(ui));
+        egui::CentralPanel::no_frame().show(ui, |ui| self.drawings(ui, actions));
     }
 
     /// The values of what is selected.
@@ -81,36 +83,31 @@ impl NovaApp {
             ui.separator();
             self.undo_buttons(ui, actions);
             let update = &self.texts.update.ask;
-            action_button(ui, actions, update, "F8", Action::UpdateBoard);
+            self.action_button(ui, actions, update, Action::UpdateBoard);
             let set_up = &self.texts.setup.ask;
-            action_button(ui, actions, set_up, "", Action::SetUpBoard);
+            self.action_button(ui, actions, set_up, Action::SetUpBoard);
             ui.separator();
             let texts = &self.texts.actions;
-            for (name, key, action) in [
-                (&texts.rotate, "R", Action::Rotate),
-                (&texts.flip, "F", Action::Flip),
-                (&texts.check, "", Action::Check),
-                (&texts.fit, "Home", Action::ZoomToFit),
+            for (name, action) in [
+                (&texts.rotate, Action::Rotate),
+                (&texts.flip, Action::Flip),
+                (&texts.check, Action::Check),
+                (&texts.fit, Action::ZoomToFit),
             ] {
-                action_button(ui, actions, name, key, action);
+                self.action_button(ui, actions, name, action);
             }
             ui.separator();
             if let Some(grid) = choose_grid(ui, &self.texts.footprint.grid, editor.grid()) {
                 actions.push(Action::SetGrid(grid));
             }
             self.choose_width(ui, actions);
+            self.choose_variant(ui, actions);
         });
     }
 
     /// What goes from the sheet to the board and back.
     pub(crate) fn board_button(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        action_button(
-            ui,
-            actions,
-            self.other_side(),
-            "Ctrl+B",
-            Action::ToggleBoard,
-        );
+        self.action_button(ui, actions, self.other_side(), Action::ToggleBoard);
     }
 
     /// What going from the sheet to the board and back is called.
@@ -142,16 +139,8 @@ impl NovaApp {
         ]);
         for film in films {
             let name = match film {
-                Film::Copper(layer) => layer_name(layer, texts),
-                Film::Drill => texts.drill.clone(),
-                Film::Ink(Side::Top) => texts.ink_top.clone(),
-                Film::Ink(Side::Bottom) => texts.ink_bottom.clone(),
-                Film::Courtyard(Side::Top) => texts.courtyard_top.clone(),
-                Film::Courtyard(Side::Bottom) => texts.courtyard_bottom.clone(),
-                Film::Edge => texts.edge.clone(),
-                Film::Note => texts.note.clone(),
                 Film::Air => texts.air.replace("{count}", &open),
-                _ => texts.thru.clone(),
+                film => film_name(film, texts),
             };
             ui.horizontal(|ui| {
                 let mut is_shown = editor.is_shown(film);
@@ -165,7 +154,7 @@ impl NovaApp {
                 let color = match film {
                     // Holes are as dark as what is around the board.
                     Film::Drill => egui::Color32::BLACK,
-                    film => mark_color(film, false),
+                    film => self.settings.colors.mark(film, false),
                 };
                 ui.painter().rect_filled(patch, 2.0, color);
                 match film {
@@ -181,5 +170,20 @@ impl NovaApp {
                 }
             });
         }
+    }
+}
+
+/// What is on a film.
+pub(crate) fn film_name(film: Film, texts: &BoardTexts) -> String {
+    match film {
+        Film::Copper(layer) => layer_name(layer, texts),
+        Film::Drill => texts.drill.clone(),
+        Film::Ink(Side::Top) => texts.ink_top.clone(),
+        Film::Ink(Side::Bottom) => texts.ink_bottom.clone(),
+        Film::Courtyard(Side::Top) => texts.courtyard_top.clone(),
+        Film::Courtyard(Side::Bottom) => texts.courtyard_bottom.clone(),
+        Film::Edge => texts.edge.clone(),
+        Film::Note => texts.note.clone(),
+        _ => texts.thru.clone(),
     }
 }

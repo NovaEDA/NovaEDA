@@ -41,6 +41,7 @@ menu:
   save_symbol_as: Save symbol as…
   close_symbol: Close symbol
   new_footprint: New footprint…
+  generate_footprint: Generate footprint…
   edit_footprint: Edit footprint…
   save_footprint_as: Save footprint as…
   close_footprint: Close footprint
@@ -58,14 +59,50 @@ tools:
   symbol: Symbol
   wire: Wire
   label: Label
+  global_label: Global label
   power: Power
   ground: Ground
+  port: Port
   no_connect: No connect
+  bus: Bus
+  block: Block
   highlight: Highlight
 
 # What a screen reader calls the sheet.
 sheet:
   name: Schematic
+  new: New sheet…
+  rename: Rename sheet…
+  delete: Delete sheet
+  move_left: Move left
+  move_right: Move right
+  next: Next sheet
+  before: Sheet before
+  move_to: Move to sheet
+  deleted: "{name} is deleted. Undo brings it back; its file is not touched."
+
+# A block shows a sheet inside of another one.
+block:
+  new: New block…
+  rename: Rename block…
+  sheet: Sheet
+  # What to choose if the block is to show a sheet that is not there yet.
+  new_sheet: New sheet
+  draw: Draw
+  go_in: Go in
+  go_out: Go out
+  # Gives the block a pin for each port of its sheet.
+  update: Update pins
+  pins: Pins
+  up: "Move {pin} up"
+  down: "Move {pin} down"
+  across: "Move {pin} to the other side"
+  no_sheet: The sheet of this block is missing
+
+bus:
+  title: "Bus, {length} mm"
+  no_nets: No label says which nets it has
+  take_out: Take out
 
 # The row above the sheet.
 actions:
@@ -99,10 +136,16 @@ properties:
   many: "{count} objects selected"
   reference: Reference
   value: Value
+  # Several symbols that do not have the same value.
+  different: different values
   footprint: Footprint
   name: Name
   kind: Kind
   signal: Signal
+  # A name that means the same net on every sheet.
+  global: Global
+  # A name that is a pin of the blocks that show the sheet.
+  port: Port
   power: Power
   ground: Ground
   wire: "Wire, {length} mm"
@@ -117,10 +160,32 @@ problems:
   # In the list of kinds, for those of every kind.
   all: All
 
+# The ways in which one design is built, with other values or without some of
+# the parts.
+variants:
+  ask: Variants…
+  about: The same board, with other values or without some of its parts
+  variant: Variant
+  # What is there without any variant.
+  none: Main design
+  shown: "Variant {name}"
+  add: New variant
+  copy: "Copy {name}"
+  copied: "{name} copy"
+  remove: "Remove {name}"
+  up: "Move {name} up"
+  down: "Move {name} down"
+  # Whether a part is put on the board.
+  fitted: Fitted
+  leave_out: Do not fit
+  fit: Fit on the board
+  change_symbol: Change symbol…
+
 # The highlighted net.
 net:
   title: "Net {name}"
   no_pins: It joins no pins
+  highlight: Highlight net
 
 history:
   title: History
@@ -146,6 +211,55 @@ files:
   not_written: "Not written:"
   # What another program gets when it pastes objects of Nova.
   copied: "{count} objects copied in Nova"
+
+# Measuring how far things are apart.
+ruler:
+  measure: Measure
+  # The angle is counter-clockwise from the right.
+  result: "{length} mm, x {x} mm, y {y} mm, {angle}°"
+
+# Lining up what is selected.
+arrange:
+  title: Align
+  left: Left edges
+  center: Centers in a column
+  right: Right edges
+  top: Top edges
+  middle: Centers in a row
+  bottom: Bottom edges
+  across: Spread horizontally
+  down: Spread vertically
+
+# Selecting all that is like what is selected.
+alike:
+  title: Select alike
+  value: Same value
+  footprint: Same footprint
+  net: Same net
+
+# The window in which parts and nets are looked for.
+find:
+  ask: Find…
+  title: Find
+  what: Look for
+  hint: reference, value or net
+  found: "{count} found"
+  select_all: Select all
+  net: net
+
+# Changes that were not saved when the program ended the last time.
+lost:
+  title: Unsaved changes were found
+  closed: "{name} was not closed properly."
+  one_change: There is a copy with 1 change that was not saved,
+  changes: "There is a copy with {count} changes that were not saved,"
+  # Goes on from either of the two above.
+  kept: "made {ago}."
+  moment: less than a minute ago
+  minutes: "{count} minutes ago"
+  hours: "{count} hours ago"
+  days: "{count} days ago"
+  recover: Recover
 
 # What symbols, footprints and boards are drawn with.
 shapes:
@@ -173,6 +287,7 @@ values:
   no_gap: It must not be less than zero
   no_angle: "{text}: not an angle from 0 to 360 degrees"
   no_text: The text is empty
+  new_line: Shift+Enter begins a new line
 
 # The popup that asks how often to repeat what is selected.
 repeat:
@@ -258,6 +373,83 @@ footprint:
   save_as: Save footprint as
   taken: "there is a footprint {name} already"
   missing: "No library of the project has a footprint {name}"
+  # The heading of those that come with the program.
+  built_in: Built-in
+
+# The popup that makes a footprint from the numbers of a data sheet.
+make:
+  title: Generate a footprint
+  package: Package
+  chip: Chip
+  two_sides: Pins on two sides
+  with_tab: Pins and a tab
+  four_sides: Pins on four sides
+  header: Pin header
+  balls: Balls
+  on_each_side: Pins on each side
+  beside: Pins left and right
+  above: Pins above and below
+  rows: Rows
+  columns: Columns
+  pitch: Pitch
+  # From the middle of a pad to that of the one on the other side.
+  across: Pads apart, across
+  down: Pads apart, down
+  pad_width: Pad length
+  pad_height: Pad width
+  drill: Drill
+  body_width: Body width
+  body_height: Body height
+  middle_width: Middle pad width
+  middle_height: Middle pad height
+  tab_width: Tab width
+  tab_height: Tab height
+  # The places of pins that are not there, counted around the package.
+  without: Left out
+  no_places: "{text}: not a list of places such as 2, 5"
+  polar: Mark pin 1
+
+# The popup for the files that a factory makes the board from.
+fab:
+  ask: Export fabrication files…
+  title: Fabrication files
+  copper: "Copper, {name}"
+  mask_top: Solder mask, top
+  mask_bottom: Solder mask, bottom
+  paste_top: Solder paste, top
+  paste_bottom: Solder paste, bottom
+  holes: Holes
+  bom: Bill of materials
+  positions: Positions of the parts
+  no_errors: No errors against the rules
+  one_error: The board has 1 error against the rules
+  errors: "The board has {count} errors against the rules"
+  preview: Preview
+  pack: Save as ZIP…
+  folder: Save in a folder…
+  wrote: "Wrote {count} files to {file}"
+  gerber: Gerber and drill files
+  ipc2581: IPC-2581
+  odb: ODB++
+  whole_ipc2581: One XML file with all of the board
+  whole_odb: One packed file (.tgz) with all of the board
+  whole_about: "Its layers, holes, nets and parts are in it."
+
+# Looking at such files, also those of other programs.
+plots:
+  open: Open Gerber files…
+  open_folder: Open a folder of Gerber files…
+  close: Close Gerber files
+  title: Gerber files
+  all: Show all
+  none: Hide all
+  only: Show only this one
+  plated: Plated holes
+  unplated: Unplated holes
+  holes: Holes
+  other: Unknown
+  nothing: There is no Gerber or drill file
+  too_much: There is too much in it to be shown
 
 # The popup in which a symbol is chosen.
 symbols:
@@ -265,9 +457,12 @@ symbols:
   search: Search
   nothing: Nothing found
   footprint: "Footprint {name}"
+  standard: Standard library
+  left_out: "Left out of the standard library, {count} in all: {problem}"
 
 # The popup with everything about one symbol.
 details:
+  ask: Properties…
   position: Position
   rotation: Rotation
   mirrored: Mirrored
@@ -307,6 +502,8 @@ board:
   canvas: Board drawing
   show_board: Show board
   show_schematic: Show schematic
+  show_both: Show side by side
+  show_one: Show one at a time
   layers: Layers
   # What a screen reader calls the box that shows or hides a layer.
   shown: "Show {name}"
@@ -330,6 +527,9 @@ board:
   via: Via
   zone: Zone
   keepout: Keepout
+  # A keepout that bars nothing is there for rules.
+  area: "Area {name}"
+  bars_nothing: It has to bar something or have a name
   cut: Cut-out
   many: "{count} items selected"
   side: Side
@@ -359,18 +559,108 @@ board:
   same_layer: A via goes from one layer to another
   wide_hole: The hole has to be narrower than the copper around it
   no_rank: "{text}: not a whole number"
+  lock: Lock or unlock
+  # The parts and the tracks of a block, for others that show the same sheet.
+  copy_layout: "Copy the layout of {block} to {other}"
+  copy_layout_to: "Copy the layout of {block} to"
+  all_others: All others
+  locked: Locked
+  held: This part is locked
+  all_held: These parts are locked
   # The tools.
   route: Route
+  route_pair: Route pair
+  match_length: Match length
   add_via: Add via
   add_hole: Add hole
+  dimension: Dimension
+  # What a dimension measures, for the next ones and for one that is there.
+  measure_as: Measure as
+  measures: Measures
+  level: Horizontal
+  upright: Vertical
+  direct: Direct
+  radius: Radius
+  diameter: Diameter
+  printed: Printed
+  # How far its line is from what is measured, and how high its letters are.
+  away: Distance
+  letters: Letter size
   # What becomes of a figure that is drawn.
   draw_as: Draw as
   print: Print
   a_note: Note
   track_width: Track width
   by_rules: By the rules
+  # What a track does where something is in its way.
+  in_its_way: In its way
+  stop: Stop
+  go_around: Go around
+  push_aside: Push
   # The keys while a track is led.
-  route_keys: "V: via to the other side   /: bend   Backspace: back   Enter: end   Esc: give up"
+  route_keys: "{via}: via to the other side   {bend}: bend   {back}: back   {end}: end   {give_up}: give up"
+  # What keys do.
+  bend: Bend the other way
+  finish: End the track
+  front_layer: Work on the front
+  back_layer: Work on the back
+  next_layer: Work on the next layer
+  layer_before: Work on the layer before
+
+# How long the nets of the board are, and the tool that makes them longer.
+lengths:
+  title: Net lengths
+  # Also those that no rule says anything about.
+  all: Nets without a rule
+  none: No rule is about lengths
+  row: "{net}: {length} of {target}"
+  free: "{net}: {length}"
+  open: "(not connected)"
+  parts: "Tracks: {tracks}, vias: {vias}"
+  at_least: "At least {length}"
+  at_most: "At most {length}"
+  short: "Too short by {length}"
+  long: "Too long by {length}"
+  # How long it becomes, and how its bends look.
+  target: Target
+  height: Height
+  gap: Gap
+  twice: 2 x width
+  one_side: One side
+  other_side: "{key}: the other side"
+  alone: Net alone
+  alone_hint: "The nets of a pair are bent one by one, and not together"
+
+# The window in which the user chooses how the program looks and behaves.
+settings:
+  ask: Settings…
+  ask_keys: Shortcuts…
+  title: Settings
+  general: General
+  colors: Colors
+  keys: Shortcuts
+  # What the keys are listed under.
+  files: Files and window
+  drawing: Drawing
+  theme: Theme
+  system: As the system
+  light: Light
+  dark: Dark
+  grid_note: for boards and footprints that are opened from now on
+  autosave: Keep a copy of changes every
+  never: Never
+  one_minute: Minute
+  minutes: "{count} minutes"
+  trailing: Tracks follow parts that are moved
+  in_the_way: What is in the way of a track
+  dark_sheet: Dark sheet
+  air: Open connections
+  press: Press a key. Esc keeps the one there is.
+  no_key: none
+  taken: That was the key of {name}.
+  fixed: "{key} is always the key of {name}."
+  reset: Reset
+  reset_all: Reset all
 
 # The popup with the layers and the rules of the board.
 setup:
@@ -388,6 +678,11 @@ setup:
   hole_gap: Between holes
   hole_clearance: Hole to copper
   edge_clearance: Copper to edge
+  # The tracks of two nets that carry a signal together, such as D+ and D-.
+  pair_width: Track width in pairs
+  pair_gap: Gap in pairs
+  # What stands in an empty field: they are as the tracks of all other nets.
+  as_others: As others
   # How much larger than a pad the opening in the solder mask is.
   mask: Mask around pads
   defaults: All other nets
@@ -401,6 +696,66 @@ setup:
   used: "Something is still on {name}"
   no_name: A class needs a name
   taken: "There is a class {name} already"
+  making: Making
+  thickness: Thickness of the board
+  # How much smaller than a pad the opening for the solder paste is, on each side.
+  paste: Paste inside of pads
+  open_vias: No mask on vias
+  # Copper that makes tracks wider where they come out of a pad or a via. Its
+  # size is in percent of how wide that is.
+  drops_at_pads: Teardrops at pads
+  drops_at_vias: Teardrops at vias
+  drop_length: Teardrop length (%)
+  drop_width: Teardrop width (%)
+  no_percent: "{title}: a number from {least} to {most}"
+
+# The rules for some of the copper, on their pages in the popup before and in
+# the panel beside the board.
+rules:
+  title: Rules for some of the copper
+  add: New rule
+  remove: Remove rule
+  up: Move up
+  down: Move down
+  first: "The first rule that says something counts, instead of the classes and limits"
+  # The two columns: what it is for, and what a distance is measured to.
+  one: For
+  other: Against
+  # What a screen reader calls a field.
+  in_column: "{row} ({column})"
+  kinds: Kinds
+  pairs: Pairs
+  classes: Classes
+  parts: Parts
+  areas: Areas
+  layers: "Layers (all if none):"
+  drawing: Drawing
+  # What stands in an empty field.
+  all: All
+  names_hint: "Such as HV*, !HV_GND: * is any letters, ? is one, ! leaves out. U1.3 is a pad of a part."
+  least: Least
+  usual: Usual
+  most: Most
+  # How long the two nets of a pair are not side by side.
+  uncoupled: Pair not side by side
+  length: Length of net
+  # How much longer one net of a pair is than the other one.
+  skew: Difference in pair
+  # How much longer the longest of the nets is than the shortest.
+  spread: Difference of nets
+  no_length: A rule needs a length
+  not_in_order: "{name}: the least, the usual and the most have to go up"
+  # The panel with what counts for what is selected.
+  counting: Rules that count
+  nothing: None
+  at_least: "At least {least}"
+  at_most: "At most {most}"
+  from_to: "{least} to {most}"
+  usually: "usually {length}"
+  it_is: "it is {length}"
+  by_rule: "Rule {name}"
+  by_class: "Class {name}"
+  by_limits: Limit of the board
 
 # The popup that shows what the board lacks of the schematic.
 update:

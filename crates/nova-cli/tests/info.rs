@@ -35,6 +35,7 @@ fn shows_what_a_project_holds() {
         lines,
         [
             "name:      blink",
+            "sheets:    1",
             "symbols:   1",
             "wires:     1",
             "parts:     0",

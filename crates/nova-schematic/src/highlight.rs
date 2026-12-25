@@ -2,10 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nova_core::{Id, Net, NetPin, Point, PointIndex, Project, Shape, nets};
+use nova_core::{Id, Net, NetPin, Point, PointIndex, Project, Shape, nets, whole};
 
+use crate::editor::object_of;
 use crate::pick::distance_from;
-use crate::{Drawing, Editor, Figure, Layer};
+use crate::{Editor, Figure, Layer};
 
 /// A net that is shown apart from the others: its wires, labels and dots, and
 /// the pins it joins.
@@ -18,7 +19,7 @@ pub struct Highlight {
     items: Vec<bool>,
 }
 
-/// A part of a net.
+/// A part of a net, by its ID in the whole design.
 #[derive(Debug, Clone, PartialEq)]
 enum Part {
     Wire(Id),
@@ -38,8 +39,8 @@ impl Highlight {
         self.items.get(item).copied().unwrap_or(false)
     }
 
-    fn new(project: &Project, drawing: &Drawing, net: Net, from: Part) -> Self {
-        let items = items_of(project, drawing, &net);
+    fn new(editor: &Editor, net: Net, from: Part) -> Self {
+        let items = items_of(editor, &net);
         Highlight { net, from, items }
     }
 }
@@ -51,9 +52,93 @@ impl Editor {
     pub fn highlight_at(&mut self, point: Point, tolerance: i64) -> bool {
         self.highlight = self.part_at(point, tolerance).and_then(|from| {
             let net = (nets(self.project()).into_iter()).find(|net| has(net, &from))?;
-            Some(Highlight::new(self.project(), self.drawing(), net, from))
+            Some(Highlight::new(self, net, from))
         });
         self.highlight.is_some()
+    }
+
+    /// Highlights the net of a name. Without one of it, nothing is highlighted
+    /// any more. Returns whether there was one.
+    pub fn highlight_net(&mut self, name: &str) -> bool {
+        let net = (nets(self.project()).into_iter()).find(|net| net.name == name);
+        self.highlight = net.and_then(|net| {
+            let from = parts(&net).next()?;
+            Some(Highlight::new(self, net, from))
+        });
+        self.highlight.is_some()
+    }
+
+    /// Highlights the net of a name as [`Editor::highlight_net`] does. If
+    /// nothing of it is on the shown sheet, a sheet with something is shown.
+    pub fn show_net(&mut self, name: &str) -> bool {
+        self.highlight_net(name);
+        let Some(net) = self.highlight().map(|shown| shown.net()) else {
+            return false;
+        };
+        let ids = net.pins.iter().map(|pin| &pin.symbol);
+        let ids = ids.chain(&net.wires).chain(&net.labels);
+        let whole = whole(&self.project().schematic);
+        let sheets: Vec<Id> = ids
+            .filter_map(|id| object_of(&whole.schematic, *id)?.sheet())
+            .collect();
+        if let Some(first) = sheets.first().copied()
+            && !sheets.contains(&self.place().id())
+        {
+            drop(whole);
+            self.show_sheet(first);
+        }
+        true
+    }
+
+    /// The nearest pin of a symbol within `tolerance` of a point, as it is in
+    /// the nets of the design.
+    pub fn pin_at(&self, point: Point, tolerance: i64) -> Option<NetPin> {
+        let pins = (self.drawing().items.iter()).filter(|item| item.layer == Layer::Pin);
+        let near =
+            pins.filter_map(|item| Some((item.id?, item.pin?, distance_from(&item.figure, point))));
+        let (symbol, pin, _) = near
+            .filter(|(.., distance)| *distance <= tolerance)
+            .min_by_key(|(.., distance)| *distance)?;
+        self.pin_of(symbol, pin)
+    }
+
+    /// Where the end of a pin is that wires are connected to, if it is on the
+    /// shown sheet.
+    pub fn pin_end(&self, pin: &NetPin) -> Option<Point> {
+        let mut symbols = self.page.symbols.iter();
+        let (_, symbol) = symbols.find(|(id, _)| self.whole_id(**id) == pin.symbol)?;
+        let info = self.project().libraries.symbol(symbol.lib.as_deref()?)?;
+        let at = info.shapes.into_iter().find_map(|shape| match shape {
+            Shape::Pin(found) if found.number == pin.number => Some(found.at),
+            _ => None,
+        })?;
+        symbol.place(at)
+    }
+
+    /// The pin with this place in the drawing of its symbol.
+    fn pin_of(&self, symbol: Id, pin: usize) -> Option<NetPin> {
+        let lib = (self.page.symbols.get(&symbol)?.lib).as_deref()?;
+        let number = pin_numbers(self.project(), lib).into_iter().nth(pin)?;
+        let symbol = self.whole_id(symbol);
+        Some(NetPin { symbol, number })
+    }
+
+    /// What of a net a pin of a block is connected to on the shown sheet.
+    fn part_beside(&self, at: Point) -> Option<Part> {
+        let mut wires = self.page.wires.iter();
+        if let Some((id, _)) = wires.find(|(_, wire)| wire.contains(at)) {
+            return Some(Part::Wire(self.whole_id(*id)));
+        }
+        let mut labels = self.page.labels.iter();
+        if let Some((id, _)) = labels.find(|(_, label)| label.at == at) {
+            return Some(Part::Label(self.whole_id(*id)));
+        }
+        let mut symbols = self.page.symbols.keys();
+        let (symbol, pin) = symbols.find_map(|id| {
+            let ends = self.index.pins.get(id)?;
+            Some((*id, ends.iter().position(|end| *end == at)?))
+        })?;
+        self.pin_of(symbol, pin).map(Part::Pin)
     }
 
     /// The net that is highlighted.
@@ -73,13 +158,10 @@ impl Editor {
             return;
         };
         let nets = nets(self.project());
-        let others = (old.pins.into_iter().map(Part::Pin))
-            .chain(old.labels.into_iter().map(Part::Label))
-            .chain(old.wires.into_iter().map(Part::Wire));
-        let found = ([from].into_iter().chain(others))
+        let found = ([from].into_iter().chain(parts(&old)))
             .find_map(|part| Some((nets.iter().find(|net| has(net, &part))?, part)));
         if let Some((net, from)) = found {
-            let shown = Highlight::new(self.project(), self.drawing(), net.clone(), from);
+            let shown = Highlight::new(self, net.clone(), from);
             self.highlight = Some(shown);
         }
     }
@@ -99,15 +181,21 @@ impl Editor {
             .min_by_key(|(_, distance)| *distance)?;
         let id = item.id?;
         match (item.layer, item.pin) {
-            (Layer::Wire, _) => Some(Part::Wire(id)),
-            (Layer::Pin, Some(pin)) => {
-                let lib = self.project().schematic.symbols.get(&id)?.lib.as_deref()?;
-                let number = pin_numbers(self.project(), lib).into_iter().nth(pin)?;
-                Some(Part::Pin(NetPin { symbol: id, number }))
-            }
-            _ => Some(Part::Label(id)),
+            (Layer::Wire, _) => Some(Part::Wire(self.whole_id(id))),
+            (Layer::Pin, Some(pin)) => match self.page.blocks.get(&id) {
+                Some(block) => self.part_beside(block.pins.get(pin)?.at),
+                None => self.pin_of(id, pin).map(Part::Pin),
+            },
+            _ => Some(Part::Label(self.whole_id(id))),
         }
     }
+}
+
+/// What a net is made of, pins first.
+fn parts(net: &Net) -> impl Iterator<Item = Part> {
+    (net.pins.iter().cloned().map(Part::Pin))
+        .chain(net.labels.iter().copied().map(Part::Label))
+        .chain(net.wires.iter().copied().map(Part::Wire))
 }
 
 fn has(net: &Net, part: &Part) -> bool {
@@ -130,20 +218,49 @@ fn pin_numbers(project: &Project, lib: &str) -> Vec<String> {
 }
 
 /// For each item of the drawing whether it shows a part of the net.
-fn items_of(project: &Project, drawing: &Drawing, net: &Net) -> Vec<bool> {
-    let objects: HashSet<Id> = net.wires.iter().chain(&net.labels).copied().collect();
+fn items_of(editor: &Editor, net: &Net) -> Vec<bool> {
+    let (project, drawing) = (editor.project(), editor.drawing());
+    // What of the net is on the shown sheet, with the IDs that it has there.
+    let page = &editor.page;
+    let own: HashMap<Id, Id> = page.ids().map(|id| (editor.whole_id(id), id)).collect();
+    let lines = net.wires.iter().chain(&net.labels);
+    let objects: HashSet<Id> = lines.filter_map(|id| own.get(id).copied()).collect();
     // Many parts share a symbol, which is then resolved once.
     let mut known: HashMap<&str, Vec<String>> = HashMap::new();
     let mut pins: HashSet<(Id, usize)> = HashSet::new();
     for pin in &net.pins {
-        let symbol = &project.schematic.symbols[&pin.symbol];
-        let Some(lib) = symbol.lib.as_deref() else {
+        let Some(id) = own.get(&pin.symbol) else {
+            continue;
+        };
+        let Some(lib) = page.symbols[id].lib.as_deref() else {
             continue;
         };
         let numbers = (known.entry(lib)).or_insert_with(|| pin_numbers(project, lib));
         if let Some(at) = numbers.iter().position(|number| *number == pin.number) {
-            pins.insert((pin.symbol, at));
+            pins.insert((*id, at));
         }
+    }
+    let wires: Vec<_> = objects.iter().filter_map(|id| page.wires.get(id)).collect();
+
+    // The pins of blocks that something of the net is at.
+    let of_blocks = page.blocks.iter().flat_map(|(id, block)| {
+        let pins = block.pins.iter().enumerate();
+        pins.map(move |(number, pin)| (pin.at, (*id, number)))
+    });
+    let of_blocks: Vec<_> = of_blocks.collect();
+    if !of_blocks.is_empty() {
+        let labels = objects.iter().filter_map(|id| page.labels.get(id));
+        let ends = pins
+            .iter()
+            .filter_map(|(id, pin)| editor.index.pins.get(id)?.get(*pin));
+        let beside: HashSet<Point> = labels.map(|label| label.at).chain(ends.copied()).collect();
+        let index = PointIndex::new(of_blocks.iter().copied());
+        let on_wires = wires.iter().flat_map(|wire| index.on(wire));
+        let on_wires: Vec<_> = on_wires.map(|(_, pin)| pin).collect();
+        pins.extend(on_wires);
+        pins.extend(
+            (of_blocks.into_iter()).filter_map(|(at, pin)| beside.contains(&at).then_some(pin)),
+        );
     }
 
     let mut items: Vec<bool> = (drawing.items.iter())
@@ -162,8 +279,7 @@ fn items_of(project: &Project, drawing: &Drawing, net: &Net) -> Vec<bool> {
     });
     let dots: HashMap<Point, usize> = dots.collect();
     let index = PointIndex::new(dots.iter().map(|(&at, &number)| (at, number)));
-    let wires = &project.schematic.wires;
-    for wire in net.wires.iter().filter_map(|id| wires.get(id)) {
+    for wire in wires {
         for (_, number) in index.on(wire) {
             items[number] = true;
         }

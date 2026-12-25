@@ -24,6 +24,16 @@ fn starts_a_library_of_each_kind() {
 }
 
 #[test]
+fn a_footprint_that_comes_along_is_written_as_it_is() {
+    let dir = TempDir::new();
+    let run = dir.nova(&["lib", "new", "footprint", "SOIC-8"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let text = dir.read("SOIC-8.nva_fp");
+    assert_eq!(text.matches("(land ").count(), 8, "{text}");
+    assert_eq!(dir.nova(&["fmt", "--check"]).code, 0);
+}
+
+#[test]
 fn never_takes_the_place_of_a_file() {
     let dir = TempDir::new();
     dir.write("LED.nva_fp", "mine\n");

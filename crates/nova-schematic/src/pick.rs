@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use nova_core::{Id, Point, Project, Shape, distance, distance_to_line, is_inside, snap};
+use nova_core::{
+    Id, Libraries, Point, Schematic, Shape, distance, distance_to_line, is_inside, snap,
+};
 
 use crate::{Drawing, Editor, Figure, GRID, Item, Layer};
 
@@ -11,14 +13,15 @@ use crate::{Drawing, Editor, Figure, GRID, Item, Layer};
 pub(crate) struct Index {
     /// The box around everything each object draws.
     bounds: HashMap<Id, (Point, Point)>,
-    /// The box around the body and pins of each symbol.
+    /// The box around the body and pins of each symbol and block.
     bodies: HashMap<Id, (Point, Point)>,
-    /// The ends of the pins of each symbol.
+    /// The ends of the pins of each symbol and block.
     pub(crate) pins: HashMap<Id, Vec<Point>>,
 }
 
 impl Index {
-    pub(crate) fn new(project: &Project, drawing: &Drawing) -> Self {
+    /// `page` is a schematic of the one sheet that is drawn.
+    pub(crate) fn new(libraries: &Libraries, page: &Schematic, drawing: &Drawing) -> Self {
         let mut bounds = HashMap::new();
         let mut bodies = HashMap::new();
         for item in &drawing.items {
@@ -27,19 +30,19 @@ impl Index {
             };
             let found = item.figure.bounds();
             grow(&mut bounds, id, found);
-            if matches!(item.layer, Layer::Symbol | Layer::Pin) {
+            if matches!(item.layer, Layer::Symbol | Layer::Pin | Layer::Block) {
                 grow(&mut bodies, id, found);
             }
         }
         // Many parts share a symbol, which is then resolved once.
         let mut known: HashMap<&str, Vec<Point>> = HashMap::new();
         let mut pins = HashMap::new();
-        for (&id, symbol) in &project.schematic.symbols {
+        for (&id, symbol) in &page.symbols {
             let Some(lib) = symbol.lib.as_deref() else {
                 continue;
             };
             let ends = known.entry(lib).or_insert_with(|| {
-                let info = project.libraries.symbol(lib);
+                let info = libraries.symbol(lib);
                 (info.into_iter())
                     .flat_map(|info| info.shapes)
                     .filter_map(|shape| match shape {
@@ -50,6 +53,9 @@ impl Index {
             });
             let placed: Vec<Point> = ends.iter().filter_map(|&at| symbol.place(at)).collect();
             pins.insert(id, placed);
+        }
+        for (&id, block) in &page.blocks {
+            pins.insert(id, block.pins.iter().map(|pin| pin.at).collect());
         }
         Index {
             bounds,
@@ -73,8 +79,8 @@ fn grow(boxes: &mut HashMap<Id, (Point, Point)>, id: Id, (from, to): (Point, Poi
 
 impl Editor {
     /// The object within `tolerance` of a point. Labels and marks come before
-    /// wires, wires before symbols, and the lines of a symbol before the
-    /// space inside it.
+    /// wires, wires before symbols and blocks, the lines of those before the
+    /// space inside them, and all of them before a filled figure.
     pub fn hit(&self, point: Point, tolerance: i64) -> Option<Id> {
         let mut best: Option<((u8, i64), Id)> = None;
         let mut consider = |rank: (u8, i64), id: Id| {
@@ -91,8 +97,8 @@ impl Editor {
                 consider((priority(item), away), id);
             }
         }
-        // Anywhere inside a symbol takes it.
-        for &id in self.project().schematic.symbols.keys() {
+        // Anywhere inside a symbol or a block takes it.
+        for &id in self.page.symbols.keys().chain(self.page.blocks.keys()) {
             let inside = self.index.bodies.get(&id).is_some_and(|(low, high)| {
                 (low.x..=high.x).contains(&point.x) && (low.y..=high.y).contains(&point.y)
             });
@@ -115,12 +121,7 @@ impl Editor {
             y: a.y.max(b.y),
         };
         let touching = b.x < a.x;
-        let schematic = &self.project().schematic;
-        let mut ids: Vec<Id> = (schematic.symbols.keys())
-            .chain(schematic.wires.keys())
-            .chain(schematic.labels.keys())
-            .chain(schematic.no_connects.keys())
-            .copied()
+        let mut ids: Vec<Id> = (self.page.ids())
             .filter(|&id| {
                 self.index.bounds.get(&id).is_some_and(|&(from, to)| {
                     if touching {
@@ -136,20 +137,20 @@ impl Editor {
     }
 
     /// Whether something at this point can be connected to: the end of a pin,
-    /// a wire or a label.
+    /// a wire, a bus or a label.
     pub fn is_connection(&self, point: Point) -> bool {
-        let schematic = &self.project().schematic;
-        schematic.wires.values().any(|wire| wire.contains(point))
-            || schematic.labels.values().any(|label| label.at == point)
+        let page = &self.page;
+        (page.wires.values().chain(page.buses.values())).any(|wire| wire.contains(point))
+            || page.labels.values().any(|label| label.at == point)
             || self.index.pin_ends().any(|end| end == point)
     }
 
-    /// Where a click near `point` connects: the nearest end of a pin or wire
-    /// or label within `tolerance`, or else the grid point.
+    /// Where a click near `point` connects: the nearest end of a pin, wire or
+    /// bus or label within `tolerance`, or else the grid point.
     pub fn connect_point(&self, point: Point, tolerance: i64) -> Point {
-        let schematic = &self.project().schematic;
-        let wire_ends = schematic.wires.values().flat_map(|w| [w.from, w.to]);
-        let labels = schematic.labels.values().map(|label| label.at);
+        let wires = self.page.wires.values().chain(self.page.buses.values());
+        let wire_ends = wires.flat_map(|wire| [wire.from, wire.to]);
+        let labels = self.page.labels.values().map(|label| label.at);
         (wire_ends.chain(labels).chain(self.index.pin_ends()))
             .map(|end| (distance(end, point) as i64, end))
             .filter(|(away, _)| *away <= tolerance)
@@ -161,8 +162,19 @@ impl Editor {
 fn priority(item: &Item) -> u8 {
     match item.layer {
         Layer::Label | Layer::Power | Layer::NoConnect => 0,
-        Layer::Wire | Layer::Junction => 1,
-        Layer::Symbol | Layer::Pin | Layer::PinText | Layer::Reference | Layer::Value => 2,
+        Layer::Wire | Layer::Junction | Layer::Bus => 1,
+        Layer::Block
+        | Layer::Symbol
+        | Layer::Pin
+        | Layer::PinText
+        | Layer::Reference
+        | Layer::Value
+        | Layer::LeftOut => 2,
+        // What is on something filled can still be picked.
+        Layer::Sketch => match item.figure {
+            Figure::Circle { filled, .. } | Figure::Path { filled, .. } if filled => 4,
+            _ => 2,
+        },
     }
 }
 

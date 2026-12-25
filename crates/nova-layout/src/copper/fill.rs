@@ -12,11 +12,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use nova_core::{
-    Area, Barred, Board, Id, Joint, LandShape, Layer, Point, Project, Side, Zone, distance,
-    parallel,
+    Area, Barred, Board, Contour, Id, Joint, LandShape, Layer, Point, Project, Quantity, Side,
+    Zone, distance, parallel,
 };
 
-use super::{Coast, Copper, Metal, Owner, edge_lines, is_same_net, joint_of};
+use super::{Case, Coast, Copper, Layers, Metal, Owner, edge_lines, is_same_net, joint_of};
 use crate::Blob;
 use crate::shape::{Clip, Island, grow, grown, touches};
 
@@ -105,7 +105,7 @@ impl Filler {
                 let task = &tasks[at];
                 let over = task.after.iter().filter_map(|other| {
                     let filled = done[*other].as_ref()?;
-                    Some((tasks[*other].net, &filled.islands))
+                    Some((tasks[*other].id, &filled.islands))
                 });
                 let plan = ground.plan(task, over);
                 let mut hasher = DefaultHasher::new();
@@ -270,15 +270,17 @@ impl Ground<'_> {
     fn plan<'i>(
         &self,
         task: &Task,
-        others: impl Iterator<Item = (Option<u32>, &'i Arc<Vec<Island>>)>,
+        others: impl Iterator<Item = (Id, &'i Arc<Vec<Island>>)>,
     ) -> Plan {
         let Task {
             zone, net, area, ..
         } = task;
         let half = zone.width.max(0) / 2;
-        let limits = &self.board.rules.limits;
+        let (case, demands) = (self.metal.zone_case(task.id), self.metal.demands());
+        let layers = Layers::only(self.board, task.layer);
         let mut cuts = Vec::new();
-        let away = limits.edge_clearance.max(0) + half;
+        let away = demands.of(Quantity::EdgeClearance, case, layers).least;
+        let away = away.max(0) + half;
         let edges = self.edges.iter().map(|(_, edge)| edge.inflated(away));
         cuts.extend(edges.filter(|edge| touches(&edge.area(), area)));
         let keepouts = self.board.keepouts.values().filter(|keepout| {
@@ -290,7 +292,11 @@ impl Ground<'_> {
         });
         cuts.extend(keepouts.filter(|keepout| touches(&keepout.area(), area)));
 
-        let clearance = |other: Option<u32>| self.metal.clearance(*net, other).max(zone.clearance);
+        let between = |other: &Case| {
+            let wanted = demands.between(Quantity::Clearance, case, other, layers);
+            wanted.least.max(zone.clearance)
+        };
+        let clearance = |number: usize| between(self.metal.copper_case(number));
         let most = self.metal.most_clearance().max(zone.clearance);
         let (mut spokes, mut own) = (Vec::new(), Vec::new());
         for number in self.metal.copper_near(area, most + half) {
@@ -299,22 +305,28 @@ impl Ground<'_> {
                 continue;
             }
             if !is_same_net(*net, copper.net) {
-                cuts.push(copper.blob.inflated(clearance(copper.net) + half));
+                cuts.push(copper.blob.inflated(clearance(number) + half));
                 continue;
             }
             own.push(copper.blob.clone());
             let away = match joint_of(zone.joint, copper.owner) {
                 Joint::Solid => continue,
-                Joint::Apart => clearance(copper.net),
+                Joint::Apart => clearance(number),
                 Joint::Thermal { gap, spoke } => {
                     let all = self.spokes(copper, gap + half, spoke);
                     spokes.extend(all.into_iter().filter(|spoke| {
                         let near = self.metal.copper_near(&spoke.area(), most);
-                        near.into_iter().all(|other| {
-                            let other = &self.metal.copper[other];
+                        near.into_iter().all(|number| {
+                            let other = &self.metal.copper[number];
                             !other.layers.has(task.number)
                                 || is_same_net(*net, other.net)
-                                || spoke.gap(&other.blob).width >= clearance(other.net) as f64
+                                || spoke.gap(&other.blob).width >= clearance(number) as f64
+                        }) && self.metal.drops_by(spoke, most).into_iter().all(|number| {
+                            let drop = &self.metal.drops[number];
+                            let away = clearance(self.metal.track_of_drop(number));
+                            !drop.layers.has(task.number)
+                                || is_same_net(*net, drop.net)
+                                || spoke.gap(&drop.blob).width >= away as f64
                         })
                     }));
                     gap
@@ -322,11 +334,21 @@ impl Ground<'_> {
             };
             cuts.push(copper.blob.inflated(away + half));
         }
-        let away = limits.hole_clearance.max(0) + half;
-        for number in self.metal.bores_near(area, away) {
+        let around = Blob::polygon(Contour::rectangle(area.from, area.to).points());
+        for number in self.metal.drops_by(&around, most + half) {
+            let drop = &self.metal.drops[number];
+            if drop.layers.has(task.number) && !is_same_net(*net, drop.net) {
+                let away = clearance(self.metal.track_of_drop(number));
+                cuts.push(drop.blob.inflated(away + half));
+            }
+        }
+        let quantity = Quantity::HoleClearance;
+        for number in self.metal.bores_near(area, demands.most(quantity) + half) {
             let bore = &self.metal.bores[number];
             if bore.layers.has(task.number) && !is_same_net(*net, bore.net) {
-                cuts.push(bore.blob.inflated(away));
+                let other = self.metal.bore_case(number);
+                let away = demands.between(quantity, case, other, layers).least;
+                cuts.push(bore.blob.inflated(away.max(0) + half));
             }
         }
         Plan {
@@ -335,7 +357,7 @@ impl Ground<'_> {
             edges: self.board.edges().map(|(_, edge)| edge.points()).collect(),
             cuts,
             others: others
-                .map(|(net, islands)| (Arc::clone(islands), clearance(net)))
+                .map(|(zone, islands)| (Arc::clone(islands), between(self.metal.zone_case(zone))))
                 .collect(),
             spokes,
             own: net.map(|_| own),

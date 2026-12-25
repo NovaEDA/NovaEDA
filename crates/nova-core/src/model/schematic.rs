@@ -1,28 +1,254 @@
 //! The schematic: placed symbols, the wires between them, and the marks that
 //! say how they are connected.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use uuid::Uuid;
 
+use super::variant::{Build, Variant};
 use crate::units::Point;
+use crate::{Ink, Size, free_file_name};
 
-/// The contents of one `.nva_sch` file. An ID is used by one object only.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// The ID of the sheet that every schematic has.
+pub const FIRST_SHEET: Uuid = Uuid::nil();
+
+/// What is on the sheets of a design. An ID is used by one object only.
+///
+/// Every object says which sheet it is on. A `.nva_sch` file holds one sheet,
+/// and read alone, everything in it is on the first one.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Schematic {
+    /// The sheets in their order. The first one is always there and has the ID
+    /// [`FIRST_SHEET`].
+    pub sheets: Vec<Sheet>,
+    /// The versions of the design that are built with other parts. As the list
+    /// of the sheets, they are kept in the project file.
+    pub variants: Vec<Variant>,
     /// The parts on the sheet.
     pub symbols: BTreeMap<Uuid, PlacedSymbol>,
     /// The connections between them.
     pub wires: BTreeMap<Uuid, Wire>,
+    /// Lines that stand for several nets at once. Wires end on them, and a
+    /// label such as `D[0..7]` says [which nets](crate::bus_members).
+    pub buses: BTreeMap<Uuid, Wire>,
     /// Names given to nets, which also join the nets of one name.
     pub labels: BTreeMap<Uuid, Label>,
     /// Pins that are left unconnected on purpose.
     pub no_connects: BTreeMap<Uuid, NoConnect>,
+    /// Other sheets that are a part of this one.
+    pub blocks: BTreeMap<Uuid, Block>,
+    /// Texts and figures for the reader.
+    pub sketches: BTreeMap<Uuid, Sketch>,
+}
+
+impl Default for Schematic {
+    fn default() -> Self {
+        Schematic {
+            sheets: vec![Sheet {
+                id: FIRST_SHEET,
+                name: String::new(),
+                file: String::new(),
+            }],
+            variants: Vec::new(),
+            symbols: BTreeMap::new(),
+            wires: BTreeMap::new(),
+            buses: BTreeMap::new(),
+            labels: BTreeMap::new(),
+            no_connects: BTreeMap::new(),
+            blocks: BTreeMap::new(),
+            sketches: BTreeMap::new(),
+        }
+    }
+}
+
+/// Does the same with everything that is on sheets.
+macro_rules! each_map {
+    ($do:ident!($($given:tt)*)) => {
+        $do!($($given)*; symbols);
+        $do!($($given)*; wires);
+        $do!($($given)*; buses);
+        $do!($($given)*; labels);
+        $do!($($given)*; no_connects);
+        $do!($($given)*; blocks);
+        $do!($($given)*; sketches);
+    };
+}
+
+/// An ID made from bytes, which is always the same for them.
+pub(crate) fn hashed_id(bytes: impl IntoIterator<Item = u8>) -> Uuid {
+    // FNV-1a with 128 bits, which spreads names that are much alike.
+    let hash = (bytes.into_iter()).fold(0x6c62_272e_07bb_0142_62b8_2175_6295_c58d, |hash, byte| {
+        (hash ^ u128::from(byte)).wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b)
+    });
+    uuid::Builder::from_custom_bytes(u128::to_be_bytes(hash)).into_uuid()
+}
+
+/// One sheet of a schematic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sheet {
+    /// What the objects on it name. It is made from the file, so it is the
+    /// same whenever the design is read.
+    pub id: Uuid,
+    /// The name, such as `Power`. It may be empty. See [`Sheet::title`].
+    pub name: String,
+    /// The file it is kept in, relative to the folder of the project.
+    pub file: String,
+}
+
+impl Sheet {
+    /// A sheet that is not the first one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nova_core::Sheet;
+    ///
+    /// let sheet = Sheet::new("Power", "power.nva_sch");
+    /// assert_eq!(sheet.id, Sheet::new("Supply", "power.nva_sch").id);
+    /// ```
+    pub fn new(name: impl Into<String>, file: impl Into<String>) -> Self {
+        let file = file.into();
+        Sheet {
+            id: hashed_id(file.bytes()),
+            name: name.into(),
+            file,
+        }
+    }
+
+    /// The file for a new sheet called `name`, which is in the folder `sheets`
+    /// of the project. `is_taken` says whether there is such a file.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nova_core::Sheet;
+    ///
+    /// let file = Sheet::free_file("Power", |file| file == "sheets/Power.nva_sch");
+    /// assert_eq!(file, "sheets/Power_2.nva_sch");
+    /// ```
+    pub fn free_file(name: &str, mut is_taken: impl FnMut(&str) -> bool) -> String {
+        let path = |file: &str| format!("sheets/{file}");
+        path(&free_file_name(name, "nva_sch", |file| {
+            is_taken(&path(file))
+        }))
+    }
+
+    /// What to call it: its name, or else that of its file.
+    pub fn title(&self) -> &str {
+        let file = self.file.rsplit('/').next().unwrap_or_default();
+        let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+        match (self.name.as_str(), stem) {
+            ("", "") => "Main",
+            ("", stem) => stem,
+            (name, _) => name,
+        }
+    }
+}
+
+impl Schematic {
+    /// The sheet with this ID.
+    pub fn sheet(&self, id: Uuid) -> Option<&Sheet> {
+        self.sheets.iter().find(|sheet| sheet.id == id)
+    }
+
+    /// What is on one sheet, as a schematic of that sheet alone.
+    pub fn page(&self, sheet: Uuid) -> Schematic {
+        let mut page = Schematic {
+            sheets: self.sheet(sheet).cloned().into_iter().collect(),
+            ..Schematic::default()
+        };
+        macro_rules! take {
+            (; $map:ident) => {
+                let found = self.$map.iter().filter(|(_, object)| object.sheet == sheet);
+                page.$map = found.map(|(id, object)| (*id, object.clone())).collect();
+            };
+        }
+        each_map!(take!());
+        page
+    }
+
+    /// Puts everything of another schematic on the sheet `sheet` of this one.
+    /// The sheets of the other one are not looked at.
+    pub fn add_page(&mut self, sheet: Uuid, page: Schematic) {
+        macro_rules! put {
+            (; $map:ident) => {
+                self.$map
+                    .extend(page.$map.into_iter().map(|(id, mut object)| {
+                        object.sheet = sheet;
+                        (id, object)
+                    }));
+            };
+        }
+        each_map!(put!());
+    }
+
+    /// The same with other IDs.
+    pub(crate) fn with_ids(self, new: impl Fn(Uuid) -> Uuid) -> Schematic {
+        let mut all = Schematic {
+            sheets: self.sheets,
+            variants: self.variants,
+            ..Schematic::default()
+        };
+        macro_rules! put {
+            (; $map:ident) => {
+                let objects = self.$map.into_iter();
+                all.$map = objects.map(|(id, object)| (new(id), object)).collect();
+            };
+        }
+        each_map!(put!());
+        all
+    }
+
+    /// The sheets that something is on.
+    pub fn sheets_in_use(&self) -> HashSet<Uuid> {
+        let mut found = HashSet::new();
+        macro_rules! note {
+            (; $map:ident) => {
+                found.extend(self.$map.values().map(|object| object.sheet));
+            };
+        }
+        each_map!(note!());
+        found
+    }
+
+    /// The sheets of which something differs from another schematic: what is
+    /// on them, or their own names.
+    pub fn sheets_changed(&self, other: &Schematic) -> HashSet<Uuid> {
+        let known = |all: &Schematic, sheet: &&Sheet| all.sheets.contains(sheet);
+        let own = self.sheets.iter().filter(|sheet| !known(other, sheet));
+        let others = other.sheets.iter().filter(|sheet| !known(self, sheet));
+        let mut found: HashSet<Uuid> = own.chain(others).map(|sheet| sheet.id).collect();
+        macro_rules! compare {
+            (; $map:ident) => {
+                for (one, two) in [(self, other), (other, self)] {
+                    let changed =
+                        (one.$map.iter()).filter(|(id, object)| two.$map.get(id) != Some(object));
+                    found.extend(changed.map(|(_, object)| object.sheet));
+                }
+            };
+        }
+        each_map!(compare!());
+        found
+    }
+
+    /// The IDs of everything on it.
+    pub fn ids(&self) -> impl Iterator<Item = Uuid> {
+        (self.symbols.keys())
+            .chain(self.wires.keys())
+            .chain(self.buses.keys())
+            .chain(self.labels.keys())
+            .chain(self.no_connects.keys())
+            .chain(self.blocks.keys())
+            .chain(self.sketches.keys())
+            .copied()
+    }
 }
 
 /// A symbol placed on a schematic.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedSymbol {
+    /// The sheet it is on.
+    pub sheet: Uuid,
     /// Which library symbol it is, such as `R_0603/Resistor/0603`.
     pub lib: Option<String>,
     /// Reference designator, such as `R1`.
@@ -38,6 +264,9 @@ pub struct PlacedSymbol {
     pub turn: u32,
     /// Whether the drawing is mirrored left to right, before it is turned.
     pub flip: bool,
+    /// Whether the part is put on the board, and what is different in
+    /// [variants](Variant) of the design.
+    pub build: Build,
 }
 
 impl PlacedSymbol {
@@ -47,9 +276,10 @@ impl PlacedSymbol {
     /// # Examples
     ///
     /// ```
-    /// use nova_core::{PlacedSymbol, Point};
+    /// use nova_core::{FIRST_SHEET, PlacedSymbol, Point};
     ///
     /// let symbol = PlacedSymbol {
+    ///     sheet: FIRST_SHEET,
     ///     lib: None,
     ///     reference: "R1".into(),
     ///     value: String::new(),
@@ -57,6 +287,7 @@ impl PlacedSymbol {
     ///     at: Point { x: 10, y: 10 },
     ///     turn: 90_000,
     ///     flip: false,
+    ///     build: Default::default(),
     /// };
     /// // A point to the right of the origin turns to above it.
     /// assert_eq!(symbol.place(Point { x: 2, y: 0 }), Some(Point { x: 10, y: 8 }));
@@ -81,6 +312,8 @@ impl PlacedSymbol {
 /// A straight connection.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Wire {
+    /// The sheet it is on.
+    pub sheet: Uuid,
     /// One end.
     pub from: Point,
     /// The other end.
@@ -93,9 +326,10 @@ impl Wire {
     /// # Examples
     ///
     /// ```
-    /// use nova_core::{Point, Wire};
+    /// use nova_core::{FIRST_SHEET, Point, Wire};
     ///
     /// let wire = Wire {
+    ///     sheet: FIRST_SHEET,
     ///     from: Point { x: 0, y: 0 },
     ///     to: Point { x: 4, y: 2 },
     /// };
@@ -117,19 +351,34 @@ impl Wire {
 }
 
 /// What a label stands for, written like `:kind power`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LabelKind {
-    /// A signal. It is the kind of a label that names none.
+    /// A signal of one sheet. It is the kind of a label that names none.
     Signal,
-    /// A supply rail, drawn as a power symbol.
+    /// A signal that has this name on every sheet.
+    Global,
+    /// A supply rail, drawn as a power symbol. It is the same on every sheet.
     Power,
-    /// Ground, drawn as a ground symbol.
+    /// Ground, drawn as a ground symbol. It is the same on every sheet.
     Ground,
+    /// A signal of one sheet that leads to the pin of this name of each block
+    /// that shows the sheet.
+    Port,
 }
 
-/// A name for the net at a point. Nets with labels of one name are one net.
+impl LabelKind {
+    /// Whether the name means the same net on every sheet.
+    pub fn is_global(self) -> bool {
+        !matches!(self, LabelKind::Signal | LabelKind::Port)
+    }
+}
+
+/// A name for the net at a point. Nets with labels of one name are one net, if
+/// they are on one sheet or the labels are for all sheets.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Label {
+    /// The sheet it is on.
+    pub sheet: Uuid,
     /// The name, not empty.
     pub name: String,
     /// What it stands for.
@@ -141,6 +390,74 @@ pub struct Label {
 /// A mark on a pin that is not to be connected.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NoConnect {
+    /// The sheet it is on.
+    pub sheet: Uuid,
     /// The end of the pin.
     pub at: Point,
+}
+
+/// Another sheet that is a part of the one the block is on. A sheet can be shown
+/// by several blocks; it is then in the design as often.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Block {
+    /// The sheet it is on.
+    pub sheet: Uuid,
+    /// The file of the sheet that it shows, as [`Sheet::file`].
+    pub file: String,
+    /// What it is called, such as `Left`. It may be empty.
+    pub name: String,
+    /// Its top left corner.
+    pub at: Point,
+    /// How large it is drawn.
+    pub size: Size,
+    /// Where wires outside are connected to labels inside.
+    pub pins: Vec<BlockPin>,
+    /// References that symbols have when they are reached through this block, if
+    /// not those that the symbols name themselves. Each is found by the blocks
+    /// inside of this one that lead to the symbol, and then the symbol.
+    pub references: BTreeMap<Vec<Uuid>, String>,
+    /// Whether all in it is put on the board, in the design and its
+    /// [variants](Variant).
+    pub build: Build,
+}
+
+/// A pin of a [`Block`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockPin {
+    /// The name of the [ports](LabelKind::Port) that it leads to.
+    pub name: String,
+    /// Where it is on the sheet, on an edge of the block.
+    pub at: Point,
+}
+
+impl Block {
+    /// The corner across from [`Block::at`].
+    pub fn end(&self) -> Point {
+        Point {
+            x: self.at.x.saturating_add(self.size.width),
+            y: self.at.y.saturating_add(self.size.height),
+        }
+    }
+
+    /// The same block with its corner at another place. Its pins go along.
+    pub fn moved_to(mut self, at: Point) -> Block {
+        for pin in &mut self.pins {
+            pin.at = Point {
+                x: (pin.at.x.saturating_sub(self.at.x)).saturating_add(at.x),
+                y: (pin.at.y.saturating_sub(self.at.y)).saturating_add(at.y),
+            };
+        }
+        self.at = at;
+        self
+    }
+}
+
+/// A text or a figure on the schematic that connects nothing, such as a note
+/// or a frame around some parts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sketch {
+    /// The sheet it is on.
+    pub sheet: Uuid,
+    /// What is drawn. A width of zero is that of the other lines.
+    pub ink: Ink,
 }

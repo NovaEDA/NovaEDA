@@ -1,14 +1,17 @@
 //! Opening a whole project: its schematic, board and libraries.
 //!
 //! [`parse_prj`] reads only the project file. [`open_project`] also reads what
-//! it names, into the [`Project`] that editors change. [`load_libraries`] reads
-//! libraries alone.
+//! it names, into the [`Project`] that editors change, and [`save_schematic`]
+//! writes the sheets of its schematic. [`load_libraries`] reads libraries alone.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-use nova_core::{Board, Footprint, Libraries, Module, Project, Schematic, SymbolLibrary, parallel};
+use nova_core::{
+    Board, FIRST_SHEET, Footprint, Id, Libraries, Module, Project, Schematic, Sheet, SymbolLibrary,
+    Variant, parallel,
+};
 
 use crate::parser::check_parse::{
     FileKind, Problem, file_problems, mod_problems, prj_problems, walk,
@@ -16,9 +19,12 @@ use crate::parser::check_parse::{
 use crate::parser::fp_parser::parse_fp;
 use crate::parser::mod_parser::parse_mod;
 use crate::parser::pcb_parser::parse_pcb;
-use crate::parser::prj_parser::{self, ProjectLibraries, parse_prj};
-use crate::parser::sch_parser::parse_sch;
+use crate::parser::prj_parser::{
+    self, ProjectDocuments, ProjectLibraries, ProjectManifest, ProjectVariant, parse_prj, save_prj,
+};
+use crate::parser::sch_parser::{parse_sch, serialize_sheet};
 use crate::parser::sym_parser::parse_sym;
+use crate::utils::fs::{check_inside, write_replacing};
 
 /// A project that was opened from disk.
 #[derive(Debug)]
@@ -30,7 +36,7 @@ pub struct Opened {
 }
 
 impl Opened {
-    /// Where the schematic is.
+    /// Where the first sheet of the schematic is.
     pub fn schematic_path(&self) -> PathBuf {
         let documents = &self.file.manifest().documents;
         below(self.file.root(), &documents.main_schematic)
@@ -86,9 +92,9 @@ pub enum Library {
 
 /// Opens a project, given its folder or its `.nva_prj` file.
 ///
-/// The schematic and the board are read, and every `.nva_sym`, `.nva_fp` and
-/// `.nva_mod` file below the library folders. A library folder that does not
-/// exist is left out.
+/// Every sheet of the schematic and the board are read, and every `.nva_sym`,
+/// `.nva_fp` and `.nva_mod` file below the library folders. A library folder
+/// that does not exist is left out.
 ///
 /// # Errors
 ///
@@ -98,7 +104,7 @@ pub enum Library {
 /// - The folder does not hold exactly one `.nva_prj` file.
 /// - A file is missing or cannot be read or parsed.
 /// - Two symbol libraries, footprints or modules have the same name.
-/// - The project has several schematic sheets, which is not supported yet.
+/// - Two sheets use one ID.
 ///
 /// # Examples
 ///
@@ -115,19 +121,14 @@ pub fn open_project(path: impl AsRef<Path>) -> Result<Opened, OpenError> {
     let documents = &manifest.documents;
     let below_root = |path: &Path| below(file.root(), path);
 
-    let mut problems = Vec::new();
-    let main = &documents.main_schematic;
-    if documents.schematics.iter().any(|sheet| sheet != main) {
-        let message = "several schematic sheets are not supported yet";
-        problems.push(Problem::new(file.manifest_path(), message));
-    }
-
-    // One list of everything to read, so that the schematic, the board and the
+    // One list of everything to read, so that the sheets, the board and the
     // libraries are read at the same time.
-    let mut files = vec![
-        (FileKind::Schematic, below_root(main)),
-        (FileKind::Board, below_root(&documents.board)),
-    ];
+    let mut problems = Vec::new();
+    let sheets = sheet_files(documents);
+    let mut files: Vec<(FileKind, PathBuf)> = (sheets.iter())
+        .map(|sheet| (FileKind::Schematic, file.root().join(sheet)))
+        .collect();
+    files.push((FileKind::Board, below_root(&documents.board)));
     let mut walk_problems = Vec::new();
     files.extend(library_files(
         &manifest.libraries,
@@ -136,14 +137,17 @@ pub fn open_project(path: impl AsRef<Path>) -> Result<Opened, OpenError> {
     ));
     let read = parallel::map(&files, usize::MAX, |(kind, file)| read_file(*kind, file));
 
-    let mut schematic = Schematic::default();
+    let mut pages = Vec::new();
     let mut board = Board::default();
     let mut libraries = Libraries::default();
     let mut names = Names::new();
+    // The sheets are the first files.
+    let mut sheets = sheets.into_iter();
     for ((_, file), content) in files.iter().zip(read) {
+        let sheet = sheets.next();
         match content {
-            Ok(Content::Schematic(content)) => schematic = content,
-            Ok(Content::Board(content)) => board = content,
+            Ok(Content::Schematic(content)) => pages.extend(sheet.map(|sheet| (sheet, content))),
+            Ok(Content::Board(content)) => board = *content,
             Ok(Content::Library(library)) => {
                 match keep_new(library, file, &mut names, &mut problems) {
                     Some(Library::Symbols(library)) => libraries.symbols.push(library),
@@ -155,6 +159,11 @@ pub fn open_project(path: impl AsRef<Path>) -> Result<Opened, OpenError> {
             Err(found) => problems.extend(found),
         }
     }
+    let (mut schematic, wrong) = join_sheets(pages);
+    schematic.variants = listed_variants(manifest);
+    problems.extend(
+        (wrong.into_iter()).map(|(sheet, message)| Problem::new(&file.root().join(sheet), message)),
+    );
     problems.extend(walk_problems);
 
     if !problems.is_empty() {
@@ -168,6 +177,195 @@ pub fn open_project(path: impl AsRef<Path>) -> Result<Opened, OpenError> {
         libraries,
     };
     Ok(Opened { project, file })
+}
+
+/// The files of the sheets of a design, the first one first, as
+/// [`Sheet::file`] has them.
+///
+/// # Examples
+///
+/// ```
+/// use nova_parser::parser::prj_parser::ProjectDocuments;
+/// use nova_parser::parser::project::sheet_files;
+///
+/// let documents = ProjectDocuments {
+///     main_schematic: "./blink.nva_sch".into(),
+///     schematics: vec!["./power.nva_sch".into()],
+///     board: "./blink.nva_pcb".into(),
+/// };
+/// assert_eq!(sheet_files(&documents), ["blink.nva_sch", "power.nva_sch"]);
+/// ```
+pub fn sheet_files(documents: &ProjectDocuments) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut known = HashSet::new();
+    for path in [&documents.main_schematic]
+        .into_iter()
+        .chain(&documents.schematics)
+    {
+        let file = plain_path(path);
+        if known.insert(file.clone()) {
+            files.push(file);
+        }
+    }
+    files
+}
+
+/// A relative path without a `.` in it, with `/` between its parts.
+fn plain_path(path: &Path) -> String {
+    let parts = path.components().filter(|part| *part != Component::CurDir);
+    let parts = parts.map(|part| part.as_os_str().to_string_lossy());
+    parts.collect::<Vec<_>>().join("/")
+}
+
+/// Puts sheets that were read one by one, each with its file, together as one
+/// schematic. The first one is the first sheet.
+///
+/// Also returns what is wrong, with the file: a sheet has an ID that a sheet
+/// before it uses. Of that sheet nothing is taken over.
+pub fn join_sheets(
+    pages: impl IntoIterator<Item = (String, Schematic)>,
+) -> (Schematic, Vec<(String, String)>) {
+    let mut pages = pages.into_iter();
+    let mut wrong = Vec::new();
+    let Some((file, mut schematic)) = pages.next() else {
+        return (Schematic::default(), wrong);
+    };
+    for sheet in &mut schematic.sheets {
+        sheet.file.clone_from(&file);
+    }
+    let mut used: HashSet<Id> = schematic.ids().collect();
+    for (file, page) in pages {
+        if let Some(id) = page.ids().find(|id| used.contains(id)) {
+            wrong.push((file, format!("the ID {id} is also used on another sheet")));
+            continue;
+        }
+        used.extend(page.ids());
+        let name = page.sheets.first().map(|sheet| sheet.name.clone());
+        let sheet = Sheet::new(name.unwrap_or_default(), file);
+        schematic.add_page(sheet.id, page);
+        schematic.sheets.push(sheet);
+    }
+    (schematic, wrong)
+}
+
+/// The variants of a design, which its project file lists.
+pub fn listed_variants(manifest: &ProjectManifest) -> Vec<Variant> {
+    let variants = manifest.variants.iter().map(|variant| Variant {
+        name: variant.name.clone(),
+        about: variant.description.clone(),
+    });
+    variants.collect()
+}
+
+/// Lists the sheets and the variants of a schematic in what a project file
+/// says. Sheets that were listed keep their spelling, and the file of the first
+/// one stays the same.
+///
+/// Returns whether that changed something.
+///
+/// # Examples
+///
+/// ```
+/// use nova_core::{Schematic, Sheet};
+/// use nova_parser::parser::prj_parser::parse_prj_str;
+/// use nova_parser::parser::project::list_schematic;
+///
+/// let mut manifest = parse_prj_str(r#"
+///     format_version = "1.0.0"
+///     [project]
+///     id = "550e8400-e29b-41d4-a716-446655440000"
+///     name = "blink"
+///     version = "0.1.0"
+///     license = "MIT"
+///     [settings]
+///     coordinate_resolution = "1nm"
+///     language = "en-US"
+///     [documents]
+///     main-schematic = "./blink.nva_sch"
+///     board = "./blink.nva_pcb"
+///     [libraries]
+/// "#)?;
+/// let mut schematic = Schematic::default();
+/// schematic.sheets.push(Sheet::new("Power", "power.nva_sch"));
+/// assert!(list_schematic(&mut manifest, &schematic));
+/// assert_eq!(manifest.documents.schematics, ["./power.nva_sch"].map(std::path::PathBuf::from));
+/// assert!(!list_schematic(&mut manifest, &schematic));
+/// # Ok::<(), nova_parser::parser::prj_parser::ProjectError>(())
+/// ```
+pub fn list_schematic(manifest: &mut ProjectManifest, schematic: &Schematic) -> bool {
+    let is_other = listed_variants(manifest) != schematic.variants;
+    if is_other {
+        let variants = schematic.variants.iter().map(|variant| ProjectVariant {
+            name: variant.name.clone(),
+            description: variant.about.clone(),
+        });
+        manifest.variants = variants.collect();
+    }
+    list_sheets(&mut manifest.documents, schematic) || is_other
+}
+
+fn list_sheets(documents: &mut ProjectDocuments, schematic: &Schematic) -> bool {
+    let further = schematic.sheets.iter().skip(1).map(|sheet| &sheet.file);
+    if further.clone().eq(sheet_files(documents).iter().skip(1)) {
+        return false;
+    }
+    let old = &documents.schematics;
+    let spelled = |name: &String| {
+        let old = old.iter().find(|path| plain_path(path) == *name);
+        old.cloned().unwrap_or_else(|| format!("./{name}").into())
+    };
+    documents.schematics = further.map(spelled).collect();
+    true
+}
+
+/// Writes the schematic of a project, each sheet into its file, and lists the
+/// sheets and the variants in the project file. Files in which nothing changes are not touched.
+///
+/// The file of a sheet that is not there any more stays, but is no longer
+/// listed.
+///
+/// # Errors
+///
+/// Returns the file that cannot be written and why. What was written before it
+/// stays written.
+pub fn save_schematic(
+    file: &mut prj_parser::Project,
+    schematic: &Schematic,
+) -> Result<(), Problem> {
+    let known: HashSet<Id> = schematic.sheets.iter().map(|sheet| sheet.id).collect();
+    if !schematic.sheets_in_use().is_subset(&known) {
+        let message = "cannot save: something is on no sheet of the schematic";
+        return Err(Problem::new(file.manifest_path(), message));
+    }
+    let mut manifest = file.manifest().clone();
+    let is_other_list = list_schematic(&mut manifest, schematic);
+    for (sheet, name) in schematic
+        .sheets
+        .iter()
+        .zip(sheet_files(&manifest.documents))
+    {
+        let path = file.root().join(name);
+        let wrong = |error: String| Problem::new(&path, error);
+        let text =
+            serialize_sheet(schematic, sheet.id).map_err(|error| wrong(error.to_string()))?;
+        if std::fs::read(&path).is_ok_and(|old| old == text.as_bytes()) {
+            continue;
+        }
+        if sheet.id != FIRST_SHEET {
+            // The first one is wherever the user keeps it.
+            check_inside(&path, file.root())
+                .map_err(|error| Problem::new(file.manifest_path(), error))?;
+        }
+        (path.parent().map_or(Ok(()), std::fs::create_dir_all))
+            .and_then(|()| write_replacing(&path, &text))
+            .map_err(|error| wrong(error.to_string()))?;
+    }
+    if !is_other_list {
+        return Ok(());
+    }
+    // Written last, so that it never names a sheet that is missing.
+    *file.manifest_mut() = manifest;
+    save_prj(file).map_err(|error| Problem::new(file.manifest_path(), error.to_string()))
 }
 
 /// Where the lock of a project is: beside its `.nva_prj` file, with the
@@ -206,7 +404,25 @@ pub fn lock_path(path: impl AsRef<Path>) -> Result<PathBuf, OpenError> {
 /// ```
 pub fn load_libraries(path: impl AsRef<Path>) -> Result<Vec<LibraryFile>, OpenError> {
     let mut problems = Vec::new();
-    let files = find_libraries(path.as_ref(), &mut problems)?;
+    let found = read_libraries(path.as_ref(), &mut problems)?;
+    if problems.is_empty() {
+        Ok(found)
+    } else {
+        Err(OpenError { problems })
+    }
+}
+
+/// Reads libraries as [`load_libraries`] does, but leaves out what has a
+/// problem.
+///
+/// # Errors
+///
+/// Returns [`OpenError`] if `path` cannot be read or holds no libraries.
+pub(crate) fn read_libraries(
+    path: &Path,
+    problems: &mut Vec<Problem>,
+) -> Result<Vec<LibraryFile>, OpenError> {
+    let files = find_libraries(path, problems)?;
     let read = parallel::map(&files, usize::MAX, |(kind, file)| read_file(*kind, file));
 
     let mut found = Vec::new();
@@ -214,7 +430,7 @@ pub fn load_libraries(path: impl AsRef<Path>) -> Result<Vec<LibraryFile>, OpenEr
     for ((_, file), content) in files.iter().zip(read) {
         match content {
             Ok(Content::Library(library)) => {
-                let kept = keep_new(library, file, &mut names, &mut problems);
+                let kept = keep_new(library, file, &mut names, problems);
                 found.extend(kept.map(|library| LibraryFile {
                     path: file.clone(),
                     library,
@@ -225,11 +441,29 @@ pub fn load_libraries(path: impl AsRef<Path>) -> Result<Vec<LibraryFile>, OpenEr
             Err(wrong) => problems.extend(wrong),
         }
     }
-    if problems.is_empty() {
-        Ok(found)
-    } else {
-        Err(OpenError { problems })
-    }
+    Ok(found)
+}
+
+/// Where the libraries of a project are, and new ones go.
+pub(crate) struct LibraryFolders {
+    /// The folder of the project.
+    pub root: PathBuf,
+    /// The first folder for symbols.
+    pub symbols: Option<PathBuf>,
+    /// The first folder for footprints.
+    pub footprints: Option<PathBuf>,
+}
+
+/// The library folders of a project, which is named as for [`open_project`].
+pub(crate) fn library_folders(path: &Path) -> Result<LibraryFolders, OpenError> {
+    let file = read_project(path)?;
+    let first = |folders: &[PathBuf]| Some(below(file.root(), folders.first()?));
+    let folders = &file.manifest().libraries;
+    Ok(LibraryFolders {
+        root: file.root().to_path_buf(),
+        symbols: first(&folders.symbols),
+        footprints: first(&folders.footprints),
+    })
 }
 
 /// The library files `path` stands for.
@@ -360,7 +594,7 @@ pub fn project_file(path: impl AsRef<Path>) -> Result<PathBuf, OpenError> {
 /// The contents of one file of a project.
 enum Content {
     Schematic(Schematic),
-    Board(Board),
+    Board(Box<Board>),
     Library(Library),
 }
 
@@ -369,7 +603,9 @@ fn read_file(kind: FileKind, file: &Path) -> Result<Content, Vec<Problem>> {
     let problems = |error| file_problems(file, error);
     match kind {
         FileKind::Schematic => parse_sch(file).map(Content::Schematic).map_err(problems),
-        FileKind::Board => parse_pcb(file).map(Content::Board).map_err(problems),
+        FileKind::Board => (parse_pcb(file).map(Box::new))
+            .map(Content::Board)
+            .map_err(problems),
         FileKind::SymbolLibrary => parse_sym(file)
             .map(|library| Content::Library(Library::Symbols(library)))
             .map_err(problems),

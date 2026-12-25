@@ -73,6 +73,7 @@ impl<'a> DesignRules<'a> {
             ("mdDrill", &mut limits.hole_gap),
             ("mdCopperDimension", &mut limits.edge_clearance),
             ("mlMinStopFrame", &mut limits.mask),
+            ("mlMinCreamFrame", &mut rules.making.paste),
         ] {
             *limit = self.length(name).map_or(*limit, length);
         }
@@ -84,6 +85,7 @@ impl<'a> DesignRules<'a> {
             width: usual.width.max(limits.width),
             via: drill + 2 * length(self.ring(drill as f64 / 1e6)),
             drill,
+            ..usual
         };
     }
 }
