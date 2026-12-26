@@ -77,7 +77,7 @@ impl<'p> PartBook<'p> {
     }
 }
 
-/// PartBook to buy that share a line of the bill of materials.
+/// Parts to buy that share a line of the bill of materials.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BomLine {
     /// The references of the symbols, in their natural order.
