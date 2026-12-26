@@ -17,6 +17,8 @@ const WIDTHS: [f32; 4] = [64.0, 190.0, 130.0, 90.0];
 #[derive(Debug)]
 pub(crate) struct PinTable {
     lines: Vec<PinLine>,
+    /// The numbers of the pins of other units, which no line can have.
+    beside: Vec<String>,
     /// Whether the last one was just added, and is to be named.
     is_new: bool,
     /// Why the symbol cannot have them.
@@ -38,6 +40,7 @@ impl PinTable {
     fn new(editor: &SymbolEditor) -> Self {
         PinTable {
             lines: editor.pin_lines(),
+            beside: (editor.pins_beside().map(|pin| pin.number.clone())).collect(),
             is_new: false,
             error: None,
         }
@@ -144,6 +147,7 @@ impl PinTable {
     fn add(&mut self) {
         let last = self.lines.last();
         let numbers = self.lines.iter().map(|line| &*line.number);
+        let numbers = numbers.chain(self.beside.iter().map(String::as_str));
         self.lines.push(PinLine {
             number: next_pin_number(numbers),
             name: None,

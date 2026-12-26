@@ -6,7 +6,8 @@ use eframe::egui::{self, Button, Grid, Key, Modifiers, RichText, ScrollArea, Tex
 use nova_core::reference::natural_cmp;
 use nova_core::units::format_mm;
 use nova_core::{
-    Fields, Id, LinkKind, MAKER, PART_NUMBER, PinKind, Project, Shape, Spice, is_field_name, nets,
+    Fields, Id, LinkKind, MAKER, PART_NUMBER, PinKind, Project, Spice, SymbolInfo, is_field_name,
+    nets,
 };
 use nova_schematic::Editor;
 
@@ -83,12 +84,13 @@ pub(crate) enum Answer {
 }
 
 impl Details {
-    /// Gathers what there is to know about a symbol, if it is one.
+    /// Gathers what there is to know about the part of a symbol or a unit, if
+    /// it is one.
     pub(crate) fn of(editor: &Editor, id: Id, texts: &Texts) -> Option<Self> {
         let project = editor.project();
         let (all, pin_types) = (texts, &texts.pin_types);
         let texts = &texts.details;
-        let symbol = editor.page().symbols.get(&id)?;
+        let symbol = editor.part(id)?;
         let info = symbol
             .lib
             .as_deref()
@@ -103,53 +105,50 @@ impl Details {
         let at = format!("{}, {}", format_mm(symbol.at.x), format_mm(symbol.at.y));
         let turn = f64::from(symbol.turn) / 1000.0;
         let mirrored = if symbol.flip { &texts.yes } else { &texts.no };
-        let placement = vec![
+        let mut placement = vec![
             row(&texts.position, at),
             row(&texts.rotation, format!("{turn}°")),
             row(&texts.mirrored, mirrored.clone()),
         ];
+        let unit = info.as_ref();
+        let unit = unit.and_then(|info| info.unit_name(symbol.unit.as_deref()));
+        placement.extend(unit.map(|unit| row(&all.units.unit, unit.to_string())));
 
         let mut library = Vec::new();
         let mut links = Vec::new();
         let mut pins = Vec::new();
         let mut library_footprint = None;
         if let Some(info) = info {
-            library.extend(info.about.map(|about| row(&texts.description, about)));
+            let about = info.about.as_ref();
+            library.extend(about.map(|about| row(&texts.description, about.clone())));
             if !info.tags.is_empty() {
                 library.push(row(&texts.keywords, info.tags.join(", ")));
             }
-            for link in info.links {
+            for link in &info.links {
                 let kind = match link.kind {
                     LinkKind::Datasheet => &texts.data_sheet,
                     LinkKind::Note => &texts.note,
                 };
-                let text = match link.about {
+                let text = match &link.about {
                     Some(about) => format!("{about} ({})", link.target),
                     None => link.target.clone(),
                 };
-                links.push((kind.clone(), text, link.target));
+                links.push((kind.clone(), text, link.target.clone()));
             }
 
-            let nets = nets_of(project, editor.whole_id(id));
-            let marks: HashSet<(i64, i64)> = (editor.page().no_connects.values())
-                .map(|mark| (mark.at.x, mark.at.y))
-                .collect();
-            for shape in info.shapes {
-                let Shape::Pin(pin) = shape else {
-                    continue;
-                };
-                let marked = symbol
-                    .place(pin.at)
-                    .is_some_and(|end| marks.contains(&(end.x, end.y)));
+            let whole_id = editor.whole_symbol(id);
+            let nets = nets_of(project, whole_id);
+            let marked = marked_pins(editor, whole_id, &info);
+            for pin in info.pins() {
                 let net = match nets.get(&pin.number) {
                     Some(net) => net.clone(),
-                    None if marked => texts.marked.clone(),
+                    None if marked.contains(&*pin.number) => texts.marked.clone(),
                     None => texts.not_connected.clone(),
                 };
                 pins.push(PinRow {
-                    name: pin.name.unwrap_or_default(),
+                    name: pin.name.clone().unwrap_or_default(),
                     kind: type_name(pin.kind, pin_types).to_string(),
-                    number: pin.number,
+                    number: pin.number.clone(),
                     net,
                 });
             }
@@ -353,6 +352,22 @@ fn fields_of(editor: &Editor, id: Id) -> Vec<(String, String)> {
         (name.to_string(), text)
     });
     first.into_iter().chain(others).collect()
+}
+
+/// The numbers of the pins of a part that have a no-connect mark on the shown
+/// sheet.
+fn marked_pins<'i>(editor: &Editor, symbol: Id, info: &'i SymbolInfo) -> HashSet<&'i str> {
+    let marks: HashSet<(i64, i64)> = (editor.page().no_connects.values())
+        .map(|mark| (mark.at.x, mark.at.y))
+        .collect();
+    let units = editor.parts();
+    let units = units.filter(|(id, _)| editor.whole_symbol(*id) == symbol);
+    let pins = units.flat_map(|(_, part)| {
+        let pins = info.pins_of(part.unit.as_deref());
+        pins.map(move |pin| (part.place(pin.at), pin))
+    });
+    let marked = pins.filter(|(end, _)| end.is_some_and(|end| marks.contains(&(end.x, end.y))));
+    marked.map(|(_, pin)| pin.number.as_str()).collect()
 }
 
 /// The net of each pin of a symbol that is connected to something.

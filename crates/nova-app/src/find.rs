@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::sync::Arc;
 
 use eframe::egui::{self, Align2, Button, Key, RichText, ScrollArea, Vec2};
-use nova_core::reference::natural_cmp;
+use nova_core::reference::{natural_cmp, unit_reference};
 use nova_core::{Area, Id, Point, Project, nets, whole};
 use nova_layout::{BoardEditor, BoardItem};
 use nova_schematic::GRID;
@@ -19,7 +19,7 @@ const AROUND: [i64; 2] = [100 * GRID, 30_000_000];
 /// Something that can be gone to.
 #[derive(Debug, Clone, PartialEq)]
 enum Place {
-    /// A symbol of the sheet, or a part of the board.
+    /// A symbol or a unit of the sheet, or a part of the board.
     Part(Id),
     /// A net by its name.
     Net(String),
@@ -108,16 +108,29 @@ impl Finder {
             }
             None => {
                 let schematic = &whole.schematic;
-                for (id, symbol) in symbols {
+                let own = symbols.iter().map(|(id, symbol)| {
+                    let info = symbol.lib.as_deref();
+                    let info = info.and_then(|lib| project.libraries.symbol(lib));
+                    let unit = symbol.unit.as_deref();
+                    let unit = info.as_ref().and_then(|info| info.unit_name(unit));
+                    let name = unit_reference(&symbol.reference, unit);
+                    (*id, symbol, name, symbol.sheet)
+                });
+                let further = schematic.units.iter().filter_map(|(id, unit)| {
+                    let symbol = symbols.get(&unit.symbol)?;
+                    let name = unit_reference(&symbol.reference, Some(&unit.unit));
+                    Some((*id, symbol, name, unit.sheet))
+                });
+                for (id, symbol, name, sheet) in own.chain(further) {
                     let more = symbol.footprint.as_deref().or(symbol.lib.as_deref());
                     let mut about = written(&symbol.value, more);
                     // With only one sheet there is nothing to say.
-                    if let Some(sheet) = schematic.sheet(symbol.sheet)
+                    if let Some(sheet) = schematic.sheet(sheet)
                         && schematic.sheets.len() > 1
                     {
                         about = written(&about, Some(sheet.title()));
                     }
-                    look(Place::Part(*id), &symbol.reference, about);
+                    look(Place::Part(id), &name, about);
                 }
                 // A pin that is not connected is no net to look for.
                 let nets = nets(project).into_iter();

@@ -257,7 +257,7 @@ impl NovaApp {
             && is_double_click(&response)
             && let Some(id) = pointer.and_then(|at| editor.hit(at, view.reach()))
         {
-            if editor.page().symbols.contains_key(&id) {
+            if editor.part(id).is_some() {
                 actions.push(Action::Details(id));
             } else if editor.page().blocks.contains_key(&id) {
                 actions.push(Action::GoIn);

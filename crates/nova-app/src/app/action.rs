@@ -132,6 +132,15 @@ pub(crate) enum Action {
     SymbolTool(SymbolTool),
     /// Selects a shape of the symbol.
     SelectShape(usize),
+    /// Draws this unit of the symbol, or what all of them show.
+    ShowUnit(Option<usize>),
+    /// Adds a unit to the symbol, empty or as a copy of the one that is drawn.
+    AddUnit(bool),
+    DeleteUnit(usize),
+    /// Moves the selected shapes of the symbol to another unit, or to all.
+    MoveToUnit(Option<usize>),
+    /// Lets a symbol or a unit on the sheet show another unit of its part.
+    SetUnit(Id, String),
     /// Takes a tool for drawing a footprint in hand.
     FootprintTool(FootprintTool),
     /// Selects a piece of the footprint.
@@ -306,6 +315,7 @@ impl NovaApp {
             || self.perform_on_blocks(&action)
             || self.perform_on_variants(&action)
             || self.perform_on_parts(&action)
+            || self.perform_on_units(&action)
             || self.perform_on_board(&action, ctx)
             || self.perform_on_windows(&action, ctx)
             || self.perform_on_files(&action, ctx)
@@ -440,6 +450,11 @@ impl NovaApp {
             | Action::ClosePage
             | Action::SymbolTool(_)
             | Action::SelectShape(_)
+            | Action::ShowUnit(_)
+            | Action::AddUnit(_)
+            | Action::DeleteUnit(_)
+            | Action::MoveToUnit(_)
+            | Action::SetUnit(..)
             | Action::FootprintTool(_)
             | Action::SelectPiece(_)
             | Action::SetGrid(_)

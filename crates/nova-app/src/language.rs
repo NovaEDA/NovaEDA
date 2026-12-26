@@ -78,6 +78,7 @@ texts! {
         ask, about, variant, none, shown, add, copy, copied, remove, up, down, fitted, leave_out,
         fit, change_symbol,
     }
+    units: UnitTexts { title, unit, place, change, all, add, copy, delete, move_to }
     parts: PartTexts {
         ask, about, references, filter, together, alike, new_column, add, bad_name, none,
     }

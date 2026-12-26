@@ -351,7 +351,7 @@ impl NovaApp {
         };
         let editor = &mut document.editor;
         let schematic = &editor.project().schematic;
-        let result = if schematic.symbols.contains_key(&id) {
+        let result = if editor.symbol_of(id).is_some() {
             let footprint = Some(self.fields.footprint.clone());
             editor.set_properties(id, &self.fields.reference, &self.fields.value, footprint)
         } else if schematic.labels.contains_key(&id) {

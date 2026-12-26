@@ -16,12 +16,17 @@ pub(super) const DIRECTIONS: [Direction; 4] = [
     Direction::Down,
 ];
 
-/// The values of a shape, or of the symbol.
+/// The values of a shape, or of the symbol and the unit that is drawn.
 pub(super) fn rows_of(editor: &SymbolEditor, shape: Option<usize>, texts: &Texts) -> Rows {
-    match shape.and_then(|index| editor.shapes().get(index)) {
-        Some(shape) => rows_of_shape(shape, texts),
-        None => rows_of_symbol(editor.symbol(), editor.inherited(), texts),
+    if let Some(shape) = shape.and_then(|index| editor.shapes().get(index)) {
+        return rows_of_shape(shape, texts);
     }
+    let mut rows = Rows::default();
+    if let Some(unit) = editor.unit() {
+        rows.text(&texts.units.unit, &*editor.units()[unit].name);
+    }
+    rows_of_symbol(&mut rows, editor.symbol(), editor.inherited(), texts);
+    rows
 }
 
 /// Puts what was typed into the symbol.
@@ -35,6 +40,10 @@ pub(super) fn commit(
     };
     let mut form = rows.read(texts);
     let Some(index) = shape else {
+        if let Some(unit) = editor.unit() {
+            let name = form.text();
+            (editor.rename_unit(unit, name)).map_err(|error| error.to_string())?;
+        }
         let symbol = read_symbol(&mut form, editor.symbol())?;
         editor.set_properties(symbol);
         return Ok(());
@@ -60,7 +69,7 @@ fn data_sheet(symbol: &SymbolInfo) -> &str {
 }
 
 /// What the symbol leaves out it takes over, which is shown as a hint.
-fn rows_of_symbol(symbol: &SymbolInfo, inherited: &SymbolInfo, texts: &Texts) -> Rows {
+fn rows_of_symbol(rows: &mut Rows, symbol: &SymbolInfo, inherited: &SymbolInfo, texts: &Texts) {
     fn text(text: &Option<String>) -> &str {
         text.as_deref().unwrap_or_default()
     }
@@ -69,7 +78,6 @@ fn rows_of_symbol(symbol: &SymbolInfo, inherited: &SymbolInfo, texts: &Texts) ->
     // What a part is called without a prefix.
     let prefix = inherited.prefix.as_deref().unwrap_or("U");
     let tags = |symbol: &SymbolInfo| symbol.tags.join(", ");
-    let mut rows = Rows::default();
     rows.hinted(&words.prefix, text(&symbol.prefix), prefix);
     rows.text(&titles.description, text(&symbol.about));
     let title = &texts.properties.footprint;
@@ -79,8 +87,7 @@ fn rows_of_symbol(symbol: &SymbolInfo, inherited: &SymbolInfo, texts: &Texts) ->
     rows.hinted(title, data_sheet(symbol), data_sheet(inherited));
     rows.text(&words.maker, order.map_or("", |order| &order.maker));
     rows.text(&words.order_code, order.map_or("", |order| &order.code));
-    spice::add_rows(&mut rows, &symbol.spice, &inherited.spice, texts);
-    rows
+    spice::add_rows(rows, &symbol.spice, &inherited.spice, texts);
 }
 
 fn read_symbol(form: &mut Reader, known: &SymbolInfo) -> Result<SymbolInfo, String> {

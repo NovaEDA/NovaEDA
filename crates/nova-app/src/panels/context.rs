@@ -51,19 +51,20 @@ impl NovaApp {
             return;
         };
         let (menu, texts) = (&self.texts.menu, &self.texts);
-        let symbols = &editor.page().symbols;
         let selection = editor.selection();
-        let has_symbols = selection.iter().any(|id| symbols.contains_key(id));
+        let is_part = |id: &Id| editor.part(*id).is_some();
+        let has_symbols = selection.iter().any(is_part);
         let mut only = selection.iter();
         if let (Some(id), None) = (only.next(), only.next())
-            && let Some(symbol) = symbols.get(id)
+            && let Some(part) = editor.part(*id)
         {
             let details = &texts.details.ask;
             self.entry(ui, actions, details, Action::Details(*id));
-            if let Some(lib) = &symbol.lib {
+            if let Some(lib) = &part.lib {
                 let action = Action::EditSymbol(lib.clone());
                 self.entry(ui, actions, &menu.edit_symbol, action);
             }
+            self.unit_menu(ui, *id, actions);
         }
         if let (Some(id), 1) = (selection.first(), selection.len()) {
             self.block_menu(ui, *id, actions);
@@ -82,7 +83,7 @@ impl NovaApp {
             self.entry(ui, actions, &menu.rotate, Action::Rotate);
             self.entry(ui, actions, &menu.flip, Action::Flip);
             self.arrange_menu(ui, actions);
-            let has_lines = selection.iter().any(|id| !symbols.contains_key(id));
+            let has_lines = selection.iter().any(|id| !is_part(id));
             self.alike_menu(ui, actions, has_symbols, has_lines);
             let (sheets, shown) = self.sheets();
             if sheets.len() > 1 {
@@ -156,6 +157,7 @@ impl NovaApp {
             self.arrange_menu(ui, actions);
             let repeat = format!("{}…", texts.repeat.title);
             self.entry(ui, actions, &repeat, Action::Repeat);
+            self.move_to_unit_menu(ui, actions);
             ui.separator();
             self.entry(ui, actions, &menu.duplicate, Action::Duplicate);
             self.entry(ui, actions, &menu.delete, Action::Delete);

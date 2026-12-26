@@ -47,6 +47,7 @@ impl NovaApp {
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     if is_symbol {
                         self.symbol_values(ui, actions);
+                        self.drawn_units(ui, actions);
                         ui.separator();
                         self.pin_list(ui, actions);
                     } else {

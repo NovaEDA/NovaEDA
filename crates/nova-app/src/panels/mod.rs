@@ -16,6 +16,7 @@ mod sheets;
 mod start;
 mod table;
 mod target;
+mod units;
 mod variants;
 
 pub(crate) use blocks::{BlockAsked, NewBlock};
@@ -107,7 +108,7 @@ impl NovaApp {
         let (Some(only), None) = (selected.next(), selected.next()) else {
             return None;
         };
-        editor.page().symbols.get(only)?.lib.clone()
+        editor.part(*only)?.lib.clone()
     }
 
     /// The names of the steps of what is being edited, in the order they were
@@ -289,6 +290,8 @@ impl NovaApp {
 fn is_same_tool(a: &Tool, b: &Tool) -> bool {
     match (a, b) {
         (Tool::Label { kind: a, .. }, Tool::Label { kind: b, .. }) => a == b,
+        // The units of a part follow its first one.
+        (Tool::Place { .. }, Tool::Unit { .. }) => true,
         _ => std::mem::discriminant(a) == std::mem::discriminant(b),
     }
 }

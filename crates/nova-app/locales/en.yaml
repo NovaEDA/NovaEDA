@@ -216,6 +216,21 @@ variants:
   fit: Fit on the board
   change_symbol: Change symbol…
 
+# A part that is drawn in pieces, such as the gates of a logic chip.
+units:
+  title: Units
+  unit: Unit
+  # Of one that is on no sheet yet.
+  place: "Place unit {name}"
+  # Shows another one in the place of what is selected.
+  change: Change unit
+  # Drawing them: what every one of them shows.
+  all: All units
+  add: Add unit
+  copy: Copy unit
+  delete: Delete unit
+  move_to: Move to unit
+
 # What is written about all parts of the design.
 parts:
   ask: Table of parts…

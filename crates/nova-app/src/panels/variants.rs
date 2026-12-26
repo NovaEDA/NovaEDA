@@ -220,10 +220,9 @@ impl NovaApp {
                 let Some(editor) = self.editor() else {
                     return true;
                 };
-                let symbols = &editor.page().symbols;
                 let selected = editor.selection().iter();
-                let mut selected = selected.filter_map(|id| symbols.get(id));
-                let chosen = selected.find_map(|symbol| symbol.lib.clone());
+                let mut selected = selected.filter_map(|id| editor.part(*id));
+                let chosen = selected.find_map(|part| part.lib.clone());
                 let catalog = self.symbol_catalog();
                 let chooser = Chooser::new(catalog, Purpose::TakeSymbol, chosen);
                 self.here.dialog = Some(Dialog::Choose(chooser));
@@ -323,11 +322,12 @@ impl NovaApp {
     }
 }
 
-/// Whether a symbol or a block is put on the board in the variant that is
-/// shown, or `None` for something else.
+/// Whether a symbol, a unit or a block is put on the board in the variant that
+/// is shown, or `None` for something else.
 pub(crate) fn is_fitted(editor: &nova_schematic::Editor, id: Id) -> Option<bool> {
     let schematic = &editor.project().schematic;
-    let symbol = schematic.symbols.get(&id).map(|symbol| &symbol.build);
+    let symbol = editor.symbol_of(id);
+    let symbol = symbol.map(|id| &schematic.symbols[&id].build);
     let build = symbol.or_else(|| schematic.blocks.get(&id).map(|block| &block.build))?;
     Some(!build.is_left_out_in(editor.variant()))
 }

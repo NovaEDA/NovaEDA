@@ -54,9 +54,9 @@ impl NovaApp {
         if shape.is_none() && ui.button(&texts.footprint.pick).clicked() {
             actions.push(Action::PickFootprint);
         }
-        let is_shared = self.symbol_editor().is_some_and(|editor| {
-            editor.symbol().shapes.is_empty() && !editor.inherited().shapes.is_empty()
-        });
+        let is_shared = self
+            .symbol_editor()
+            .is_some_and(|editor| !editor.symbol().is_drawn() && editor.inherited().is_drawn());
         if is_shared && shape.is_none() {
             ui.weak(&texts.symbol.shared);
         }
