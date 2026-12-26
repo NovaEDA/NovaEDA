@@ -200,6 +200,26 @@ impl Editor {
         self.execute(step, vec![Command::Replace(id, Object::Label(label))])
     }
 
+    /// Puts a net into a class of the board, which is made if it is not there
+    /// yet, or with `None` into none. A pattern of a class can still have it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::EmptyName`] if the name of the class is empty.
+    pub fn set_net_class(&mut self, net: &str, class: Option<&str>) -> Result<(), EditError> {
+        let class = class.map(str::trim);
+        if class == Some("") {
+            return Err(EditError::EmptyName);
+        }
+        let mut rules = self.project.board.rules.clone();
+        rules.set_class(net, class);
+        let step = match class {
+            Some(class) => format!("Put the net {net} into the class {class}"),
+            None => format!("Take the net {net} out of its class"),
+        };
+        self.execute(step, vec![Command::SetRules(rules)])
+    }
+
     /// Changes a text or a figure that is drawn on the sheet.
     ///
     /// # Errors
