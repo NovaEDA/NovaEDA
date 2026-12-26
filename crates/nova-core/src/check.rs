@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use crate::reference::natural_cmp;
 use crate::units::format_deg;
 use crate::whole::{Whole, whole};
-use crate::{Footprint, Id, Libraries, PlacedSymbol, Project, Schematic, Shape, SymbolInfo};
+use crate::{Footprint, Id, Level, Libraries, PlacedSymbol, Project, Schematic, Shape, SymbolInfo};
 
 /// The kinds of mistakes [`check_design`] and [`check_libraries`] find.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +80,20 @@ pub enum FindingKind {
 }
 
 impl FindingKind {
+    /// How bad it is, if the design says nothing about it.
+    pub fn level(self) -> Level {
+        match self {
+            FindingKind::LandWithoutPin
+            | FindingKind::NoConnectConnected
+            | FindingKind::StrayNoConnect
+            | FindingKind::LabelConnectsNothing
+            | FindingKind::NetNameConflict
+            | FindingKind::LocalAndGlobal
+            | FindingKind::BusWithoutName => Level::Warning,
+            _ => Level::Error,
+        }
+    }
+
     /// What it is called in the output for other programs, such as
     /// `missing-layer`.
     pub fn name(self) -> &'static str {

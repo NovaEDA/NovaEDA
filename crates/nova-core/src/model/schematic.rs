@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use uuid::Uuid;
 
+use super::exception::{Exception, Levels};
 use super::simulation::{Simulation, Spice};
 use super::variant::{Build, Variant};
 use crate::units::Point;
@@ -42,6 +43,11 @@ pub struct Schematic {
     pub blocks: BTreeMap<Uuid, Block>,
     /// Texts and figures for the reader.
     pub sketches: BTreeMap<Uuid, Sketch>,
+    /// What is against the electrical rules and fine as it is. It is about the
+    /// whole design and kept in the file of the first sheet.
+    pub exceptions: BTreeMap<Uuid, Exception>,
+    /// How bad it is to be against some of these rules. It is kept there too.
+    pub levels: Levels,
 }
 
 impl Default for Schematic {
@@ -61,6 +67,8 @@ impl Default for Schematic {
             no_connects: BTreeMap::new(),
             blocks: BTreeMap::new(),
             sketches: BTreeMap::new(),
+            exceptions: BTreeMap::new(),
+            levels: Levels::new(),
         }
     }
 }
@@ -155,7 +163,8 @@ impl Schematic {
         self.sheets.iter().find(|sheet| sheet.id == id)
     }
 
-    /// What is on one sheet, as a schematic of that sheet alone.
+    /// What is on one sheet, as a schematic of that sheet alone. What is about
+    /// the whole design is left out.
     pub fn page(&self, sheet: Uuid) -> Schematic {
         let mut page = Schematic {
             sheets: self.sheet(sheet).cloned().into_iter().collect(),
@@ -172,7 +181,8 @@ impl Schematic {
     }
 
     /// Puts everything of another schematic on the sheet `sheet` of this one.
-    /// The sheets of the other one are not looked at.
+    /// The sheets of the other one are not looked at, and neither is what is
+    /// about its whole design.
     pub fn add_page(&mut self, sheet: Uuid, page: Schematic) {
         macro_rules! put {
             (; $map:ident) => {
@@ -216,7 +226,7 @@ impl Schematic {
     }
 
     /// The sheets of which something differs from another schematic: what is
-    /// on them, or their own names.
+    /// on them or kept in their files, or their own names.
     pub fn sheets_changed(&self, other: &Schematic) -> HashSet<Uuid> {
         let known = |all: &Schematic, sheet: &&Sheet| all.sheets.contains(sheet);
         let own = self.sheets.iter().filter(|sheet| !known(other, sheet));
@@ -232,10 +242,13 @@ impl Schematic {
             };
         }
         each_map!(compare!());
+        if (&self.exceptions, &self.levels) != (&other.exceptions, &other.levels) {
+            found.insert(FIRST_SHEET);
+        }
         found
     }
 
-    /// The IDs of everything on it.
+    /// The IDs of everything on its sheets.
     pub fn ids(&self) -> impl Iterator<Item = Uuid> {
         (self.symbols.keys())
             .chain(self.wires.keys())

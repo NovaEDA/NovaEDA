@@ -5,7 +5,7 @@ use std::fmt;
 
 use super::Rules;
 use crate::units::Point;
-use crate::{Contour, Dimension, Hole, Id, Ink};
+use crate::{Contour, Dimension, Exception, Hole, Id, Ink};
 
 /// A side of the board, written like `:side top`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -99,6 +99,8 @@ pub struct Board {
     pub drawings: BTreeMap<Id, Drawing>,
     /// Sizes that are written on it.
     pub dimensions: BTreeMap<Id, Dimension>,
+    /// What is against its rules and fine as it is.
+    pub exceptions: BTreeMap<Id, Exception>,
 }
 
 impl Default for Board {
@@ -116,6 +118,7 @@ impl Default for Board {
             holes: BTreeMap::new(),
             drawings: BTreeMap::new(),
             dimensions: BTreeMap::new(),
+            exceptions: BTreeMap::new(),
         }
     }
 }

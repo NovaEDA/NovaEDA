@@ -38,7 +38,8 @@ pub struct Conflict {
 /// - gave a reference such as `R5` to different symbols. The design has both.
 ///
 /// The names and the order of the sheets are one property, and so are the list
-/// of the variants and that of the simulations.
+/// of the variants, that of the simulations and how bad it is to be against the
+/// electrical rules.
 pub fn merge_schematics(
     base: &Schematic,
     ours: &Schematic,
@@ -49,6 +50,7 @@ pub fn merge_schematics(
     let sheets = [&base.sheets, &ours.sheets, &theirs.sheets];
     let variants = [&base.variants, &ours.variants, &theirs.variants];
     let simulations = [&base.simulations, &ours.simulations, &theirs.simulations];
+    let levels = [&base.levels, &ours.levels, &theirs.levels];
     let design = Schematic {
         sheets: whole(sheets, "sheets: they are", found),
         variants: whole(variants, "variants: they are", found),
@@ -65,6 +67,13 @@ pub fn merge_schematics(
         ),
         blocks: merge_maps(&base.blocks, &ours.blocks, &theirs.blocks, found),
         sketches: merge_maps(&base.sketches, &ours.sketches, &theirs.sketches, found),
+        exceptions: merge_maps(
+            &base.exceptions,
+            &ours.exceptions,
+            &theirs.exceptions,
+            found,
+        ),
+        levels: whole(levels, "severities: they are", found),
     };
     shared_references(ours, theirs, &design, &mut conflicts);
     Merged { design, conflicts }
@@ -93,6 +102,12 @@ pub fn merge_boards(base: &Board, ours: &Board, theirs: &Board) -> Merged<Board>
             &base.dimensions,
             &ours.dimensions,
             &theirs.dimensions,
+            found,
+        ),
+        exceptions: merge_maps(
+            &base.exceptions,
+            &ours.exceptions,
+            &theirs.exceptions,
             found,
         ),
     };
