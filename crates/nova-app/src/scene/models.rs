@@ -1,20 +1,16 @@
 //! Reading the models of the parts on a board.
 
-use std::collections::{BTreeMap, HashMap};
-use std::fs::File;
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::collections::HashMap;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use nova_core::{Project, parallel};
 use nova_layout::fab::Allowance;
 use nova_layout::{Bulk, Look};
+use nova_parser::parser::solid::{SolidFile, read_solid, solid_files, solid_size};
 use nova_vision::{Model, ModelError};
 
 use crate::document::Document;
-
-/// The most bytes that one file may have.
-const LARGEST: u64 = 1 << 26;
 
 /// How many files are read at once. Each can need a lot of memory.
 const AT_ONCE: usize = 4;
@@ -44,17 +40,6 @@ const LIMITS: Limits = Limits {
     time: Duration::from_secs(20),
 };
 
-/// A file that footprints name.
-#[derive(Debug)]
-struct Named {
-    path: PathBuf,
-    /// How the first footprint names it.
-    solid: String,
-    footprints: Vec<String>,
-    /// How many parts have it.
-    parts: usize,
-}
-
 /// The models of the parts on a board.
 #[derive(Debug, Default)]
 pub(super) struct Models {
@@ -69,43 +54,28 @@ impl Models {
     /// Reads the models of the parts. `left_out` is how the user is told that
     /// some faces of one cannot be shown.
     pub fn read(document: &Document, project: &Project, look: &Look, left_out: &str) -> Self {
-        // A file is read once, however many footprints name it, and however
-        // they do so.
-        let mut files: BTreeMap<PathBuf, Named> = BTreeMap::new();
-        for bulk in &look.parts {
-            let Some(name) = footprint_of(project, bulk) else {
-                continue;
-            };
-            let footprint = project.libraries.footprint(name);
-            let Some(solid) = footprint.and_then(|footprint| footprint.solid.as_ref()) else {
-                continue;
-            };
-            let folder = document.footprint_folder(name).unwrap_or(Path::new(""));
-            let path = folder.join(solid);
-            let known = path.canonicalize().unwrap_or_else(|_| path.clone());
-            let file = files.entry(known).or_insert_with(|| Named {
-                path,
-                solid: solid.clone(),
-                footprints: Vec::new(),
-                parts: 0,
-            });
-            file.parts += 1;
-            if !file.footprints.iter().any(|known| known == name) {
-                file.footprints.push(name.to_string());
-            }
-        }
-        let files: Vec<_> = files.into_values().collect();
-        let paths: Vec<_> = files.iter().map(|file| (&*file.path, file.parts)).collect();
-        let read = read_all(&paths, LIMITS);
+        let names = look.parts.iter();
+        let names = names.filter_map(|bulk| footprint_of(project, bulk));
+        let mut parts: HashMap<&str, usize> = HashMap::new();
+        names
+            .clone()
+            .for_each(|name| *parts.entry(name).or_default() += 1);
+        let folder_of = |name: &str| document.footprint_folder(name);
+        let files = solid_files(&project.libraries, names, folder_of);
+        let paths = files.iter().map(|file| {
+            let names = file.footprints.iter();
+            let parts = names.filter_map(|name| parts.get(name.as_str())).sum();
+            (&*file.path, parts)
+        });
+        let read = read_all(&paths.collect::<Vec<_>>(), LIMITS);
 
         let mut models = Models::default();
-        for (
-            Named {
-                solid, footprints, ..
-            },
-            read,
-        ) in files.into_iter().zip(read)
-        {
+        for (file, read) in files.into_iter().zip(read) {
+            let SolidFile {
+                name: solid,
+                footprints,
+                ..
+            } = file;
             match read {
                 Ok(model) => {
                     if model.left_out > 0 {
@@ -180,25 +150,12 @@ fn size_of(path: &Path) -> Result<u64, String> {
     if let Err(error @ ModelError::Unknown(_)) = Model::read(&name_of(path), b"") {
         return Err(error.to_string());
     }
-    let about = std::fs::metadata(path).map_err(|error| error.to_string())?;
-    if !about.is_file() {
-        return Err("this is not a file".to_string());
-    }
-    match about.len() {
-        size if size > LARGEST => Err(format!("it is larger than {} MB", LARGEST >> 20)),
-        size => Ok(size),
-    }
+    solid_size(path)
 }
 
 /// Reads a file that had this many bytes when they were counted.
 fn read_model(path: &Path, size: u64) -> Result<Model, String> {
-    let mut bytes = Vec::new();
-    let file = File::open(path).map_err(|error| error.to_string())?;
-    let read = file.take(size + 1).read_to_end(&mut bytes);
-    read.map_err(|error| error.to_string())?;
-    if bytes.len() as u64 > size {
-        return Err("it is being written".to_string());
-    }
+    let bytes = read_solid(path, size)?;
     Model::read(&name_of(path), &bytes).map_err(|error| error.to_string())
 }
 
