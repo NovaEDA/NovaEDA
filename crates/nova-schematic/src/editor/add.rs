@@ -29,6 +29,7 @@ impl Editor {
         let symbol = PlacedSymbol {
             sheet: self.place.sheet,
             lib: Some(lib.to_string()),
+            unit: None,
             reference,
             value: info.name,
             footprint: None,

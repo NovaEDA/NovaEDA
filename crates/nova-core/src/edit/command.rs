@@ -4,8 +4,8 @@ use std::mem;
 
 use crate::{
     Block, BomLayout, Contour, Dimension, Drawing, Exception, Hole, Id, Keepout, Label, Levels,
-    NoConnect, Part, PlacedSymbol, Project, Rules, Sheet, Simulation, Sketch, Track, Variant, Via,
-    Wire, Zone,
+    NoConnect, Part, PlacedSymbol, PlacedUnit, Project, Rules, Sheet, Simulation, Sketch, Track,
+    Variant, Via, Wire, Zone,
 };
 
 /// Makes [`Object`] of the kinds of things a design has, and the functions that
@@ -92,6 +92,8 @@ macro_rules! objects {
 objects! {
     /// A symbol on the schematic.
     Symbol(PlacedSymbol) in schematic.symbols;
+    /// A further unit of a symbol.
+    Unit(PlacedUnit) in schematic.units;
     /// A wire on the schematic.
     Wire(Wire) in schematic.wires;
     /// A line that stands for several nets.
@@ -133,6 +135,7 @@ impl Object {
     pub fn sheet(&self) -> Option<Id> {
         match self {
             Object::Symbol(symbol) => Some(symbol.sheet),
+            Object::Unit(unit) => Some(unit.sheet),
             Object::Wire(wire) | Object::Bus(wire) => Some(wire.sheet),
             Object::Block(block) => Some(block.sheet),
             Object::Label(label) => Some(label.sheet),
@@ -146,6 +149,7 @@ impl Object {
     pub fn set_sheet(&mut self, sheet: Id) {
         match self {
             Object::Symbol(symbol) => symbol.sheet = sheet,
+            Object::Unit(unit) => unit.sheet = sheet,
             Object::Wire(wire) | Object::Bus(wire) => wire.sheet = sheet,
             Object::Block(block) => block.sheet = sheet,
             Object::Label(label) => label.sheet = sheet,
@@ -348,6 +352,7 @@ impl Command {
 fn label(object: &Object) -> String {
     let (kind, reference) = match object {
         Object::Symbol(symbol) => ("symbol", symbol.reference.as_str()),
+        Object::Unit(unit) => ("unit", unit.unit.as_str()),
         Object::Wire(_) => ("wire", ""),
         Object::Bus(_) => ("bus", ""),
         Object::Block(block) => ("block", block.name.as_str()),
@@ -386,6 +391,7 @@ fn change_name(old: &Object, new: &Object) -> String {
     let name = match (old, new) {
         (Object::Symbol(a), Object::Symbol(b)) => symbol_change(a, b, &label(old)),
         (Object::Part(a), Object::Part(b)) => part_change(a, b, &label(old)),
+        (Object::Unit(a), Object::Unit(b)) => unit_change(a, b, &label(old)),
         (Object::Wire(_), Object::Wire(_)) => Some("Move wire".into()),
         (Object::Bus(_), Object::Bus(_)) => Some("Move bus".into()),
         (Object::Block(a), Object::Block(b)) => {
@@ -442,6 +448,20 @@ fn symbol_change(old: &PlacedSymbol, new: &PlacedSymbol, label: &str) -> Option<
         Some(format!("Change value of {reference}"))
     } else if is_in(|old, new| old.reference.clone_from(&new.reference)) {
         Some(format!("Rename {reference} to {}", new.reference))
+    } else {
+        None
+    }
+}
+
+/// The name of a change of where a unit that is called `label` is.
+fn unit_change(old: &PlacedUnit, new: &PlacedUnit, label: &str) -> Option<String> {
+    let is_in = |take: fn(&mut PlacedUnit, &PlacedUnit)| differs_in(old, new, take);
+    if is_in(|old, new| old.at = new.at) {
+        Some(format!("Move {label}"))
+    } else if is_in(|old, new| (old.at, old.turn) = (new.at, new.turn)) {
+        Some(format!("Rotate {label}"))
+    } else if is_in(|old, new| (old.at, old.turn, old.flip) = (new.at, new.turn, new.flip)) {
+        Some(format!("Flip {label}"))
     } else {
         None
     }

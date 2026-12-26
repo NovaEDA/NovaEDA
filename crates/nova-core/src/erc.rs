@@ -13,14 +13,18 @@ use crate::{
 };
 
 /// The mistakes with which a netlist would not say what the circuit is: a
-/// symbol that no library has, an unsupported turn, and a reference used twice
-/// or without a number. Check this before writing a netlist.
+/// symbol or a unit that no library has, a unit that is placed twice, an
+/// unsupported turn, and a reference used twice or without a number. Check this
+/// before writing a netlist.
 pub fn netlist_errors(project: &Project) -> Vec<Finding> {
     let mut findings = erc(project);
     findings.retain(|finding| {
         matches!(
             finding.kind,
             FindingKind::MissingLibrarySymbol
+                | FindingKind::MissingSymbol
+                | FindingKind::UnknownUnit
+                | FindingKind::UnitPlacedTwice
                 | FindingKind::UnsupportedTurn
                 | FindingKind::DuplicateReference
                 | FindingKind::UnnumberedReference
@@ -109,16 +113,17 @@ pub(crate) fn erc_of(whole: &Whole, libraries: &Libraries) -> Vec<Finding> {
                 let number = &placed.pin.number;
                 let message = format!("pin {number} is marked as not connected, but is connected");
                 let kind = FindingKind::NoConnectConnected;
-                findings.push(finding(kind, placed.pin.symbol, &symbol.reference, message));
+                findings.push(finding(kind, placed.object(), &symbol.reference, message));
             }
         } else if let [placed] = found[..]
             && marked.is_empty()
+            && placed.shown_by.is_some()
             && placed.kind != PinKind::Unconnected
         {
             let symbol = &schematic.symbols[&placed.pin.symbol];
             let message = format!("pin {} is not connected", placed.pin.number);
             let kind = FindingKind::PinNotConnected;
-            findings.push(finding(kind, placed.pin.symbol, &symbol.reference, message));
+            findings.push(finding(kind, placed.object(), &symbol.reference, message));
         }
 
         check_labels(schematic, net, &found, &name_of, &mut findings);
@@ -332,7 +337,7 @@ fn check_drive(
         let (a, b) = (name_of(first), name_of(second));
         findings.push(Finding {
             kind: FindingKind::OutputConflict,
-            ids: vec![first.pin.symbol, second.pin.symbol],
+            ids: vec![first.object(), second.object()],
             message: format!("net {}: {a} and {b} both drive it", net.name),
         });
     }
@@ -342,7 +347,9 @@ fn check_drive(
             let kind = schematic.labels[id].kind;
             matches!(kind, LabelKind::Power | LabelKind::Ground)
         });
-    if let Some(taker) = pins.iter().find(|placed| placed.kind == PinKind::PowerIn)
+    // That a unit is on no sheet is said already.
+    let takes = |placed: &PlacedPin| placed.kind == PinKind::PowerIn && placed.shown_by.is_some();
+    if let Some(taker) = pins.iter().find(|placed| takes(placed))
         && !supplied
     {
         let name = name_of(taker);
@@ -351,6 +358,6 @@ fn check_drive(
             net.name
         );
         let kind = FindingKind::PowerNotDriven;
-        findings.push(finding(kind, taker.pin.symbol, "", message));
+        findings.push(finding(kind, taker.object(), "", message));
     }
 }

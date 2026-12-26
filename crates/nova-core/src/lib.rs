@@ -62,7 +62,7 @@ pub use geometry::{
 pub use library::{
     Direction, Entry, Field, Footprint, Group, Hole, Land, LandKind, LandShape, Link, LinkKind,
     Module, ModuleLibrary, Order, Pin, PinKind, PlaceError, SOLID_ENDINGS, Shape, SymbolInfo,
-    SymbolLibrary, is_pin_number, next_pin_number,
+    SymbolLibrary, SymbolUnit, is_pin_number, next_pin_number,
 };
 pub use lists::{BomLine, PartBook, Position, bom, bom_as, left_out_parts, positions};
 pub use measure::{distance, distance_to_line, is_inside, snap};
@@ -70,10 +70,10 @@ pub use model::{
     Analysis, BUILT_IN_COLUMNS, Barred, Block, BlockPin, Board, BomColumn, BomLayout, Build,
     Caption, CustomRule, Dimension, Drawing, Exception, FIRST_SHEET, FOOTPRINT, Fields, Joint,
     Keepout, Kind, Label, LabelKind, Layer, Level, Levels, Libraries, Limits, MAKER, Making,
-    Measure, NetClass, NoConnect, PART_NUMBER, Part, PlacedSymbol, Plain, Plane, Project, QUANTITY,
-    Quantity, REFERENCES, Role, Rules, SYMBOL, Schematic, Sheet, Side, Simulation, Sizes, Sketch,
-    Source, Span, Spice, Teardrops, Thing, Track, VALUE, Variant, Variation, Via, Which, Wire,
-    Zone, is_field_name, is_name_like, variant_commands,
+    Measure, NetClass, NoConnect, PART_NUMBER, Part, PlacedSymbol, PlacedUnit, Plain, Plane,
+    Project, QUANTITY, Quantity, REFERENCES, Role, Rules, SYMBOL, Schematic, Sheet, Side,
+    Simulation, Sizes, Sketch, Source, Span, Spice, Teardrops, Thing, Track, VALUE, Variant,
+    Variation, Via, Which, Wire, Zone, is_field_name, is_name_like, variant_commands,
 };
 pub use nets::{Net, NetPin, nets, nets_of};
 pub use pairs::{pair_of, pairs};

@@ -265,6 +265,7 @@ pub fn bought() -> Project {
         let symbol = PlacedSymbol {
             sheet: FIRST_SHEET,
             lib: lib.map(str::to_string),
+            unit: None,
             reference: reference.into(),
             value: value.into(),
             footprint: net("R_0603"),

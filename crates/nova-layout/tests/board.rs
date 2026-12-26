@@ -764,6 +764,7 @@ fn symbol() -> PlacedSymbol {
     PlacedSymbol {
         sheet: FIRST_SHEET,
         lib: None,
+        unit: None,
         reference: "R1".into(),
         value: String::new(),
         footprint: None,

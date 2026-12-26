@@ -291,6 +291,7 @@ fn draw_symbols(window: &mut Window) {
         Object::Symbol(PlacedSymbol {
             sheet: FIRST_SHEET,
             lib: Some("std/Passive/R".into()),
+            unit: None,
             reference: reference.into(),
             value: String::new(),
             footprint: Some("CHIP".into()),

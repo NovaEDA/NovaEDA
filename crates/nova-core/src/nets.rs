@@ -6,7 +6,7 @@ use crate::bus::{Buses, Scope, is_bus_name};
 use crate::reference::natural_cmp;
 use crate::whole::{Whole, short, whole};
 use crate::{
-    Groups, Id, Label, LabelKind, Libraries, Pin, PinKind, Point, Project, Schematic, Shape,
+    Groups, Id, Label, LabelKind, Libraries, PinKind, PlacedUnit, Point, Project, Schematic,
     SymbolInfo, Wire,
 };
 
@@ -22,9 +22,18 @@ pub struct NetPin {
 /// A pin with where its end is, if that is known, and its electrical type.
 pub(crate) struct PlacedPin {
     pub(crate) pin: NetPin,
+    /// The symbol or the further unit that shows it, if one does.
+    pub(crate) shown_by: Option<Id>,
     pub(crate) sheet: Id,
     pub(crate) at: Option<Point>,
     pub(crate) kind: PinKind,
+}
+
+impl PlacedPin {
+    /// What to select to see the pin.
+    pub(crate) fn object(&self) -> Id {
+        self.shown_by.unwrap_or(self.pin.symbol)
+    }
 }
 
 /// Pins, wires and labels that are connected to one another.
@@ -65,8 +74,8 @@ pub struct Net {
 /// - Wires that only cross are not joined, nor is what is on different sheets.
 ///
 /// Pins are placed as by [`PlacedSymbol::place`](crate::PlacedSymbol::place).
-/// Where that gives no place they join nothing. A symbol that no library has
-/// brings no pins.
+/// Where that gives no place they join nothing, and neither do those of a unit
+/// that is on no sheet. A symbol that no library has brings no pins.
 ///
 /// Nets with pins come first, in the order of their first pin; the others
 /// follow in the order of their first wire, then of their first label.
@@ -431,6 +440,7 @@ pub(crate) fn placed_pins(schematic: &Schematic, libraries: &Libraries) -> Vec<P
 
     // Many parts share a symbol, which is then resolved once.
     let mut known: HashMap<&str, Option<SymbolInfo>> = HashMap::new();
+    let units = units_by_symbol(schematic);
     let mut pins = Vec::new();
     for (id, symbol) in symbols {
         let Some(lib) = &symbol.lib else {
@@ -440,24 +450,45 @@ pub(crate) fn placed_pins(schematic: &Schematic, libraries: &Libraries) -> Vec<P
         let Some(info) = info else {
             continue;
         };
-        let mut own: Vec<&Pin> = (info.shapes.iter())
-            .filter_map(|shape| match shape {
-                Shape::Pin(pin) => Some(pin),
-                _ => None,
-            })
-            .collect();
-        own.sort_by(|a, b| natural_cmp(&a.number, &b.number));
-        for pin in own {
+        let here = symbol.unit.as_deref();
+        let here = info.has_unit(here).then(|| info.unit_name(here));
+        let further = units.get(id).map_or(&[][..], Vec::as_slice);
+        let mut own: Vec<_> = info.pins_by_unit().collect();
+        own.sort_by(|(_, a), (_, b)| natural_cmp(&a.number, &b.number));
+        for (unit, pin) in own {
+            // A unit that is placed twice counts where it is first.
+            let apart = || {
+                further
+                    .iter()
+                    .find(|(_, placed)| unit == Some(&placed.unit))
+            };
+            let (shown_by, sheet, at) = if here == Some(unit) {
+                (Some(*id), symbol.sheet, symbol.place(pin.at))
+            } else if let Some((id, placed)) = apart() {
+                (Some(*id), placed.sheet, placed.place(pin.at))
+            } else {
+                (None, symbol.sheet, None)
+            };
             pins.push(PlacedPin {
                 pin: NetPin {
                     symbol: *id,
                     number: pin.number.clone(),
                 },
-                sheet: symbol.sheet,
-                at: symbol.place(pin.at),
+                shown_by,
+                sheet,
+                at,
                 kind: pin.kind,
             });
         }
     }
     pins
+}
+
+/// The further units of each symbol, by ID.
+pub(crate) fn units_by_symbol(schematic: &Schematic) -> HashMap<Id, Vec<(Id, &PlacedUnit)>> {
+    let mut units: HashMap<Id, Vec<(Id, &PlacedUnit)>> = HashMap::new();
+    for (id, unit) in &schematic.units {
+        units.entry(unit.symbol).or_default().push((*id, unit));
+    }
+    units
 }

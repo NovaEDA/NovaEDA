@@ -4,12 +4,14 @@
 
 use nova_core::{
     Block, BlockPin, Direction, Entry, FIRST_SHEET, FindingKind, Id, Label, LabelKind, Object, Pin,
-    PinKind, PlacedSymbol, Point, Project, Shape, Sheet, Size, SymbolInfo, SymbolLibrary, Wire,
-    erc, nets, whole,
+    PinKind, PlacedSymbol, PlacedUnit, Point, Project, Shape, Sheet, Size, SymbolInfo,
+    SymbolLibrary, SymbolUnit, Wire, erc, nets, whole,
 };
 
 /// A project with the library symbol `basic/R`, which has the pins 1 and 2 two
-/// nanometers above and below its origin. Things are put on `sheet`.
+/// nanometers above and below its origin, and `basic/DUAL` with two such units:
+/// `A` with the pins 1 and 2, and `B` with 3 and 4. Its pin 5, five nanometers
+/// to the right, is of no unit. Things are put on `sheet`.
 pub struct Design {
     pub project: Project,
     sheet: Id,
@@ -21,25 +23,44 @@ fn point((x, y): (i64, i64)) -> Point {
 
 impl Design {
     pub fn new() -> Self {
-        let pin = |number: &str, y| {
+        let pin_at = |number: &str, at| {
             Shape::Pin(Pin {
                 number: number.into(),
                 kind: PinKind::Passive,
                 name: None,
-                at: Point { x: 0, y },
+                at: point(at),
                 length: 0,
                 toward: Direction::Down,
             })
         };
+        let pin = |number: &str, y| pin_at(number, (0, y));
+        let unit = |name: &str, pins: [&str; 2]| SymbolUnit {
+            name: name.into(),
+            shapes: vec![pin(pins[0], -2), pin(pins[1], 2)],
+        };
+        let line = Shape::Stroke {
+            from: point((-1, 0)),
+            to: point((1, 0)),
+        };
+        let dual = SymbolInfo {
+            name: "DUAL".into(),
+            prefix: Some("U".into()),
+            shapes: vec![line, pin_at("5", (5, 0))],
+            units: vec![unit("A", ["1", "2"]), unit("B", ["3", "4"])],
+            ..SymbolInfo::default()
+        };
         let mut project = Project::default();
         project.libraries.symbols.push(SymbolLibrary {
             name: "basic".into(),
-            entries: vec![Entry::Symbol(SymbolInfo {
-                name: "R".into(),
-                prefix: Some("R".into()),
-                shapes: vec![pin("1", -2), pin("2", 2)],
-                ..SymbolInfo::default()
-            })],
+            entries: vec![
+                Entry::Symbol(SymbolInfo {
+                    name: "R".into(),
+                    prefix: Some("R".into()),
+                    shapes: vec![pin("1", -2), pin("2", 2)],
+                    ..SymbolInfo::default()
+                }),
+                Entry::Symbol(dual),
+            ],
         });
         Design {
             project,
@@ -70,9 +91,31 @@ impl Design {
     }
 
     pub fn resistor(&mut self, reference: &str, at: (i64, i64)) -> Id {
+        self.symbol("basic/R", reference, at)
+    }
+
+    /// The first unit of a part with two.
+    pub fn dual(&mut self, reference: &str, at: (i64, i64)) -> Id {
+        self.symbol("basic/DUAL", reference, at)
+    }
+
+    /// A further unit of a part.
+    pub fn unit(&mut self, symbol: Id, unit: &str, at: (i64, i64)) -> Id {
+        self.add(Object::Unit(PlacedUnit {
+            sheet: self.sheet,
+            symbol,
+            unit: unit.into(),
+            at: point(at),
+            turn: 0,
+            flip: false,
+        }))
+    }
+
+    fn symbol(&mut self, lib: &str, reference: &str, at: (i64, i64)) -> Id {
         self.add(Object::Symbol(PlacedSymbol {
             sheet: self.sheet,
-            lib: Some("basic/R".into()),
+            lib: Some(lib.into()),
+            unit: None,
             reference: reference.into(),
             value: String::new(),
             footprint: None,

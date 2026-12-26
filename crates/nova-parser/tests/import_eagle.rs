@@ -434,6 +434,7 @@ fn takes_over_a_board() {
         let place = nova_core::PlacedSymbol {
             sheet: nova_core::FIRST_SHEET,
             lib: None,
+            unit: None,
             reference: String::new(),
             value: String::new(),
             footprint: None,

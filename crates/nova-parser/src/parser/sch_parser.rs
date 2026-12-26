@@ -219,6 +219,7 @@ fn read_symbol(mut item: Form) -> Result<PlacedSymbol, ParseError> {
     Ok(PlacedSymbol {
         sheet: FIRST_SHEET,
         lib,
+        unit: None,
         reference,
         value,
         footprint,

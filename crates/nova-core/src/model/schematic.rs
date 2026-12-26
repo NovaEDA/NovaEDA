@@ -31,6 +31,8 @@ pub struct Schematic {
     pub simulations: Vec<Simulation>,
     /// The parts on the sheet.
     pub symbols: BTreeMap<Uuid, PlacedSymbol>,
+    /// The further units of parts that are drawn in pieces.
+    pub units: BTreeMap<Uuid, PlacedUnit>,
     /// The connections between them.
     pub wires: BTreeMap<Uuid, Wire>,
     /// Lines that stand for several nets at once. Wires end on them, and a
@@ -64,6 +66,7 @@ impl Default for Schematic {
             variants: Vec::new(),
             simulations: Vec::new(),
             symbols: BTreeMap::new(),
+            units: BTreeMap::new(),
             wires: BTreeMap::new(),
             buses: BTreeMap::new(),
             labels: BTreeMap::new(),
@@ -81,6 +84,7 @@ impl Default for Schematic {
 macro_rules! each_map {
     ($do:ident!($($given:tt)*)) => {
         $do!($($given)*; symbols);
+        $do!($($given)*; units);
         $do!($($given)*; wires);
         $do!($($given)*; buses);
         $do!($($given)*; labels);
@@ -255,6 +259,7 @@ impl Schematic {
     /// The IDs of everything on its sheets.
     pub fn ids(&self) -> impl Iterator<Item = Uuid> {
         (self.symbols.keys())
+            .chain(self.units.keys())
             .chain(self.wires.keys())
             .chain(self.buses.keys())
             .chain(self.labels.keys())
@@ -275,6 +280,9 @@ pub struct PlacedSymbol {
     pub sheet: Uuid,
     /// Which library symbol it is, such as `R_0603/Resistor/0603`.
     pub lib: Option<String>,
+    /// Which unit of a part in several pieces is here. `None` is the first
+    /// one, or all of a part in one piece. The others are [`PlacedUnit`]s.
+    pub unit: Option<String>,
     /// Reference designator, such as `R1`.
     pub reference: String,
     /// Value shown beside the part, such as `330`.
@@ -311,6 +319,7 @@ impl PlacedSymbol {
     /// let symbol = PlacedSymbol {
     ///     sheet: FIRST_SHEET,
     ///     lib: None,
+    ///     unit: None,
     ///     reference: "R1".into(),
     ///     value: String::new(),
     ///     footprint: None,
@@ -325,19 +334,50 @@ impl PlacedSymbol {
     /// assert_eq!(symbol.place(Point { x: 2, y: 0 }), Some(Point { x: 10, y: 8 }));
     /// ```
     pub fn place(&self, point: Point) -> Option<Point> {
-        let Point { x, y } = point;
-        let x = if self.flip { x.saturating_neg() } else { x };
-        let (x, y) = match self.turn {
-            0 => (x, y),
-            90_000 => (y, x.saturating_neg()),
-            180_000 => (x.saturating_neg(), y.saturating_neg()),
-            270_000 => (y.saturating_neg(), x),
-            _ => return None,
-        };
-        Some(Point {
-            x: self.at.x.saturating_add(x),
-            y: self.at.y.saturating_add(y),
-        })
+        place(point, self.at, self.turn, self.flip)
+    }
+}
+
+/// Where a point of a drawing lies on the sheet that it is placed on.
+fn place(point: Point, at: Point, turn: u32, flip: bool) -> Option<Point> {
+    let Point { x, y } = point;
+    let x = if flip { x.saturating_neg() } else { x };
+    let (x, y) = match turn {
+        0 => (x, y),
+        90_000 => (y, x.saturating_neg()),
+        180_000 => (x.saturating_neg(), y.saturating_neg()),
+        270_000 => (y.saturating_neg(), x),
+        _ => return None,
+    };
+    Some(Point {
+        x: at.x.saturating_add(x),
+        y: at.y.saturating_add(y),
+    })
+}
+
+/// A further unit of a part that is placed apart from its symbol. All that is
+/// said about the part is in the symbol, which can be on another sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedUnit {
+    /// The sheet it is on.
+    pub sheet: Uuid,
+    /// The symbol of the part.
+    pub symbol: Uuid,
+    /// The name of the unit in the library symbol, such as `B`.
+    pub unit: String,
+    /// Position of the unit's origin.
+    pub at: Point,
+    /// Rotation, as of a [`PlacedSymbol`].
+    pub turn: u32,
+    /// Whether the drawing is mirrored left to right, before it is turned.
+    pub flip: bool,
+}
+
+impl PlacedUnit {
+    /// Where a point of the unit's drawing lies on the sheet, as
+    /// [`PlacedSymbol::place`].
+    pub fn place(&self, point: Point) -> Option<Point> {
+        place(point, self.at, self.turn, self.flip)
     }
 }
 

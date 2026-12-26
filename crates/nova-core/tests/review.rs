@@ -14,6 +14,7 @@ fn symbol(reference: &str) -> PlacedSymbol {
     PlacedSymbol {
         sheet: FIRST_SHEET,
         lib: Some("none/X".into()),
+        unit: None,
         reference: reference.into(),
         value: String::new(),
         footprint: None,

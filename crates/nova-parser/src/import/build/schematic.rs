@@ -217,6 +217,7 @@ pub(super) fn lay_out(
         let symbol = PlacedSymbol {
             sheet: schematic.sheets[homes[index]].id,
             lib,
+            unit: None,
             reference: part.reference,
             value: part.value,
             footprint: part.footprint,

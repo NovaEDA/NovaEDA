@@ -77,6 +77,7 @@ impl Design {
         let symbol = PlacedSymbol {
             sheet: FIRST_SHEET,
             lib: Some(format!("t/{name}")),
+            unit: None,
             reference: reference.into(),
             value: value.into(),
             footprint: None,

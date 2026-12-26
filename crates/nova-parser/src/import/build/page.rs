@@ -30,6 +30,7 @@ impl Place {
         let symbol = PlacedSymbol {
             sheet: FIRST_SHEET,
             lib: None,
+            unit: None,
             reference: String::new(),
             value: String::new(),
             footprint: None,

@@ -40,6 +40,7 @@ fn place(project: &mut Project, number: u128, lib: &str, turn: u32, flip: bool) 
     let symbol = PlacedSymbol {
         sheet: FIRST_SHEET,
         lib: Some(lib.into()),
+        unit: None,
         reference: "J1".into(),
         value: "in".into(),
         footprint: None,

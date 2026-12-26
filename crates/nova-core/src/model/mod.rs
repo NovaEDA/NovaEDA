@@ -25,8 +25,8 @@ pub use project::{Libraries, Project};
 pub use rules::{Limits, Making, NetClass, Rules, Sizes, Teardrops, is_name_like};
 pub(crate) use schematic::hashed_id;
 pub use schematic::{
-    Block, BlockPin, FIRST_SHEET, Fields, Label, LabelKind, NoConnect, PlacedSymbol, Schematic,
-    Sheet, Sketch, Wire,
+    Block, BlockPin, FIRST_SHEET, Fields, Label, LabelKind, NoConnect, PlacedSymbol, PlacedUnit,
+    Schematic, Sheet, Sketch, Wire,
 };
 pub use simulation::{Analysis, Plain, Role, Simulation, Source, Spice};
 pub use variant::{Build, Variant, Variation, variant_commands};

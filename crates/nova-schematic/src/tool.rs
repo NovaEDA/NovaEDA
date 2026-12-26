@@ -272,6 +272,7 @@ impl Editor {
                 let symbol = PlacedSymbol {
                     sheet: self.sheet(),
                     lib: Some(lib.clone()),
+                    unit: None,
                     reference: format!("{}?", prefix.as_deref().unwrap_or("U")),
                     value: String::new(),
                     footprint: None,

@@ -60,6 +60,7 @@ fn project() -> Project {
         let symbol = PlacedSymbol {
             sheet: sheet.id,
             lib: Some("std/R".into()),
+            unit: None,
             reference: format!("R{number}"),
             value: String::new(),
             footprint: None,

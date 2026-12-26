@@ -658,6 +658,7 @@ fn drawing_of(lib: &str, info: &SymbolInfo) -> Drawing {
     let symbol = PlacedSymbol {
         sheet: FIRST_SHEET,
         lib: Some(lib.to_string()),
+        unit: None,
         reference: format!("{}?", info.prefix.as_deref().unwrap_or("U")),
         value: info.name.clone(),
         footprint: None,

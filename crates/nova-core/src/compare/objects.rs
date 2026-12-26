@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::units::{Point, format_deg, format_mm};
 use crate::{
     Block, BlockPin, BomLayout, Build, Contour, Exception, Fields, Id, Ink, InkShape, Label,
-    LabelKind, Level, Levels, NoConnect, PlacedSymbol, Sheet, Side, Sketch, Spice, Variation, Wire,
+    LabelKind, Level, Levels, NoConnect, PlacedSymbol, PlacedUnit, Sheet, Side, Sketch, Spice,
+    Variation, Wire,
 };
 
 /// The name of a property and its value, if it has one.
@@ -71,15 +72,15 @@ pub(super) fn merge_property<T: Clone + PartialEq>(
 }
 
 /// Merges where an object is and how it is turned.
-pub(super) fn merge_placement<T: Copy + PartialEq>(
+pub(super) fn merge_placement<T: Clone + PartialEq>(
     base: Option<T>,
     ours: T,
     theirs: T,
     messages: &mut Vec<String>,
 ) -> T {
     let picked = match base {
-        Some(base) => pick(&base, &ours, &theirs).copied(),
-        None => (ours == theirs).then_some(ours),
+        Some(base) => pick(&base, &ours, &theirs).cloned(),
+        None => (ours == theirs).then(|| ours.clone()),
     };
     picked.unwrap_or_else(|| {
         messages.push("it is placed differently in ours and theirs".to_string());
@@ -238,6 +239,7 @@ impl Compared for PlacedSymbol {
         vec![
             ("reference", Some(self.reference.clone())),
             ("library", self.lib.clone()),
+            ("unit", self.unit.clone()),
             ("value", Some(self.value.clone())),
             ("footprint", self.footprint.clone()),
             ("fields", fields_text(&self.fields)),
@@ -251,7 +253,8 @@ impl Compared for PlacedSymbol {
     }
 
     fn merge(&self, base: Option<&Self>, theirs: &Self, messages: &mut Vec<String>) -> Self {
-        let placement = |symbol: &Self| (symbol.at, symbol.turn, symbol.flip);
+        // Its pins are where they are by all of this.
+        let placement = |symbol: &Self| (symbol.unit.clone(), symbol.at, symbol.turn, symbol.flip);
         let reference = merge_property(
             "reference",
             base.map(|base| &base.reference),
@@ -290,7 +293,7 @@ impl Compared for PlacedSymbol {
             &theirs.fields,
             messages,
         );
-        let (at, turn, flip) = merge_placement(
+        let (unit, at, turn, flip) = merge_placement(
             base.map(placement),
             placement(self),
             placement(theirs),
@@ -313,6 +316,7 @@ impl Compared for PlacedSymbol {
         PlacedSymbol {
             sheet: self.sheet,
             lib,
+            unit,
             reference,
             value,
             footprint,
@@ -323,6 +327,55 @@ impl Compared for PlacedSymbol {
             build,
             spice,
         }
+    }
+}
+
+impl Compared for PlacedUnit {
+    fn name(&self) -> String {
+        format!("unit {}", self.unit)
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        vec![
+            ("unit", Some(self.unit.clone())),
+            ("at", Some(point_text(self.at))),
+            ("turn", Some(format_deg(self.turn))),
+            ("flip", self.flip.then(|| "yes".to_string())),
+        ]
+    }
+
+    fn merge(&self, base: Option<&Self>, theirs: &Self, messages: &mut Vec<String>) -> Self {
+        // Its pins are where they are by all of this.
+        let placement = |unit: &Self| Self {
+            sheet: self.sheet,
+            ..unit.clone()
+        };
+        merge_placement(
+            base.map(placement),
+            placement(self),
+            placement(theirs),
+            messages,
+        )
+    }
+}
+
+/// A unit with what its part is called.
+#[derive(Clone, PartialEq)]
+pub(super) struct UnitOf {
+    pub(super) unit: PlacedUnit,
+    pub(super) reference: String,
+}
+
+impl Compared for UnitOf {
+    fn name(&self) -> String {
+        match &*self.reference {
+            "" => self.unit.name(),
+            reference => format!("unit {} of {reference}", self.unit.unit),
+        }
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        self.unit.properties()
     }
 }
 

@@ -535,6 +535,7 @@ impl SymbolEditor {
         PlacedSymbol {
             sheet: FIRST_SHEET,
             lib: None,
+            unit: None,
             reference: format!("{}?", prefix.map_or("U", String::as_str)),
             value: own.name.clone(),
             footprint: None,

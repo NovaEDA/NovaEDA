@@ -18,6 +18,7 @@ fn resistor(reference: &str) -> PlacedSymbol {
         footprint: None,
         fields: Default::default(),
         lib: None,
+        unit: None,
         reference: reference.into(),
         value: "1k".into(),
         at: at(0, 0),

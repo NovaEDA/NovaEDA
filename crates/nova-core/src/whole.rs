@@ -262,6 +262,13 @@ pub fn whole(schematic: &Schematic) -> Whole<'_> {
     let mut pages: HashMap<Id, Schematic> = HashMap::new();
     let mut kept = Vec::with_capacity(places.len());
     let mut room = MOST_BYTES;
+    let mut places_of: HashMap<Id, Vec<Place>> = HashMap::new();
+    if !schematic.units.is_empty() {
+        for (place, _) in &places {
+            let places = places_of.entry(place.sheet).or_default();
+            places.push(place.clone());
+        }
+    }
     for (place, title) in places {
         let Some(sheet) = schematic.sheet(place.sheet) else {
             continue;
@@ -299,6 +306,7 @@ pub fn whole(schematic: &Schematic) -> Whole<'_> {
             }
             page = page.with_ids(|id| id_in(&place.path, id));
         }
+        name_symbols(&mut page, schematic, &place, &places_of);
         all.add_page(id, page);
         kept.push(place);
     }
@@ -309,6 +317,34 @@ pub fn whole(schematic: &Schematic) -> Whole<'_> {
         is_cut,
         origins,
         shown,
+    }
+}
+
+/// Lets the units on the sheet of a place name the symbols of the whole design.
+/// A symbol on another sheet that is used several times is the one that is in
+/// the most blocks with the unit.
+fn name_symbols(
+    page: &mut Schematic,
+    schematic: &Schematic,
+    place: &Place,
+    places: &HashMap<Id, Vec<Place>>,
+) {
+    let mut known: HashMap<Id, &[Id]> = HashMap::new();
+    for unit in page.units.values_mut() {
+        let Some(symbol) = schematic.symbols.get(&unit.symbol) else {
+            continue;
+        };
+        let path = *known.entry(symbol.sheet).or_insert_with(|| {
+            let shared = |other: &&Place| {
+                let both = place.path.iter().zip(&other.path);
+                both.take_while(|(a, b)| a == b).count()
+            };
+            let places = places.get(&symbol.sheet).into_iter().flatten();
+            // The first one of those that are as near.
+            let nearest = places.rev().max_by_key(shared);
+            nearest.map_or(&[], |place| place.path.as_slice())
+        });
+        unit.symbol = id_in(path, unit.symbol);
     }
 }
 
@@ -339,6 +375,7 @@ fn bytes_of(page: &Schematic) -> usize {
         let PlacedSymbol {
             sheet: _,
             lib,
+            unit,
             reference,
             value,
             footprint,
@@ -349,7 +386,7 @@ fn bytes_of(page: &Schematic) -> usize {
             build: built,
             spice,
         } = symbol;
-        let texts = [lib, footprint].into_iter().flatten();
+        let texts = [lib, unit, footprint].into_iter().flatten();
         let texts = texts.chain([reference, value]).chain(&spice.value);
         let pins = spice.pins.iter().map(|pin| OBJECT + pin.len());
         let model = match &spice.role {
@@ -359,7 +396,9 @@ fn bytes_of(page: &Schematic) -> usize {
         let texts = texts.map(String::len).chain(pins).sum::<usize>();
         build(built) + named(fields) + texts + model
     });
+    let units = page.units.values().map(|unit| unit.unit.len());
     let labels = page.labels.values().map(|label| label.name.len());
+    let texts = symbols.chain(units).chain(labels);
     let blocks = page.blocks.values().map(|block| {
         let pins = block.pins.iter().map(|pin| OBJECT + pin.name.len());
         let references = block.references.iter();
@@ -367,7 +406,7 @@ fn bytes_of(page: &Schematic) -> usize {
         let texts = block.name.len() + block.file.len();
         build(&block.build) + texts + pins.chain(references).sum::<usize>()
     });
-    page.ids().count() * OBJECT + symbols.chain(labels).chain(blocks).sum::<usize>()
+    page.ids().count() * OBJECT + texts.chain(blocks).sum::<usize>()
 }
 
 impl Schematic {

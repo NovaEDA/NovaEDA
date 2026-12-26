@@ -21,6 +21,7 @@ fn symbol(reference: &str, value: &str, at: Point) -> PlacedSymbol {
     PlacedSymbol {
         sheet: Id::nil(),
         lib: Some("std/Passive/R".into()),
+        unit: None,
         reference: reference.into(),
         value: value.into(),
         footprint: None,

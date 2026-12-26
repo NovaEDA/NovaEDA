@@ -48,6 +48,7 @@ fn place(project: &mut Project, sheet: Id, reference: &str, (x, y): (i64, i64)) 
     let symbol = PlacedSymbol {
         sheet,
         lib: Some("basic/R".into()),
+        unit: None,
         reference: reference.into(),
         value: String::new(),
         footprint: None,

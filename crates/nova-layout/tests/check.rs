@@ -819,6 +819,7 @@ fn the_board_is_as_the_schematic_says() {
     let symbol = |reference: &str, footprint: &str| PlacedSymbol {
         sheet: FIRST_SHEET,
         lib: None,
+        unit: None,
         reference: reference.into(),
         value: String::new(),
         footprint: net(footprint),

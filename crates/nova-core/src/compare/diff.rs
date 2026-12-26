@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use super::objects::{Bus, Compared, ErcLevels, Property};
+use super::objects::{Bus, Compared, ErcLevels, Property, UnitOf};
 use super::on_board::{Outline, Setup};
 use crate::reference::natural_cmp;
 use crate::{Board, Id, Schematic, Sheet};
@@ -72,8 +72,8 @@ impl fmt::Display for Change {
     }
 }
 
-/// Finds what differs between two schematics: sheets first, then symbols,
-/// wires, buses, labels, no-connect marks, blocks, drawings, variants,
+/// Finds what differs between two schematics: sheets first, then symbols and
+/// their further units, wires, buses, labels, no-connect marks, blocks, drawings, variants,
 /// simulations, the bill of materials and what is said about the electrical
 /// rules, each by name.
 pub fn diff_schematics(old: &Schematic, new: &Schematic) -> Vec<Change> {
@@ -81,9 +81,19 @@ pub fn diff_schematics(old: &Schematic, new: &Schematic) -> Vec<Change> {
         let sheets = schematic.sheets.iter();
         sheets.map(|sheet| (sheet.id, sheet.clone())).collect()
     };
+    let units = |schematic: &Schematic| -> BTreeMap<Id, UnitOf> {
+        let units = schematic.units.iter().map(|(id, unit)| {
+            let symbol = schematic.symbols.get(&unit.symbol);
+            let reference = symbol.map_or_default(|symbol| symbol.reference.clone());
+            let unit = unit.clone();
+            (*id, UnitOf { unit, reference })
+        });
+        units.collect()
+    };
     let mut changes = Vec::new();
     diff_maps(&sheets(old), &sheets(new), &mut changes);
     diff_maps(&old.symbols, &new.symbols, &mut changes);
+    diff_maps(&units(old), &units(new), &mut changes);
     diff_maps(&old.wires, &new.wires, &mut changes);
     let buses = |all: &Schematic| all.buses.iter().map(|(id, bus)| (*id, Bus(*bus))).collect();
     diff_maps(&buses(old), &buses(new), &mut changes);
