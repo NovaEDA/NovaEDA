@@ -66,3 +66,39 @@ fn tells_the_faults_as_json() {
     assert_eq!(fault["ids"], serde_json::json!(ids));
     assert_eq!(json["faults"][1]["level"], "warning");
 }
+
+#[test]
+fn a_board_says_what_is_fine_and_how_bad_the_rest_is() {
+    let near = r#"(exception "00000001-0000-4000-8000-000000000000" :rule "clearance" :about "66666666-6666-4666-8666-666666666666" "77777777-7777-4777-8777-777777777777" :says "Too near: track (A) and track (B), 0.1mm of 0.2mm" :note "Tested")"#;
+    let dir = project(&["(level \"loose-end\" off)", TRACK, NEAR, near]);
+    let run = dir.nova(&["drc", "blink"]);
+    assert_eq!((run.code, &*run.stdout), (0, "no problems, 1 accepted\n"));
+    let run = dir.nova(&["drc", "blink", "--verbose"]);
+    assert_eq!(
+        run.stdout,
+        "accepted  5mm 5.175mm  top  \
+         Too near: track (A) and track (B), 0.1mm of 0.2mm (Tested)\n\
+         no problems, 1 accepted\n"
+    );
+
+    let dir = project(&["(level \"loose-end\" error)", TRACK]);
+    let run = dir.nova(&["drc", "blink", "--errors"]);
+    assert_eq!(run.code, 1);
+    assert!(run.stdout.ends_with("1 error\n"), "{}", run.stdout);
+}
+
+#[test]
+fn what_is_fine_can_be_made() {
+    let near = r#"(exception "00000001-0000-4000-8000-000000000000" :rule "clearance" :about "66666666-6666-4666-8666-666666666666" "77777777-7777-4777-8777-777777777777" :says "Too near: track (A) and track (B), 0.1mm of 0.2mm")"#;
+    let made =
+        |lines: &[&str]| project(lines).nova(&["export", "gerber", "blink", "--output", "fab"]);
+    let run = made(&[TRACK, NEAR]);
+    assert_eq!(run.code, 1, "{}", run.stderr);
+    assert!(
+        run.stdout.contains("1 error against the rules"),
+        "{}",
+        run.stdout
+    );
+    let run = made(&[TRACK, NEAR, near]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}

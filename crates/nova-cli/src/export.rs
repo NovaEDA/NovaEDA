@@ -5,7 +5,6 @@ use std::time::SystemTime;
 
 use nova_core::units::{format_deg, format_mm};
 use nova_core::{Place, Project, Schematic, places, whole};
-use nova_layout::Level;
 use nova_layout::fab::{Content, Fabrication, bom_csv, pack, pack_tar, positions_csv};
 use nova_parser::parser::netlist::{listed_nets, serialize_netlist};
 use nova_parser::utils::fs::write_replacing;
@@ -345,10 +344,7 @@ fn names(files: &[(String, String)]) -> Value {
 
 /// What one should know about what was made of a board.
 fn made(project: &Project, fab: &Fabrication) -> Outcome {
-    let faults = nova_layout::drc(project);
-    let errors = (faults.iter())
-        .filter(|fault| fault.level() == Level::Error)
-        .count();
+    let errors = nova_layout::review_drc(project).errors().count();
     let mut lines = fab.notes.clone();
     if errors > 0 {
         let errors = count(errors, "error");

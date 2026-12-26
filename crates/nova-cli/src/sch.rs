@@ -11,6 +11,7 @@ use nova_parser::utils::fs::try_lock;
 use serde_json::json;
 
 use crate::check::finding_json;
+use crate::review::{self, Told};
 use crate::{Outcome, cell, count, open, point_json, point_text, table};
 
 /// Lists the symbols of the schematic, those of a sheet that is used several
@@ -126,20 +127,16 @@ pub(crate) fn nets(path: &Path) -> Result<Outcome, String> {
 }
 
 /// Checks the electrical rules.
-pub(crate) fn erc(path: &Path) -> Result<Outcome, String> {
-    let findings = nova_core::erc(&open(path)?);
-    let summary = match findings.len() {
-        0 => "no problems".to_string(),
-        found => count(found, "problem"),
-    };
-    Ok(Outcome {
-        lines: (findings.iter())
-            .map(|finding| finding.message.clone())
-            .collect(),
-        summary,
-        json: json!({ "findings": findings.iter().map(finding_json).collect::<Vec<_>>() }),
-        found: !findings.is_empty(),
-    })
+pub(crate) fn erc(path: &Path, told: Told) -> Result<Outcome, String> {
+    let project = open(path)?;
+    Ok(review::outcome(
+        nova_core::review_erc(&project),
+        &project.schematic.exceptions,
+        told,
+        "findings",
+        |finding| vec![finding.message.clone()],
+        finding_json,
+    ))
 }
 
 /// Numbers the symbols, and the parts on the board that stand for them.

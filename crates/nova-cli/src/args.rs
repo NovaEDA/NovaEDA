@@ -70,16 +70,23 @@ pub(crate) enum Command {
     },
 
     /// Check the electrical rules of the schematic.
+    ///
+    /// What the schematic says is fine as it is does not count, and is listed
+    /// with `--verbose`.
     Erc {
         /// A project folder or project file.
         #[arg(default_value = ".")]
         path: PathBuf,
+        /// Leave out what is only a warning.
+        #[arg(long)]
+        errors: bool,
     },
 
     /// Check the design rules of the board.
     ///
     /// Its zones are filled first, as nothing else is made of them in the
-    /// files.
+    /// files. What the board says is fine as it is does not count, and is
+    /// listed with `--verbose`.
     Drc {
         /// A project folder or project file.
         #[arg(default_value = ".")]
