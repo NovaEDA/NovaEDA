@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::units::{Point, format_deg, format_mm};
 use crate::{
-    Block, BlockPin, Build, Contour, Exception, Id, Ink, InkShape, Label, LabelKind, Level, Levels,
-    NoConnect, PlacedSymbol, Sheet, Side, Sketch, Spice, Variation, Wire,
+    Block, BlockPin, BomLayout, Build, Contour, Exception, Fields, Id, Ink, InkShape, Label,
+    LabelKind, Level, Levels, NoConnect, PlacedSymbol, Sheet, Side, Sketch, Spice, Variation, Wire,
 };
 
 /// The name of a property and its value, if it has one.
@@ -132,8 +132,38 @@ fn variation_text(variation: Option<&Variation>) -> String {
     let fitted = is_fitted.map(|is_fitted| fitted_text(!is_fitted).to_string());
     let value = (variation.value.as_ref()).map(|value| format!("value {value}"));
     let lib = (variation.lib.as_ref()).map(|lib| format!("library {lib}"));
-    let texts = [fitted, value, lib].into_iter().flatten();
+    let fields = fields_text(&variation.fields);
+    let texts = [fitted, value, lib, fields].into_iter().flatten();
     texts.collect::<Vec<_>>().join(", ")
+}
+
+/// Such as `Manufacturer: Acme, Tolerance: 1%`, if something is said.
+fn fields_text(fields: &Fields) -> Option<String> {
+    let texts = fields.iter().map(|(name, text)| format!("{name}: {text}"));
+    let text = texts.collect::<Vec<_>>().join(", ");
+    (!text.is_empty()).then_some(text)
+}
+
+/// Merges what is said about a part. Each field is a property of its own.
+fn merge_fields(
+    base: Option<&Fields>,
+    ours: &Fields,
+    theirs: &Fields,
+    messages: &mut Vec<String>,
+) -> Fields {
+    let names: BTreeSet<_> = ours.keys().chain(theirs.keys()).collect();
+    let merged = names.into_iter().filter_map(|name| {
+        let text = merge_property(
+            &format!("field {name}"),
+            base.map(|base| base.get(name)).as_ref(),
+            &ours.get(name),
+            &theirs.get(name),
+            |text| text.map_or_else(|| "none".to_string(), String::clone),
+            messages,
+        );
+        Some((name.clone(), text?.clone()))
+    });
+    merged.collect()
 }
 
 fn variants_property(build: &Build) -> Property {
@@ -210,6 +240,7 @@ impl Compared for PlacedSymbol {
             ("library", self.lib.clone()),
             ("value", Some(self.value.clone())),
             ("footprint", self.footprint.clone()),
+            ("fields", fields_text(&self.fields)),
             ("at", Some(point_text(self.at))),
             ("turn", Some(format_deg(self.turn))),
             ("flip", self.flip.then(|| "yes".to_string())),
@@ -253,6 +284,12 @@ impl Compared for PlacedSymbol {
             optional_text,
             messages,
         );
+        let fields = merge_fields(
+            base.map(|base| &base.fields),
+            &self.fields,
+            &theirs.fields,
+            messages,
+        );
         let (at, turn, flip) = merge_placement(
             base.map(placement),
             placement(self),
@@ -279,6 +316,7 @@ impl Compared for PlacedSymbol {
             reference,
             value,
             footprint,
+            fields,
             at,
             turn,
             flip,
@@ -312,6 +350,26 @@ impl Compared for Bus {
 
     fn properties(&self) -> Vec<Property> {
         self.0.properties()
+    }
+}
+
+/// The columns of the bill of materials, and what its lines have in common.
+impl Compared for BomLayout {
+    fn name(&self) -> String {
+        "bill of materials".to_string()
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        let columns = self.columns.iter().map(|column| match &*column.title {
+            "" => column.name.clone(),
+            title => format!("{} as {title}", column.name),
+        });
+        let columns: Vec<String> = columns.collect();
+        let given = |names: &[String]| (!names.is_empty()).then(|| names.join(", "));
+        vec![
+            ("columns", given(&columns)),
+            ("grouped by", given(&self.group_by)),
+        ]
     }
 }
 

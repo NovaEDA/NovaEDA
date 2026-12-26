@@ -38,6 +38,7 @@ fn turned(project: &mut Project, reference: &str, (x, y): (i64, i64), degrees: u
         lib: Some("basic/R".into()),
         reference: reference.into(),
         value: String::new(),
+        fields: Default::default(),
         at: Point { x, y },
         turn: degrees * 1000,
         flip: false,

@@ -1,6 +1,7 @@
 //! The design: a project with its schematic and board.
 
 mod board;
+mod bom;
 mod custom;
 mod dimension;
 mod exception;
@@ -13,6 +14,10 @@ mod variant;
 pub use board::{
     Barred, Board, Caption, Drawing, Joint, Keepout, Layer, Part, Plane, Side, Track, Via, Zone,
 };
+pub use bom::{
+    BUILT_IN_COLUMNS, BomColumn, BomLayout, FOOTPRINT, MAKER, PART_NUMBER, QUANTITY, REFERENCES,
+    SYMBOL, VALUE, is_field_name,
+};
 pub use custom::{CustomRule, Kind, Quantity, Span, Thing, Which};
 pub use dimension::{Dimension, Measure};
 pub use exception::{Exception, Level, Levels};
@@ -20,8 +25,8 @@ pub use project::{Libraries, Project};
 pub use rules::{Limits, Making, NetClass, Rules, Sizes, Teardrops, is_name_like};
 pub(crate) use schematic::hashed_id;
 pub use schematic::{
-    Block, BlockPin, FIRST_SHEET, Label, LabelKind, NoConnect, PlacedSymbol, Schematic, Sheet,
-    Sketch, Wire,
+    Block, BlockPin, FIRST_SHEET, Fields, Label, LabelKind, NoConnect, PlacedSymbol, Schematic,
+    Sheet, Sketch, Wire,
 };
 pub use simulation::{Analysis, Plain, Role, Simulation, Source, Spice};
 pub use variant::{Build, Variant, Variation, variant_commands};

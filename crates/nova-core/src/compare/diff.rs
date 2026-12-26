@@ -27,7 +27,8 @@ pub struct Change {
     /// What happened to it.
     pub kind: ChangeKind,
     /// The object, or `None` for what has no ID: the outline and the set-up of
-    /// the board, variants, simulations and the electrical rules.
+    /// the board, variants, simulations, the bill of materials and the
+    /// electrical rules.
     pub id: Option<Id>,
     /// What to call it, such as `symbol R1`. A renamed object has its old
     /// name.
@@ -73,7 +74,8 @@ impl fmt::Display for Change {
 
 /// Finds what differs between two schematics: sheets first, then symbols,
 /// wires, buses, labels, no-connect marks, blocks, drawings, variants,
-/// simulations and what is said about the electrical rules, each by name.
+/// simulations, the bill of materials and what is said about the electrical
+/// rules, each by name.
 pub fn diff_schematics(old: &Schematic, new: &Schematic) -> Vec<Change> {
     let sheets = |schematic: &Schematic| -> BTreeMap<Id, Sheet> {
         let sheets = schematic.sheets.iter();
@@ -91,6 +93,7 @@ pub fn diff_schematics(old: &Schematic, new: &Schematic) -> Vec<Change> {
     diff_maps(&old.sketches, &new.sketches, &mut changes);
     diff_named(&old.variants, &new.variants, &mut changes);
     diff_named(&old.simulations, &new.simulations, &mut changes);
+    changes.extend(change(None, Some(&old.bom), Some(&new.bom)));
     let levels = [&old.levels, &new.levels].map(|levels| ErcLevels(levels.clone()));
     changes.extend(change(None, Some(&levels[0]), Some(&levels[1])));
     diff_maps(&old.exceptions, &new.exceptions, &mut changes);

@@ -59,6 +59,7 @@ fn place(project: &mut Project, number: u128, lib: &str, reference: &str, (x, y)
         reference: reference.into(),
         value: String::new(),
         footprint: None,
+        fields: Default::default(),
         at: Point { x, y },
         turn: 0,
         flip: false,

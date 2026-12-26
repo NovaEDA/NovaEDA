@@ -16,6 +16,7 @@ fn resistor(reference: &str) -> PlacedSymbol {
         sheet: Id::nil(),
         flip: false,
         footprint: None,
+        fields: Default::default(),
         lib: None,
         reference: reference.into(),
         value: "1k".into(),

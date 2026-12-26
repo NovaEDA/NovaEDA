@@ -76,6 +76,7 @@ impl Design {
             reference: reference.into(),
             value: String::new(),
             footprint: None,
+            fields: Default::default(),
             at: point(at),
             turn: 0,
             flip: false,

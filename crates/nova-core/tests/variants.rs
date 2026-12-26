@@ -61,7 +61,7 @@ fn bought(design: &Design, variant: Option<&str>) -> Vec<String> {
     let lines = bom(&design.project.in_variant(variant));
     let lines = lines.into_iter();
     lines
-        .map(|line| format!("{} {}", line.references.join(" "), line.value))
+        .map(|line| format!("{} {}", line.references.join(" "), line.cell("Value")))
         .collect()
 }
 
@@ -90,7 +90,10 @@ fn a_variant_can_use_another_part() {
     set(&mut design, first, "Lite", other);
     let symbols = |variant| {
         let lines = bom(&design.project.in_variant(variant));
-        lines.into_iter().map(|line| line.symbol).collect()
+        lines
+            .iter()
+            .map(|line| line.cell("Symbol").into_owned())
+            .collect()
     };
     let (usual, lite): (Vec<_>, Vec<_>) = (symbols(None), symbols(Some("Lite")));
     assert_eq!(usual, ["basic/R", "basic/R"]);

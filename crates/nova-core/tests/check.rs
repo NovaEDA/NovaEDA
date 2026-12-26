@@ -52,6 +52,7 @@ fn add_symbol(project: &mut Project, number: u128, reference: &str, lib: Option<
         lib: lib.map(Into::into),
         reference: reference.into(),
         value: String::new(),
+        fields: Default::default(),
         at: at(0, 0),
         turn: 0,
         flip: false,
