@@ -236,7 +236,7 @@ impl<'a> Reader<'a, '_> {
                 let variation = Variation {
                     is_fitted: (variant.attribute("populate") == Some("no")).then_some(false),
                     value: variant.attribute("value").map(clean),
-                    lib: None,
+                    ..Variation::default()
                 };
                 let name = clean(variant.attribute("name")?);
                 (!name.is_empty() && !variation.is_empty()).then_some((name, variation))
@@ -249,6 +249,7 @@ impl<'a> Reader<'a, '_> {
                 reference: clean(name),
                 value: std::mem::take(&mut device.value),
                 footprint,
+                fields: std::mem::take(&mut device.fields),
                 copies: Vec::new(),
                 build: Build {
                     is_left_out: false,

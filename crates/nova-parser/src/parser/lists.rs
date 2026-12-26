@@ -1,18 +1,44 @@
-//! What a project file lists of its schematic: sheets, variants and simulations.
+//! What a project file lists of its schematic: sheets, variants, simulations and
+//! the columns of the bill of materials.
 
-use nova_core::{Analysis, Schematic, Simulation, Source, Variant};
+use nova_core::{Analysis, BomColumn, BomLayout, Schematic, Simulation, Source, Variant};
 
 use crate::parser::prj_parser::{
-    ProjectAnalysis, ProjectDocuments, ProjectManifest, ProjectSimulation, ProjectSource,
-    ProjectVariant, SourceKind,
+    ProjectAnalysis, ProjectBom, ProjectBomColumn, ProjectDocuments, ProjectManifest,
+    ProjectSimulation, ProjectSource, ProjectVariant, SourceKind,
 };
 use crate::parser::project::{plain_path, sheet_files};
 
-/// Gives a schematic what its project file lists: the variants and the
-/// simulations.
+/// Gives a schematic what its project file lists: the variants, the simulations
+/// and how the bill of materials is laid out.
 pub fn take_lists(schematic: &mut Schematic, manifest: &ProjectManifest) {
     schematic.variants = listed_variants(manifest);
     schematic.simulations = manifest.simulations.iter().map(simulation_of).collect();
+    schematic.bom = manifest.bom.as_ref().map_or_default(layout_of);
+}
+
+fn layout_of(listed: &ProjectBom) -> BomLayout {
+    let columns = listed.columns.iter().map(|column| match column.clone() {
+        ProjectBomColumn::Named(name) => BomColumn::new(name),
+        ProjectBomColumn::Titled { name, title } => BomColumn { name, title },
+    });
+    BomLayout {
+        columns: columns.collect(),
+        group_by: listed.group_by.clone(),
+    }
+}
+
+/// The opposite of [`layout_of`], unless there is nothing to say.
+fn listed_layout(layout: &BomLayout) -> Option<ProjectBom> {
+    let columns = layout.columns.iter().cloned();
+    let columns = columns.map(|BomColumn { name, title }| match title.is_empty() {
+        true => ProjectBomColumn::Named(name),
+        false => ProjectBomColumn::Titled { name, title },
+    });
+    (*layout != BomLayout::default()).then(|| ProjectBom {
+        columns: columns.collect(),
+        group_by: layout.group_by.clone(),
+    })
 }
 
 /// The variants of a design, which its project file lists.
@@ -95,8 +121,8 @@ fn listed_simulation(simulation: &Simulation) -> ProjectSimulation {
     }
 }
 
-/// Lists the sheets, the variants and the simulations of a schematic in what a
-/// project file says. Sheets that were listed keep their spelling, and the file
+/// Lists the sheets, the variants, the simulations and the bill of materials of
+/// a schematic in what a project file says. Sheets that were listed keep their spelling, and the file
 /// of the first one stays the same.
 ///
 /// Returns whether that changed something.
@@ -135,6 +161,11 @@ pub fn list_schematic(manifest: &mut ProjectManifest, schematic: &Schematic) -> 
     let simulations: Vec<_> = simulations.collect();
     let mut is_other = simulations != manifest.simulations;
     manifest.simulations = simulations;
+    let is_as_listed = manifest.bom.as_ref().map_or_default(layout_of) == schematic.bom;
+    if !is_as_listed {
+        is_other = true;
+        manifest.bom = listed_layout(&schematic.bom);
+    }
     if listed_variants(manifest) != schematic.variants {
         is_other = true;
         let variants = schematic.variants.iter().map(|variant| ProjectVariant {

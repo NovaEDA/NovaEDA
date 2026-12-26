@@ -194,6 +194,41 @@ fn says_what_is_built_in_variants() {
 }
 
 #[test]
+fn says_what_is_known_about_parts() {
+    let text = format!(
+        "(schematic\n  (format 1)\n  \
+         (symbol \"{ID1}\" :ref \"R1\" :value \"1k\" :at 0mm 0mm :turn 0deg\n    \
+         (field \"Manufacturer\" \"Acme \\\"A\\\"\")\n    \
+         (field \"Tolerance\" \"\")\n    \
+         (variant \"Pro\" :value \"10k\" (field \"Part number\" \"A10\"))))\n"
+    );
+    let schematic = parse_sch_str(&text).unwrap();
+    let symbol = &schematic.symbols[&id(ID1)];
+    assert_eq!(symbol.fields["Manufacturer"], "Acme \"A\"");
+    assert_eq!(symbol.fields["Tolerance"], "");
+    assert_eq!(symbol.build.variants["Pro"].fields["Part number"], "A10");
+    let written = serialize_sch(&schematic).unwrap();
+    assert_eq!(parse_sch_str(&written).unwrap(), schematic);
+    let on_one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(on_one_line(&written), on_one_line(&text));
+
+    for (old, new, expected) in [
+        ("\"Tolerance\"", "\"Manufacturer\"", "is there twice"),
+        ("\"Tolerance\"", "\"Value\"", "cannot be called \"Value\""),
+        ("\"Tolerance\"", "\" \"", "cannot be called"),
+        ("\"Part number\" \"A10\"", "\"Part number\"", "the text"),
+        ("\"A10\"", "\"A10\" \"B\"", "unexpected value"),
+        ("(field \"Part", "(note \"Part", "unknown entry `note`"),
+    ] {
+        assert!(text.contains(old), "{old}");
+        let error = parse_sch_str(&text.replace(old, new))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(expected), "{new}: {error}");
+    }
+}
+
+#[test]
 fn says_what_symbols_are_in_a_simulation() {
     let part = |id: &str, rest: &str| {
         format!("(symbol \"{id}\" :ref \"D1\" :value \"x\" :at 0mm 0mm :turn 0deg\n    {rest})")

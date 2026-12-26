@@ -437,6 +437,7 @@ fn takes_over_a_board() {
             reference: String::new(),
             value: String::new(),
             footprint: None,
+            fields: Default::default(),
             at: part.at,
             turn: part.turn,
             flip: false,
@@ -1017,6 +1018,25 @@ fn a_package_is_there_once_whatever_its_users_call_its_library() {
     let design = import_design(dir.0.join("a.brd")).unwrap();
     assert_eq!(design.project.board.parts.len(), 50);
     assert_eq!(design.project.libraries.footprints.len(), 1);
+}
+
+#[test]
+fn takes_over_what_is_known_about_single_parts() {
+    let dir = TempDir::new();
+    let own = r#"<attribute name="TOL" value="1%"/><attribute name="MF" value="Acme"/>"#;
+    let parts = resistor("R1") + &resistor("R2").replacen("/>", &format!(">{own}</part>"), 1);
+    let sheet = instance("R1", "G$1", 0.0, 0.0, "R0") + &instance("R2", "G$1", 20.0, 0.0, "R0");
+    dir.write("a.sch", schematic(&parts, &[(&sheet, "")]));
+    let design = dir.import("a.sch");
+    let of = |reference: &str| {
+        let mut symbols = design.project.schematic.symbols.values();
+        symbols.find(|own| own.reference == reference).unwrap()
+    };
+    // What the library says too is not repeated.
+    assert_eq!(of("R1").lib, of("R2").lib);
+    assert!(of("R1").fields.is_empty());
+    let own: Vec<_> = of("R2").fields.iter().collect();
+    assert_eq!(own, [(&"MF".to_string(), &"Acme".to_string())]);
 }
 
 #[test]

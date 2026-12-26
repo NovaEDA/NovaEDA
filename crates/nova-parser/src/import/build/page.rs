@@ -33,6 +33,7 @@ impl Place {
             reference: String::new(),
             value: String::new(),
             footprint: None,
+            fields: Default::default(),
             at: self.at,
             turn: self.turn,
             flip: self.flip,

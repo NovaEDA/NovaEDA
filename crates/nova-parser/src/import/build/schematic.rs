@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use nova_core::{
-    Build, Entry, FIRST_SHEET, Group, Id, Label, LabelKind, PlacedSymbol, Point, Project,
+    Build, Entry, FIRST_SHEET, Fields, Group, Id, Label, LabelKind, PlacedSymbol, Point, Project,
     Schematic, Shape, Sheet, SymbolInfo, SymbolLibrary, nets,
 };
 
@@ -23,6 +23,8 @@ pub(crate) struct Part {
     pub(crate) reference: String,
     pub(crate) value: String,
     pub(crate) footprint: Option<String>,
+    /// What is said about it, but not about others with that symbol.
+    pub(crate) fields: Fields,
     /// What it is called where other blocks lead to it, with their IDs.
     pub(crate) copies: Vec<(Vec<Id>, String)>,
     /// Whether it is fitted, and what is different in variants.
@@ -218,6 +220,7 @@ pub(super) fn lay_out(
             reference: part.reference,
             value: part.value,
             footprint: part.footprint,
+            fields: part.fields,
             at: place.at,
             turn: place.turn,
             flip: place.flip,

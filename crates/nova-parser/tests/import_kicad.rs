@@ -2015,6 +2015,36 @@ fn a_long_pad_number_is_not_copied_without_end() {
 }
 
 #[test]
+fn takes_over_what_is_known_about_single_parts() {
+    let dir = TempDir::new();
+    let own = "(property \"Manufacturer\" \"Acme\") (property \"Quantity\" \"3\") \
+               (property \"Datasheet\" \"https://a.example/b.pdf\") (property \"\" \"x\") \
+               (instances (project \"a\" (path \"/00000000-0000-0000-0000-000000000001\" \
+               (reference \"R2\") (unit 1) \
+               (variant (name \"Pro\") (field (name \"Manufacturer\") (value \"Best\"))))))";
+    let symbols = symbol("R", "R1", "1k", "0 0 0", "") + &symbol("R", "R2", "1k", "10 0 0", own);
+    let design = import_design(dir.write("a.kicad_sch", &sheet(&symbols))).unwrap();
+    let schematic = &design.project.schematic;
+    let of = |reference: &str| {
+        let mut symbols = schematic.symbols.values();
+        symbols.find(|own| own.reference == reference).unwrap()
+    };
+    // They share a library symbol, which says nothing of it.
+    assert_eq!(of("R1").lib, of("R2").lib);
+    assert!(of("R1").fields.is_empty());
+    let own = &of("R2").fields;
+    let names: Vec<&str> = own.keys().map(String::as_str).collect();
+    assert_eq!(names, ["Datasheet", "Manufacturer", "Quantity (field)"]);
+    assert_eq!(own["Manufacturer"], "Acme");
+    let variation = &of("R2").build.variants["Pro"];
+    assert_eq!(variation.fields["Manufacturer"], "Best");
+    let folder = dir.0.join("taken");
+    save_design(&folder, "taken", &design.project).unwrap();
+    let opened = open_project(&folder).unwrap().project;
+    assert_eq!(opened.schematic.symbols, schematic.symbols);
+}
+
+#[test]
 fn takes_over_what_is_not_fitted() {
     let dir = TempDir::new();
     let instance = "(instances (project \"a\" (path \"/00000000-0000-0000-0000-000000000001\" (reference \"R2\") (unit 1) \

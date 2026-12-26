@@ -94,6 +94,10 @@ pub struct ProjectManifest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub simulations: Vec<ProjectSimulation>,
 
+    /// How the bill of materials is laid out. The usual way if omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bom: Option<ProjectBom>,
+
     /// External libraries the project needs, keyed by name.
     #[serde(default)]
     pub dependencies: BTreeMap<String, Dependency>,
@@ -240,6 +244,56 @@ pub struct ProjectVariant {
     /// What it is for. Empty if omitted.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+}
+
+/// The `[bom]` table: how the bill of materials is laid out.
+///
+/// ```toml
+/// [bom]
+/// columns = ["References", "Quantity", { name = "Part number", title = "MPN" }]
+/// group_by = ["Value", "Footprint"]
+/// ```
+///
+/// # Errors
+///
+/// Deserializing returns an error if `columns` or `group_by` is missing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectBom {
+    /// The columns from left to right.
+    pub columns: Vec<ProjectBomColumn>,
+    /// The columns in which all parts of a line are the same. If there is none,
+    /// each part has a line of its own.
+    pub group_by: Vec<String>,
+}
+
+/// One of the `columns` of a [`ProjectBom`]: `References`, `Quantity`, `Value`,
+/// `Footprint`, `Symbol` or the name of a field of the parts.
+///
+/// # Errors
+///
+/// Deserializing returns an error for anything but a text or a table with a
+/// `name` and a `title`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ProjectBomColumn {
+    /// A column with its name above it.
+    Named(String),
+    /// A column with something else above it.
+    Titled {
+        /// What it shows.
+        name: String,
+        /// What is above it.
+        title: String,
+    },
+}
+
+impl ProjectBomColumn {
+    /// What the column shows.
+    pub fn name(&self) -> &String {
+        match self {
+            ProjectBomColumn::Named(name) | ProjectBomColumn::Titled { name, .. } => name,
+        }
+    }
 }
 
 /// One of the `[[simulations]]`: what is worked out about the design. What a
@@ -577,7 +631,7 @@ pub fn parse_prj_str(text: &str) -> Result<ProjectManifest, ProjectError> {
 ///   - a document is not a relative path inside the project folder, or does
 ///     not end in `.nva_sch` (schematics) or `.nva_pcb` (board), or
 ///   - a variant has no name, or that of another one, and the same for a
-///     simulation and a source of it, or
+///     simulation, a source of it and a column of the bill of materials, or
 ///   - a dependency table has no `version`, `path` or `git`, has both `path`
 ///     and `git`, has more than one of `branch`, `tag` and `rev`, or has one
 ///     of them without `git`.
@@ -597,6 +651,10 @@ pub fn validate_prj(manifest: &ProjectManifest) -> Result<(), ProjectError> {
     check_names("simulation", simulations.iter().map(|one| &one.name))?;
     for simulation in simulations {
         check_names("source", simulation.sources.iter().map(|one| &one.name))?;
+    }
+    if let Some(bom) = &manifest.bom {
+        check_names("column", bom.columns.iter().map(ProjectBomColumn::name))?;
+        check_names("column", bom.group_by.iter())?;
     }
 
     for (name, dependency) in &manifest.dependencies {
@@ -723,6 +781,7 @@ pub fn create_prj(root: impl AsRef<Path>, name: &str) -> Result<Project, Project
         },
         variants: Vec::new(),
         simulations: Vec::new(),
+        bom: None,
         dependencies: BTreeMap::new(),
         plugins: BTreeMap::new(),
         extensions: BTreeMap::new(),

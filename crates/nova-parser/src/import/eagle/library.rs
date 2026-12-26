@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use nova_core::{
-    Direction, Field, Footprint, Hole, Ink, InkShape, Land, LandKind, LandShape, PinKind, Point,
-    Shape, Size, SymbolInfo,
+    Direction, Field, Fields, Footprint, Hole, Ink, InkShape, Land, LandKind, LandShape, PinKind,
+    Point, Shape, Size, SymbolInfo,
 };
 
 use super::{
@@ -14,7 +14,7 @@ use super::{
 use crate::import::build::board::{Footprints, area_of, turned};
 use crate::import::build::page::Place;
 use crate::import::build::schematic::upward_point;
-use crate::import::build::{Room, clean, clean_number, length, unused};
+use crate::import::build::{Room, clean, clean_number, field_name, length, unused};
 use crate::import::curves::Curve;
 
 /// The libraries of a file.
@@ -33,6 +33,8 @@ struct Library<'a> {
 pub(super) struct Device<'a> {
     pub(super) info: SymbolInfo,
     pub(super) value: String,
+    /// What is said about the part, but not about others of this device.
+    pub(super) fields: Fields,
     /// The name of its package.
     pub(super) package: Option<&'a str>,
     pub(super) gates: Vec<Gate<'a>>,
@@ -210,23 +212,24 @@ impl<'a> Libraries<'a> {
         let value = part.attribute("value").map(clean);
         let value = value.or_else(|| (!has_own_value).then(|| full_name.clone()));
 
-        // What the part says goes over what the library says.
-        let mut fields: Vec<Field> = Vec::new();
+        let mut attribute = |node: Xml| {
+            let name = text(node, "name")?;
+            let value = clean(node.attribute("value").unwrap_or_default());
+            (room.take_texts([name, &value])).map_err(|why| Wrong::new(part, why))?;
+            Ok(field_name(name).map(|name| (name, value)))
+        };
         let listed = members(device, "technologies", "technology")
             .filter(|node| node.attribute("name").unwrap_or_default() == technology)
             .flat_map(|node| children(node, "attribute"));
-        for node in listed.chain(children(part, "attribute")) {
-            let name = clean(text(node, "name")?);
-            let value = clean(node.attribute("value").unwrap_or_default());
-            if name.is_empty() || value.is_empty() {
-                continue;
-            }
-            (room.take_texts([name.as_str(), &value])).map_err(|why| Wrong::new(part, why))?;
-            match fields.iter_mut().find(|field| field.name == name) {
-                Some(field) => field.value = value,
-                None => fields.push(Field { name, value }),
-            }
-        }
+        let listed = listed.map(&mut attribute).filter_map(Result::transpose);
+        let listed: Fields = listed.collect::<Result<_, Wrong>>()?;
+        let own = children(part, "attribute").map(&mut attribute);
+        let mut own: Fields = own
+            .filter_map(Result::transpose)
+            .collect::<Result<_, Wrong>>()?;
+        own.retain(|name, value| listed.get(name).map_or("", String::as_str) != value);
+        let fields = listed.into_iter().filter(|(_, value)| !value.is_empty());
+        let fields = fields.map(|(name, value)| Field { name, value });
         let prefix = set.attribute("prefix").map(clean);
         let about = about(set);
         (room.take_texts(prefix.as_deref().into_iter().chain(about.as_deref())))
@@ -236,10 +239,11 @@ impl<'a> Libraries<'a> {
                 name: full_name,
                 prefix: prefix.filter(|prefix| !prefix.is_empty()),
                 about,
-                fields,
+                fields: fields.collect(),
                 ..SymbolInfo::default()
             },
             value: value.unwrap_or_default(),
+            fields: own,
             package: device.attribute("package").filter(|name| !name.is_empty()),
             gates,
         })
