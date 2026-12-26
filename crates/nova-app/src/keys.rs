@@ -135,7 +135,10 @@ deeds! {
     Simulate: Design, &[Place::Simulation], ["F5"];
     UpdateBoard: Design, DESIGN, ["F8"];
     Check: Design, DESIGN, [];
+    ListParts: Design, DESIGN, [];
+    ListBom: Design, DESIGN, [];
     Fabricate: Design, DESIGN, [];
+    Print: Design, &[Place::Board], [];
 
     Undo: Edit, EVERYWHERE, ["Ctrl+Z"];
     Redo: Edit, EVERYWHERE, ["Ctrl+Shift+Z", "Ctrl+Y"];
@@ -229,7 +232,10 @@ impl Deed {
             Action::Simulate => Deed::Simulate,
             Action::UpdateBoard => Deed::UpdateBoard,
             Action::Check => Deed::Check,
+            Action::ListParts => Deed::ListParts,
+            Action::ListBom => Deed::ListBom,
             Action::Fabricate => Deed::Fabricate,
+            Action::Print => Deed::Print,
             Action::Undo => Deed::Undo,
             Action::Redo => Deed::Redo,
             Action::Cut => Deed::Cut,
@@ -276,7 +282,10 @@ impl Deed {
             Deed::Simulate => &texts.simulation.run,
             Deed::UpdateBoard => &texts.update.ask,
             Deed::Check => &menu.check,
+            Deed::ListParts => &texts.parts.ask,
+            Deed::ListBom => &texts.bom.ask,
             Deed::Fabricate => &texts.fab.ask,
+            Deed::Print => &texts.paper.ask,
             Deed::Undo => &menu.undo,
             Deed::Redo => &menu.redo,
             Deed::Cut => &menu.cut,
@@ -599,7 +608,10 @@ impl NovaApp {
             Deed::Simulate => Action::Simulate,
             Deed::UpdateBoard => Action::UpdateBoard,
             Deed::Check => Action::Check,
+            Deed::ListParts => Action::ListParts,
+            Deed::ListBom => Action::ListBom,
             Deed::Fabricate => Action::Fabricate,
+            Deed::Print => Action::Print,
             Deed::Undo => Action::Undo,
             Deed::Redo => Action::Redo,
             Deed::Cut => Action::Cut,

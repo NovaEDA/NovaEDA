@@ -495,6 +495,23 @@ fab:
   whole_odb: One packed file (.tgz) with all of the board
   whole_about: "Its layers, holes, nets and parts are in it."
 
+# The board as a drawing for people.
+paper:
+  ask: Export drawing of the board…
+  title: Drawing of the board
+  pdf: PDF, to print
+  svg: SVG, one picture
+  apart: A page for each layer
+  together: All on one page
+  scale: Size
+  true_size: True size (1:1)
+  fit: As large as an A4 page has room for
+  seen: Seen
+  from_front: from the front
+  back_from_back: back layers from the back
+  from_back: from the back
+  black: All in black
+
 # Looking at such files, also those of other programs.
 plots:
   open: Open Gerber files…

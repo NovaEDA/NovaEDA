@@ -21,7 +21,7 @@ use nova_parser::utils::open::{link_location, open_document};
 use nova_parser::utils::path::is_url;
 use nova_schematic::{EditError, Editor};
 
-use crate::board::{BoardPage, Fabricating, Setup, Updating};
+use crate::board::{BoardPage, Fabricating, Printing, Setup, Updating};
 use crate::canvas::View;
 use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
@@ -78,6 +78,8 @@ pub(crate) enum Dialog {
     Make(Box<Making>),
     /// Which files to make for the factory.
     Fabrication(Box<Fabricating>),
+    /// What is shown of the board on paper.
+    Paper(Box<Printing>),
     /// Which variants there are.
     Variants(Listing),
     /// What is written about all parts.

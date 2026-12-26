@@ -157,6 +157,10 @@ texts! {
         no_errors, one_error, errors, preview, pack, folder, wrote, gerber, ipc2581, odb,
         whole_ipc2581, whole_odb, whole_about,
     }
+    paper: PaperTexts {
+        ask, title, pdf, svg, apart, together, scale, true_size, fit, seen, from_front,
+        back_from_back, from_back, black,
+    }
     plots: PlotTexts {
         open, open_folder, close, title, all, none, only, plated, unplated, holes, other, nothing,
         too_much,

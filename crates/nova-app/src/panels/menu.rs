@@ -94,6 +94,9 @@ impl NovaApp {
             self.entry(ui, actions, &texts.export_pdf, export(Export::Pdf));
             self.entry(ui, actions, &texts.export_netlist, export(Export::Netlist));
         }
+        if seen.can_edit() && seen.on_board {
+            self.entry(ui, actions, &self.texts.paper.ask, Action::Print);
+        }
         if seen.can_edit() && self.here.page.is_none() {
             self.entry(ui, actions, &self.texts.bom.ask, Action::ListBom);
             self.entry(ui, actions, &self.texts.fab.ask, Action::Fabricate);

@@ -296,3 +296,92 @@ fn pictures_of_the_files() {
         save(&mut window, "fab-real.png");
     }
 }
+
+fn ask_for_drawing(window: &mut Window) {
+    button(window, "File");
+    button(window, "Export drawing of the board…");
+}
+
+fn choose(window: &mut Window, role: Role, name: &str) {
+    window.get_by_role_and_label(role, name).click();
+    window.run();
+}
+
+#[test]
+fn the_board_is_drawn_as_a_document() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    ask_for_drawing(&mut window);
+    // What has something on it is chosen at first.
+    let is_chosen = |window: &Window, name: &str| {
+        let choice = window.get_by_role_and_label(Role::CheckBox, name);
+        choice.accesskit_node().toggled() == Some(Toggled::True)
+    };
+    assert!(is_chosen(&window, "Copper, Top") && is_chosen(&window, "Board edge"));
+    assert!(!is_chosen(&window, "Solder paste, top") && !is_chosen(&window, "Notes"));
+    choose(&mut window, Role::CheckBox, "Copper, Bottom");
+    let file = dir.path("board.pdf");
+    window.state_mut().export_board(&file);
+    window.run();
+    assert!(!is_dialog_open(&window));
+    assert!(window.state().message().ends_with("board.pdf"));
+    let pdf = std::fs::read_to_string(&file).unwrap();
+    assert!(pdf.contains("(blink: Copper, Top, 1:1) Tj"), "{pdf}");
+    assert!(pdf.contains("(blink: Print, top, 1:1) Tj"), "{pdf}");
+    assert_eq!(pdf.matches("/Type /Page ").count(), 2);
+
+    ask_for_drawing(&mut window);
+    choose(&mut window, Role::RadioButton, "All on one page");
+    choose(&mut window, Role::CheckBox, "All in black");
+    window.state_mut().export_board(&file);
+    let pdf = std::fs::read_to_string(&file).unwrap();
+    assert!(pdf.contains("(blink, 1:1) Tj"), "{pdf}");
+    assert_eq!(pdf.matches("/Type /Page ").count(), 1);
+    assert!(!pdf.contains("0.784"), "{pdf}");
+}
+
+#[test]
+fn the_board_is_drawn_as_a_picture() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    ask_for_drawing(&mut window);
+    let place = |window: &Window| {
+        let choice = window.get_by_role_and_label(Role::RadioButton, "SVG, one picture");
+        choice.rect().min
+    };
+    let before = place(&window);
+    choose(&mut window, Role::RadioButton, "SVG, one picture");
+    assert!((place(&window) - before).length() < 1.0);
+    choose(&mut window, Role::CheckBox, "Copper, Top");
+    choose(&mut window, Role::RadioButton, "from the back");
+    let file = dir.path("board.svg");
+    window.state_mut().export_board(&file);
+    let svg = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        svg.starts_with("<svg ") && svg.contains("matrix(-1"),
+        "{svg}"
+    );
+    assert!(svg.contains("id=\"print-top\"") && !svg.contains("id=\"copper-top\""));
+
+    // Not over a part of the design, and nothing without a layer.
+    let design = dir.path("blink/blink.nva_pcb");
+    let before = std::fs::read(&design).unwrap();
+    window.state_mut().export_board(&design);
+    window.run();
+    assert!(is_dialog_open(&window));
+    assert_eq!(std::fs::read(&design).unwrap(), before);
+}
+
+/// Writes pictures of the popup to look at. Does nothing unless the variable
+/// `NOVA_PICTURES` names a folder for them.
+#[test]
+fn pictures_of_the_popup() {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(PathBuf::from) else {
+        return;
+    };
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    ask_for_drawing(&mut window);
+    let picture = window.render().unwrap();
+    picture.save(folder.join("paper.png")).unwrap();
+}
