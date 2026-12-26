@@ -4,7 +4,7 @@ mod common;
 
 use nova_core::{
     Command, FindingKind, Id, Label, LabelKind, Object, Point, Schematic, check_design,
-    diff_schematics, erc, merge_schematics, netlist_errors, review_erc, whole,
+    diff_schematics, erc, id_in, merge_schematics, netlist_errors, places, review_erc, whole,
 };
 
 use common::Design;
@@ -307,4 +307,58 @@ fn a_mark_is_at_the_pin_of_a_unit_where_that_is() {
         design.erc(FindingKind::LabelConnectsNothing),
         ["label OUT connects only U1.3"]
     );
+}
+
+#[test]
+fn a_unit_is_shown_as_the_part_that_it_has_in_the_whole_design() {
+    let mut design = Design::new();
+    let channel = design.sheet("Channel");
+    let further = design.sheet("Further");
+    design.block("Left", "Channel", (0, 0), &[]);
+    let right = design.block("Right", "Channel", (200, 0), &[]);
+    design.on(channel);
+    let dual = design.dual("U1", (0, 0));
+    let beside = design.unit(dual, "B", (50, 0));
+    design.block("Deep", "Further", (0, 200), &[]);
+    design.on(further);
+    let inside = design.unit(dual, "B", (7, 0));
+    let schematic = &mut design.project.schematic;
+    let block = schematic.blocks.get_mut(&right).unwrap();
+    block.references.insert(vec![dual], "U5".into());
+    block.build.is_left_out = true;
+
+    let whole = whole(schematic);
+    let mut shown = Vec::new();
+    for (place, _) in places(schematic) {
+        for (id, unit) in schematic.units_at(&place) {
+            let symbol = &whole.schematic.symbols[&unit.symbol];
+            let known = &whole.schematic.units[&id_in(&place.path, id)];
+            assert_eq!(known.symbol, unit.symbol);
+            assert_eq!(symbol.reference, unit.part.reference);
+            assert_eq!(symbol.build.is_left_out, unit.part.build.is_left_out);
+            assert_eq!(unit.part.unit.as_deref(), Some("B"));
+            let is_left_out = unit.part.build.is_left_out;
+            shown.push((unit.part.reference, unit.part.at.x, id, is_left_out));
+        }
+    }
+    shown.sort();
+    let at = |id: Id| design.project.schematic.units[&id].at.x;
+    let expected = [
+        ("U1", inside, false),
+        ("U1", beside, false),
+        ("U5", inside, true),
+        ("U5", beside, true),
+    ];
+    let expected = expected.map(|(name, id, is_out)| (name.to_string(), at(id), id, is_out));
+    assert_eq!(shown, expected);
+}
+
+#[test]
+fn a_unit_without_a_symbol_is_shown_without_a_name() {
+    let mut design = Design::new();
+    let lost = design.unit(Id::from_u128(77), "A", (5, 0));
+    let shown = &design.project.schematic.units_at(&Default::default())[&lost];
+    assert_eq!(shown.symbol, Id::from_u128(77));
+    assert_eq!((&*shown.part.reference, &shown.part.lib), ("", &None));
+    assert_eq!(shown.part.at, design.project.schematic.units[&lost].at);
 }

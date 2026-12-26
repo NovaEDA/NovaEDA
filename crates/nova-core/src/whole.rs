@@ -41,6 +41,16 @@ impl Place {
     }
 }
 
+/// A further unit of a part as it is shown at a place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShownUnit {
+    /// The ID that its symbol has in the whole design.
+    pub symbol: Id,
+    /// The part as the unit shows it: with all that is said about it, but with
+    /// the unit and where that is.
+    pub part: PlacedSymbol,
+}
+
 /// The ID that something on a sheet has in the whole design, if these blocks
 /// lead to the sheet. It is always the same for them.
 ///
@@ -335,17 +345,22 @@ fn name_symbols(
             continue;
         };
         let path = *known.entry(symbol.sheet).or_insert_with(|| {
-            let shared = |other: &&Place| {
-                let both = place.path.iter().zip(&other.path);
-                both.take_while(|(a, b)| a == b).count()
-            };
             let places = places.get(&symbol.sheet).into_iter().flatten();
-            // The first one of those that are as near.
-            let nearest = places.rev().max_by_key(shared);
-            nearest.map_or(&[], |place| place.path.as_slice())
+            nearest(place, places)
         });
         unit.symbol = id_in(path, unit.symbol);
     }
+}
+
+/// The blocks that lead to the one of some places that is in the most blocks
+/// with `place`. The first one of those that are as near counts.
+fn nearest<'a>(place: &Place, places: impl DoubleEndedIterator<Item = &'a Place>) -> &'a [Id] {
+    let shared = |other: &&Place| {
+        let both = place.path.iter().zip(&other.path);
+        both.take_while(|(a, b)| a == b).count()
+    };
+    let nearest = places.rev().max_by_key(shared);
+    nearest.map_or(&[], |place| place.path.as_slice())
 }
 
 /// About how much a copy of a sheet takes.
@@ -422,6 +437,45 @@ impl Schematic {
             }
         }
         page
+    }
+
+    /// What the further units on the sheet of a place are drawn as, by their
+    /// IDs on it. One whose symbol is gone is of a part that nothing is said
+    /// about.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nova_core::{Place, Schematic};
+    ///
+    /// assert!(Schematic::default().units_at(&Place::default()).is_empty());
+    /// ```
+    pub fn units_at(&self, place: &Place) -> BTreeMap<Id, ShownUnit> {
+        let units = self.units.iter();
+        let units: Vec<_> = (units.filter(|(_, unit)| unit.sheet == place.sheet)).collect();
+        // Only blocks can lead to a sheet on another way than none.
+        let has_ways = !units.is_empty() && !self.blocks.is_empty();
+        let places = match has_ways {
+            true => places(self),
+            false => Vec::new(),
+        };
+        let shown = units.into_iter().map(|(id, unit)| {
+            let Some(symbol) = self.symbols.get(&unit.symbol) else {
+                let part = PlacedSymbol::default().as_unit(unit);
+                let symbol = unit.symbol;
+                return (*id, ShownUnit { symbol, part });
+            };
+            let known = places.iter().map(|(place, _)| place);
+            let path = nearest(place, known.filter(|place| place.sheet == symbol.sheet));
+            let mut part = symbol.as_unit(unit);
+            part.build.is_left_out |= self.is_way_left_out(path);
+            if let Some((_, reference)) = own_reference(self, path, unit.symbol) {
+                part.reference.clone_from(reference);
+            }
+            let symbol = id_in(path, unit.symbol);
+            (*id, ShownUnit { symbol, part })
+        });
+        shown.collect()
     }
 
     /// Whether one of these blocks is left out.

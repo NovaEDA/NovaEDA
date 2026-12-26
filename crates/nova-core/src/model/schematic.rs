@@ -274,7 +274,7 @@ impl Schematic {
 pub type Fields = BTreeMap<String, String>;
 
 /// A symbol placed on a schematic.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlacedSymbol {
     /// The sheet it is on.
     pub sheet: Uuid,
@@ -335,6 +335,38 @@ impl PlacedSymbol {
     /// ```
     pub fn place(&self, point: Point) -> Option<Point> {
         place(point, self.at, self.turn, self.flip)
+    }
+
+    /// The same part with another unit of it in its place, where that one is.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nova_core::{FIRST_SHEET, Id, PlacedSymbol, PlacedUnit, Point};
+    ///
+    /// let symbol = PlacedSymbol { reference: "U1".into(), ..Default::default() };
+    /// let unit = PlacedUnit {
+    ///     sheet: FIRST_SHEET,
+    ///     symbol: Id::from_u128(1),
+    ///     unit: "B".into(),
+    ///     at: Point { x: 50, y: 0 },
+    ///     turn: 0,
+    ///     flip: false,
+    /// };
+    /// let shown = symbol.as_unit(&unit);
+    /// assert_eq!((shown.unit.as_deref(), shown.at.x), (Some("B"), 50));
+    /// assert_eq!(shown.reference, "U1");
+    /// ```
+    #[must_use]
+    pub fn as_unit(&self, unit: &PlacedUnit) -> PlacedSymbol {
+        PlacedSymbol {
+            sheet: unit.sheet,
+            unit: Some(unit.unit.clone()),
+            at: unit.at,
+            turn: unit.turn,
+            flip: unit.flip,
+            ..self.clone()
+        }
     }
 }
 

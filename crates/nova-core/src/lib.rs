@@ -81,7 +81,7 @@ pub use review::{Found, Review, erc_exception, names_on, review_design, review_e
 pub use slabs::{slabs, slabs_while};
 pub use text::{free_file_name, text_width};
 pub use units::Point;
-pub use whole::{Place, Renaming, Whole, id_in, number_copies, places, whole};
+pub use whole::{Place, Renaming, ShownUnit, Whole, id_in, number_copies, places, whole};
 
 /// The identifier of an object in a design. It stays the same when the object
 /// is moved or renamed.

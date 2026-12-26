@@ -161,8 +161,7 @@ pub fn unit_reference(reference: &str, unit: Option<&str>) -> String {
     let is_letter = |unit: &str| unit.len() == 1 && unit.starts_with(char::is_alphabetic);
     match unit {
         None => reference.to_string(),
-        // `U?A` would not say that a number is missing.
-        Some(unit) if is_letter(unit) && !reference.ends_with('?') => format!("{reference}{unit}"),
+        Some(unit) if is_letter(unit) => format!("{reference}{unit}"),
         Some(unit) => format!("{reference}.{unit}"),
     }
 }
