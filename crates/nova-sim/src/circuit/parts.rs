@@ -1,7 +1,7 @@
 //! What the parts of a schematic are in a circuit.
 
 use nova_core::reference::natural_cmp;
-use nova_core::{Id, Libraries, Pin, PlacedSymbol, Plain, Role, Shape, Spice};
+use nova_core::{Id, Libraries, Pin, PlacedSymbol, Plain, Role, Spice};
 
 use super::build::Builder;
 use crate::models::{Kind, Model};
@@ -55,12 +55,7 @@ impl<'a> Builder<'a> {
         let Some(info) = info else {
             return Err("no library has its symbol, so its pins are not known".to_string());
         };
-        let pins: Vec<&Pin> = (info.shapes.iter())
-            .filter_map(|shape| match shape {
-                Shape::Pin(pin) => Some(pin),
-                _ => None,
-            })
-            .collect();
+        let pins: Vec<&Pin> = info.pins().collect();
         self.symbols.entry(symbol.reference.clone()).or_insert(id);
         match self.find(symbol, &spice, &pins)? {
             Found::Plain(plain) => self.plain(id, symbol, plain, &spice, &pins),
