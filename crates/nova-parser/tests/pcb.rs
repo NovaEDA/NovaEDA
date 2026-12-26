@@ -22,6 +22,12 @@ fn track(id: &str) -> String {
     format!("(track \"{id}\" :from 0mm 0mm :to 1mm 0mm :width 0.2mm :side top)")
 }
 
+fn exception(id: &str) -> String {
+    format!(
+        "(exception \"{id}\" :rule \"clearance\" :about \"{ID1}\" :says \"near\" :note \"Net tie\")"
+    )
+}
+
 /// A board with four layers and one of everything, as it is written.
 fn full() -> String {
     let id = |number: u32| format!("{number:08}-0000-4000-8000-000000000000");
@@ -48,6 +54,9 @@ fn full() -> String {
             .into(),
         "(making :thickness 1mm :paste 0.03mm :vias open)".into(),
         "(teardrops :on pads vias :length 60 :width 80)".into(),
+        "(level \"loose-end\" off)".into(),
+        "(level \"print\" error)".into(),
+        "(level \"short\" warning)".into(),
         "(outline :points 0mm 0mm 40mm 0mm over 45mm 10mm 40mm 20mm 0mm 20mm)".into(),
         format!("(cut \"{}\" :from 5mm 5mm :to 6mm 6mm)", id(1)),
         format!(
@@ -111,6 +120,17 @@ fn full() -> String {
         format!(
             "(drawing \"{}\" :circle :at 1mm 1mm :radius 1mm :width 0.15mm)",
             id(15)
+        ),
+        format!(
+            "(exception \"{}\" :rule \"clearance\" :about \"{}\" \"{}\" \
+             :says \"{{1}} is \\\"near\\\"\" :note \"Net tie\")",
+            id(30),
+            id(1),
+            id(2)
+        ),
+        format!(
+            "(exception \"{}\" :rule \"outline\" :says \"\")",
+            id(31)
         ),
     ];
     format!("(board\n  (format 1)\n  {})\n", lines.join("\n  "))
@@ -335,6 +355,18 @@ fn rejects_mistakes() {
             "unexpected `:net`",
         ),
         ("(rail)".into(), "unknown"),
+        ("(level \"print\" bad)".into(), "error, warning, off"),
+        (
+            "(level \"print\" off) (level \"print\" off)".into(),
+            "twice",
+        ),
+        (
+            exception(ID1).replace(":says \"near\"", ""),
+            "needs `:says`",
+        ),
+        (exception("R1"), "UUID"),
+        (exception(ID1).replace(":note", ":why"), "unexpected `:why`"),
+        (format!("{} {}", track(ID1), exception(ID1)), "used twice"),
     ] {
         match parse_pcb_str(&board(&body)) {
             Err(FileError::Parse(error)) => {

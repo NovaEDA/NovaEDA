@@ -13,6 +13,7 @@ pub mod solid;
 pub mod sym_parser;
 
 mod custom_rules;
+mod exceptions;
 mod figures;
 mod lists;
 mod spice;
