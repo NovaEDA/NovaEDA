@@ -13,7 +13,7 @@ use nova_core::{
 const MM: i64 = 1_000_000;
 
 /// The height of references, values and labels.
-const TEXT: i64 = 1_270_000;
+pub(crate) const TEXT: i64 = 1_270_000;
 
 /// The height of the names and numbers of pins.
 pub(crate) const PIN_TEXT: i64 = 900_000;
