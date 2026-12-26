@@ -166,6 +166,24 @@ pub fn unit_reference(reference: &str, unit: Option<&str>) -> String {
     }
 }
 
+/// The usual name of a unit by its place, counted from 0: `A` to `Z`, and then
+/// `AA`, `AB` and so on.
+///
+/// # Examples
+///
+/// ```
+/// use nova_core::reference::unit_letters;
+///
+/// assert_eq!([0, 25, 26, 27].map(unit_letters), ["A", "Z", "AA", "AB"]);
+/// ```
+pub fn unit_letters(index: usize) -> String {
+    let last = char::from(b'A' + (index % 26) as u8);
+    match index / 26 {
+        0 => last.to_string(),
+        before => format!("{}{last}", unit_letters(before - 1)),
+    }
+}
+
 /// Compares two names, treating runs of digits as numbers.
 ///
 /// Plain string order puts `R10` before `R2`. This order puts `R2` first,

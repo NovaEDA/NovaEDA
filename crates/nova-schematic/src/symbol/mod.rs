@@ -3,12 +3,13 @@
 mod pins;
 mod shapes;
 mod tool;
+mod units;
 
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Area, Arrangement, FIRST_SHEET, PlacedSymbol, Point, Shape, Steps, SymbolInfo, arrange,
-    distance, is_inside, is_pin_number, snap,
+    Area, Arrangement, Pin, PlacedSymbol, Point, Shape, Steps, SymbolInfo, arrange, distance,
+    is_inside, is_pin_number, snap,
 };
 
 use crate::draw::{around, shape_items, title_items};
@@ -16,6 +17,7 @@ use crate::pick::distance_from;
 use crate::{Drawing, GRID, Layer};
 
 use shapes::{Names, mirrored, name_of, turned};
+use units::shapes_of;
 
 pub use pins::{PinLine, read_pin_lines};
 pub use tool::SymbolTool;
@@ -42,7 +44,13 @@ pub enum SymbolError {
     /// Repeating would make too many shapes.
     #[error("that would be more than {MOST} shapes")]
     TooMany,
-    /// The shape to change is not there.
+    /// A unit would have no name.
+    #[error("a unit needs a name")]
+    NoUnitName,
+    /// Another unit has the name.
+    #[error("there is a unit {0} already")]
+    UnitTaken(String),
+    /// The shape or the unit to change is not there.
     #[error("there is no such shape")]
     Missing,
 }
@@ -53,6 +61,9 @@ pub enum SymbolError {
 ///
 /// A symbol without a drawing of its own shows the one it takes over from its
 /// groups. The first change of a shape makes it the symbol's own.
+///
+/// Of a symbol in units one is drawn at a time, or what all of them show. See
+/// [`SymbolEditor::show_unit`].
 ///
 /// # Examples
 ///
@@ -71,10 +82,14 @@ pub struct SymbolEditor {
     /// What the symbol takes over from its groups.
     inherited: Box<SymbolInfo>,
     steps: Steps<SymbolInfo>,
+    /// The unit that is drawn.
+    unit: Option<usize>,
     selection: BTreeSet<usize>,
     pub(crate) tool: SymbolTool,
     /// The figures of each shape.
     drawings: Vec<Drawing>,
+    /// What all units show, while one of them is drawn.
+    shared: Drawing,
     /// The reference and the value.
     titles: Drawing,
     revision: u64,
@@ -89,13 +104,16 @@ impl SymbolEditor {
         let mut editor = SymbolEditor {
             inherited: Box::new(inherited),
             steps: Steps::new(symbol),
+            unit: None,
             selection: BTreeSet::new(),
             tool: SymbolTool::Select,
             drawings: Vec::new(),
+            shared: Drawing::default(),
             titles: Drawing::default(),
             revision: 0,
             pivot: None,
         };
+        editor.unit = (!editor.units().is_empty()).then_some(0);
         editor.draw();
         editor
     }
@@ -110,17 +128,25 @@ impl SymbolEditor {
         &self.inherited
     }
 
-    /// The shapes that are shown: the symbol's own or those of its groups.
+    /// The shapes that are drawn: the symbol's own or those of its groups, and
+    /// of a symbol in units those of one of them.
     pub fn shapes(&self) -> &[Shape] {
-        match &self.symbol().shapes[..] {
-            [] => &self.inherited.shapes,
-            own => own,
+        let drawn = self.drawn();
+        match self.unit.and_then(|unit| drawn.units.get(unit)) {
+            Some(unit) => &unit.shapes,
+            None => &drawn.shapes,
         }
     }
 
     /// The figures of each shape.
     pub fn drawings(&self) -> &[Drawing] {
         &self.drawings
+    }
+
+    /// What the unit that is drawn shows with all others. It cannot be
+    /// changed there.
+    pub fn shared(&self) -> &Drawing {
+        &self.shared
     }
 
     /// The reference and the value, as a placed symbol shows them.
@@ -130,7 +156,7 @@ impl SymbolEditor {
 
     /// The corners around everything that is shown.
     pub fn bounds(&self) -> Option<(Point, Point)> {
-        let drawings = self.drawings.iter().chain([&self.titles]);
+        let drawings = self.drawings.iter().chain([&self.shared, &self.titles]);
         around(drawings.flat_map(|drawing| &drawing.items))
     }
 
@@ -160,6 +186,7 @@ impl SymbolEditor {
         let symbol = SymbolInfo {
             name: own.name.clone(),
             shapes: own.shapes.clone(),
+            units: own.units.clone(),
             ..properties
         };
         self.apply("Change properties".to_string(), symbol);
@@ -182,8 +209,9 @@ impl SymbolEditor {
             if pin.length < 0 {
                 return Err(SymbolError::NegativeLength);
             }
-            let same = |shape: &Shape| matches!(shape, Shape::Pin(p) if p.number == pin.number);
-            if shapes.iter().filter(|shape| same(shape)).count() > 1 {
+            let is_same = |known: &Pin| known.number == pin.number;
+            let here = shapes.iter().filter_map(Shape::pin);
+            if here.filter(|pin| is_same(pin)).count() > 1 || self.pins_beside().any(is_same) {
                 return Err(SymbolError::Taken(pin.number.clone()));
             }
         }
@@ -328,7 +356,8 @@ impl SymbolEditor {
 
     /// Adds copies of what is selected.
     fn copy_selected(&self, shapes: &mut Vec<Shape>, by: Point) {
-        let mut names = Names::of(shapes);
+        let here = shapes.iter().filter_map(Shape::pin);
+        let mut names = Names::of(here.chain(self.pins_beside()));
         for &index in &self.selection {
             let mut shape = moved(&self.shapes()[index], by);
             if let Shape::Pin(pin) = &mut shape {
@@ -336,6 +365,16 @@ impl SymbolEditor {
             }
             shapes.push(shape);
         }
+    }
+
+    /// The pins that are in another unit than the one that is drawn.
+    fn pins_beside(&self) -> impl Iterator<Item = &Pin> {
+        let drawn = self.drawn();
+        let units = drawn.units.iter().enumerate();
+        let units = units.filter(|(index, _)| Some(*index) != self.unit);
+        let shared = self.unit.is_some().then_some(&drawn.shapes);
+        let shapes = units.map(|(_, unit)| &unit.shapes).chain(shared);
+        shapes.flatten().filter_map(Shape::pin)
     }
 
     /// The selected shapes.
@@ -404,8 +443,10 @@ impl SymbolEditor {
     /// past the last step means the last step. Returns whether that is
     /// somewhere else.
     pub fn go_to(&mut self, position: usize) -> bool {
+        let before = self.drawn().clone();
         let is_new = self.steps.go_to(position);
         if is_new {
+            self.follow_unit(&before);
             self.select([]);
             self.draw();
         }
@@ -446,10 +487,8 @@ impl SymbolEditor {
 
     fn set_shapes(&mut self, name: String, shapes: Vec<Shape>) {
         if shapes != self.shapes() {
-            let symbol = SymbolInfo {
-                shapes,
-                ..self.symbol().clone()
-            };
+            let mut symbol = self.with_drawing();
+            *shapes_of(&mut symbol, self.unit) = shapes;
             self.apply(name, symbol);
         }
     }
@@ -520,12 +559,29 @@ impl SymbolEditor {
             items.append(&mut texts);
             drawings.push(Drawing { items });
         }
+        self.shared = self.draw_shared(&symbol);
         let items = drawings.iter().flat_map(|drawing| &drawing.items);
+        let items = items.chain(&self.shared.items);
         let body = around(items.filter(|item| item.layer != Layer::PinText));
+        let unit = self.unit.map(|unit| &*self.units()[unit].name);
         let mut titles = Vec::new();
-        title_items(&symbol, None, None, body, &mut titles);
+        title_items(&symbol, unit, None, body, &mut titles);
         self.titles = Drawing { items: titles };
         self.drawings = drawings;
+    }
+
+    /// The figures of what the unit that is drawn shows with all others. The
+    /// pins there belong to the first one.
+    fn draw_shared(&self, symbol: &PlacedSymbol) -> Drawing {
+        let (mut items, mut texts) = (Vec::new(), Vec::new());
+        if let Some(unit) = self.unit {
+            let shapes = self.drawn().shapes.iter();
+            for shape in shapes.filter(|shape| unit == 0 || shape.pin().is_none()) {
+                shape_items(shape, 0, symbol, None, &mut items, &mut texts);
+            }
+        }
+        items.append(&mut texts);
+        Drawing { items }
     }
 
     /// The symbol as it is placed at the origin of a sheet.
@@ -533,18 +589,9 @@ impl SymbolEditor {
         let own = self.symbol();
         let prefix = own.prefix.as_ref().or(self.inherited.prefix.as_ref());
         PlacedSymbol {
-            sheet: FIRST_SHEET,
-            lib: None,
-            unit: None,
             reference: format!("{}?", prefix.map_or("U", String::as_str)),
             value: own.name.clone(),
-            footprint: None,
-            fields: Default::default(),
-            at: Point::default(),
-            turn: 0,
-            flip: false,
-            build: Default::default(),
-            spice: Default::default(),
+            ..PlacedSymbol::default()
         }
     }
 }

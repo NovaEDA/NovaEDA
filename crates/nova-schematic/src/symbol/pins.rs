@@ -1,6 +1,6 @@
 //! The pins of a symbol as a list, and the body that holds them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use nova_core::reference::natural_cmp;
 use nova_core::{Area, Direction, Pin, PinKind, Point, Shape, is_pin_number, text_width};
@@ -30,7 +30,7 @@ pub struct PinLine {
 }
 
 impl SymbolEditor {
-    /// The pins that are shown, by their numbers.
+    /// The pins of what is drawn, by their numbers.
     pub fn pin_lines(&self) -> Vec<PinLine> {
         let mut lines: Vec<PinLine> = pins(self.shapes())
             .map(|pin| PinLine {
@@ -47,7 +47,7 @@ impl SymbolEditor {
     /// Makes the pins those of a list. The ones that are there stay where they
     /// are, unless they go to another side. New ones follow the last one on
     /// their side, and a box around the pins grows with them. A symbol without
-    /// a drawing gets a box.
+    /// a drawing gets a box. Pins of other units stay as they are.
     ///
     /// # Errors
     ///
@@ -57,6 +57,7 @@ impl SymbolEditor {
             .map(|pin| (&*pin.number, pin))
             .collect();
         let mut placed: HashMap<&str, Option<Pin>> = HashMap::new();
+        let beside: HashSet<&str> = self.pins_beside().map(|pin| &*pin.number).collect();
         for line in lines {
             if !is_pin_number(&line.number) {
                 return Err(SymbolError::BadNumber(line.number.clone()));
@@ -68,7 +69,7 @@ impl SymbolEditor {
                 kind: line.kind,
                 ..(*pin).clone()
             });
-            if placed.insert(&line.number, pin).is_some() {
+            if beside.contains(&*line.number) || placed.insert(&line.number, pin).is_some() {
                 return Err(SymbolError::Taken(line.number.clone()));
             }
         }
@@ -153,6 +154,7 @@ impl SymbolEditor {
             return Body { area, kind };
         }
         let items = self.drawings().iter().flat_map(|drawing| &drawing.items);
+        let items = items.chain(&self.shared().items);
         let drawn = around(items.filter(|item| item.layer == Layer::Symbol));
         let drawn = drawn.map(|(from, to)| Area { from, to });
         match drawn.or_else(|| Area::around(stay.map(inner_end))) {
@@ -166,10 +168,7 @@ impl SymbolEditor {
 }
 
 fn pins(shapes: &[Shape]) -> impl DoubleEndedIterator<Item = &Pin> {
-    shapes.iter().filter_map(|shape| match shape {
-        Shape::Pin(pin) => Some(pin),
-        _ => None,
-    })
+    shapes.iter().filter_map(Shape::pin)
 }
 
 /// Where a pin meets the body.

@@ -115,13 +115,10 @@ impl SymbolEditor {
 
     /// The pin that is placed next, of the type and length of the last one.
     fn next_pin(&self, at: Point, toward: Direction) -> Pin {
-        let pins = self.shapes().iter().filter_map(|shape| match shape {
-            Shape::Pin(pin) => Some(pin),
-            _ => None,
-        });
-        let last = pins.clone().next_back();
+        let last = self.shapes().iter().filter_map(Shape::pin).next_back();
+        let last = last.or_else(|| self.drawn().pins().last());
         Pin {
-            number: next_pin_number(pins.map(|pin| &*pin.number)),
+            number: next_pin_number(self.drawn().pins().map(|pin| &*pin.number)),
             kind: last.map_or(PinKind::Passive, |pin| pin.kind),
             name: None,
             at: snap(at, GRID),
