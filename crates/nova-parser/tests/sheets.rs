@@ -224,6 +224,35 @@ fn sheets_are_put_together_from_their_texts() {
     assert_eq!(join_sheets(Vec::new()).0, Schematic::default());
 }
 
+#[test]
+fn what_is_said_about_the_checks_is_in_the_first_sheet() {
+    let rules = |number: u128, note: &str, level: &str| {
+        let id = Id::from_u128(number);
+        format!(
+            "  (level \"bus-mismatch\" {level})\n  \
+             (exception \"{id}\" :rule \"off-the-bus\" :says \"it is\" :note \"{note}\"))\n"
+        )
+    };
+    let bare = |name: &str| format!("(schematic\n  (format 1)\n  (name \"{name}\")\n");
+    let dir = TempDir::project();
+    dir.list("\"power.nva_sch\"");
+    dir.write("blink.nva_sch", &(bare("Top") + &rules(1, "Fine", "off")));
+    dir.write(
+        "power.nva_sch",
+        &(bare("Power") + &rules(2, "Too", "error")),
+    );
+    let mut opened = open_project(&dir.0).unwrap();
+    let schematic = opened.project.schematic.clone();
+    assert_eq!(schematic.exceptions.len(), 2);
+    assert_eq!(schematic.levels, [("bus-mismatch".into(), None)].into());
+
+    save_schematic(&mut opened.file, &schematic).unwrap();
+    let power = dir.read("power.nva_sch");
+    assert!(!power.contains("exception") && !power.contains("level"));
+    assert_eq!(dir.read("blink.nva_sch").matches("(exception").count(), 2);
+    assert_eq!(open_project(&dir.0).unwrap().project.schematic, schematic);
+}
+
 #[cfg(unix)]
 #[test]
 fn nothing_is_written_through_a_link_out_of_the_project() {

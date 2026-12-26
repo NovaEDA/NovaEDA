@@ -234,7 +234,8 @@ pub fn join_sheets(
         sheet.file.clone_from(&file);
     }
     let mut used: HashSet<Id> = schematic.ids().collect();
-    for (file, page) in pages {
+    used.extend(schematic.exceptions.keys());
+    for (file, mut page) in pages {
         if let Some(id) = page.ids().find(|id| used.contains(id)) {
             wrong.push((file, format!("the ID {id} is also used on another sheet")));
             continue;
@@ -242,6 +243,13 @@ pub fn join_sheets(
         used.extend(page.ids());
         let name = page.sheets.first().map(|sheet| sheet.name.clone());
         let sheet = Sheet::new(name.unwrap_or_default(), file);
+        // The first sheet keeps what is about the whole design.
+        let mut exceptions = std::mem::take(&mut page.exceptions);
+        exceptions.retain(|id, _| used.insert(*id));
+        schematic.exceptions.append(&mut exceptions);
+        for (rule, level) in std::mem::take(&mut page.levels) {
+            schematic.levels.entry(rule).or_insert(level);
+        }
         schematic.add_page(sheet.id, page);
         schematic.sheets.push(sheet);
     }

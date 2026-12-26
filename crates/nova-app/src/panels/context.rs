@@ -133,9 +133,15 @@ impl NovaApp {
             let has_lines = selection.iter().any(|item| !is_part(item));
             self.alike_menu(ui, actions, has_parts, has_lines);
             ui.separator();
-            self.entry(ui, actions, &menu.delete, Action::Delete);
-            ui.separator();
+            self.entry(ui, actions, &menu.cut, Action::Cut);
+            self.entry(ui, actions, &menu.copy, Action::Copy);
         }
+        self.entry(ui, actions, &menu.paste, Action::Paste);
+        if !selection.is_empty() {
+            self.entry(ui, actions, &menu.duplicate, Action::Duplicate);
+            self.entry(ui, actions, &menu.delete, Action::Delete);
+        }
+        ui.separator();
         let highlight = &texts.net.highlight;
         self.entry(ui, actions, highlight, Action::Highlight);
         self.general_menu(ui, actions, selection.is_empty());

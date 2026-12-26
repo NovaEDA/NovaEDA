@@ -2,7 +2,7 @@
 
 use std::ops::RangeInclusive;
 
-use super::CustomRule;
+use super::{CustomRule, Levels};
 
 /// The rules of a board. Everything is in nanometers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -18,6 +18,8 @@ pub struct Rules {
     pub limits: Limits,
     /// How the board is made.
     pub making: Making,
+    /// How bad it is to be against some of what the board is checked for.
+    pub levels: Levels,
 }
 
 /// How the copper of a net is drawn.

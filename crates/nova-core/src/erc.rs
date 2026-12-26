@@ -8,7 +8,8 @@ use crate::nets::{PlacedPin, placed_pins};
 use crate::reference::natural_cmp;
 use crate::whole::{Whole, whole};
 use crate::{
-    Finding, FindingKind, Id, Label, LabelKind, Net, PinKind, Point, Project, Schematic, nets_of,
+    Finding, FindingKind, Id, Label, LabelKind, Libraries, Net, PinKind, Point, Project, Schematic,
+    nets_of,
 };
 
 /// The mistakes with which a netlist would not say what the circuit is: a
@@ -55,9 +56,13 @@ pub fn netlist_errors(project: &Project) -> Vec<Finding> {
 /// assert!(erc(&Project::default()).is_empty());
 /// ```
 pub fn erc(project: &Project) -> Vec<Finding> {
-    let whole = whole(&project.schematic);
+    erc_of(&whole(&project.schematic), &project.libraries)
+}
+
+/// The same for a design that was put together already.
+pub(crate) fn erc_of(whole: &Whole, libraries: &Libraries) -> Vec<Finding> {
     let mut findings = Vec::new();
-    check_schematic(&whole, &project.libraries, &mut findings);
+    check_schematic(whole, libraries, &mut findings);
 
     let schematic = &*whole.schematic;
     let mut symbols: Vec<_> = schematic.symbols.iter().collect();
@@ -69,17 +74,16 @@ pub fn erc(project: &Project) -> Vec<Finding> {
         }
     }
 
-    let pins: HashMap<(Id, String), PlacedPin> = (placed_pins(schematic, &project.libraries)
-        .into_iter())
-    .map(|placed| ((placed.pin.symbol, placed.pin.number.clone()), placed))
-    .collect();
+    let pins: HashMap<(Id, String), PlacedPin> = (placed_pins(schematic, libraries).into_iter())
+        .map(|placed| ((placed.pin.symbol, placed.pin.number.clone()), placed))
+        .collect();
     let marks: HashSet<(Id, Point)> = (schematic.no_connects.values())
         .map(|mark| (mark.sheet, mark.at))
         .collect();
     // The points of the marks that are on a pin.
     let mut used = HashSet::new();
 
-    let nets = nets_of(&whole, &project.libraries);
+    let nets = nets_of(whole, libraries);
     for net in &nets {
         let found: Vec<&PlacedPin> = (net.pins.iter())
             .map(|pin| &pins[&(pin.symbol, pin.number.clone())])
@@ -129,9 +133,9 @@ pub fn erc(project: &Project) -> Vec<Finding> {
         }
     }
     check_reach(schematic, &nets, &mut findings);
-    check_buses(&whole, &mut findings);
-    check_ports(&whole, &mut findings);
-    keep_one_each(&whole, &mut findings);
+    check_buses(whole, &mut findings);
+    check_ports(whole, &mut findings);
+    keep_one_each(whole, &mut findings);
     findings
 }
 

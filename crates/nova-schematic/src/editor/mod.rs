@@ -413,9 +413,12 @@ impl Editor {
         &mut self,
         go: impl FnOnce(&mut History, &mut Project) -> Result<T, CommandError>,
     ) -> Result<T, CommandError> {
-        let before = self.project.schematic.clone();
+        let mut before = self.project.schematic.clone();
         let result = go(&mut self.history, &mut self.project);
         let schematic = &self.project.schematic;
+        // These are on no sheet, though the file of the first one has them.
+        before.exceptions.clone_from(&schematic.exceptions);
+        before.levels.clone_from(&schematic.levels);
         let changed = schematic.sheets_changed(&before);
         if !changed.contains(&self.place.sheet) {
             let places = nova_core::places(schematic);

@@ -375,7 +375,7 @@ impl BoardEditor {
     /// The step that adds an object, which is then selected.
     fn added(&mut self, name: String, object: Object) -> Step {
         let id = Id::new_v4();
-        self.fresh = Some(BoardItem::Object(id));
+        self.fresh = vec![BoardItem::Object(id)];
         Step {
             name,
             commands: vec![Command::Add(id, object)],
@@ -431,7 +431,7 @@ impl BoardEditor {
                 if outline.is_some_and(is_within) {
                     return Some(self.added("Cut out".to_string(), Object::Cut(contour)));
                 }
-                self.fresh = Some(BoardItem::Outline);
+                self.fresh = vec![BoardItem::Outline];
                 Step {
                     name: "Draw outline".to_string(),
                     commands: vec![Command::SetOutline(Some(contour))],

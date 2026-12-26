@@ -4,10 +4,13 @@ use std::collections::BTreeSet;
 
 use nova_core::{
     Alike, Arrangement, Caption, Command, Contour, Drawing, FIRST_SHEET, Footprint, History, Id,
-    Ink, InkShape, Keepout, Land, LandKind, LandShape, Layer, Part, PlacedSymbol, Plane, Point,
-    Project, Side, Size, Text, Track, Via, Zone,
+    Ink, InkShape, Keepout, Land, LandKind, LandShape, Layer, Object, Part, PlacedSymbol, Plane,
+    Point, Project, Side, Size, Text, Track, Via, Zone,
 };
-use nova_layout::{BoardEditor, BoardItem, BoardTool, Figure, Film, Place, Step, films_of};
+use nova_layout::{
+    BoardEditor, BoardItem, BoardTool, Figure, Film, Place, Step, UpdateOptions, films_of,
+    object_of, update_board,
+};
 
 const MM: i64 = 1_000_000;
 
@@ -817,4 +820,148 @@ fn a_change_beside_the_board_does_not_look_at_it_again() {
     let count = editor.scene().marks().len();
     editor.follow(&project, 2);
     assert!(editor.scene().marks().len() < count);
+}
+
+/// The objects that the last step put on the board.
+fn selected(desk: &Desk) -> Vec<Object> {
+    let ids = desk.editor.selection().iter().filter_map(|item| item.id());
+    let objects = ids.map(|id| object_of(&desk.project.board, id).expect("it is there"));
+    objects.collect()
+}
+
+#[test]
+fn copper_is_pasted_with_its_net_where_the_pointer_is() {
+    let mut desk = Desk::new(project());
+    // Without anything selected there is nothing to copy, nor to paste.
+    assert_eq!(desk.editor.copy(), 0);
+    assert_eq!(desk.editor.paste(&desk.project, mm(0, 0)), None);
+    assert_eq!(desk.editor.duplicate(&desk.project), None);
+
+    desk.editor.select([item(TRACK), item(VIA)]);
+    assert_eq!(desk.editor.copy(), 2);
+    // The outline and a reference alone cannot be copied, so the others stay.
+    desk.editor
+        .select([BoardItem::Outline, BoardItem::Caption(id(PART))]);
+    assert_eq!(desk.editor.copy(), 0);
+    let before = desk.project.clone();
+    let name = desk.take(|editor, project| editor.paste(project, mm(15, 25)));
+    assert_eq!(name, "Paste 2 items");
+
+    // The upper edge of the via and the left end of the track were the corner.
+    let by = |point: Point| Point {
+        x: point.x + 10 * MM + MM / 10,
+        y: point.y + 20 * MM + MM / 2,
+    };
+    let track = Object::Track(Track {
+        from: by(mm(5, 5)),
+        to: by(mm(10, 5)),
+        ..before.board.tracks[&id(TRACK)].clone()
+    });
+    let via = Object::Via(Via {
+        at: by(mm(10, 5)),
+        ..before.board.vias[&id(VIA)].clone()
+    });
+    let pasted = selected(&desk);
+    assert_eq!(pasted.len(), 2);
+    assert!(pasted.contains(&track) && pasted.contains(&via));
+    assert_eq!(desk.project.board.tracks.len(), 3);
+    // It is one step.
+    desk.history.undo(&mut desk.project).unwrap();
+    assert_eq!(desk.project, before);
+}
+
+#[test]
+fn a_duplicate_is_beside_the_original() {
+    let mut desk = Desk::new(project());
+    for (of, name) in [
+        (NOTE, "Duplicate drawing"),
+        (ZONE, "Duplicate zone GND"),
+        (KEEPOUT, "Duplicate keepout"),
+        (PART, "Duplicate R2"),
+    ] {
+        desk.editor.select([item(of)]);
+        let before = desk.editor.scene().area_of(item(of)).unwrap();
+        assert_eq!(desk.take(BoardEditor::duplicate), name);
+        let copy = *desk.editor.selection().first().unwrap();
+        assert_ne!(copy, item(of));
+        let after = desk.editor.scene().area_of(copy).unwrap();
+        assert_eq!(after.from.y, before.from.y, "{name}");
+        let apart = after.from.x - before.to.x;
+        assert!((MM..=MM + 100_000).contains(&apart), "{name}: {apart}");
+    }
+    // What was copied before is not touched by it.
+    assert_eq!(desk.editor.paste(&desk.project, mm(0, 0)), None);
+}
+
+#[test]
+fn a_symbol_has_one_part_on_the_board() {
+    let mut desk = Desk::new(project());
+    let symbols = &mut desk.project.schematic.symbols;
+    symbols.insert(id(50), symbol());
+    // The number is taken, although it has no part.
+    let other = PlacedSymbol {
+        reference: "R2".into(),
+        ..symbol()
+    };
+    symbols.insert(id(51), other);
+    desk.project.board.parts.get_mut(&id(PART)).unwrap().symbol = Some(id(50));
+    desk.editor = BoardEditor::new(&desk.project, 0);
+    let original = desk.part().clone();
+
+    // Beside the original, a copy is of the board alone.
+    desk.editor.select([item(PART)]);
+    assert_eq!(desk.editor.copy(), 1);
+    let name = desk.take(|editor, project| editor.paste(project, mm(5, 25)));
+    assert_eq!(name, "Paste R3");
+    let [Object::Part(copy)] = &selected(&desk)[..] else {
+        panic!("a part");
+    };
+    let expected = Part {
+        symbol: None,
+        reference: "R3".into(),
+        at: copy.at,
+        ..original.clone()
+    };
+    assert_eq!(*copy, expected);
+    // The schematic has nothing to say about it.
+    let update = update_board(&desk.project, UpdateOptions::default());
+    let about: Vec<Option<Id>> = update.changes.iter().map(|change| change.part).collect();
+    let ids: Vec<Option<Id>> = desk.editor.selection().iter().map(|it| it.id()).collect();
+    assert!(!about.contains(&ids[0]), "{:?}", update.changes);
+
+    // What was cut out comes back as what it was, once.
+    desk.editor
+        .select([item(PART), BoardItem::Caption(id(PART))]);
+    assert_eq!(desk.take(BoardEditor::cut), "Cut R1");
+    assert!(!desk.project.board.parts.contains_key(&id(PART)));
+    for (name, symbol) in [("Paste R1", Some(id(50))), ("Paste R4", None)] {
+        assert_eq!(
+            desk.take(|editor, project| editor.paste(project, mm(5, 5))),
+            name
+        );
+        let [Object::Part(part)] = &selected(&desk)[..] else {
+            panic!("a part");
+        };
+        assert_eq!((part.symbol, &part.nets), (symbol, &original.nets));
+    }
+}
+
+#[test]
+fn what_is_locked_is_copied_but_not_cut() {
+    let mut desk = three_parts();
+    desk.editor.select([item(PART)]);
+    desk.take(|editor, project| editor.toggle_lock(project));
+    assert_eq!(desk.editor.cut(&desk.project), None);
+    desk.editor
+        .select([item(PART), item(11), BoardItem::Outline]);
+    assert_eq!(desk.take(BoardEditor::cut), "Cut R2");
+    assert!(desk.part().locked && desk.project.board.outline.is_some());
+
+    desk.editor.select([item(PART)]);
+    assert_eq!(desk.take(BoardEditor::duplicate), "Duplicate R2");
+    let [Object::Part(copy)] = &selected(&desk)[..] else {
+        panic!("a part");
+    };
+    // It would else be in the way for good.
+    assert!(!copy.locked);
 }

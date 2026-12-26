@@ -16,6 +16,7 @@ mod migrate;
 mod new;
 mod output;
 mod pcb;
+mod review;
 mod sch;
 mod sim;
 
@@ -58,6 +59,10 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         std::env::set_current_dir(directory)
             .map_err(|error| format!("{}: {error}", directory.display()))?;
     }
+    let told = |only_errors| review::Told {
+        only_errors,
+        verbose: cli.verbose,
+    };
     match &cli.command {
         Command::New { name, no_git } => new::run(name, !no_git, cli.verbose),
         Command::Import { file, name, no_git } => import::run(file, name.as_deref(), !no_git),
@@ -70,8 +75,8 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Sch(SchCommand::List { path }) => sch::list(path),
         Command::Sch(SchCommand::Nets { path }) => sch::nets(path),
         Command::Sch(SchCommand::Annotate { path, reset }) => sch::annotate(path, *reset),
-        Command::Erc { path } => sch::erc(path),
-        Command::Drc { path, errors } => pcb::drc(path, *errors),
+        Command::Erc { path, errors } => sch::erc(path, told(*errors)),
+        Command::Drc { path, errors } => pcb::drc(path, told(*errors)),
         Command::Pcb(PcbCommand::List { path }) => pcb::list(path),
         Command::Sim(command) => sim_command(command),
         Command::Export(ExportCommand::Svg {

@@ -21,7 +21,7 @@ pub use board::{
     PairRoute, Preview, Route, RouteMode, Scene, Standing, Step, Trails, Tuning, Twin, copy_layout,
     films_of, object_of, twins,
 };
-pub use check::{Fault, Level, Rule, drc};
+pub use check::{Fault, Rule, drc, drc_exception, review_drc, review_faults};
 pub use copper::{
     Air, Bore, By, Copper, Demand, Fill, Filler, Layers, Links, Metal, NetLength, Owner, fill,
     net_lengths,

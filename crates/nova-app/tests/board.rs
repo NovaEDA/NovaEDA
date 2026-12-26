@@ -10,14 +10,14 @@ use common::window::{
     Window, button, click_at, command, drag, is_dialog_open, press, retype, right_click_at, screen,
     shows, window,
 };
-use eframe::egui::{Key, Modifiers, Role, Vec2};
+use eframe::egui::{Event, Key, Modifiers, Role, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nova_app::NovaApp;
 use nova_core::{
     Barred, Command, Contour, CustomRule, Dimension, Drawing, FIRST_SHEET, Footprint, Id, Ink,
-    InkShape, Joint, Keepout, Kind, LabelKind, Land, Layer, Making, Measure, NetClass, Object,
-    Part, PlacedSymbol, Plane, Point, Project, Quantity, Rules, Side, Size, Sizes, Span, Teardrops,
-    Text, Track, Via, Which, Zone,
+    InkShape, Joint, Keepout, Kind, LabelKind, Land, Layer, Level, Making, Measure, NetClass,
+    Object, Part, PlacedSymbol, Plane, Point, Project, Quantity, Rules, Side, Size, Sizes, Span,
+    Teardrops, Text, Track, Via, Which, Zone,
 };
 use nova_layout::{BoardEditor, BoardItem, BoardTool, Film, RouteMode, Tuning};
 use nova_parser::parser::fp_parser::save_fp;
@@ -257,7 +257,6 @@ fn the_keys_of_the_sheet_do_nothing_on_the_board() {
     for key in [Key::W, Key::L, Key::Q, Key::P, Key::Backtick] {
         press(&mut window, key);
     }
-    command(&mut window, Key::D);
     assert_eq!(last_step(&window), Some("Lay out"));
     let tool = window.state().editor().unwrap().tool().clone();
     assert_eq!(tool, nova_schematic::Tool::Select);
@@ -585,6 +584,11 @@ fn pictures_of_the_board() {
     button(&mut window, NARROW);
     point_at(&mut window, mm(5, 20));
     write(&mut window, "board-problem.png");
+    retype(&mut window, "Reason", "A fuse");
+    write(&mut window, "board-judge.png");
+    button(&mut window, "Accept");
+    button(&mut window, "Accepted (1)");
+    write(&mut window, "board-accepted.png");
     button(&mut window, "Board setup…");
     button(&mut window, "New class");
     retype(&mut window, "Name", "Power");
@@ -1229,6 +1233,84 @@ fn problems_of_one_kind_are_listed() {
 }
 
 #[test]
+fn a_problem_that_is_fine_is_listed_apart() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    put_narrow_track(&mut window);
+    button(&mut window, "Check");
+    let all = open_problems(&window);
+    let can_accept = |window: &Window| window.query_by_label("Accept").is_some();
+    assert!(!can_accept(&window), "none is looked at yet");
+    button(&mut window, NARROW);
+    retype(&mut window, "Reason", "A fuse");
+    button(&mut window, "Accept");
+    assert_eq!(last_step(&window), Some("Accept a problem"));
+    let exceptions = &project(&window).board.exceptions;
+    let exception = exceptions.values().next().unwrap();
+    assert_eq!((&*exception.rule, &*exception.note), ("width", "A fuse"));
+    assert_eq!(open_problems(&window), all - 1);
+    // It is still looked at, now as what is fine.
+    assert!(shows(&window, "Accepted (1)") && shows(&window, "A fuse"));
+    assert!(!can_accept(&window));
+
+    button(&mut window, "Look at it again");
+    assert_eq!(open_problems(&window), all);
+    assert!(project(&window).board.exceptions.is_empty());
+    command(&mut window, Key::Z);
+    assert_eq!(open_problems(&window), all - 1);
+    // Without the track there is nothing to be fine.
+    let track = Command::Remove(id(9));
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.execute("Remove it", vec![track]).unwrap();
+    window.run();
+    button(&mut window, "Exceptions not needed (1)");
+    assert!(shows(&window, NARROW));
+    button(&mut window, "Remove them");
+    assert!(project(&window).board.exceptions.is_empty());
+    assert!(!shows(&window, "Exceptions not needed (1)"));
+}
+
+#[test]
+fn a_kind_of_problem_can_be_less_bad_or_left_out() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    put_narrow_track(&mut window);
+    button(&mut window, "Check");
+    let all = open_problems(&window);
+    let choose = |window: &mut Window, level: &str| {
+        (window.get_by_role_and_label(Role::ComboBox, "Severity of this kind")).click();
+        window.run();
+        button(window, level);
+    };
+    button(&mut window, NARROW);
+    choose(&mut window, "Warning");
+    let level = |window: &Window| project(window).board.rules.levels.get("width").copied();
+    assert_eq!(level(&window), Some(Some(Level::Warning)));
+    assert_eq!(open_problems(&window), all);
+    // What it is anyway is not said.
+    choose(&mut window, "Error");
+    assert_eq!(level(&window), None);
+    choose(&mut window, "Off");
+    assert_eq!(level(&window), Some(None));
+    assert_eq!(open_problems(&window), all - 1);
+    assert!(!shows(&window, NARROW));
+    button(&mut window, "Changed severities (1)");
+    assert!(shows(&window, "Width"));
+    button(&mut window, "Set back");
+    assert_eq!(level(&window), None);
+    assert!(shows(&window, NARROW));
+    assert_eq!(last_step(&window), Some("Change a severity"));
+}
+
+/// How many problems of the board have to be looked at, as the list says.
+fn open_problems(window: &Window) -> usize {
+    let title = window.get_by_label_contains("Problems (");
+    let label = title.accesskit_node().label().unwrap();
+    let count = label.trim_start_matches("Problems (").trim_end_matches(')');
+    count.parse().unwrap()
+}
+
+#[test]
 fn a_problem_ends_a_route_that_is_begun() {
     let dir = TempDir::new();
     let mut window = board(&dir);
@@ -1722,6 +1804,55 @@ fn a_locked_part_cannot_be_dragged_away() {
     assert!(!part(&window, ONE).locked);
     drag(&mut window, from, to);
     assert_ne!(part(&window, ONE).at, mm(10, 10));
+}
+
+#[test]
+fn what_is_copied_is_pasted_on_the_board() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    click(&mut window, mm(10, 10));
+    window.event(Event::Copy);
+    window.run();
+    let at = screen(&window, mm(20, 20));
+    window.hover_at(at);
+    window.event(Event::Paste("from the system".into()));
+    window.run();
+    assert_eq!(last_step(&window), Some("Paste R3"));
+    let [BoardItem::Object(copy)] = selected(&window)[..] else {
+        panic!("the copy is selected");
+    };
+    // Its left pad begins at the pointer.
+    let part = &project(&window).board.parts[&copy];
+    let away = part.at.x - (mm(20, 20).x + 5 * MM / 2);
+    assert!(away.abs() <= editor(&window).grid(), "{away}");
+
+    command(&mut window, Key::D);
+    assert_eq!(last_step(&window), Some("Duplicate R4"));
+    window.event(Event::Cut);
+    window.run();
+    assert_eq!(last_step(&window), Some("Cut R4"));
+    assert_eq!(project(&window).board.parts.len(), 3);
+    // Nothing of it was done to the sheet.
+    assert!(project(&window).schematic.symbols.is_empty());
+
+    click(&mut window, mm(10, 10));
+    press(&mut window, Key::K);
+    window.event(Event::Cut);
+    window.run();
+    assert_eq!(last_step(&window), Some("Lock R1"));
+    assert!(shows(&window, "This part is locked"));
+
+    // The menu pastes where it was opened.
+    let at = screen(&window, mm(5, 20));
+    right_click_at(&mut window, at);
+    window.get_by_label_contains("Paste Ctrl+V").click();
+    window.run();
+    assert_eq!(last_step(&window), Some("Paste R4"));
+    let [BoardItem::Object(copy)] = selected(&window)[..] else {
+        panic!("the copy is selected");
+    };
+    let left = project(&window).board.parts[&copy].at.x - 5 * MM / 2;
+    assert!((left - 5 * MM).abs() <= editor(&window).grid(), "{left}");
 }
 
 #[test]

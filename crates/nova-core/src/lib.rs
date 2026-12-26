@@ -15,6 +15,7 @@
 //! [`whole()`] uses each sheet as often as blocks show it, and [`nets()`] says
 //! what the schematic connects. [`check_design`] finds mistakes in a design,
 //! [`erc()`] checks its electrical rules and [`annotate()`] numbers its parts.
+//! A [`Review`] leaves out what the design says is fine as it is.
 //! [`bom()`] and [`positions()`] list them for those who buy and place them.
 //! [`diff_schematics`] and [`merge_schematics`] compare designs and put the
 //! changes of two people together. [`arrange()`] lines things up.
@@ -36,6 +37,7 @@ mod nets;
 mod pairs;
 pub mod parallel;
 pub mod reference;
+mod review;
 mod slabs;
 mod text;
 pub mod units;
@@ -64,13 +66,15 @@ pub use lists::{BomLine, Position, bom, left_out_parts, positions};
 pub use measure::{distance, distance_to_line, is_inside, snap};
 pub use model::{
     Analysis, Barred, Block, BlockPin, Board, Build, Caption, CustomRule, Dimension, Drawing,
-    FIRST_SHEET, Joint, Keepout, Kind, Label, LabelKind, Layer, Libraries, Limits, Making, Measure,
-    NetClass, NoConnect, Part, PlacedSymbol, Plain, Plane, Project, Quantity, Role, Rules,
-    Schematic, Sheet, Side, Simulation, Sizes, Sketch, Source, Span, Spice, Teardrops, Thing,
-    Track, Variant, Variation, Via, Which, Wire, Zone, is_name_like, variant_commands,
+    Exception, FIRST_SHEET, Joint, Keepout, Kind, Label, LabelKind, Layer, Level, Levels,
+    Libraries, Limits, Making, Measure, NetClass, NoConnect, Part, PlacedSymbol, Plain, Plane,
+    Project, Quantity, Role, Rules, Schematic, Sheet, Side, Simulation, Sizes, Sketch, Source,
+    Span, Spice, Teardrops, Thing, Track, Variant, Variation, Via, Which, Wire, Zone, is_name_like,
+    variant_commands,
 };
 pub use nets::{Net, NetPin, nets, nets_of};
 pub use pairs::{pair_of, pairs};
+pub use review::{Found, Review, erc_exception, names_on, review_design, review_erc};
 pub use slabs::{slabs, slabs_while};
 pub use text::{free_file_name, text_width};
 pub use units::Point;

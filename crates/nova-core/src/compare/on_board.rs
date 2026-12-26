@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use super::objects::{
-    Compared, Property, corners_text, ink_name, ink_properties, merge_placement, merge_property,
-    optional_text, point_text, side_text,
+    Compared, Property, corners_text, ink_name, ink_properties, levels_text, merge_placement,
+    merge_property, optional_text, point_text, side_text,
 };
 use crate::units::{format_deg, format_mm};
 use crate::{
@@ -66,6 +66,7 @@ impl Compared for Setup {
             ("via drill", length(defaults.drill)),
             ("classes", (!classes.is_empty()).then_some(classes)),
             ("rules", (!custom.is_empty()).then_some(custom)),
+            ("severities", levels_text(&self.rules.levels)),
             ("least clearance", length(limits.clearance)),
             ("least width", length(limits.width)),
             ("least via", length(limits.via)),

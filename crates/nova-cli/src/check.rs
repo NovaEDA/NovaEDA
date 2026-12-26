@@ -2,11 +2,12 @@
 
 use std::path::Path;
 
-use nova_core::{Finding, check_design};
+use nova_core::{Finding, review_design};
 use nova_parser::parser::check_parse::{self, Problem, Report};
 use nova_parser::parser::project::open_project;
 use serde_json::{Value, json};
 
+use crate::review::with_level;
 use crate::{Outcome, count};
 
 /// Checks a file, or every Nova file in a folder. A project is then also
@@ -19,7 +20,7 @@ pub(crate) fn run(path: &Path, syntax_only: bool, verbose: bool) -> Result<Outco
     // Opening a project with unreadable files would report them a second time.
     if problems.is_empty() && !syntax_only && is_project(path) {
         match open_project(path) {
-            Ok(opened) => findings = check_design(&opened.project),
+            Ok(opened) => findings = review_design(&opened.project).open,
             Err(error) => problems = error.problems,
         }
     }
@@ -33,7 +34,7 @@ pub(crate) fn run(path: &Path, syntax_only: bool, verbose: bool) -> Result<Outco
         );
     }
     lines.extend(problems.iter().map(Problem::to_string));
-    lines.extend((findings.iter()).map(|finding| format!("design: {}", finding.message)));
+    lines.extend((findings.iter()).map(|(_, finding)| format!("design: {}", finding.message)));
 
     let found = problems.len() + findings.len();
     let summary = match found {
@@ -46,7 +47,9 @@ pub(crate) fn run(path: &Path, syntax_only: bool, verbose: bool) -> Result<Outco
         json: json!({
             "files": report.checked.len(),
             "problems": problems.iter().map(problem_json).collect::<Vec<_>>(),
-            "findings": findings.iter().map(finding_json).collect::<Vec<_>>(),
+            "findings": (findings.iter())
+                .map(|(level, finding)| with_level(finding_json(finding), *level))
+                .collect::<Vec<_>>(),
         }),
         found: found > 0,
     })

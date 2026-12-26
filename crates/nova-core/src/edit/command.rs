@@ -3,8 +3,8 @@
 use std::mem;
 
 use crate::{
-    Block, Contour, Dimension, Drawing, Hole, Id, Keepout, Label, NoConnect, Part, PlacedSymbol,
-    Project, Rules, Sheet, Simulation, Sketch, Track, Variant, Via, Wire, Zone,
+    Block, Contour, Dimension, Drawing, Exception, Hole, Id, Keepout, Label, Levels, NoConnect,
+    Part, PlacedSymbol, Project, Rules, Sheet, Simulation, Sketch, Track, Variant, Via, Wire, Zone,
 };
 
 /// Makes [`Object`] of the kinds of things a design has, and the functions that
@@ -121,6 +121,10 @@ objects! {
     Drawing(Drawing) in board.drawings;
     /// A size that is written on the board.
     Dimension(Dimension) in board.dimensions;
+    /// What is against an electrical rule and fine as it is.
+    ErcException(Exception) in schematic.exceptions;
+    /// What is against a rule of the board and fine as it is.
+    DrcException(Exception) in board.exceptions;
 }
 
 impl Object {
@@ -173,6 +177,8 @@ pub enum Command {
     SetVariants(Vec<Variant>),
     /// Sets which simulations the design has, and their order.
     SetSimulations(Vec<Simulation>),
+    /// Sets how bad it is to be against some of the electrical rules.
+    SetLevels(Levels),
     /// Sets or removes the outline of the board.
     SetOutline(Option<Contour>),
     /// Sets how many layers of copper the board has.
@@ -214,6 +220,7 @@ impl Command {
             Command::SetSheets(to.schematic.sheets.clone()),
             Command::SetVariants(to.schematic.variants.clone()),
             Command::SetSimulations(to.schematic.simulations.clone()),
+            Command::SetLevels(to.schematic.levels.clone()),
             Command::SetOutline(to.board.outline.clone()),
             Command::SetLayers(to.board.layers),
             Command::SetRules(to.board.rules.clone()),
@@ -261,6 +268,10 @@ impl Command {
                 let old = mem::replace(&mut project.schematic.simulations, simulations.clone());
                 Ok(Command::SetSimulations(old))
             }
+            Command::SetLevels(levels) => {
+                let old = mem::replace(&mut project.schematic.levels, levels.clone());
+                Ok(Command::SetLevels(old))
+            }
             Command::SetOutline(outline) => {
                 let old = mem::replace(&mut project.board.outline, outline.clone());
                 Ok(Command::SetOutline(old))
@@ -284,6 +295,7 @@ impl Command {
             Command::SetSheets(sheets) => project.schematic.sheets != *sheets,
             Command::SetVariants(variants) => project.schematic.variants != *variants,
             Command::SetSimulations(simulations) => project.schematic.simulations != *simulations,
+            Command::SetLevels(levels) => project.schematic.levels != *levels,
             Command::SetOutline(outline) => project.board.outline != *outline,
             Command::SetLayers(layers) => project.board.layers != *layers,
             Command::SetRules(rules) => project.board.rules != *rules,
@@ -309,6 +321,7 @@ impl Command {
             Command::SetSheets(_) => "Change the sheets".into(),
             Command::SetVariants(_) => "Change the variants".into(),
             Command::SetSimulations(_) => "Change the simulations".into(),
+            Command::SetLevels(_) => "Change the electrical rules".into(),
             Command::SetOutline(new) => match (&project.board.outline, new) {
                 (None, _) => "Add outline".into(),
                 (Some(_), None) => "Delete outline".into(),
@@ -339,6 +352,9 @@ fn label(object: &Object) -> String {
         Object::Cut(_) => ("cut", ""),
         Object::Drawing(_) | Object::Sketch(_) => ("drawing", ""),
         Object::Dimension(_) => ("dimension", ""),
+        Object::ErcException(exception) | Object::DrcException(exception) => {
+            ("exception to", exception.rule.as_str())
+        }
     };
     match reference {
         "" => kind.to_string(),

@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::units::{Point, format_deg, format_mm};
 use crate::{
-    Block, BlockPin, Build, Contour, Ink, InkShape, Label, LabelKind, NoConnect, PlacedSymbol,
-    Sheet, Side, Sketch, Spice, Variation, Wire,
+    Block, BlockPin, Build, Contour, Exception, Id, Ink, InkShape, Label, LabelKind, Level, Levels,
+    NoConnect, PlacedSymbol, Sheet, Side, Sketch, Spice, Variation, Wire,
 };
 
 /// The name of a property and its value, if it has one.
@@ -312,6 +312,46 @@ impl Compared for Bus {
 
     fn properties(&self) -> Vec<Property> {
         self.0.properties()
+    }
+}
+
+/// How bad it is to be against the electrical rules.
+#[derive(Clone, PartialEq)]
+pub(super) struct ErcLevels(pub(super) Levels);
+
+impl Compared for ErcLevels {
+    fn name(&self) -> String {
+        "electrical rules".to_string()
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        vec![("severities", levels_text(&self.0))]
+    }
+}
+
+/// Such as `loose-end off; print error`, if something is said.
+pub(super) fn levels_text(levels: &Levels) -> Option<String> {
+    let words = levels.iter().map(|(rule, level)| match level {
+        Some(Level::Error) => format!("{rule} error"),
+        Some(Level::Warning) => format!("{rule} warning"),
+        None => format!("{rule} off"),
+    });
+    let text = words.collect::<Vec<_>>().join("; ");
+    (!text.is_empty()).then_some(text)
+}
+
+impl Compared for Exception {
+    fn name(&self) -> String {
+        format!("exception to {}", self.rule)
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        let about: Vec<String> = self.about.iter().map(Id::to_string).collect();
+        vec![
+            ("about", Some(about.join(" "))),
+            ("says", Some(self.says.clone())),
+            ("note", (!self.note.is_empty()).then(|| self.note.clone())),
+        ]
     }
 }
 

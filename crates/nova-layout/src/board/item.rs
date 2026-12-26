@@ -129,23 +129,28 @@ pub(super) fn name(board: &Board, item: BoardItem) -> String {
         }
         BoardItem::Object(id) => id,
     };
+    object_of(board, id).map_or_default(|object| object_name(&object))
+}
+
+/// What a step calls an object of a board.
+pub(super) fn object_name(object: &Object) -> String {
     let of = |kind: &str, net: &Option<String>| match net {
         Some(net) => format!("{kind} {net}"),
         None => kind.to_string(),
     };
-    match object_of(board, id) {
-        Some(Object::Part(part)) => part.reference,
-        Some(Object::Track(track)) => of("track", &track.net),
-        Some(Object::Via(via)) => of("via", &via.net),
-        Some(Object::Zone(zone)) => of("zone", &zone.net),
-        Some(Object::Keepout(_)) => "keepout".to_string(),
-        Some(Object::Hole(_)) => "hole".to_string(),
-        Some(Object::Cut(_)) => "cut".to_string(),
-        Some(Object::Drawing(drawing)) => match drawing.ink.shape {
+    match object {
+        Object::Part(part) => part.reference.clone(),
+        Object::Track(track) => of("track", &track.net),
+        Object::Via(via) => of("via", &via.net),
+        Object::Zone(zone) => of("zone", &zone.net),
+        Object::Keepout(_) => "keepout".to_string(),
+        Object::Hole(_) => "hole".to_string(),
+        Object::Cut(_) => "cut".to_string(),
+        Object::Drawing(drawing) => match drawing.ink.shape {
             InkShape::Text(_) => "text".to_string(),
             _ => "drawing".to_string(),
         },
-        Some(Object::Dimension(_)) => "dimension".to_string(),
+        Object::Dimension(_) => "dimension".to_string(),
         _ => String::new(),
     }
 }

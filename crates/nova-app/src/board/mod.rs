@@ -13,17 +13,17 @@ mod update;
 
 use std::collections::BTreeSet;
 
+use eframe::egui;
 use nova_core::{Id, Layer, Point, Project, left_out_parts};
-use nova_layout::{BoardEditor, BoardItem, DrawnAs, Step, copy_layout};
+use nova_layout::{BoardEditor, BoardItem, DrawnAs, Fault, Step, copy_layout};
 
 use crate::app::{Action, NovaApp, Window};
 use crate::canvas::{Gesture, View};
 use crate::language::Texts;
-use crate::panels::Values;
+use crate::panels::{Problems, Values};
 use crate::settings::Settings;
 
 use canvas::Pictures;
-use check::Faults;
 use lengths::Lengths;
 use tools::Last;
 
@@ -44,7 +44,7 @@ pub(crate) struct BoardPage {
     values: Values<BoardItem>,
     last: Last,
     /// What is wrong with the board, once that was asked for.
-    faults: Option<Faults>,
+    faults: Option<Problems<Fault>>,
     /// How long the nets are, while that is listed.
     lengths: Option<Lengths>,
     /// How tracks are bent, as it was typed.
@@ -65,6 +65,11 @@ impl NovaApp {
     /// What is done to the board, in the window for it.
     pub fn board_editor(&self) -> Option<&BoardEditor> {
         self.board_page().map(|page| &page.editor)
+    }
+
+    pub(crate) fn board_editor_mut(&mut self) -> Option<&mut BoardEditor> {
+        self.board_page()?;
+        self.board.as_mut().map(BoardPage::editor_mut)
     }
 
     /// Makes sure that the board can be shown.
@@ -143,7 +148,7 @@ impl NovaApp {
 
     /// Does what was asked for to the board. Returns `false` in another window,
     /// or if it is about something else.
-    pub(crate) fn perform_on_board(&mut self, action: &Action) -> bool {
+    pub(crate) fn perform_on_board(&mut self, action: &Action, ctx: &egui::Context) -> bool {
         if *action == Action::UpdateBoard {
             self.ask_to_update();
             return true;
@@ -194,12 +199,24 @@ impl NovaApp {
             }),
             Action::Bend => page.editor.bend_otherwise(),
             Action::Finish => self.change_board(BoardEditor::finish),
-            Action::Rotate | Action::Flip | Action::Delete if page.editor.is_all_held() => {
+            Action::Rotate | Action::Flip | Action::Delete | Action::Cut
+                if page.editor.is_all_held() =>
+            {
                 self.here.message = page.held(&self.texts);
             }
             Action::Rotate => self.change_board(BoardEditor::rotate),
             Action::Flip => self.change_board(BoardEditor::flip),
             Action::Delete => self.change_board(|board, project| board.delete_selection(project)),
+            Action::Copy => self.copy(ctx),
+            Action::Cut => {
+                self.copy(ctx);
+                self.change_board(BoardEditor::cut);
+            }
+            Action::Paste => {
+                let at = self.here.cursor.unwrap_or_else(|| page.view.middle());
+                self.change_board(|board, project| board.paste(project, at));
+            }
+            Action::Duplicate => self.change_board(BoardEditor::duplicate),
             Action::Arrange(how) => {
                 self.change_board(|board, project| board.arrange(project, *how));
             }
@@ -236,13 +253,9 @@ impl NovaApp {
             }
             Action::Check => self.check_the_board(),
             Action::SetUpBoard => self.ask_to_set_up(),
-            Action::ShowFault(number) => page.go_to_fault(*number),
+            Action::ShowProblem(number) => page.go_to_fault(*number),
             // These are about the sheet, which is out of sight.
-            Action::Cut
-            | Action::Copy
-            | Action::Paste
-            | Action::Duplicate
-            | Action::Tool(_)
+            Action::Tool(_)
             | Action::Draw(_)
             | Action::ChooseSymbol
             | Action::Annotate

@@ -53,11 +53,68 @@ fn erc_lists_what_is_wrong() {
     assert_eq!(run.code, 1, "{}", run.stderr);
     assert_eq!(
         run.stdout,
-        "R1: pin 1 is not connected\nR1: pin 2 is not connected\n2 problems\n"
+        "error  R1: pin 1 is not connected\n\
+         error  R1: pin 2 is not connected\n\
+         2 errors\n"
     );
     let run = dir.nova(&["erc", "blink", "--json"]);
     let json: serde_json::Value = serde_json::from_str(&run.stdout).unwrap();
     assert_eq!(json["findings"][0]["kind"], "pin-not-connected");
+    assert_eq!(json["findings"][0]["level"], "error");
+}
+
+#[test]
+fn a_schematic_says_what_is_fine() {
+    let pin = |number: u32| {
+        format!(
+            "(exception \"0000000{number}-0000-4000-8000-000000000000\" \
+             :rule \"pin-not-connected\" :about \"00000000-0000-4000-8000-000000000001\" \
+             :says \"{{1}}: pin {number} is not connected\" :note \"For probes\")"
+        )
+    };
+    let dir = project(&[symbol(1, "R1", "25.4mm"), pin(1)]);
+    let run = dir.nova(&["erc", "blink"]);
+    assert_eq!(
+        (run.code, &*run.stdout),
+        (
+            1,
+            "error  R1: pin 2 is not connected\n1 error, 1 accepted\n"
+        )
+    );
+    let dir = project(&[symbol(1, "R1", "25.4mm"), pin(1), pin(2), pin(3)]);
+    let run = dir.nova(&["erc", "blink"]);
+    let told = "no problems, 2 accepted, 1 exception not needed\n";
+    assert_eq!((run.code, &*run.stdout), (0, told));
+    let run = dir.nova(&["erc", "blink", "--verbose"]);
+    assert_eq!(
+        run.stdout,
+        format!(
+            "accepted  R1: pin 1 is not connected (For probes)\n\
+             accepted  R1: pin 2 is not connected (For probes)\n\
+             exception 00000003-0000-4000-8000-000000000000 is not needed: \
+             R1: pin 3 is not connected\n{told}"
+        )
+    );
+    let run = dir.nova(&["erc", "blink", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(json["findings"], serde_json::json!([]));
+    assert_eq!(json["accepted"][1]["note"], "For probes");
+    assert_eq!(json["accepted"][1]["kind"], "pin-not-connected");
+    let unused = &json["unused_exceptions"][0];
+    assert_eq!(unused["exception"], "00000003-0000-4000-8000-000000000000");
+}
+
+#[test]
+fn a_schematic_says_how_bad_something_is() {
+    let level = |word: &str| format!("(level \"pin-not-connected\" {word})");
+    let dir = project(&[level("warning"), symbol(1, "R1", "25.4mm")]);
+    let run = dir.nova(&["erc", "blink"]);
+    assert_eq!(run.code, 1);
+    assert!(run.stdout.ends_with("2 warnings\n"), "{}", run.stdout);
+    assert_eq!(dir.nova(&["erc", "blink", "--errors"]).code, 0);
+    let dir = project(&[level("off"), symbol(1, "R1", "25.4mm")]);
+    let run = dir.nova(&["erc", "blink"]);
+    assert_eq!((run.code, &*run.stdout), (0, "no problems\n"));
 }
 
 #[test]
@@ -165,4 +222,20 @@ fn exports_the_schematic_as_svg_and_pdf() {
         "{}",
         run.stderr
     );
+}
+
+#[test]
+fn the_check_of_a_project_keeps_to_what_the_schematic_says() {
+    let unknown = symbol(1, "R1", "25.4mm").replace(RESISTOR, "none/X");
+    let dir = project(std::slice::from_ref(&unknown));
+    let run = dir.nova(&["check", "blink"]);
+    let told = "design: R1: no symbol \"none/X\" in the libraries\n1 problem\n";
+    assert_eq!((run.code, &*run.stdout), (1, told));
+    let run = dir.nova(&["check", "blink", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(json["findings"][0]["level"], "error");
+
+    let off = "(level \"missing-library-symbol\" off)\n".to_string();
+    let run = project(&[off, unknown]).nova(&["check", "blink"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
 }

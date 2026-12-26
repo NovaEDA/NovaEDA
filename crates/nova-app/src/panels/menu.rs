@@ -141,14 +141,12 @@ impl NovaApp {
         };
         self.entry(ui, actions, redo, Action::Redo);
         ui.separator();
-        if seen.on_sheet {
+        if seen.on_sheet || seen.on_board {
             self.entry(ui, actions, &texts.cut, Action::Cut);
             self.entry(ui, actions, &texts.copy, Action::Copy);
             self.entry(ui, actions, &texts.paste, Action::Paste);
         }
-        if !seen.on_board {
-            self.entry(ui, actions, &texts.duplicate, Action::Duplicate);
-        }
+        self.entry(ui, actions, &texts.duplicate, Action::Duplicate);
         self.entry(ui, actions, &texts.delete, Action::Delete);
         self.entry(ui, actions, &texts.select_all, Action::SelectAll);
         if seen.on_sheet || seen.on_board {

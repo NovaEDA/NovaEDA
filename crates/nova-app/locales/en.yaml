@@ -177,6 +177,23 @@ problems:
   many: "{count} problems found"
   # In the list of kinds, for those of every kind.
   all: All
+  # How bad every problem of one kind is.
+  severity: Severity of this kind
+  error: Error
+  warning: Warning
+  # For a kind that is not looked at.
+  off: "Off"
+  # Why a problem is fine as it is.
+  reason: Reason
+  reason_hint: Why it is fine
+  accept: Accept
+  accepted: "Accepted ({count})"
+  take_back: Look at it again
+  # Those for problems that are not found any more.
+  unused: "Exceptions not needed ({count})"
+  remove_unused: Remove them
+  changed: "Changed severities ({count})"
+  set_back: Set back
 
 # The ways in which one design is built, with other values or without some of
 # the parts.

@@ -3,6 +3,7 @@
 mod board;
 mod custom;
 mod dimension;
+mod exception;
 mod project;
 mod rules;
 mod schematic;
@@ -14,6 +15,7 @@ pub use board::{
 };
 pub use custom::{CustomRule, Kind, Quantity, Span, Thing, Which};
 pub use dimension::{Dimension, Measure};
+pub use exception::{Exception, Level, Levels};
 pub use project::{Libraries, Project};
 pub use rules::{Limits, Making, NetClass, Rules, Sizes, Teardrops, is_name_like};
 pub(crate) use schematic::hashed_id;
