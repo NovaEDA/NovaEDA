@@ -30,6 +30,20 @@ fn control_characters_from_files_are_shown_as_escapes() {
 }
 
 #[test]
+fn control_characters_in_a_warning_are_shown_as_escapes() {
+    let dir = TempDir::new();
+    assert_eq!(dir.nova(&["new", "blink", "--no-git"]).code, 0);
+    let schematic = "(schematic\n  (format 1)\n  \
+        (symbol \"11111111-1111-4111-8111-111111111111\" :ref \"R1\" :value \"1k\" \
+        :at 0mm 0mm :turn 0deg (field \"a\u{1b}[2Jb\" \"x\")))\n";
+    dir.write("blink/blink.nva_sch", schematic);
+    let run = dir.nova(&["export", "bom", "blink", "--columns", "Stock"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(!run.stderr.contains('\u{1b}'), "{:?}", run.stderr);
+    assert!(run.stderr.contains("a\\u{1b}[2Jb"), "{}", run.stderr);
+}
+
+#[test]
 fn control_characters_in_an_error_are_shown_as_escapes() {
     let dir = TempDir::new();
     let run = dir.nova(&["check", "a\u{1b}[2J"]);

@@ -85,6 +85,11 @@ pub(crate) fn printable(line: &str) -> String {
     text
 }
 
+/// Says something that may not be as it should, which does not stop a command.
+pub(crate) fn warn(message: &str) {
+    eprintln!("warning: {}", printable(message));
+}
+
 pub(crate) fn print(cli: &Cli, outcome: &Outcome) -> io::Result<()> {
     let mut out = io::stdout().lock();
     if cli.json {

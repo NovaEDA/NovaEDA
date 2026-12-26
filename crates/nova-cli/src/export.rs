@@ -16,6 +16,7 @@ use nova_schematic::{draw, to_pdf, to_svg};
 use serde_json::{Value, json};
 
 use crate::check::finding_json;
+use crate::output::warn;
 use crate::pcb::side_name;
 use crate::{Outcome, count, open};
 
@@ -247,7 +248,7 @@ fn known_name(name: &str, known: &BTreeSet<String>) -> String {
     if found.is_none() {
         let all: BTreeSet<&str> = all.iter().copied().collect();
         let all = Vec::from_iter(all).join(", ");
-        eprintln!("warning: no part has {name:?}; there are {all}");
+        warn(&format!("no part has {name:?}; there are {all}"));
     }
     found.map_or_else(|| name.to_string(), |own| own.to_string())
 }
