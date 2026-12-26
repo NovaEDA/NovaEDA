@@ -1,14 +1,15 @@
 //! Putting a Nova schematic and its symbols together.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use nova_core::{
-    Build, Entry, FIRST_SHEET, Fields, Group, Id, Label, LabelKind, PlacedSymbol, Point, Project,
-    Schematic, Shape, Sheet, SymbolInfo, SymbolLibrary, nets,
+    Build, Entry, FIRST_SHEET, Fields, Group, Id, Label, LabelKind, PlacedSymbol, PlacedUnit,
+    Point, Project, Schematic, Sheet, SymbolInfo, SymbolLibrary, nets,
 };
 
-use super::page::{NewLabel, Page, Place, Reach, Unit};
-use super::{Ids, Notes, Room, point, unused};
+use super::page::{NewLabel, Page, Reach, Unit};
+use super::units::{join_pins, share_out_pins};
+use super::{Ids, Room, point, unused};
 use crate::import::curves::Spot;
 
 /// A part of the schematic. Its units are on the pages.
@@ -17,8 +18,8 @@ pub(crate) struct Part {
     pub(crate) id: Id,
     /// The group its symbol goes to, such as the name of its library.
     pub(crate) group: String,
-    /// What is known about its symbol, without the drawing. `None` if the
-    /// file does not have the symbol.
+    /// What is known about its symbol. Of a part in one piece the drawing is
+    /// that of its only unit. `None` if the file does not have the symbol.
     pub(crate) info: Option<SymbolInfo>,
     pub(crate) reference: String,
     pub(crate) value: String,
@@ -69,14 +70,13 @@ pub(crate) fn finish_schematic(
     drawn: Drawn,
     ids: &mut Ids,
     room: &mut Room,
-    notes: &mut Notes,
 ) -> Result<(), &'static str> {
     let Drawn {
         parts,
         pages,
         mut same_nets,
     } = drawn;
-    let labels = lay_out(project, library, parts, pages, room, notes)?;
+    let labels = lay_out(project, library, parts, pages, room)?;
     let mut schematic = std::mem::take(&mut project.schematic);
 
     // A name of one sheet is not the global net of that name.
@@ -133,10 +133,7 @@ pub(super) fn lay_out(
     parts: Vec<Part>,
     mut pages: Vec<Page>,
     room: &mut Room,
-    notes: &mut Notes,
 ) -> Result<Vec<(usize, NewLabel)>, &'static str> {
-    let pin_names = pin_names(&parts);
-    gather_units(&parts, &pin_names, &mut pages, room, notes)?;
     let mut files = HashSet::new();
     let sheets: Vec<Sheet> = (pages.iter_mut().skip(1))
         .map(|page| {
@@ -150,15 +147,16 @@ pub(super) fn lay_out(
     }
     schematic.sheets.extend(sheets);
 
-    // The labels, and the units of each part with the number of its sheet.
-    let mut labels: Vec<(usize, NewLabel)> = Vec::new();
-    let mut units: Vec<Vec<(Vec<Shape>, Place)>> = parts.iter().map(|_| Vec::new()).collect();
-    let mut homes = vec![0; parts.len()];
-    for (number, page) in pages.into_iter().enumerate() {
-        for unit in page.units {
-            homes[unit.part] = number;
-            units[unit.part].push((unit.shapes, unit.place));
+    // The units of each part, with the numbers of their sheets.
+    let mut units: Vec<Vec<(usize, Unit)>> = parts.iter().map(|_| Vec::new()).collect();
+    for (number, page) in pages.iter_mut().enumerate() {
+        for unit in page.units.drain(..) {
+            units[unit.part].push((number, unit));
         }
+    }
+    let names = pin_names(&parts);
+    let mut labels = join_pins(&parts, &units, &pages, &names, room)?;
+    for (number, page) in pages.into_iter().enumerate() {
         labels.extend(page.labels.into_iter().map(|label| (number, label)));
         let blocks = page.blocks.into_iter().map(|(id, shown, mut block)| {
             block.file.clone_from(&schematic.sheets[shown].file);
@@ -176,59 +174,10 @@ pub(super) fn lay_out(
     }
 
     let mut symbols = Symbols::default();
-    for (index, (part, units)) in parts.into_iter().zip(units).enumerate() {
-        let Some(&(_, first)) = units.first() else {
-            continue;
-        };
-        let (mut shapes, place): (Vec<Shape>, _) = if units.len() == 1 {
-            (
-                units.into_iter().flat_map(|(shapes, _)| shapes).collect(),
-                first,
-            )
-        } else {
-            let put = |(shapes, place): (Vec<Shape>, Place)| {
-                let shape = move |shape| place.shape(&shape, first.at);
-                shapes.into_iter().map(shape)
-            };
-            let place = Place {
-                at: first.at,
-                turn: 0,
-                flip: false,
-            };
-            (units.into_iter().flat_map(put).collect(), place)
-        };
-        // Nets are named after the parts on them, one for each pin at most.
-        let pins = shapes.iter().filter(|shape| matches!(shape, Shape::Pin(_)));
-        room.take(pins.count(), part.reference.len())?;
-        let more = keep_first_pins(&mut shapes, &pin_names[index], &place);
-        labels.extend(more.into_iter().map(|label| (homes[index], label)));
-        let lib = part.info.map(|info| {
-            let name = symbols.add(&part.group, SymbolInfo { shapes, ..info });
-            format!("{library}/{name}")
-        });
-        for (blocks, reference) in part.copies {
-            if let Some((first, rest)) = blocks.split_first()
-                && let Some(block) = schematic.blocks.get_mut(first)
-            {
-                let path = rest.iter().copied().chain([part.id]).collect();
-                block.references.insert(path, reference);
-            }
-        }
-        let symbol = PlacedSymbol {
-            sheet: schematic.sheets[homes[index]].id,
-            lib,
-            unit: None,
-            reference: part.reference,
-            value: part.value,
-            footprint: part.footprint,
-            fields: part.fields,
-            at: place.at,
-            turn: place.turn,
-            flip: place.flip,
-            build: part.build,
-            spice: Default::default(),
-        };
-        schematic.symbols.insert(part.id, symbol);
+    for (part, units) in parts.into_iter().zip(units) {
+        put_part(&mut schematic, part, units, room, |group, info| {
+            format!("{library}/{}", symbols.add(group, info))
+        })?;
     }
     project.schematic = schematic;
     if !symbols.groups.is_empty() {
@@ -237,88 +186,77 @@ pub(super) fn lay_out(
     Ok(labels)
 }
 
+/// Puts a part on the sheets where its units are. `add` puts its symbol into a
+/// group of the library, and returns the path of that.
+fn put_part(
+    schematic: &mut Schematic,
+    part: Part,
+    units: Vec<(usize, Unit)>,
+    room: &mut Room,
+    add: impl FnOnce(&str, SymbolInfo) -> String,
+) -> Result<(), &'static str> {
+    let placed: HashSet<String> = (units.iter())
+        .filter_map(|(_, unit)| unit.name.clone())
+        .collect();
+    let mut units = units.into_iter();
+    let Some((home, first)) = units.next() else {
+        return Ok(());
+    };
+    let lib = match part.info {
+        None => None,
+        Some(mut info) => {
+            if info.units.is_empty() {
+                info.shapes = first.shapes;
+            }
+            share_out_pins(&mut info, |name| placed.contains(name));
+            // Nets are named after the parts on them, one for each pin at most.
+            room.take(info.pins().count(), part.reference.len())?;
+            Some(add(&part.group, info))
+        }
+    };
+    for (blocks, reference) in part.copies {
+        if let Some((first, rest)) = blocks.split_first()
+            && let Some(block) = schematic.blocks.get_mut(first)
+        {
+            let path = rest.iter().copied().chain([part.id]).collect();
+            block.references.insert(path, reference);
+        }
+    }
+    let symbol = PlacedSymbol {
+        sheet: schematic.sheets[home].id,
+        lib,
+        unit: first.name,
+        reference: part.reference,
+        value: part.value,
+        footprint: part.footprint,
+        fields: part.fields,
+        at: first.place.at,
+        turn: first.place.turn,
+        flip: first.place.flip,
+        build: part.build,
+        spice: Default::default(),
+    };
+    schematic.symbols.insert(part.id, symbol);
+    for (page, unit) in units {
+        let placed = PlacedUnit {
+            sheet: schematic.sheets[page].id,
+            symbol: part.id,
+            unit: unit.name.unwrap_or_default(),
+            at: unit.place.at,
+            turn: unit.place.turn,
+            flip: unit.place.flip,
+        };
+        schematic.units.insert(unit.id, placed);
+    }
+    Ok(())
+}
+
 /// What the pins of each part are called by labels: its reference, or if
 /// another part has that too, one with a number.
 fn pin_names(parts: &[Part]) -> Vec<String> {
     let mut names = HashSet::new();
     let references = parts.iter().map(|part| part.reference.as_str());
     references.map(|name| unused(&mut names, name)).collect()
-}
-
-/// A label that is put on a pin, only to join it to where the pin is too.
-fn pin_label(name: &str, number: &str, at: Point) -> NewLabel {
-    NewLabel {
-        name: format!("{name}.{number}"),
-        kind: LabelKind::Signal,
-        at,
-        reach: Reach::Link,
-    }
-}
-
-/// Moves the units of parts that are on several sheets to the sheet of the
-/// first one, as a Nova symbol is on one sheet. Labels join their pins to where
-/// they were.
-fn gather_units(
-    parts: &[Part],
-    pin_names: &[String],
-    pages: &mut [Page],
-    room: &mut Room,
-    notes: &mut Notes,
-) -> Result<(), &'static str> {
-    let mut homes: HashMap<usize, usize> = HashMap::new();
-    let mut moved: BTreeMap<usize, Page> = BTreeMap::new();
-    for (number, page) in pages.iter_mut().enumerate() {
-        let is_away = |unit: &mut Unit| *homes.entry(unit.part).or_insert(number) != number;
-        let away: Vec<Unit> = page.units.extract_if(.., is_away).collect();
-        for unit in away {
-            let name = &pin_names[unit.part];
-            let mut labels = Vec::new();
-            for shape in &unit.shapes {
-                if let Shape::Pin(pin) = shape {
-                    room.take(2, size_of::<NewLabel>() + name.len() + pin.number.len())?;
-                    labels.push(pin_label(name, &pin.number, unit.place.point(pin.at)));
-                }
-            }
-            page.labels.extend(labels.iter().cloned());
-            let reference = &parts[unit.part].reference;
-            notes.say(format!(
-                "the units of {reference} are on several sheets; they are together on one sheet \
-                 now, and labels lead to where they were"
-            ));
-            let home = homes[&unit.part];
-            moved.entry(home).or_default().add_beside(Page {
-                units: vec![unit],
-                labels,
-                ..Page::default()
-            });
-        }
-    }
-    for (home, units) in moved {
-        pages[home].add_below(units);
-    }
-    Ok(())
-}
-
-/// Leaves only the first pin of each number. Pins of one number are one pin,
-/// so where the others are, a label joins them to it. Returns the labels.
-fn keep_first_pins(shapes: &mut Vec<Shape>, name: &str, place: &Place) -> Vec<NewLabel> {
-    let mut labels = Vec::new();
-    let mut first: HashMap<String, Point> = HashMap::new();
-    shapes.retain(|shape| {
-        let Shape::Pin(pin) = shape else {
-            return true;
-        };
-        let Some(&at) = first.get(&pin.number) else {
-            first.insert(pin.number.clone(), pin.at);
-            return true;
-        };
-        if at != pin.at {
-            let label = |at| pin_label(name, &pin.number, place.point(at));
-            labels.extend([label(at), label(pin.at)]);
-        }
-        false
-    });
-    labels
 }
 
 /// The symbols that are used, each once.

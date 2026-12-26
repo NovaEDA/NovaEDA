@@ -105,8 +105,7 @@ pub(super) fn read(
         pages: reader.pages,
         same_nets: reader.same_nets,
     };
-    let (room, notes) = (&mut reader.room, reader.notes);
-    finish_schematic(project, LIBRARY, drawn, &mut ids, room, notes).map_err(fail)?;
+    finish_schematic(project, LIBRARY, drawn, &mut ids, &mut reader.room).map_err(fail)?;
     project.schematic.variants = named(reader.variants);
     Ok(reader.symbols)
 }

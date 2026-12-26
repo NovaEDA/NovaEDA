@@ -130,13 +130,18 @@ fn a_derived_symbol_has_the_drawing_of_its_parent() {
 }
 
 #[test]
-fn puts_the_units_of_a_part_side_by_side() {
+fn the_units_of_a_part_are_units() {
     let imported = import_kicad_sym_str(LIBRARY, "kicad").unwrap();
     let dual = symbol(&imported.library.entries, "Dual");
-    let found = pins(dual);
-    let numbers: Vec<_> = found.iter().map(|pin| pin.number.as_str()).collect();
+    let found: Vec<_> = dual.pins().collect();
+    let numbers: Vec<_> = (dual.pins_by_unit())
+        .map(|(unit, pin)| (unit.unwrap(), pin.number.as_str()))
+        .collect();
     // The other drawing style of unit 1 is left out.
-    assert_eq!(numbers, ["1", "2", "3", "4", "8"]);
+    assert_eq!(
+        numbers,
+        [("A", "1"), ("A", "2"), ("B", "3"), ("B", "4"), ("C", "8")]
+    );
     assert_eq!(found[0].name.as_deref(), Some("/RESET"));
     let kinds: Vec<_> = found.iter().map(|pin| pin.kind).collect();
     assert_eq!(
@@ -149,17 +154,38 @@ fn puts_the_units_of_a_part_side_by_side() {
             PinKind::PowerIn
         ]
     );
-    // Each unit is to the right of the one before, on the pin grid.
-    assert!(found[2].at.x > found[1].at.x);
-    for pin in &found {
-        assert_eq!((pin.at.x % 1_270_000, pin.at.y % 1_270_000), (0, 0));
-    }
-    // The shared drawing is in each of the three units.
-    let triangles = (dual.shapes.iter())
-        .filter(|shape| matches!(shape, Shape::Polygon { filled: true, .. }))
-        .count();
-    assert_eq!(triangles, 3);
+    // Each is drawn around its own origin.
+    assert_eq!(found[2].at, found[0].at);
+    // The shared drawing is there once.
+    assert!(matches!(
+        dual.shapes[..],
+        [Shape::Polygon { filled: true, .. }]
+    ));
     assert!(dual.links.is_empty());
+}
+
+#[test]
+fn a_pin_of_several_units_is_in_the_first_one() {
+    let pin =
+        |number: &str| format!("(pin input line (at 0 0 0) (length 1) (number \"{number}\"))");
+    let units = [
+        format!("(symbol \"X_0_1\" {})", pin("7")),
+        format!("(symbol \"X_1_1\" (unit_name \"IO\") {})", pin("1")),
+        format!(
+            "(symbol \"X_2_1\" (unit_name \"IO\") {}{})",
+            pin("1"),
+            pin("2")
+        ),
+        format!("(symbol \"X_4_1\" {})", pin("4")),
+    ];
+    let text = format!("(kicad_symbol_lib (symbol \"X\" {}))", units.concat());
+    let imported = import_kicad_sym_str(&text, "kicad").unwrap();
+    let info = symbol(&imported.library.entries, "X");
+    let pins = info.pins_by_unit();
+    let pins: Vec<_> = pins
+        .map(|(unit, pin)| (unit.unwrap(), pin.number.as_str()))
+        .collect();
+    assert_eq!(pins, [("IO", "7"), ("IO", "1"), ("IO_2", "2"), ("D", "4")]);
 }
 
 #[test]

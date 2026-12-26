@@ -4,6 +4,7 @@ pub(super) mod blocks;
 pub(super) mod board;
 pub(super) mod page;
 pub(super) mod schematic;
+pub(super) mod units;
 
 use std::collections::HashSet;
 

@@ -350,8 +350,23 @@ fn a_junction_joins_wires_that_cross() {
     expect(&dir.import("a.kicad_sch"), &[("N_R1_2", &["R1.2", "R2.2"])]);
 }
 
+/// The units of a part as they are placed: the name of each and where it is.
+fn units_of(design: &ImportedDesign, reference: &str) -> Vec<(String, Point)> {
+    let schematic = &design.project.schematic;
+    let symbols = &schematic.symbols;
+    let (id, symbol) = (symbols.iter())
+        .find(|(_, symbol)| symbol.reference == reference)
+        .unwrap();
+    let first = (symbol.unit.clone().unwrap(), symbol.at);
+    let others = schematic.units.values().filter(|unit| unit.symbol == *id);
+    let mut units: Vec<_> = others.map(|unit| (unit.unit.clone(), unit.at)).collect();
+    units.push(first);
+    units.sort_by(|a, b| a.0.cmp(&b.0));
+    units
+}
+
 #[test]
-fn the_units_of_a_part_become_one_symbol() {
+fn the_units_of_a_part_stay_where_they_are() {
     let dir = TempDir::new();
     let items = [
         symbol("Mine:Dual", "U1", "LM", "50.8 50.8 0", "(unit 1)"),
@@ -363,13 +378,89 @@ fn the_units_of_a_part_become_one_symbol() {
     dir.write("a.kicad_sch", &sheet(&items.concat()));
     let design = dir.import("a.kicad_sch");
     assert_eq!(design.project.schematic.symbols.len(), 1);
-    // The hidden supply pin is on the net of its name, as in KiCad.
+    assert_eq!(
+        units_of(&design, "U1"),
+        [
+            ("A".to_string(), mm(50.8, 50.8)),
+            ("B".to_string(), mm(101.6, 76.2))
+        ]
+    );
+    // The hidden supply pin is on the net of its name, as in KiCad. All units
+    // have it, but nothing leads to it at the second one.
+    let labels = design.project.schematic.labels.values();
+    let labels: Vec<_> = labels
+        .map(|label| (label.name.as_str(), label.at))
+        .collect();
+    assert_eq!(labels, [("VDD", mm(50.8, 45.72))]);
     expect(
         &design,
         &[("N_U1_2", &["U1.2", "U1.3"]), ("VDD", &["U1.8"])],
     );
     let (_, info) = design.project.libraries.symbols[0].resolve_all().remove(0);
     assert_eq!(info.prefix.as_deref(), Some("U"));
+}
+
+#[test]
+fn a_pin_of_all_units_is_joined_to_what_leads_to_it() {
+    let dir = TempDir::new();
+    let items = [
+        symbol("Mine:Dual", "U1", "LM", "50.8 50.8 0", "(unit 2)"),
+        symbol("Mine:Dual", "U1", "LM", "101.6 50.8 0", "(unit 1)"),
+        // To the supply pin at the second unit, which is hidden.
+        symbol("Device:R", "R1", "", "50.8 41.91 0", ""),
+    ];
+    let shown = |items: &str| sheet(items).replace(" hide (name \"VDD\")", " (name \"VDD\")");
+    dir.write("a.kicad_sch", &sheet(&items.concat()));
+    expect(&dir.import("a.kicad_sch"), &[("VDD", &["R1.2", "U1.8"])]);
+    dir.write("a.kicad_sch", &shown(&items.concat()));
+    expect(&dir.import("a.kicad_sch"), &[("U1.8", &["R1.2", "U1.8"])]);
+    // If only the second one is there, that one has the pin.
+    dir.write("a.kicad_sch", &shown(&(items[0].clone() + &items[2])));
+    let design = dir.import("a.kicad_sch");
+    expect(&design, &[("N_R1_2", &["R1.2", "U1.8"])]);
+    assert_eq!(units_of(&design, "U1"), [("B".into(), mm(50.8, 50.8))]);
+}
+
+#[test]
+fn the_units_of_a_part_can_be_drawn_in_different_styles() {
+    let dir = TempDir::new();
+    let other = "(symbol \"Dual_2_2\"
+      (pin input line (at -7.62 0 0) (length 2.54) (name \"INB\") (number \"3\"))
+      (pin output line (at 7.62 0 180) (length 2.54) (name \"OUTB\") (number \"4\")))
+    (symbol \"Dual_0_1\"";
+    let items = [
+        symbol("Mine:Dual", "U1", "LM", "50.8 50.8 0", "(unit 1)"),
+        symbol(
+            "Mine:Dual",
+            "U1",
+            "LM",
+            "101.6 50.8 0",
+            "(unit 2) (body_style 2)",
+        ),
+        symbol("Mine:Dual", "U2", "LM", "101.6 76.2 0", "(unit 2)"),
+        wire("55.88 50.8", "93.98 50.8"),
+        wire("55.88 50.8", "55.88 76.2"),
+        wire("55.88 76.2", "96.52 76.2"),
+    ];
+    // What both units have is of the first style, so that they share nothing.
+    let text = sheet(&items.concat()).replacen("(symbol \"Dual_0_1\"", other, 1);
+    dir.write("a.kicad_sch", &text);
+    let design = dir.import("a.kicad_sch");
+    let found = connections(&design);
+    let joined = ["U1.2", "U1.3", "U2.3"].map(String::from);
+    assert!(
+        found.values().any(|pins| {
+            let mut pins = pins.clone();
+            pins.sort();
+            pins == joined
+        }),
+        "{found:?}"
+    );
+    assert_eq!(found["VDD"], ["U1.8", "U2.8"]);
+    assert_eq!(design.project.libraries.symbols[0].resolve_all().len(), 2);
+    let wrong = check_design(&design.project).into_iter();
+    let wrong: Vec<String> = wrong.map(|finding| finding.message).collect();
+    assert_eq!(wrong, ["U2: unit A is on no sheet"]);
 }
 
 /// A sheet symbol with one pin on its left edge.
@@ -547,7 +638,7 @@ fn a_sheet_with_other_units_for_each_use_is_there_for_each() {
     for (name, pins) in [
         ("SIGNAL", ["R9.2", "U1.1"].as_slice()),
         ("Left/OUT", &["U1.2"]),
-        ("U1.3", &["U1.3"]),
+        ("Right/IN", &["U1.3"]),
         ("Right/OUT", &["U1.4"]),
         ("ALL", &["J?.1", "J?.1"]),
     ] {
@@ -608,7 +699,7 @@ fn a_flag_for_power_stays_where_its_net_is_one() {
 }
 
 #[test]
-fn the_units_of_a_part_come_together_on_one_sheet() {
+fn the_units_of_a_part_can_be_on_several_sheets() {
     let dir = TempDir::new();
     let child = [
         symbol("Mine:Dual", "U1", "LM", "101.6 76.2 180", "(unit 2)"),
@@ -631,28 +722,14 @@ fn the_units_of_a_part_come_together_on_one_sheet() {
         (symbols[0].sheet, symbols[0].at),
         (FIRST_SHEET, mm(50.8, 50.8))
     );
-    let found = connections(&design);
-    // Where the unit was, its pins are named.
-    let pins = ["U1.3".to_string()];
-    let here = found.values().filter(|net| net[..] == pins).count();
-    assert_eq!(here, 1, "{found:?}");
-    let labels: Vec<_> = schematic.labels.values().collect();
-    let named =
-        |name: &str, sheet| (labels.iter()).any(|label| label.name == name && label.sheet == sheet);
-    let sub = schematic.sheets[1].id;
-    assert!(
-        named("Sub/HERE", sub) && named("Sub/HERE", FIRST_SHEET),
-        "{labels:?}"
+    let units: Vec<_> = schematic.units.values().collect();
+    assert_eq!(units.len(), 1);
+    assert_eq!(
+        (units[0].sheet, units[0].at, &*units[0].unit),
+        (schematic.sheets[1].id, mm(101.6, 76.2), "B")
     );
-    assert!(
-        named("U1.4", sub) && named("U1.4", FIRST_SHEET),
-        "{labels:?}"
-    );
-    assert!(
-        (design.notes.iter()).any(|note| note.contains("U1") && note.contains("one sheet")),
-        "{:?}",
-        design.notes
-    );
+    expect(&design, &[("Sub/HERE", &["U1.3"]), ("VDD", &["U1.8"])]);
+    assert_eq!(design.notes, [""; 0]);
 }
 
 #[test]
@@ -1877,7 +1954,13 @@ fn a_long_name_is_not_copied_without_end() {
     let value = format!("(property \"Value\" \"{long}\")");
     fails("a supply", &one("(power)", "power_in", &value));
     let reference = format!("(property \"Reference\" \"{long}\")");
-    fails("pins of one number", &one("", "passive", &reference));
+    // A wire leads to all of them.
+    let pins = one("", "passive", &reference);
+    let pins = pins.strip_suffix(')').unwrap();
+    fails(
+        "pins of one number",
+        &format!("{pins} {})", wire("0 0", "2000 0")),
+    );
 
     // Labels that get the name of their net.
     let links = many(&|i| format!("(hierarchical_label \"H{i}\" (at {i} 0 0))"));

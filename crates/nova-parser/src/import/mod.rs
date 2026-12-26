@@ -13,8 +13,8 @@
 //!
 //! - The sheets of a schematic are put side by side on one. Names that belong
 //!   to one sheet get the name of the sheet in front, such as `Supply/EN`.
-//! - The units of a part that are placed apart become one symbol, drawn with
-//!   the units where they were.
+//! - A pin that several units of a part have is in one of them. Labels join it
+//!   to what is at the others.
 //! - Power symbols become power labels.
 //! - Curves become straight pieces.
 

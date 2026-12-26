@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use nova_core::{
     Align, Barred, Caption, Contour, Direction, Ink, InkShape, Joint, LabelKind, LandKind,
-    LandShape, Layer, Limits, Measure, Net, NetClass, PinKind, Plane, Point, Shape, Side, Sizes,
-    Text, Via, Zone, check_design, nets, text_width,
+    LandShape, Layer, Limits, Measure, Net, NetClass, PinKind, Plane, Point, Side, Sizes, Text,
+    Via, Zone, check_design, nets, text_width,
 };
 use nova_parser::import::{ImportedDesign, import_design, save_design};
 use nova_parser::parser::project::open_project;
@@ -210,13 +210,12 @@ fn pin_of(design: &ImportedDesign, reference: &str, number: &str) -> (Point, nov
         .libraries
         .symbol(symbol.lib.as_deref().unwrap())
         .unwrap();
-    let pin = (info.shapes.iter())
-        .find_map(|shape| match shape {
-            Shape::Pin(pin) if pin.number == number => Some(pin.clone()),
-            _ => None,
-        })
-        .unwrap();
-    (symbol.place(pin.at).unwrap(), pin)
+    let mut pins = info.pins_by_unit();
+    let (unit, pin) = pins.find(|(_, pin)| pin.number == number).unwrap();
+    let mut units = project.schematic.units.values();
+    let unit = units.find(|placed| Some(&*placed.unit) == unit);
+    let shown = unit.map_or_else(|| symbol.clone(), |unit| symbol.as_unit(unit));
+    (shown.place(pin.at).unwrap(), pin.clone())
 }
 
 #[test]
@@ -326,7 +325,7 @@ fn nets_go_over_all_sheets() {
 }
 
 #[test]
-fn gates_become_one_symbol_and_power_is_connected() {
+fn gates_become_units_and_power_is_connected() {
     let dir = TempDir::new();
     let parts = part("IC1", "DUAL", "N", "") + &part("GND1", "GND", "", "") + &resistor("R1");
     let instances = instance("IC1", "A", 20.32, 50.8, "R0")
@@ -357,11 +356,16 @@ fn gates_become_one_symbol_and_power_is_connected() {
         (LabelKind::Ground, mm(60.96, -50.8))
     );
     assert_eq!(design.project.schematic.symbols.len(), 2);
+    let units = design.project.schematic.units.values();
+    let mut units: Vec<_> = units.map(|unit| unit.unit.as_str()).collect();
+    units.sort_unstable();
+    assert_eq!(units, ["B", "P"]);
     let (_, out) = pin_of(&design, "IC1", "2");
     assert_eq!(out.name.as_deref(), Some("/OUT"));
     assert_eq!(out.kind, PinKind::OpenDrain);
     let (at, input) = pin_of(&design, "IC1", "4");
-    assert_eq!((at, input.toward), (mm(25.4, -25.4), Direction::Left));
+    // It is mirrored where it is placed, not in the library.
+    assert_eq!((at, input.toward), (mm(25.4, -25.4), Direction::Right));
     assert_eq!(check_design(&design.project), []);
 }
 

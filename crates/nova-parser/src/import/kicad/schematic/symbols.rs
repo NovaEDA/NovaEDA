@@ -7,11 +7,12 @@ use nova_core::{Build, Fields, Id, PinKind, Shape, Variation, id_in};
 use super::{Reader, Use, Way};
 use crate::import::build::page::{NewLabel, Page, Place, Reach, Unit};
 use crate::import::build::schematic::{Part, supply_kind};
+use crate::import::build::units::draw_unit;
 use crate::import::build::{VARIANT_FOOTPRINT, clean, field_name, millidegrees, point};
 use crate::import::kicad::board::id_of;
 use crate::import::kicad::footprints::{read_footprint, short_name};
 use crate::import::kicad::names::{plain_name, scoped};
-use crate::import::kicad::symbols::{Drawing, UnitDrawing, add_properties, drawing, info_of};
+use crate::import::kicad::symbols::{Drawing, add_properties, drawing, info_of};
 use crate::import::kicad::{children, find, is_yes, number, pair, word};
 use crate::parser::sexpr::{Node, ParseError};
 use crate::utils::path::is_valid_file_name;
@@ -19,7 +20,8 @@ use crate::utils::path::is_valid_file_name;
 /// A part with several units.
 pub(super) struct KnownPart {
     part: usize,
-    units: HashSet<u32>,
+    /// The names of those that are placed.
+    units: HashSet<String>,
     /// The page where it is, and which use of that.
     place: (usize, usize),
     /// Whether that page is used several times.
@@ -123,7 +125,9 @@ struct Found {
     value: String,
     footprint: Option<String>,
     build: Build,
-    unit: u32,
+    drawing: Drawing,
+    /// What of that is placed.
+    unit: String,
     /// The references that tell which units are of one part, each with the
     /// number of its use, and what the symbol is.
     names: Vec<(usize, (String, String))>,
@@ -278,27 +282,27 @@ impl Reader<'_> {
             return Ok(());
         };
         let number_of = |name| word(find(items, name)?.first()?)?.parse::<u32>().ok();
-        let unit = instance.unit.or_else(|| number_of("unit")).unwrap_or(1);
+        let unit = instance.unit.or_else(|| number_of("unit"));
+        let unit = unit.unwrap_or(1).max(1);
         let style = number_of("body_style").or_else(|| number_of("convert"));
         let value = instance.value.or_else(|| symbol.property("Value"));
         let value = clean(&value.unwrap_or_default());
 
-        let drawing = match symbol.known {
+        let mut drawing = match symbol.known {
             Some(rest) => {
                 let style = style.unwrap_or(1);
                 drawing(symbol.short_key(), rest, style, &mut self.room)?
             }
-            None => Drawing {
-                common: UnitDrawing::default(),
-                units: Vec::new(),
-            },
+            None => Drawing::default(),
         };
-        let has_units = drawing.units.len() > 1;
-        let mut units = drawing.units.into_iter();
-        let own = units.find(|(number, _)| *number == unit);
-        let own = own.map_or_default(|(_, own)| own);
-        let mut shapes = drawing.common.shapes;
-        shapes.extend(own.shapes);
+        let own = drawing.unit(unit);
+        let mut shapes = own.shapes.clone();
+        let mut supplies = own.supplies.clone();
+        let unit = own.name.clone();
+        let has_units = drawing.is_in_units();
+        shapes.splice(0..0, drawing.common.shapes.iter().cloned());
+        supplies.extend(drawing.common.supplies.iter().cloned());
+        self.room.take_shapes(&shapes).map_err(fail)?;
 
         let is_power = symbol
             .known
@@ -309,13 +313,9 @@ impl Reader<'_> {
                 .supply(&symbol, &value, &shapes, scope, page)
                 .map_err(fail);
         }
-        let supplies = drawing.common.supplies.into_iter().chain(own.supplies);
-        page.labels.extend(supplies.map(|(at, name)| NewLabel {
-            kind: supply_kind(&name),
-            name,
-            at: symbol.place.point(at),
-            reach: Reach::Global,
-        }));
+        self.room
+            .take_texts(supplies.iter().map(|(_, name)| name.as_str()))
+            .map_err(fail)?;
 
         // The units of one part have one reference.
         let is_numbered = |name: &str| !name.is_empty() && !name.ends_with('?');
@@ -336,14 +336,18 @@ impl Reader<'_> {
                 is_left_out: self.is_left_out || is_yes(items, "dnp"),
                 variants: instance.variants,
             },
-            unit,
+            drawing,
+            unit: unit.clone(),
             names,
         };
-        let part = self.part_of(&symbol, found, uses).map_err(fail)?;
-        page.units.extend(part.map(|part| Unit {
+        let placed = self.part_of(&symbol, found, uses).map_err(fail)?;
+        page.units.extend(placed.map(|(part, id)| Unit {
             part,
+            id,
+            name: has_units.then_some(unit),
             shapes,
             place: symbol.place,
+            supplies,
         }));
         Ok(())
     }
@@ -392,14 +396,15 @@ impl Reader<'_> {
     }
 
     /// The part that a symbol belongs to, which is a new one unless another
-    /// unit of it was there before. Returns nothing if the uses of the sheet
-    /// have different units of a part, and then changes the way.
+    /// unit of it was there before, and the ID that the symbol gets. Returns
+    /// nothing if the uses of the sheet have different units of a part, and then
+    /// changes the way.
     fn part_of(
         &mut self,
         symbol: &Read,
         found: Found,
         uses: &[Use],
-    ) -> Result<Option<usize>, &'static str> {
+    ) -> Result<Option<(usize, Id)>, &'static str> {
         let others: Vec<_> = (found.names.iter())
             .map(|(copy, name)| (*copy, self.units.get(name)))
             .collect();
@@ -422,31 +427,39 @@ impl Reader<'_> {
         }
         if let Some((_, name)) = found.names.first()
             && let Some(known) = self.units.get_mut(name)
-            && known.units.insert(found.unit)
+            && known.units.insert(found.unit.clone())
         {
             let part = known.part;
+            if let Some(info) = &mut self.parts[part].info {
+                let Drawing { common, units } = found.drawing;
+                let mut units = units.into_iter().map(|(_, unit)| unit);
+                let own = units.find(|unit| unit.name == found.unit);
+                let own = own.map_or_default(|unit| unit.shapes);
+                draw_unit(info, &found.unit, common.shapes, own, &mut self.room)?;
+            }
             for (copy, own) in uses.iter().enumerate() {
                 let id = self.placed_ids[part].get(copy).copied();
                 let id = id.unwrap_or(self.parts[part].id);
                 (self.symbols).insert(format!("{}/{}", own.path, symbol.id), id);
             }
-            return Ok(Some(part));
+            return Ok(Some((part, self.ids.take(Some(symbol.id)))));
         }
         let part = self.parts.len();
         for (copy, name) in &found.names {
             let known = KnownPart {
                 part,
-                units: HashSet::from([found.unit]),
+                units: HashSet::from([found.unit.clone()]),
                 place: (page, *copy),
                 is_shared,
             };
             self.units.insert(name.clone(), known);
         }
-        self.add_part(symbol, found, uses)?;
-        Ok(Some(part))
+        let id = self.add_part(symbol, found, uses)?;
+        Ok(Some((part, id)))
     }
 
-    fn add_part(&mut self, symbol: &Read, found: Found, uses: &[Use]) -> Result<(), &'static str> {
+    /// Adds a new part, and returns its ID.
+    fn add_part(&mut self, symbol: &Read, found: Found, uses: &[Use]) -> Result<Id, &'static str> {
         let id = self.ids.take(Some(symbol.id));
         let placed_ids: Vec<Id> = uses.iter().map(|own| id_in(&own.blocks, id)).collect();
         for (own, id) in uses.iter().zip(&placed_ids) {
@@ -465,6 +478,9 @@ impl Reader<'_> {
             info.name = clean(symbol.short_key());
             let prefix = symbol.prefix.map(|prefix| prefix.trim_end_matches('?'));
             info.prefix = prefix.filter(|text| !text.is_empty()).map(clean);
+            if found.drawing.is_in_units() {
+                found.drawing.put_into(&mut info);
+            }
             info
         });
         if info.is_none() {
@@ -488,7 +504,7 @@ impl Reader<'_> {
             copies,
             build: found.build,
         });
-        Ok(())
+        Ok(id)
     }
 
     /// The Nova name of a footprint. If the board does not have it, it is
