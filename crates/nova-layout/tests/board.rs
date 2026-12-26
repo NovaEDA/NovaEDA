@@ -767,6 +767,7 @@ fn symbol() -> PlacedSymbol {
         reference: "R1".into(),
         value: String::new(),
         footprint: None,
+        fields: Default::default(),
         at: Point::default(),
         turn: 0,
         flip: false,

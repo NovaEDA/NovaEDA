@@ -10,9 +10,10 @@ use full::{
     MM, assert_alike, bought, id, is_near_edge, is_there, land, made, net, part, project, t,
 };
 use nova_core::{
-    Contour, Footprint, LandKind, LandShape, Layer, Point, Project, Side, Size, Track,
+    BomColumn, Contour, Footprint, LandKind, LandShape, Layer, MAKER, PART_NUMBER, Point, Project,
+    Side, Size, Track,
 };
-use nova_layout::fab::{Fabrication, Form, Sheet};
+use nova_layout::fab::{Fabrication, Form, Sheet, bom_csv};
 use nova_layout::{Blob, Island};
 use roxmltree::{Document, Node};
 
@@ -877,4 +878,30 @@ fn a_file_says_when_it_was_made_and_what_it_is_of() {
     // The same board gives the same file.
     let again = Fabrication::new(&project()).ipc2581("Drone: \"A\" & <B>\u{1}", made());
     assert_eq!(text, again);
+}
+
+#[test]
+fn what_the_design_says_about_a_part_is_told() {
+    let mut project = bought();
+    let symbol = project.schematic.symbols.get_mut(&id(102)).unwrap();
+    symbol.fields = [(MAKER, "Acme"), (PART_NUMBER, "A1"), ("Stock", "7")]
+        .map(|(name, text)| (name.to_string(), text.to_string()))
+        .into();
+    let text = written(&project);
+    let document = Document::parse(&text).unwrap();
+    let items = all(&document, "BomItem").into_iter();
+    let own = items.filter(|item| item.attribute("OEMDesignNumberRef") == Some("A1"));
+    let own: Vec<_> = own.collect();
+    assert_eq!(own.len(), 1);
+    assert_eq!(own[0].attribute("quantity"), Some("1"));
+    assert!(text.contains("\"Acme\""), "{text}");
+
+    // The list of parts has the columns that the design says.
+    project.schematic.bom.columns = [MAKER, "Stock", "References"].map(BomColumn::new).into();
+    let table = bom_csv(&project);
+    assert!(
+        table.starts_with("Manufacturer,Stock,References\n"),
+        "{table}"
+    );
+    assert!(table.contains("\nAcme,7,R2\n"), "{table}");
 }

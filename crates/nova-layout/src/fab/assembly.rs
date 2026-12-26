@@ -4,7 +4,10 @@
 use std::collections::{BTreeSet, HashMap};
 
 use nova_core::reference::natural_cmp;
-use nova_core::{Footprint, Id, Land, LandKind, Part, Project, SymbolInfo, whole};
+use nova_core::{
+    FOOTPRINT, Footprint, Id, Land, LandKind, MAKER, PART_NUMBER, Part, PartBook, Project, SYMBOL,
+    VALUE, whole,
+};
 
 /// A part of the board.
 #[derive(Debug, Clone)]
@@ -47,7 +50,7 @@ impl<'p> Assembly<'p> {
         let mut parts: Vec<(&Id, &Part)> = project.board.parts.iter().collect();
         parts.sort_by(|(_, a), (_, b)| natural_cmp(&a.reference, &b.reference));
 
-        let mut symbols: HashMap<String, Option<SymbolInfo>> = HashMap::new();
+        let mut book = PartBook::new(&project.libraries);
         let mut known: HashMap<[String; 5], usize> = HashMap::new();
         let mut assembly = Assembly {
             placed: Vec::new(),
@@ -55,30 +58,17 @@ impl<'p> Assembly<'p> {
         };
         for (id, part) in parts {
             let symbol = part.symbol.and_then(|id| whole.schematic.symbols.get(&id));
-            let lib = symbol.and_then(|symbol| symbol.lib.clone());
-            let order = lib.as_ref().and_then(|lib| {
-                let found =
-                    (symbols.entry(lib.clone())).or_insert_with(|| project.libraries.symbol(lib));
-                found.as_ref()?.order.clone()
-            });
-            let (maker, code) =
-                order.map_or_else(Default::default, |order| (order.maker, order.code));
+            let mut fields = symbol.map_or_default(|symbol| book.fields(symbol));
             let about = [
-                symbol.map_or(String::new(), |symbol| symbol.value.clone()),
+                symbol.map_or_default(|symbol| symbol.value.clone()),
                 part.footprint.clone().unwrap_or_default(),
-                lib.unwrap_or_default(),
-                maker,
-                code,
+                symbol.and_then(|own| own.lib.clone()).unwrap_or_default(),
+                fields.remove(MAKER).unwrap_or_default(),
+                fields.remove(PART_NUMBER).unwrap_or_default(),
             ];
             let is_fitted = !symbol.is_some_and(|symbol| symbol.build.is_left_out);
             let item = *known.entry(about.clone()).or_insert_with(|| {
-                let names = [
-                    "Value",
-                    "Footprint",
-                    "Symbol",
-                    "Manufacturer",
-                    "Part number",
-                ];
+                let names = [VALUE, FOOTPRINT, SYMBOL, MAKER, PART_NUMBER];
                 let about = names.into_iter().zip(about);
                 assembly.items.push(Item {
                     about: about.filter(|(_, text)| !text.is_empty()).collect(),
@@ -119,11 +109,11 @@ impl Item {
 
     /// What it can be called: under what it is ordered, or what it is.
     pub fn name(&self) -> String {
-        let code = self.get("Part number");
+        let code = self.get(PART_NUMBER);
         if !code.is_empty() {
             return code.to_string();
         }
-        let parts = [self.get("Value"), self.get("Footprint")];
+        let parts = [self.get(VALUE), self.get(FOOTPRINT)];
         let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
         parts.join("_")
     }

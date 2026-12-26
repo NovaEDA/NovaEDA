@@ -822,6 +822,7 @@ fn the_board_is_as_the_schematic_says() {
         reference: reference.into(),
         value: String::new(),
         footprint: net(footprint),
+        fields: Default::default(),
         at: Point::default(),
         turn: 0,
         flip: false,

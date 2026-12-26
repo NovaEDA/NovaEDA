@@ -268,6 +268,7 @@ pub fn bought() -> Project {
             reference: reference.into(),
             value: value.into(),
             footprint: net("R_0603"),
+            fields: Default::default(),
             at: Point::default(),
             turn: 0,
             flip: false,

@@ -63,6 +63,7 @@ fn project() -> Project {
             reference: format!("R{number}"),
             value: String::new(),
             footprint: None,
+            fields: Default::default(),
             at: mm(x, 0),
             turn: 0,
             flip: false,
