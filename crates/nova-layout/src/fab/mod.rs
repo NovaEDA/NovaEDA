@@ -9,6 +9,7 @@ mod levels;
 mod numbers;
 mod odb;
 mod pack;
+mod paper;
 mod picture;
 mod read;
 mod stamp;
@@ -27,6 +28,7 @@ use crate::{Bore, Island, Owner, fill};
 use picture::Parts;
 
 pub use pack::{PackError, pack, unpack};
+pub use paper::{Mirror, Overlay, Paper, Scale, on_pages};
 pub use picture::{Form, Picture, Piece, Role, Sheet};
 pub use read::{Allowance, Plot, PlotKind, Plotted, ReadError, read_plot, read_plot_within};
 pub use tables::{bom_csv, positions_csv};

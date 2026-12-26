@@ -210,7 +210,7 @@ fn plain(form: Form) -> Piece {
 }
 
 /// The way back to the first point as well.
-fn closed(mut points: Vec<Point>) -> Vec<Point> {
+pub(super) fn closed(mut points: Vec<Point>) -> Vec<Point> {
     points.extend(points.first().copied());
     points
 }
@@ -423,7 +423,7 @@ fn print(project: &Project, parts: &Parts, side: Side, mask: &[Piece]) -> Vec<Pi
 }
 
 /// What a pen drew.
-fn drawn(ink: &Ink, place: &Place, side: Side) -> Vec<Form> {
+pub(super) fn drawn(ink: &Ink, place: &Place, side: Side) -> Vec<Form> {
     let mut figure = ink_figure(ink, place);
     if let Figure::Letters { side: own, .. } = &mut figure {
         *own = side;
