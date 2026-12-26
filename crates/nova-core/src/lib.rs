@@ -19,10 +19,12 @@
 //! [`bom()`] and [`positions()`] list them for those who buy and place them, and
 //! [`PartBook`] says all that is known about each.
 //! [`diff_schematics`] and [`merge_schematics`] compare designs and put the
-//! changes of two people together. [`arrange()`] lines things up.
+//! changes of two people together. [`arrange()`] lines things up, and an
+//! [`Array`] repeats them.
 
 mod annotate;
 mod arrange;
+mod array;
 mod bus;
 mod check;
 mod compare;
@@ -47,6 +49,7 @@ mod whole;
 
 pub use annotate::{annotate, annotation_commands};
 pub use arrange::{Alike, Arrangement, arrange};
+pub use array::{Array, Shift};
 pub use bus::bus_members;
 pub use check::{Finding, FindingKind, check_board, check_design, check_libraries};
 pub use compare::{
