@@ -9,7 +9,8 @@ use super::{CustomRule, Levels};
 pub struct Rules {
     /// What nets are drawn with that no class has.
     pub defaults: Sizes,
-    /// Nets that are drawn otherwise. The first class that has a net counts.
+    /// Nets that are drawn otherwise. A class that names a net counts before
+    /// one that only has a pattern for it, and otherwise the first one.
     pub classes: Vec<NetClass>,
     /// What counts instead for some of the copper and the holes. The first one
     /// that says something about a quantity counts.
@@ -178,7 +179,45 @@ impl Default for Making {
 impl Rules {
     /// The class that has a net of this name, if one has.
     pub fn class_of(&self, net: &str) -> Option<&NetClass> {
-        (self.classes.iter()).find(|class| class.nets.iter().any(|name| is_name_like(name, net)))
+        let with = |has: fn(&str, &str) -> bool| {
+            let mut classes = self.classes.iter();
+            classes.find(|class| class.nets.iter().any(|name| has(name, net)))
+        };
+        with(|name, net| name == net).or_else(|| with(is_name_like))
+    }
+
+    /// Puts a net into the class of this name, and takes it out of the others.
+    /// A class that is not there yet is made, with the usual sizes. With `None`
+    /// no class names the net any more, but one can still have a pattern for
+    /// it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nova_core::Rules;
+    ///
+    /// let mut rules = Rules::default();
+    /// rules.set_class("VCC", Some("power"));
+    /// assert_eq!(rules.class_of("VCC").unwrap().name, "power");
+    /// rules.set_class("VCC", None);
+    /// assert_eq!(rules.class_of("VCC"), None);
+    /// ```
+    pub fn set_class(&mut self, net: &str, class: Option<&str>) {
+        for class in &mut self.classes {
+            class.nets.retain(|name| name != net);
+        }
+        let Some(name) = class else {
+            return;
+        };
+        let nets = vec![net.to_string()];
+        match self.classes.iter_mut().find(|class| class.name == name) {
+            Some(class) => class.nets.extend(nets),
+            None => self.classes.push(NetClass {
+                name: name.to_string(),
+                nets,
+                sizes: self.defaults,
+            }),
+        }
     }
 
     /// How the copper of a net is drawn.
@@ -255,7 +294,7 @@ mod tests {
     }
 
     #[test]
-    fn the_first_class_that_has_a_net_counts() {
+    fn a_class_that_names_a_net_counts_and_then_the_first_one() {
         let class = |name: &str, net: &str, width| NetClass {
             name: name.into(),
             nets: vec![net.into()],
@@ -265,12 +304,42 @@ mod tests {
             },
         };
         let rules = Rules {
-            classes: vec![class("power", "V*", 5), class("rest", "VBAT", 7)],
+            classes: vec![
+                class("power", "V*", 5),
+                class("rest", "VBAT", 7),
+                class("more", "VB*", 9),
+            ],
             ..Rules::default()
         };
-        assert_eq!(rules.sizes_of(Some("VBAT")).width, 5);
+        assert_eq!(rules.sizes_of(Some("VBAT")).width, 7);
+        assert_eq!(rules.sizes_of(Some("VBUS")).width, 5);
         assert_eq!(rules.sizes_of(Some("GND")), Sizes::default());
         assert_eq!(rules.sizes_of(None), Sizes::default());
         assert_eq!(rules.class_of("VCC").unwrap().name, "power");
+    }
+
+    #[test]
+    fn a_net_is_named_by_one_class_at_most() {
+        let mut rules = Rules::default();
+        rules.defaults.width = 7;
+        let names = |rules: &Rules| -> Vec<(String, Vec<String>)> {
+            let classes = rules.classes.iter();
+            classes
+                .map(|class| (class.name.clone(), class.nets.clone()))
+                .collect()
+        };
+        rules.set_class("CLK", Some("fast"));
+        rules.set_class("D*", Some("fast"));
+        rules.set_class("CLK", Some("slow"));
+        rules.set_class("CLK", Some("slow"));
+        let expected = [("fast", "D*"), ("slow", "CLK")];
+        let expected = expected.map(|(name, net)| (name.to_string(), vec![net.to_string()]));
+        assert_eq!(names(&rules), expected);
+        assert_eq!(rules.sizes_of(Some("CLK")).width, 7);
+        // A class stays without nets, as its sizes were set by hand.
+        rules.set_class("CLK", None);
+        assert_eq!(rules.classes.len(), 2);
+        rules.set_class("D1", None);
+        assert_eq!(rules.class_of("D1").unwrap().name, "fast");
     }
 }
