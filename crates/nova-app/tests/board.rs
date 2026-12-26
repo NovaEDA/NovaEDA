@@ -685,6 +685,12 @@ fn pictures_of_the_board() {
     press(&mut window, Key::Escape);
     click(&mut window, mm(8, 4));
     write(&mut window, "board-dimension-values.png");
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::Escape);
+    command(&mut window, Key::A);
+    command(&mut window, Key::T);
+    radio(&mut window, "Circle");
+    write(&mut window, "board-repeat.png");
 }
 
 /// Points at a place without a click.
@@ -1929,4 +1935,109 @@ fn a_pad_leads_to_its_pin() {
     window.state_mut().editor_mut().unwrap().select([]);
     window.run();
     assert!(window.state().picked_pin().is_none());
+}
+
+fn answer(window: &mut Window, label: &str) {
+    let dialog = window.get_by_role(Role::Dialog);
+    (dialog.get_by_role_and_label(Role::Button, label)).click();
+    window.run();
+}
+
+fn radio(window: &mut Window, label: &str) {
+    let dialog = window.get_by_role(Role::Dialog);
+    (dialog.get_by_role_and_label(Role::RadioButton, label)).click();
+    window.run();
+}
+
+#[test]
+fn vias_are_repeated_in_columns_and_rows() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let via = Via {
+        at: mm(30, 30),
+        size: MM / 2,
+        drill: MM / 4,
+        net: Some("GND".into()),
+        ..Via::default()
+    };
+    command(&mut window, Key::T);
+    assert!(!is_dialog_open(&window) && shows(&window, "Nothing is selected"));
+    add(&mut window, 60, Object::Via(via));
+    click(&mut window, mm(30, 30));
+    command(&mut window, Key::T);
+    assert!(is_dialog_open(&window));
+    // There is only one thing to do with a single one.
+    let copies = "Add copies of what is selected";
+    assert!(window.query_by_label(copies).is_none());
+    for (field, text) in [
+        ("Columns", "3"),
+        ("Rows", "none"),
+        ("Column pitch", "1"),
+        ("Row pitch", "1.5"),
+    ] {
+        retype(&mut window, field, text);
+    }
+    answer(&mut window, "Repeat");
+    assert!(shows(&window, "none: not a whole number of more than zero"));
+    retype(&mut window, "Rows", "2");
+    answer(&mut window, "Repeat");
+    assert!(!is_dialog_open(&window));
+    let vias = &project(&window).board.vias;
+    assert_eq!(vias.len(), 6);
+    let last = Point {
+        x: 32 * MM,
+        y: 31 * MM + MM / 2,
+    };
+    assert!(vias.values().any(|via| via.at == last));
+    assert!((vias.values()).all(|via| via.net.as_deref() == Some("GND")));
+    assert_eq!(last_step(&window), Some("Repeat via GND"));
+    assert_eq!(selected(&window).len(), 6);
+}
+
+#[test]
+fn parts_are_put_in_order_or_copied_around_a_point() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let (from, to) = (screen(&window, mm(4, 4)), screen(&window, mm(36, 16)));
+    drag(&mut window, from, to);
+    assert_eq!(selected(&window), [item(ONE), item(TWO)]);
+    let first = part(&window, ONE).at;
+    let at = screen(&window, first);
+    right_click_at(&mut window, at);
+    window.get_by_label_contains("Repeat…").click();
+    window.run();
+    // Parts are put there themselves to begin with, one beside the other.
+    let field = |window: &Window, name: &str| window.get_by_label(name).value().unwrap();
+    assert_eq!(field(&window, "Columns"), "2");
+    assert_eq!(field(&window, "Rows"), "1");
+    radio(&mut window, "Circle");
+    assert!(window.query_by_label("Columns").is_none());
+    assert_eq!(field(&window, "Middle X"), "20mm");
+    for (name, text) in [("Number", "1"), ("Middle Y", "20"), ("Angle between", "90")] {
+        retype(&mut window, name, text);
+    }
+    answer(&mut window, "Put in order");
+    assert!(shows(&window, "there is room for only 1 of the 2 parts"));
+    retype(&mut window, "Number", "2");
+    answer(&mut window, "Put in order");
+    assert!(!is_dialog_open(&window));
+    assert_eq!(part(&window, ONE).at, first);
+    // A quarter around 20, 20, counter-clockwise.
+    let there = Point {
+        x: 20 * MM + (first.y - 20 * MM),
+        y: 20 * MM - (first.x - 20 * MM),
+    };
+    assert_eq!(
+        (part(&window, TWO).at, part(&window, TWO).turn),
+        (there, 90_000)
+    );
+    assert_eq!(project(&window).board.parts.len(), 2);
+
+    command(&mut window, Key::T);
+    radio(&mut window, "Add copies of what is selected");
+    radio(&mut window, "Circle");
+    answer(&mut window, "Repeat");
+    // Four of each, with the two that were there.
+    assert_eq!(project(&window).board.parts.len(), 8);
+    assert_eq!(last_step(&window), Some("Repeat 2 items"));
 }

@@ -1,13 +1,13 @@
 //! What is drawn in the place of the sheet or the board: a symbol or a
 //! footprint of a library.
 
-use nova_core::Steps;
+use nova_core::{Array, Point, Steps};
 use nova_schematic::GRID;
 
 use super::{Action, Dialog, NovaApp, Window};
 use crate::canvas::{Gesture, View};
 use crate::footprint::FootprintPage;
-use crate::panels::{Repeat, Target};
+use crate::panels::{Offer, Repeat, Target, Wanted};
 use crate::symbol::SymbolPage;
 
 /// What is open in the place of the sheet or the board.
@@ -187,11 +187,20 @@ impl NovaApp {
                 self.here.message = self.texts.properties.nothing.clone();
             }
             Action::Repeat => {
-                let repeat = match page {
-                    // Pins are one below the other.
-                    Page::Symbol(_) => Repeat::new(1, 2, 2 * GRID),
-                    Page::Footprint(_) => Repeat::new(2, 1, GRID),
+                let square = |pitch| Point { x: pitch, y: pitch };
+                let (columns, rows, pitch, center) = match page {
+                    // Pins are one below the other, and never around a point.
+                    Page::Symbol(_) => (1, 2, 2 * GRID, None),
+                    Page::Footprint(_) => (2, 1, GRID, Some(Point::default())),
                 };
+                let repeat = Repeat::new(Offer {
+                    columns,
+                    rows,
+                    pitch: square(pitch),
+                    center,
+                    parts: 0,
+                    is_all_parts: false,
+                });
                 self.here.dialog = Some(Dialog::Repeat(repeat));
             }
             Action::Delete => with_editor!(page, editor => editor.delete_selection()),
@@ -217,15 +226,25 @@ impl NovaApp {
         true
     }
 
-    /// Repeats what is selected as often as the user said.
+    /// Repeats what is selected as often as the user said, or puts it there.
     pub(crate) fn repeat_selected(&mut self, repeat: &Repeat) -> Result<(), String> {
-        let (columns, rows, pitch) = repeat.read(&self.texts)?;
-        let Some(page) = &mut self.here.page else {
-            return Ok(());
-        };
-        with_editor!(page, editor => {
-            (editor.repeat(columns, rows, pitch)).map_err(|error| error.to_string())
-        })
+        let wanted = repeat.read(&self.texts)?;
+        let Wanted { array, .. } = wanted;
+        match (&mut self.here.page, array) {
+            (None, _) => self.repeat_on_board(wanted),
+            (Some(Page::Footprint(page)), _) => {
+                (page.editor.repeat(&array)).map_err(|error| error.to_string())
+            }
+            (
+                Some(Page::Symbol(page)),
+                Array::Grid {
+                    columns,
+                    rows,
+                    pitch,
+                },
+            ) => (page.editor.repeat(columns, rows, pitch)).map_err(|error| error.to_string()),
+            (Some(Page::Symbol(_)), Array::Circle { .. }) => Ok(()),
+        }
     }
 
     /// Goes where the user said: opens something new there, or saves there

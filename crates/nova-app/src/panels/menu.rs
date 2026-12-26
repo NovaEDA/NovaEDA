@@ -161,6 +161,9 @@ impl NovaApp {
         self.entry(ui, actions, &texts.rotate, Action::Rotate);
         self.entry(ui, actions, &texts.flip, Action::Flip);
         self.arrange_menu(ui, actions);
+        if !seen.on_sheet {
+            self.repeat_entry(ui, actions);
+        }
         if seen.on_board {
             self.entry(ui, actions, &self.texts.board.lock, Action::Lock);
         }
@@ -231,6 +234,11 @@ impl NovaApp {
         let generate = &texts.generate_footprint;
         self.entry(ui, actions, generate, Action::GenerateFootprint);
         self.entry(ui, actions, &texts.edit_footprint, Action::ChooseFootprint);
+    }
+
+    pub(crate) fn repeat_entry(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let repeat = format!("{}…", self.texts.repeat.title);
+        self.entry(ui, actions, &repeat, Action::Repeat);
     }
 
     /// The ways to line up what is selected.

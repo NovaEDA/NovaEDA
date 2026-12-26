@@ -128,6 +128,7 @@ impl NovaApp {
             self.entry(ui, actions, &menu.rotate, Action::Rotate);
             self.entry(ui, actions, &menu.flip, Action::Flip);
             self.arrange_menu(ui, actions);
+            self.repeat_entry(ui, actions);
             if has_parts {
                 self.entry(ui, actions, &texts.board.lock, Action::Lock);
             }
@@ -149,14 +150,13 @@ impl NovaApp {
     }
 
     fn page_menu(&self, ui: &mut egui::Ui, page: &Page, actions: &mut Vec<Action>) {
-        let (menu, texts) = (&self.texts.menu, &self.texts);
+        let menu = &self.texts.menu;
         let is_nothing = page.selected_count() == 0;
         if !is_nothing {
             self.entry(ui, actions, &menu.rotate, Action::Rotate);
             self.entry(ui, actions, &menu.flip, Action::Flip);
             self.arrange_menu(ui, actions);
-            let repeat = format!("{}…", texts.repeat.title);
-            self.entry(ui, actions, &repeat, Action::Repeat);
+            self.repeat_entry(ui, actions);
             self.move_to_unit_menu(ui, actions);
             ui.separator();
             self.entry(ui, actions, &menu.duplicate, Action::Duplicate);

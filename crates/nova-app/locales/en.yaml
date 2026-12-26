@@ -367,6 +367,19 @@ values:
 # The popup that asks how often to repeat what is selected.
 repeat:
   title: Repeat
+  # Whether the selected parts themselves are put there, or copies of them.
+  arrange: Put the selected parts in order
+  put: Put in order
+  copy: Add copies of what is selected
+  grid: Columns and rows
+  circle: Circle
+  count: Number
+  center_x: Middle X
+  center_y: Middle Y
+  # How far each is from the one before, and what holds if nothing is typed.
+  angle: Angle between
+  all_around: evenly all around
+  turns: Turn along
   columns: Columns
   rows: Rows
   column_pitch: Column pitch

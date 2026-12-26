@@ -147,6 +147,7 @@ deeds! {
     Copy: Edit, DESIGN, ["Ctrl+C"];
     Paste: Edit, DESIGN, ["Ctrl+V"];
     Duplicate: Edit, ALL_DRAWN, ["Ctrl+D"];
+    Repeat: Edit, DRAWN, ["Ctrl+T"];
     Delete: Edit, EVERYWHERE, ["Delete", "Backspace"];
     SelectAll: Edit, EVERYWHERE, ["Ctrl+A"];
     Rotate: Edit, EVERYWHERE, ["R"];
@@ -244,6 +245,7 @@ impl Deed {
             Action::Copy => Deed::Copy,
             Action::Paste => Deed::Paste,
             Action::Duplicate => Deed::Duplicate,
+            Action::Repeat => Deed::Repeat,
             Action::Delete => Deed::Delete,
             Action::SelectAll => Deed::SelectAll,
             Action::Rotate => Deed::Rotate,
@@ -295,6 +297,7 @@ impl Deed {
             Deed::Copy => &menu.copy,
             Deed::Paste => &menu.paste,
             Deed::Duplicate => &menu.duplicate,
+            Deed::Repeat => &texts.repeat.title,
             Deed::Delete => &menu.delete,
             Deed::SelectAll => &menu.select_all,
             Deed::Rotate => &menu.rotate,
@@ -622,6 +625,7 @@ impl NovaApp {
             Deed::Copy => Action::Copy,
             Deed::Paste => Action::Paste,
             Deed::Duplicate => Action::Duplicate,
+            Deed::Repeat => Action::Repeat,
             Deed::Delete => Action::Delete,
             Deed::SelectAll => Action::SelectAll,
             Deed::Rotate => Action::Rotate,

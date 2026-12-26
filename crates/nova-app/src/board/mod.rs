@@ -8,6 +8,7 @@ mod fields;
 mod lengths;
 mod panels;
 mod paper;
+mod repeat;
 mod rules;
 mod setup;
 mod tools;
@@ -221,6 +222,7 @@ impl NovaApp {
                 self.change_board(|board, project| board.paste(project, at));
             }
             Action::Duplicate => self.change_board(BoardEditor::duplicate),
+            Action::Repeat => self.ask_to_repeat(),
             Action::Arrange(how) => {
                 self.change_board(|board, project| board.arrange(project, *how));
             }

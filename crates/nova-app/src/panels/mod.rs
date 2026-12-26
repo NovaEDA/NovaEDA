@@ -27,7 +27,7 @@ pub(crate) use inspector::{Edited, NetPins, arrow_button, text_field};
 pub(crate) use page::{ToolButton, numbered_list};
 pub(crate) use parts::PartTable;
 pub(crate) use problems::{ERROR, Problems, WARNING, color_of};
-pub(crate) use repeat::{Repeat, Repeated};
+pub(crate) use repeat::{Offer, Repeat, Repeated, Wanted};
 pub(crate) use settings::{Changed, Changing, Part};
 pub(crate) use sheets::{Named, Naming};
 pub(crate) use target::{Target, Targeted};

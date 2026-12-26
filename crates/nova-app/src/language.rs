@@ -101,7 +101,10 @@ texts! {
         text, size, align, left, middle, right, turn, radius, filled, no_length, no_size, no_gap,
         no_angle, no_text, new_line,
     }
-    repeat: RepeatTexts { title, columns, rows, column_pitch, row_pitch, no_count }
+    repeat: RepeatTexts {
+        title, arrange, put, copy, grid, circle, count, center_x, center_y, angle, all_around, turns,
+        columns, rows, column_pitch, row_pitch, no_count,
+    }
     symbol: SymbolTexts {
         canvas, pin, properties, many, shared, no_pins, prefix, maker, order_code, direction,
         right, left, up, down, length, edit_pins, all_pins, paste, side, top, bottom, new_pin,

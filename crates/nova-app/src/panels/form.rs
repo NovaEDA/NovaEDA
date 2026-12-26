@@ -325,6 +325,11 @@ pub(crate) fn read_length(text: &str, texts: &Texts) -> Result<i64, String> {
     found.ok_or_else(|| texts.values.no_length.replace("{text}", text))
 }
 
+fn read_angle(text: &str, texts: &Texts) -> Result<u32, String> {
+    let found = parse_deg(text).or_else(|| parse_deg(&format!("{text}deg")));
+    found.ok_or_else(|| texts.values.no_angle.replace("{text}", text))
+}
+
 /// Reads [`Rows`] in the order in which they were put there.
 #[derive(Debug)]
 pub(crate) struct Reader<'r> {
@@ -404,8 +409,13 @@ impl Reader<'_> {
     /// An angle, which is in degrees if it has no unit.
     pub(crate) fn angle(&mut self) -> Result<u32, String> {
         let text = self.text().to_string();
-        let found = parse_deg(&text).or_else(|| parse_deg(&format!("{text}deg")));
-        found.ok_or_else(|| self.texts.values.no_angle.replace("{text}", &text))
+        read_angle(&text, self.texts)
+    }
+
+    /// The same, or none if nothing is typed.
+    pub(crate) fn angle_if_given(&mut self) -> Result<Option<u32>, String> {
+        let text = self.given();
+        text.map(|text| read_angle(&text, self.texts)).transpose()
     }
 
     pub(crate) fn choice<T: Clone>(&mut self, choices: &[T]) -> T {
