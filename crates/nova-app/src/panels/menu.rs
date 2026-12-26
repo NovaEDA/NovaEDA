@@ -96,6 +96,7 @@ impl NovaApp {
         }
         if seen.can_edit() && seen.on_board {
             self.entry(ui, actions, &self.texts.paper.ask, Action::Print);
+            self.entry(ui, actions, &self.texts.body.ask, Action::Shape);
         }
         if seen.can_edit() && self.here.page.is_none() {
             self.entry(ui, actions, &self.texts.bom.ask, Action::ListBom);

@@ -1,5 +1,6 @@
 //! The board of the design, which has a window of its own.
 
+mod body;
 mod canvas;
 mod check;
 mod fabricate;
@@ -28,6 +29,7 @@ use canvas::Pictures;
 use lengths::Lengths;
 use tools::Last;
 
+pub(crate) use body::{Shaped, ask as ask_for_body};
 pub(crate) use fabricate::{Fabricated, Fabricating, sheet_name};
 pub(crate) use lengths::Typed;
 pub(crate) use panels::film_name;

@@ -512,6 +512,15 @@ paper:
   from_back: from the back
   black: All in black
 
+# The board as a solid body, for programs that design housings.
+body:
+  ask: Export 3D model of the board…
+  title: 3D model of the board
+  about: "A STEP file with the board and the 3D models of its parts. Models that are no STEP files cannot be in it."
+  centered: Put the middle of the board at the origin
+  boxes: Put boxes where parts have no model (their height is a guess)
+  left_out: Not everything is in the file
+
 # Looking at such files, also those of other programs.
 plots:
   open: Open Gerber files…

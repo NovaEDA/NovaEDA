@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use nova_core::{FIRST_SHEET, Finding, Id, LabelKind, LinkKind, NetPin, Point};
+use nova_layout::StepOptions;
 use nova_parser::utils::open::{link_location, open_document};
 use nova_parser::utils::path::is_url;
 use nova_schematic::{EditError, Editor};
@@ -80,6 +81,10 @@ pub(crate) enum Dialog {
     Fabrication(Box<Fabricating>),
     /// What is shown of the board on paper.
     Paper(Box<Printing>),
+    /// How the board is written as a solid body.
+    Body(StepOptions),
+    /// What is not in the file with it.
+    Left(String),
     /// Which variants there are.
     Variants(Listing),
     /// What is written about all parts.

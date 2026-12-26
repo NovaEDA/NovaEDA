@@ -5,7 +5,7 @@ use std::time::SystemTime;
 use nova_core::left_out_parts;
 use nova_layout::{StepOptions, board_step};
 use nova_parser::parser::project::load_libraries;
-use nova_parser::parser::solid::{footprint_folders, read_step_solids, solid_files};
+use nova_parser::parser::solid::{footprint_folders, step_solids};
 use serde_json::json;
 
 use super::{open_in, write_new_output};
@@ -18,11 +18,7 @@ pub(crate) fn step(asked: &StepExport) -> Result<Outcome, String> {
     let libraries = load_libraries(&asked.path).map_err(|error| error.to_string())?;
     let folders = footprint_folders(&libraries);
     let left_out = left_out_parts(&project);
-    let parts = project.board.parts.iter();
-    let parts = parts.filter(|(id, _)| !left_out.contains(id));
-    let names = parts.filter_map(|(_, part)| part.footprint.as_deref());
-    let files = solid_files(&project.libraries, names, |name| folders.get(name).copied());
-    let solids = read_step_solids(files);
+    let solids = step_solids(&project, &left_out, |name| folders.get(name).copied());
     let options = StepOptions {
         is_centered: asked.centered,
         with_boxes: asked.boxes,

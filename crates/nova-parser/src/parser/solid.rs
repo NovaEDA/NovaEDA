@@ -5,12 +5,12 @@
 //! `.nva_mod` file that its module is in. One that names none has the model
 //! that lies beside that file under the same name.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use nova_core::{Footprint, Libraries, SOLID_ENDINGS};
+use nova_core::{Footprint, Id, Libraries, Project, SOLID_ENDINGS};
 
 use crate::parser::check_parse::FileKind;
 use crate::parser::fp_parser::{parse_fp, save_fp};
@@ -249,9 +249,19 @@ pub struct StepSolids {
     pub problems: Vec<String>,
 }
 
-/// Reads the models that are in the format STEP. What cannot be read is left
-/// out, and so is what is too much for one board.
-pub fn read_step_solids(files: Vec<SolidFile>) -> StepSolids {
+/// Reads the models of the parts on a board that are in the format STEP, other
+/// than of those in `left_out`. `folder_of` says in which folder the file of a
+/// footprint is. What cannot be read is left out, and so is what is too much
+/// for one board.
+pub fn step_solids<'f>(
+    project: &Project,
+    left_out: &BTreeSet<Id>,
+    folder_of: impl Fn(&str) -> Option<&'f Path>,
+) -> StepSolids {
+    let parts = project.board.parts.iter();
+    let parts = parts.filter(|(id, _)| !left_out.contains(id));
+    let names = parts.filter_map(|(_, part)| part.footprint.as_deref());
+    let files = solid_files(&project.libraries, names, folder_of);
     let mut solids = StepSolids::default();
     let mut left = MOST_BYTES;
     for SolidFile {

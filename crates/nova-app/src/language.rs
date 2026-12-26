@@ -161,6 +161,7 @@ texts! {
         ask, title, pdf, svg, apart, together, scale, true_size, fit, seen, from_front,
         back_from_back, from_back, black,
     }
+    body: BodyTexts { ask, title, about, centered, boxes, left_out }
     plots: PlotTexts {
         open, open_folder, close, title, all, none, only, plated, unplated, holes, other, nothing,
         too_much,

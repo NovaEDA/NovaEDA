@@ -38,6 +38,8 @@ pub(crate) enum Action {
     Fabricate,
     /// Asks what is shown of the board on paper.
     Print,
+    /// Asks how the board is written as a solid body.
+    Shape,
     /// Looks at Gerber files.
     OpenPlots,
     /// Looks at the Gerber files of a folder.
@@ -428,6 +430,7 @@ impl NovaApp {
             | Action::Export(_)
             | Action::Fabricate
             | Action::Print
+            | Action::Shape
             | Action::OpenPlots
             | Action::OpenPlotFolder => {}
             // About a symbol, a footprint or the board, which is not open.
@@ -565,6 +568,7 @@ impl NovaApp {
             }
             Action::Fabricate => self.ask_to_fabricate(),
             Action::Print => self.ask_to_print(),
+            Action::Shape => self.ask_for_body(),
             Action::OpenPlots => {
                 if let Some(files) = ask(&texts.plots.title).pick_files() {
                     self.open_plots(&files);

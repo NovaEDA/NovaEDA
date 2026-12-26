@@ -186,7 +186,7 @@ fn whole(project: &Project, format: Format) -> Option<Vec<u8>> {
 }
 
 /// The design as it is built in the variant that is shown.
-fn shown(editor: &Editor) -> Cow<'_, Project> {
+pub(super) fn shown(editor: &Editor) -> Cow<'_, Project> {
     editor.project().in_variant(editor.variant())
 }
 

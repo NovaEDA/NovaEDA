@@ -11,8 +11,8 @@ use eframe::egui::{Key, Role};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nova_app::NovaApp;
 use nova_core::{
-    Command, Contour, Drawing, Id, Ink, InkShape, Layer, Object, Plane, Point, Side, Text, Track,
-    Via,
+    Command, Contour, Drawing, Id, Ink, InkShape, Layer, Object, Part, Plane, Point, Side, Text,
+    Track, Via,
 };
 use nova_layout::fab::unpack;
 
@@ -372,6 +372,77 @@ fn the_board_is_drawn_as_a_picture() {
     assert_eq!(std::fs::read(&design).unwrap(), before);
 }
 
+fn ask_for_body(window: &mut Window) {
+    button(window, "File");
+    button(window, "Export 3D model of the board…");
+}
+
+#[test]
+fn the_board_is_written_as_a_solid_body() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    ask_for_body(&mut window);
+    assert!(is_dialog_open(&window));
+    press(&mut window, Key::Escape);
+    assert!(!is_dialog_open(&window));
+
+    let file = dir.path("board.step");
+    ask_for_body(&mut window);
+    window.state_mut().export_body(&file);
+    window.run();
+    assert!(!is_dialog_open(&window));
+    assert!(window.state().message().ends_with("board.step"));
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("(20.,-20.,1.6)"), "{text}");
+
+    // The model of a part is in the folder of its footprint.
+    let library = dir.path("blink/lib");
+    std::fs::create_dir_all(&library).unwrap();
+    std::fs::copy(&file, library.join("whole.step")).unwrap();
+    let lands = "(land 1 :smd :rect :at 0mm 0mm :size 1mm 1mm)";
+    for (name, solid) in [("ONE", "whole.step"), ("TWO", "two.wrl")] {
+        let text =
+            format!("(footprint \"{name}\"\n  (format 1)\n  (solid \"{solid}\")\n  {lands})\n");
+        std::fs::write(library.join(format!("{name}.nva_fp")), text).unwrap();
+    }
+    window.state_mut().open(&dir.path("blink"));
+    let parts = ["ONE", "ONE", "TWO"].into_iter().zip(1..);
+    let parts = parts.map(|(name, number)| {
+        let part = Part {
+            footprint: Some(name.into()),
+            reference: format!("U{number}"),
+            at: mm(5 * number, 10),
+            ..Part::default()
+        };
+        Command::Add(Id::from_u128(100 + number as u128), Object::Part(part))
+    });
+    let outline = Contour::rectangle(mm(0, 0), mm(20, 20));
+    let commands = parts.chain([Command::SetOutline(Some(outline))]).collect();
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.execute("Parts", commands).unwrap();
+    window.run();
+    ask_for_body(&mut window);
+    choose(
+        &mut window,
+        Role::CheckBox,
+        "Put the middle of the board at the origin",
+    );
+    window.state_mut().export_body(&file);
+    window.run();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("(10.,-10.,1.6)"), "{text}");
+    assert_eq!(text.matches("=MANIFOLD_SOLID_BREP(").count(), 2);
+    // What is not there is told.
+    assert!(shows(&window, "Not everything is in the file"));
+    let notes = window.query_by_label_contains("Parts without a STEP model are left out: U3");
+    assert!(notes.is_some());
+
+    let design = dir.path("blink/blink.nva_pcb");
+    window.state_mut().export_body(&design);
+    window.run();
+    assert!(window.state().message().contains("over a design file"));
+}
+
 /// Writes pictures of the popup to look at. Does nothing unless the variable
 /// `NOVA_PICTURES` names a folder for them.
 #[test]
@@ -384,4 +455,8 @@ fn pictures_of_the_popup() {
     ask_for_drawing(&mut window);
     let picture = window.render().unwrap();
     picture.save(folder.join("paper.png")).unwrap();
+    button(&mut window, "Cancel");
+    ask_for_body(&mut window);
+    let picture = window.render().unwrap();
+    picture.save(folder.join("body.png")).unwrap();
 }
