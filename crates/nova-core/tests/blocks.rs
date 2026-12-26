@@ -4,7 +4,7 @@ mod common;
 
 use common::Design;
 use nova_core::{
-    Command, FIRST_SHEET, FindingKind, Id, LabelKind, Object, Part, Variation, annotate,
+    Command, FIRST_SHEET, Fields, FindingKind, Id, LabelKind, Object, Part, Variation, annotate,
     annotation_commands, bom, diff_schematics, id_in, merge_schematics, number_copies, whole,
 };
 
@@ -367,6 +367,38 @@ fn what_is_different_in_variants_is_not_copied_without_end() {
         build.set("Lite", variation);
         let whole = whole(&design.project.schematic);
         assert!(whole.is_cut);
+        assert!(whole.places.len() > 10);
+    }
+}
+
+#[test]
+fn what_is_said_about_parts_is_not_copied_without_end() {
+    for (is_of_variant, is_name) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut design = Design::new();
+        let sheet = design.sheet("Long");
+        for y in 0..900 {
+            design.block("", "Long", (0, y), &[]);
+        }
+        design.on(sheet);
+        let part = design.resistor("R1", (0, 0));
+        let symbol = design.project.schematic.symbols.get_mut(&part).unwrap();
+        let long = "a".repeat(1_000_000);
+        let fields = match is_name {
+            true => Fields::from([(long, String::new())]),
+            false => Fields::from([("MPN".to_string(), long)]),
+        };
+        match is_of_variant {
+            true => symbol.build.set(
+                "Lite",
+                Variation {
+                    fields,
+                    ..Variation::default()
+                },
+            ),
+            false => symbol.fields = fields,
+        }
+        let whole = whole(&design.project.schematic);
+        assert!(whole.is_cut, "variant: {is_of_variant}, name: {is_name}");
         assert!(whole.places.len() > 10);
     }
 }

@@ -4,7 +4,10 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::reference::{FreeReferences, split_reference};
-use crate::{Block, Build, Command, FIRST_SHEET, Id, Object, Project, Role, Schematic, Sheet};
+use crate::{
+    Block, Build, Command, FIRST_SHEET, Fields, Id, Object, PlacedSymbol, Project, Role, Schematic,
+    Sheet, Variation,
+};
 
 /// How many sheets are looked at. Sheets that are in one another several times
 /// can stand for more than anyone could.
@@ -313,24 +316,48 @@ pub fn whole(schematic: &Schematic) -> Whole<'_> {
 fn bytes_of(page: &Schematic) -> usize {
     // With the entries of all maps that are made of it.
     const OBJECT: usize = 300;
+    let named = |fields: &Fields| {
+        let fields = fields.iter();
+        let sizes = fields.map(|(name, text)| OBJECT + name.len() + text.len());
+        sizes.sum::<usize>()
+    };
     let build = |build: &Build| {
         let variants = build.variants.iter().map(|(name, variation)| {
-            let texts = [&variation.value, &variation.lib].into_iter().flatten();
-            OBJECT + name.len() + texts.map(String::len).sum::<usize>()
+            // All that there is, so that nothing new is forgotten here.
+            let Variation {
+                is_fitted: _,
+                value,
+                lib,
+                fields,
+            } = variation;
+            let texts = [value, lib].into_iter().flatten();
+            OBJECT + name.len() + texts.map(String::len).sum::<usize>() + named(fields)
         });
         variants.sum::<usize>()
     };
     let symbols = page.symbols.values().map(|symbol| {
-        let texts = [&symbol.reference, &symbol.value];
-        let named = [&symbol.lib, &symbol.footprint].into_iter().flatten();
-        let texts = texts.into_iter().chain(named).map(String::len);
-        let pins = symbol.spice.pins.iter().map(|pin| OBJECT + pin.len());
-        let spice = match &symbol.spice.role {
+        let PlacedSymbol {
+            sheet: _,
+            lib,
+            reference,
+            value,
+            footprint,
+            fields,
+            at: _,
+            turn: _,
+            flip: _,
+            build: built,
+            spice,
+        } = symbol;
+        let texts = [lib, footprint].into_iter().flatten();
+        let texts = texts.chain([reference, value]).chain(&spice.value);
+        let pins = spice.pins.iter().map(|pin| OBJECT + pin.len());
+        let model = match &spice.role {
             Role::Model(name) => name.len(),
             _ => 0,
         };
-        let value = symbol.spice.value.as_ref().map_or(0, String::len);
-        build(&symbol.build) + texts.chain(pins).sum::<usize>() + spice + value
+        let texts = texts.map(String::len).chain(pins).sum::<usize>();
+        build(built) + named(fields) + texts + model
     });
     let labels = page.labels.values().map(|label| label.name.len());
     let blocks = page.blocks.values().map(|block| {
