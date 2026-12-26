@@ -10,7 +10,7 @@ use common::window::{
     Window, button, click_at, command, drag, is_dialog_open, press, retype, right_click_at, screen,
     shows, window,
 };
-use eframe::egui::{Key, Modifiers, Role, Vec2};
+use eframe::egui::{Event, Key, Modifiers, Role, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use nova_app::NovaApp;
 use nova_core::{
@@ -257,7 +257,6 @@ fn the_keys_of_the_sheet_do_nothing_on_the_board() {
     for key in [Key::W, Key::L, Key::Q, Key::P, Key::Backtick] {
         press(&mut window, key);
     }
-    command(&mut window, Key::D);
     assert_eq!(last_step(&window), Some("Lay out"));
     let tool = window.state().editor().unwrap().tool().clone();
     assert_eq!(tool, nova_schematic::Tool::Select);
@@ -1722,6 +1721,55 @@ fn a_locked_part_cannot_be_dragged_away() {
     assert!(!part(&window, ONE).locked);
     drag(&mut window, from, to);
     assert_ne!(part(&window, ONE).at, mm(10, 10));
+}
+
+#[test]
+fn what_is_copied_is_pasted_on_the_board() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    click(&mut window, mm(10, 10));
+    window.event(Event::Copy);
+    window.run();
+    let at = screen(&window, mm(20, 20));
+    window.hover_at(at);
+    window.event(Event::Paste("from the system".into()));
+    window.run();
+    assert_eq!(last_step(&window), Some("Paste R3"));
+    let [BoardItem::Object(copy)] = selected(&window)[..] else {
+        panic!("the copy is selected");
+    };
+    // Its left pad begins at the pointer.
+    let part = &project(&window).board.parts[&copy];
+    let away = part.at.x - (mm(20, 20).x + 5 * MM / 2);
+    assert!(away.abs() <= editor(&window).grid(), "{away}");
+
+    command(&mut window, Key::D);
+    assert_eq!(last_step(&window), Some("Duplicate R4"));
+    window.event(Event::Cut);
+    window.run();
+    assert_eq!(last_step(&window), Some("Cut R4"));
+    assert_eq!(project(&window).board.parts.len(), 3);
+    // Nothing of it was done to the sheet.
+    assert!(project(&window).schematic.symbols.is_empty());
+
+    click(&mut window, mm(10, 10));
+    press(&mut window, Key::K);
+    window.event(Event::Cut);
+    window.run();
+    assert_eq!(last_step(&window), Some("Lock R1"));
+    assert!(shows(&window, "This part is locked"));
+
+    // The menu pastes where it was opened.
+    let at = screen(&window, mm(5, 20));
+    right_click_at(&mut window, at);
+    window.get_by_label_contains("Paste Ctrl+V").click();
+    window.run();
+    assert_eq!(last_step(&window), Some("Paste R4"));
+    let [BoardItem::Object(copy)] = selected(&window)[..] else {
+        panic!("the copy is selected");
+    };
+    let left = project(&window).board.parts[&copy].at.x - 5 * MM / 2;
+    assert!((left - 5 * MM).abs() <= editor(&window).grid(), "{left}");
 }
 
 #[test]

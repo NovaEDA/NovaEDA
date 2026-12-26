@@ -139,10 +139,10 @@ deeds! {
 
     Undo: Edit, EVERYWHERE, ["Ctrl+Z"];
     Redo: Edit, EVERYWHERE, ["Ctrl+Shift+Z", "Ctrl+Y"];
-    Cut: Edit, &[Place::Sheet], ["Ctrl+X"];
-    Copy: Edit, &[Place::Sheet], ["Ctrl+C"];
-    Paste: Edit, &[Place::Sheet], ["Ctrl+V"];
-    Duplicate: Edit, &[Place::Sheet, Place::Symbol, Place::Footprint], ["Ctrl+D"];
+    Cut: Edit, DESIGN, ["Ctrl+X"];
+    Copy: Edit, DESIGN, ["Ctrl+C"];
+    Paste: Edit, DESIGN, ["Ctrl+V"];
+    Duplicate: Edit, ALL_DRAWN, ["Ctrl+D"];
     Delete: Edit, EVERYWHERE, ["Delete", "Backspace"];
     SelectAll: Edit, EVERYWHERE, ["Ctrl+A"];
     Rotate: Edit, EVERYWHERE, ["R"];

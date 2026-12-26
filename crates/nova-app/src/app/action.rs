@@ -295,7 +295,7 @@ impl NovaApp {
             || self.perform_on_sheets(&action)
             || self.perform_on_blocks(&action)
             || self.perform_on_variants(&action)
-            || self.perform_on_board(&action)
+            || self.perform_on_board(&action, ctx)
             || self.perform_on_windows(&action, ctx)
             || self.perform_on_files(&action, ctx)
             // The rest is about a drawing.
@@ -601,14 +601,21 @@ impl NovaApp {
         }
     }
 
-    fn copy(&mut self, ctx: &egui::Context) {
-        let Some(editor) = self.editor_mut() else {
-            return;
+    /// Copies what is selected, on the board if that is in sight.
+    pub(crate) fn copy(&mut self, ctx: &egui::Context) {
+        let count = if let Some(board) = self.board_editor_mut() {
+            board.copy()
+        } else if let Some(editor) = self.editor_mut()
+            && editor.copy()
+        {
+            editor.selection().len()
+        } else {
+            0
         };
-        if editor.copy() {
+        if count > 0 {
             // With nothing on the clipboard of the system, its paste key
             // would not reach the program.
-            let count = editor.selection().len().to_string();
+            let count = count.to_string();
             ctx.copy_text(self.texts.files.copied.replace("{count}", &count));
         }
     }
@@ -620,7 +627,8 @@ impl NovaApp {
             return;
         }
         let mut actions = self.asked_by_keys(ctx);
-        if self.place() == Some(Place::Sheet) && !ctx.text_edit_focused() {
+        let is_on_design = matches!(self.place(), Some(Place::Sheet | Place::Board));
+        if is_on_design && !ctx.text_edit_focused() {
             // The system gives these instead of the keys.
             ctx.input(|input| {
                 for event in &input.events {
