@@ -44,9 +44,9 @@ impl Editor {
     }
 
     /// What is written about one part of the design in the variant that is
-    /// shown, or `None` if there is no such part.
+    /// shown, by its symbol or a further unit. `None` if there is no such part.
     pub fn texts_of(&self, id: Id) -> Option<PartTexts> {
-        let symbol = self.project.schematic.symbols.get(&id)?;
+        let symbol = &self.project.schematic.symbols[&self.symbol_of(id)?];
         let mut book = PartBook::new(&self.project.libraries);
         Some(PartTexts::of(&symbol.in_variant(self.variant()), &mut book))
     }
@@ -79,9 +79,10 @@ impl Editor {
         let mut names = Vec::new();
         let mut commands = Vec::new();
         for (id, wanted) in wanted {
-            let Some(symbol) = self.project.schematic.symbols.get(&id) else {
+            let Some(symbol_id) = self.symbol_of(id) else {
                 continue;
             };
+            let symbol = &self.project.schematic.symbols[&symbol_id];
             let shown = symbol.in_variant(self.variant());
             let known = PartTexts::of(&shown, &mut book);
             let mut new = symbol.clone();
@@ -100,9 +101,9 @@ impl Editor {
             }
             put_fields(&mut new, self.variant(), &wanted.fields, &mut book)?;
             if new != *symbol {
-                let shown = self.page.symbols.get(&id).unwrap_or(symbol);
+                let shown = self.part(id).unwrap_or(symbol);
                 names.push(shown.reference.clone());
-                commands.push(Command::Replace(id, Object::Symbol(new)));
+                commands.push(Command::Replace(symbol_id, Object::Symbol(new)));
             }
         }
         let step = match &names[..] {

@@ -202,8 +202,8 @@ impl Editor {
         self.execute(step, vec![Command::SetSheets(sheets)])
     }
 
-    /// Deletes a sheet with all that is on it. If it was shown, the one before
-    /// it is shown then.
+    /// Deletes a sheet with all that is on it, but for parts of which a unit is
+    /// on another one. If it was shown, the one before it is shown then.
     ///
     /// # Errors
     ///
@@ -226,10 +226,10 @@ impl Editor {
         let before = place.and_then(|place| sheets.get(place.checked_sub(1)?));
         let before = before.map(|sheet| sheet.id);
         let page = self.project.schematic.page(id);
-        let mut commands: Vec<Command> = page.ids().map(Command::Remove).collect();
+        let mut commands = self.removal(&page.ids().collect());
         commands.push(Command::SetSheets(sheets));
         let was_shown = self.place.sheet == id;
-        self.execute(format!("Delete sheet {}", sheet.title()), commands)?;
+        self.execute_numbered(format!("Delete sheet {}", sheet.title()), commands)?;
         if let Some(before) = before.filter(|_| was_shown) {
             self.show_sheet(before);
         }

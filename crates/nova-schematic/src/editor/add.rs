@@ -1,6 +1,6 @@
 //! Putting objects on the shown sheet and taking them away.
 
-use nova_core::reference::next_reference;
+use nova_core::reference::{next_reference, unit_reference};
 use nova_core::{
     Command, Id, Ink, InkShape, Label, LabelKind, NoConnect, Object, PlacedSymbol, Point, Sketch,
     Wire,
@@ -9,7 +9,8 @@ use nova_core::{
 use super::{EditError, Editor, FULL_TURN};
 
 impl Editor {
-    /// Places a library symbol, numbered with the next free reference.
+    /// Places a library symbol, numbered with the next free reference. Of a
+    /// part in units it is the first one. See [`Editor::place_unit`].
     ///
     /// # Errors
     ///
@@ -25,20 +26,18 @@ impl Editor {
             .ok_or_else(|| EditError::UnknownSymbol(lib.to_string()))?;
         let prefix = info.prefix.as_deref().unwrap_or("U");
         let reference = next_reference(prefix, self.references().iter().map(String::as_str));
-        let name = format!("Place {reference}");
+        let unit = info.unit_name(None).map(str::to_string);
+        let name = format!("Place {}", unit_reference(&reference, unit.as_deref()));
         let symbol = PlacedSymbol {
             sheet: self.place.sheet,
             lib: Some(lib.to_string()),
-            unit: None,
+            unit,
             reference,
             value: info.name,
-            footprint: None,
-            fields: Default::default(),
             at,
             turn: turn % FULL_TURN,
             flip,
-            build: Default::default(),
-            spice: Default::default(),
+            ..PlacedSymbol::default()
         };
         let id = Id::new_v4();
         self.execute_numbered(name, vec![Command::Add(id, Object::Symbol(symbol))])?;
@@ -126,17 +125,16 @@ impl Editor {
         Ok(id)
     }
 
-    /// Removes what is selected.
+    /// Removes what is selected. A part of which another unit is on a sheet
+    /// stays with that one.
     ///
     /// # Errors
     ///
     /// Returns [`EditError::Command`] if an object cannot be removed.
     pub fn delete_selection(&mut self) -> Result<(), EditError> {
         let name = self.step_name("Delete");
-        let commands = (self.selection.iter().copied())
-            .map(Command::Remove)
-            .collect();
-        self.execute(name, commands)
+        let commands = self.removal(&self.selection);
+        self.execute_numbered(name, commands)
     }
 }
 

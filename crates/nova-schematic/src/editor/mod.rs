@@ -9,16 +9,17 @@ mod properties;
 mod sheets;
 mod simulations;
 mod transform;
+mod units;
 mod variants;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use nova_core::{
     Alike, Command, CommandError, Footprint, History, Id, Module, Object, Place, PlacedSymbol,
-    Point, Project, Schematic, Size, SymbolLibrary, nets, number_copies, whole,
+    Point, Project, Schematic, ShownUnit, Size, SymbolLibrary, nets, number_copies, whole,
 };
 
-use crate::draw::draw_page;
+use crate::draw::{draw_page, parts_of};
 use crate::pick::Index;
 use crate::{Drawing, Highlight, Tool};
 
@@ -27,6 +28,7 @@ pub use blocks::PinStep;
 pub(crate) use blocks::rectangle;
 pub use parts::PartTexts;
 pub use simulations::SIMULATIONS_STEP;
+pub use units::PartUnit;
 
 /// The grid that pins, wires and labels are on, `1.27mm`.
 pub const GRID: i64 = 1_270_000;
@@ -70,6 +72,12 @@ pub enum EditError {
     /// What is known about a part cannot be called so.
     #[error("a property cannot be called {0:?}")]
     FieldName(String),
+    /// The part has no unit of the name.
+    #[error("the part has no unit {0:?}")]
+    UnknownUnit(String),
+    /// The unit is on a sheet already.
+    #[error("unit {0} is on a sheet already")]
+    UnitPlaced(String),
     /// The object to change is not there.
     #[error("there is no such object")]
     Missing,
@@ -98,8 +106,11 @@ pub struct Editor {
     variant: Option<String>,
     /// What is on the shown sheet, as the variant has it.
     pub(crate) page: Schematic,
+    /// What the further units on it are drawn as.
+    pub(crate) units: BTreeMap<Id, ShownUnit>,
     selection: BTreeSet<Id>,
-    clipboard: Vec<Object>,
+    /// What was copied, with the IDs that units name their symbols by.
+    clipboard: Vec<(Id, Object)>,
     pub(crate) tool: Tool,
     drawing: Drawing,
     pub(crate) index: Index,
@@ -118,9 +129,13 @@ impl Editor {
         let mut history = History::default();
         history.mark_saved();
         let place = Place::default();
-        let page = project.schematic.page_at(&place);
-        let drawing = draw_page(&project.libraries, &page, &project.schematic.sheets);
-        let index = Index::new(&project.libraries, &page, &drawing);
+        let (page, units) = (
+            project.schematic.page_at(&place),
+            project.schematic.units_at(&place),
+        );
+        let drawing = draw_page(&project.libraries, &page, &units, &project.schematic.sheets);
+        let parts = parts_of(&page, &units);
+        let index = Index::new(&project.libraries, &page, parts, &drawing);
         Editor {
             place,
             places: nova_core::places(&project.schematic),
@@ -128,6 +143,7 @@ impl Editor {
             history,
             variant: None,
             page,
+            units,
             selection: BTreeSet::new(),
             clipboard: Vec::new(),
             tool: Tool::Select,
@@ -259,11 +275,15 @@ impl Editor {
                 Some(value.to_string()).filter(|value| !value.is_empty())
             }
         };
-        let selected = self.selection.iter();
+        let selected = self.symbols_of(self.selection.iter().copied());
+        let selected = selected.iter();
         let selected = selected.filter_map(|id| of(schematic.symbols.get(id)?));
         let meant: BTreeSet<String> = selected.collect();
-        let symbols = schematic.symbols.iter();
-        let same = symbols.filter(|(_, symbol)| of(symbol).is_some_and(|it| meant.contains(&it)));
+        let same = self.parts().filter(|(id, _)| {
+            let symbol = self.symbol_of(*id);
+            let symbol = symbol.and_then(|id| schematic.symbols.get(&id));
+            (symbol.and_then(of)).is_some_and(|it| meant.contains(&it))
+        });
         alike.extend(same.map(|(id, _)| id));
         self.select(alike);
     }
@@ -289,6 +309,7 @@ impl Editor {
         self.selection = selection;
         self.pivot = None;
         self.follow_highlight();
+        self.follow_tool();
     }
 
     /// Draws the shown sheet, or if that place is gone, the same sheet at
@@ -310,8 +331,11 @@ impl Editor {
             .filter(|name| variants.iter().any(|variant| variant.name == *name));
         let built = schematic.in_variant(self.variant.as_deref());
         self.page = built.page_at(&self.place);
-        self.drawing = draw_page(&self.project.libraries, &self.page, &schematic.sheets);
-        self.index = Index::new(&self.project.libraries, &self.page, &self.drawing);
+        self.units = built.units_at(&self.place);
+        let libraries = &self.project.libraries;
+        self.drawing = draw_page(libraries, &self.page, &self.units, &schematic.sheets);
+        let parts = parts_of(&self.page, &self.units);
+        self.index = Index::new(libraries, &self.page, parts, &self.drawing);
     }
 
     /// Makes one step of commands, which can be for the board of the design
@@ -371,9 +395,9 @@ impl Editor {
     /// Such as `Move R1` or `Delete 3 objects`.
     fn step_name(&self, verb: &str) -> String {
         match self.selected().as_slice() {
-            [(id, Object::Symbol(symbol))] => {
-                let shown = self.page.symbols.get(id).unwrap_or(symbol);
-                format!("{verb} {}", shown.reference)
+            [(id, Object::Symbol(_) | Object::Unit(_))] => {
+                let called = self.part(*id).map(|part| self.called(part));
+                format!("{verb} {}", called.unwrap_or_default())
             }
             [(_, Object::Block(block))] => format!("{verb} block {}", self.block_title(block)),
             [(_, Object::Bus(_))] => format!("{verb} bus"),
@@ -444,6 +468,7 @@ impl Editor {
 /// A copy of the object of a schematic with this ID.
 pub(crate) fn object_of(schematic: &Schematic, id: Id) -> Option<Object> {
     (schematic.symbols.get(&id).cloned().map(Object::Symbol))
+        .or_else(|| schematic.units.get(&id).cloned().map(Object::Unit))
         .or_else(|| schematic.wires.get(&id).copied().map(Object::Wire))
         .or_else(|| schematic.buses.get(&id).copied().map(Object::Bus))
         .or_else(|| schematic.labels.get(&id).cloned().map(Object::Label))
@@ -456,6 +481,7 @@ pub(crate) fn object_of(schematic: &Schematic, id: Id) -> Option<Object> {
 fn map_points(mut object: Object, point: &dyn Fn(Point) -> Point) -> Object {
     match &mut object {
         Object::Symbol(symbol) => symbol.at = point(symbol.at),
+        Object::Unit(unit) => unit.at = point(unit.at),
         Object::Wire(wire) | Object::Bus(wire) => {
             wire.from = point(wire.from);
             wire.to = point(wire.to);
@@ -483,6 +509,7 @@ fn map_points(mut object: Object, point: &dyn Fn(Point) -> Point) -> Object {
 fn points_of(object: &Object) -> Vec<Point> {
     match object {
         Object::Symbol(symbol) => vec![symbol.at],
+        Object::Unit(unit) => vec![unit.at],
         Object::Wire(wire) | Object::Bus(wire) => vec![wire.from, wire.to],
         Object::Block(block) => vec![block.at, block.end()],
         Object::Label(label) => vec![label.at],

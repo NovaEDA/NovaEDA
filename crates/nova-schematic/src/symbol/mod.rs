@@ -523,7 +523,7 @@ impl SymbolEditor {
         let items = drawings.iter().flat_map(|drawing| &drawing.items);
         let body = around(items.filter(|item| item.layer != Layer::PinText));
         let mut titles = Vec::new();
-        title_items(&symbol, None, body, &mut titles);
+        title_items(&symbol, None, None, body, &mut titles);
         self.titles = Drawing { items: titles };
         self.drawings = drawings;
     }

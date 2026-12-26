@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use nova_core::{
-    Id, Libraries, Point, Schematic, Shape, distance, distance_to_line, is_inside, snap,
+    Id, Libraries, PlacedSymbol, Point, Schematic, distance, distance_to_line, is_inside, snap,
 };
 
 use crate::{Drawing, Editor, Figure, GRID, Item, Layer};
@@ -13,15 +13,21 @@ use crate::{Drawing, Editor, Figure, GRID, Item, Layer};
 pub(crate) struct Index {
     /// The box around everything each object draws.
     bounds: HashMap<Id, (Point, Point)>,
-    /// The box around the body and pins of each symbol and block.
+    /// The box around the body and pins of each symbol, unit and block.
     bodies: HashMap<Id, (Point, Point)>,
-    /// The ends of the pins of each symbol and block.
+    /// The ends of the pins of each symbol, unit and block.
     pub(crate) pins: HashMap<Id, Vec<Point>>,
 }
 
 impl Index {
-    /// `page` is a schematic of the one sheet that is drawn.
-    pub(crate) fn new(libraries: &Libraries, page: &Schematic, drawing: &Drawing) -> Self {
+    /// `page` is a schematic of the one sheet that is drawn, and `parts` are
+    /// the symbols and the units on it.
+    pub(crate) fn new<'a>(
+        libraries: &Libraries,
+        page: &Schematic,
+        parts: impl Iterator<Item = (Id, &'a PlacedSymbol)>,
+        drawing: &Drawing,
+    ) -> Self {
         let mut bounds = HashMap::new();
         let mut bodies = HashMap::new();
         for item in &drawing.items {
@@ -35,21 +41,16 @@ impl Index {
             }
         }
         // Many parts share a symbol, which is then resolved once.
-        let mut known: HashMap<&str, Vec<Point>> = HashMap::new();
+        let mut known: HashMap<(&str, Option<&str>), Vec<Point>> = HashMap::new();
         let mut pins = HashMap::new();
-        for (&id, symbol) in &page.symbols {
+        for (id, symbol) in parts {
             let Some(lib) = symbol.lib.as_deref() else {
                 continue;
             };
-            let ends = known.entry(lib).or_insert_with(|| {
-                let info = libraries.symbol(lib);
-                (info.into_iter())
-                    .flat_map(|info| info.shapes)
-                    .filter_map(|shape| match shape {
-                        Shape::Pin(pin) => Some(pin.at),
-                        _ => None,
-                    })
-                    .collect()
+            let unit = symbol.unit.as_deref();
+            let ends = known.entry((lib, unit)).or_insert_with(|| {
+                let info = libraries.symbol(lib).unwrap_or_default();
+                info.pins_of(unit).map(|pin| pin.at).collect()
             });
             let placed: Vec<Point> = ends.iter().filter_map(|&at| symbol.place(at)).collect();
             pins.insert(id, placed);
@@ -97,8 +98,10 @@ impl Editor {
                 consider((priority(item), away), id);
             }
         }
-        // Anywhere inside a symbol or a block takes it.
-        for &id in self.page.symbols.keys().chain(self.page.blocks.keys()) {
+        // Anywhere inside a symbol, a unit or a block takes it.
+        let page = &self.page;
+        let bodies = page.symbols.keys().chain(page.units.keys());
+        for &id in bodies.chain(page.blocks.keys()) {
             let inside = self.index.bodies.get(&id).is_some_and(|(low, high)| {
                 (low.x..=high.x).contains(&point.x) && (low.y..=high.y).contains(&point.y)
             });

@@ -1,20 +1,21 @@
 //! Copying what is selected.
 
+use std::collections::HashMap;
+
 use nova_core::reference::{FreeReferences, split_reference};
-use nova_core::{Command, Id, Object, Point};
+use nova_core::{Command, Id, Object, PlacedUnit, Point};
 
 use super::{EditError, Editor, GRID, map_points, points_of};
 
 impl Editor {
-    /// Copies what is selected. Returns whether anything was.
+    /// Copies what is selected. Returns whether anything was. Units whose
+    /// symbol is not selected are copied as a part of their own.
     pub fn copy(&mut self) -> bool {
-        let objects: Vec<Object> = (self.selected().into_iter())
-            .map(|(_, object)| object)
-            .collect();
-        if objects.is_empty() {
+        let pieces = self.pieces();
+        if pieces.is_empty() {
             return false;
         }
-        self.clipboard = objects;
+        self.clipboard = pieces;
         true
     }
 
@@ -28,15 +29,14 @@ impl Editor {
             return Ok(());
         }
         let name = self.step_name("Cut");
-        let commands = (self.selection.iter().copied())
-            .map(Command::Remove)
-            .collect();
-        self.execute(name, commands)
+        let commands = self.removal(&self.selection);
+        self.execute_numbered(name, commands)
     }
 
     /// Puts the copied objects down on the shown sheet with their top left at
     /// `at`, and selects them. A reference that is in use gets the next free
-    /// number, and so does the name of a block.
+    /// number, and so does the name of a block. Units that were cut from a part
+    /// that is still there are put down as units of it.
     ///
     /// # Errors
     ///
@@ -58,18 +58,24 @@ impl Editor {
     ///
     /// Returns [`EditError::Command`] if an object cannot be added.
     pub fn duplicate(&mut self) -> Result<(), EditError> {
-        let objects = self.selected().into_iter().map(|(_, object)| object);
         let by = Point {
             x: 2 * GRID,
             y: 2 * GRID,
         };
-        self.add_copies("Duplicate", objects.collect(), by)
+        self.add_copies("Duplicate", self.pieces(), by)
     }
 
-    fn add_copies(&mut self, verb: &str, objects: Vec<Object>, by: Point) -> Result<(), EditError> {
-        if objects.is_empty() {
+    fn add_copies(
+        &mut self,
+        verb: &str,
+        pieces: Vec<(Id, Object)>,
+        by: Point,
+    ) -> Result<(), EditError> {
+        if pieces.is_empty() {
             return Ok(());
         }
+        let waiting = self.waiting(&pieces);
+        let new: HashMap<Id, Id> = pieces.iter().map(|(id, _)| (*id, Id::new_v4())).collect();
         let moved = |point: Point| Point {
             x: point.x.saturating_add(by.x),
             y: point.y.saturating_add(by.y),
@@ -78,12 +84,26 @@ impl Editor {
         let mut used = FreeReferences::new(references.iter().map(String::as_str));
         let blocks = self.page.blocks.values();
         let mut names: Vec<String> = blocks.map(|block| block.name.to_lowercase()).collect();
-        let mut ids = Vec::with_capacity(objects.len());
-        let commands: Vec<Command> = (objects.into_iter())
-            .map(|object| {
+        let mut ids = Vec::with_capacity(pieces.len());
+        let commands: Vec<Command> = (pieces.into_iter())
+            .map(|(old_id, object)| {
                 let mut object = map_points(object, &moved);
                 object.set_sheet(self.place.sheet);
                 match &mut object {
+                    Object::Symbol(symbol) if waiting.contains(&old_id) => {
+                        let first = || Some(self.units_of(old_id).first()?.name.clone());
+                        object = Object::Unit(PlacedUnit {
+                            sheet: symbol.sheet,
+                            symbol: old_id,
+                            unit: symbol.unit.take().or_else(first).unwrap_or_default(),
+                            at: symbol.at,
+                            turn: symbol.turn,
+                            flip: symbol.flip,
+                        });
+                    }
+                    Object::Unit(unit) if !waiting.contains(&unit.symbol) => {
+                        unit.symbol = new.get(&unit.symbol).copied().unwrap_or(unit.symbol);
+                    }
                     Object::Symbol(symbol) if !used.add(&symbol.reference) => {
                         let old = &symbol.reference;
                         let prefix = split_reference(old)
@@ -97,7 +117,7 @@ impl Editor {
                     }
                     _ => {}
                 }
-                let id = Id::new_v4();
+                let id = new[&old_id];
                 ids.push(id);
                 Command::Add(id, object)
             })
@@ -128,8 +148,8 @@ fn free_name(name: &str, names: &[String]) -> String {
 }
 
 /// The least `x` and `y` of the objects.
-fn top_left(objects: &[Object]) -> Point {
-    let points = objects.iter().flat_map(points_of);
+fn top_left(objects: &[(Id, Object)]) -> Point {
+    let points = objects.iter().flat_map(|(_, object)| points_of(object));
     points
         .reduce(|a, b| Point {
             x: a.x.min(b.x),

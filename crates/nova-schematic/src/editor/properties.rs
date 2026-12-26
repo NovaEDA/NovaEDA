@@ -8,14 +8,14 @@ use super::variants::put_value;
 use super::{EditError, Editor};
 
 impl Editor {
-    /// A symbol with the reference that it has at the shown place, and the
-    /// value that it has in the shown variant.
+    /// A symbol, or that of a further unit, with the reference that it has at
+    /// the shown place and the value that it has in the shown variant.
     fn symbol(&self, id: Id) -> Result<PlacedSymbol, EditError> {
-        if let Some(shown) = self.page.symbols.get(&id) {
+        let symbol = self.symbol_of(id).ok_or(EditError::Missing)?;
+        if let Some(shown) = self.part(id) {
             return Ok(shown.clone());
         }
-        let symbol = self.project.schematic.symbols.get(&id);
-        let symbol = symbol.ok_or(EditError::Missing)?;
+        let symbol = &self.project.schematic.symbols[&symbol];
         Ok(PlacedSymbol {
             value: symbol.value_in(self.variant()).to_string(),
             ..symbol.clone()
@@ -23,7 +23,8 @@ impl Editor {
     }
 
     /// Changes the reference, value and footprint of a symbol as one step,
-    /// named after what is different. If blocks show its sheet, the reference
+    /// named after what is different. The ID can be that of a further unit too,
+    /// as in all of these. If blocks show its sheet, the reference
     /// is that of the shown place, and the rest is the same for all. The parts
     /// on the board that stand for the symbol there are renamed with it. With no
     /// footprint, or an empty one, the symbol has that of its library symbol. If
@@ -61,7 +62,8 @@ impl Editor {
             (false, false, true) => format!("Change footprint of {}", old.reference),
             _ => format!("Change properties of {}", old.reference),
         };
-        let whole_id = self.whole_id(id);
+        let whole_id = self.whole_symbol(id);
+        let id = self.symbol_of(id).ok_or(EditError::Missing)?;
         let schematic = &self.project.schematic;
         let mut commands = Vec::new();
         let mut new = schematic.symbols[&id].clone();
@@ -157,11 +159,11 @@ impl Editor {
         change: impl Fn(&mut PlacedSymbol),
     ) -> Result<(), EditError> {
         let symbols = &self.project.schematic.symbols;
-        let selected = ids.iter().filter_map(|id| Some((*id, symbols.get(id)?)));
-        let selected: Vec<_> = selected.collect();
+        let selected = self.symbols_of(ids.iter().copied()).into_iter();
+        let selected: Vec<_> = selected.map(|id| (id, &symbols[&id])).collect();
         let name = match selected[..] {
-            [(id, only)] => {
-                let shown = self.page.symbols.get(&id).unwrap_or(only);
+            [(_, only)] => {
+                let shown = ids.iter().find_map(|id| self.part(*id)).unwrap_or(only);
                 format!("Change {what} of {}", shown.reference)
             }
             _ => format!("Change {what} of {} symbols", selected.len()),

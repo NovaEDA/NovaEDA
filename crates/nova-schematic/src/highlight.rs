@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nova_core::{Id, Net, NetPin, Point, PointIndex, Project, Shape, nets, whole};
+use nova_core::{Id, Net, NetPin, PlacedSymbol, Point, PointIndex, Project, nets, whole};
 
 use crate::editor::object_of;
 use crate::pick::distance_from;
@@ -75,11 +75,11 @@ impl Editor {
         let Some(net) = self.highlight().map(Highlight::net) else {
             return false;
         };
-        let ids = net.pins.iter().map(|pin| &pin.symbol);
-        let ids = ids.chain(&net.wires).chain(&net.labels);
         let whole = whole(&self.project().schematic);
+        let pins = net.pins.iter().map(|pin| self.shown_by(&whole, pin));
+        let ids = pins.chain(net.wires.iter().chain(&net.labels).copied());
         let sheets: Vec<Id> = ids
-            .filter_map(|id| object_of(&whole.schematic, *id)?.sheet())
+            .filter_map(|id| object_of(&whole.schematic, id)?.sheet())
             .collect();
         if let Some(first) = sheets.first().copied()
             && !sheets.contains(&self.place().id())
@@ -105,21 +105,22 @@ impl Editor {
     /// Where the end of a pin is that wires are connected to, if it is on the
     /// shown sheet.
     pub fn pin_end(&self, pin: &NetPin) -> Option<Point> {
-        let mut symbols = self.page.symbols.iter();
-        let (_, symbol) = symbols.find(|(id, _)| self.whole_id(**id) == pin.symbol)?;
-        let info = self.project().libraries.symbol(symbol.lib.as_deref()?)?;
-        let at = info.shapes.into_iter().find_map(|shape| match shape {
-            Shape::Pin(found) if found.number == pin.number => Some(found.at),
-            _ => None,
-        })?;
-        symbol.place(at)
+        let own = self
+            .parts()
+            .filter(|(id, _)| self.whole_symbol(*id) == pin.symbol);
+        let mut ends = own.filter_map(|(_, part)| {
+            let info = self.project().libraries.symbol(part.lib.as_deref()?)?;
+            let mut pins = info.pins_of(part.unit.as_deref());
+            part.place(pins.find(|known| known.number == pin.number)?.at)
+        });
+        ends.next()
     }
 
-    /// The pin with this place in the drawing of its symbol.
-    fn pin_of(&self, symbol: Id, pin: usize) -> Option<NetPin> {
-        let lib = (self.page.symbols.get(&symbol)?.lib).as_deref()?;
-        let number = pin_numbers(self.project(), lib).into_iter().nth(pin)?;
-        let symbol = self.whole_id(symbol);
+    /// The pin with this place in the drawing of a symbol or a further unit.
+    fn pin_of(&self, id: Id, pin: usize) -> Option<NetPin> {
+        let numbers = pin_numbers(self.project(), self.part(id)?);
+        let number = numbers.into_iter().nth(pin)?;
+        let symbol = self.whole_symbol(id);
         Some(NetPin { symbol, number })
     }
 
@@ -133,12 +134,11 @@ impl Editor {
         if let Some((id, _)) = labels.find(|(_, label)| label.at == at) {
             return Some(Part::Label(self.whole_id(*id)));
         }
-        let mut symbols = self.page.symbols.keys();
-        let (symbol, pin) = symbols.find_map(|id| {
-            let ends = self.index.pins.get(id)?;
-            Some((*id, ends.iter().position(|end| *end == at)?))
+        let (id, pin) = self.parts().find_map(|(id, _)| {
+            let ends = self.index.pins.get(&id)?;
+            Some((id, ends.iter().position(|end| *end == at)?))
         })?;
-        self.pin_of(symbol, pin).map(Part::Pin)
+        self.pin_of(id, pin).map(Part::Pin)
     }
 
     /// The net that is highlighted.
@@ -206,15 +206,13 @@ fn has(net: &Net, part: &Part) -> bool {
     }
 }
 
-/// The numbers of the pins of a library symbol, in drawing order.
-fn pin_numbers(project: &Project, lib: &str) -> Vec<String> {
-    let info = project.libraries.symbol(lib);
-    (info.into_iter().flat_map(|info| info.shapes))
-        .filter_map(|shape| match shape {
-            Shape::Pin(pin) => Some(pin.number),
-            _ => None,
-        })
-        .collect()
+/// The numbers of the pins of a part that are shown, in drawing order.
+fn pin_numbers(project: &Project, part: &PlacedSymbol) -> Vec<String> {
+    let lib = part.lib.as_deref();
+    let info = lib.and_then(|lib| project.libraries.symbol(lib));
+    let info = info.unwrap_or_default();
+    let pins = info.pins_of(part.unit.as_deref());
+    pins.map(|pin| pin.number.clone()).collect()
 }
 
 /// For each item of the drawing whether it shows a part of the net.
@@ -226,18 +224,20 @@ fn items_of(editor: &Editor, net: &Net) -> Vec<bool> {
     let lines = net.wires.iter().chain(&net.labels);
     let objects: HashSet<Id> = lines.filter_map(|id| own.get(id).copied()).collect();
     // Many parts share a symbol, which is then resolved once.
-    let mut known: HashMap<&str, Vec<String>> = HashMap::new();
+    let mut known: HashMap<(&str, Option<&str>), Vec<String>> = HashMap::new();
+    let mut parts: HashMap<Id, Vec<(Id, &PlacedSymbol)>> = HashMap::new();
+    for (id, part) in editor.parts() {
+        let shown = parts.entry(editor.whole_symbol(id)).or_default();
+        shown.push((id, part));
+    }
     let mut pins: HashSet<(Id, usize)> = HashSet::new();
     for pin in &net.pins {
-        let Some(id) = own.get(&pin.symbol) else {
-            continue;
-        };
-        let Some(lib) = page.symbols[id].lib.as_deref() else {
-            continue;
-        };
-        let numbers = (known.entry(lib)).or_insert_with(|| pin_numbers(project, lib));
-        if let Some(at) = numbers.iter().position(|number| *number == pin.number) {
-            pins.insert((*id, at));
+        for (id, part) in parts.get(&pin.symbol).into_iter().flatten() {
+            let kind = (part.lib.as_deref().unwrap_or(""), part.unit.as_deref());
+            let numbers = (known.entry(kind)).or_insert_with(|| pin_numbers(project, part));
+            if let Some(at) = numbers.iter().position(|number| *number == pin.number) {
+                pins.insert((*id, at));
+            }
         }
     }
     let wires: Vec<_> = objects.iter().filter_map(|id| page.wires.get(id)).collect();

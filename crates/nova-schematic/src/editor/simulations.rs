@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use nova_core::{Command, Id, Object, Simulation, Spice};
+use nova_core::{Command, Id, Object, PlacedSymbol, Simulation, Spice};
 
 use super::{EditError, Editor};
 
@@ -37,12 +37,15 @@ impl Editor {
     ///
     /// Returns [`EditError::Missing`] if there is no such symbol.
     pub fn set_spice(&mut self, id: Id, spice: Spice) -> Result<(), EditError> {
-        let Some(Object::Symbol(mut symbol)) = self.object(id) else {
-            return Err(EditError::Missing);
-        };
-        let shown = self.page.symbols.get(&id).unwrap_or(&symbol);
+        let symbol_id = self.symbol_of(id).ok_or(EditError::Missing)?;
+        let symbol = &self.project.schematic.symbols[&symbol_id];
+        let shown = self.part(id).unwrap_or(symbol);
         let step = format!("Change the simulation of {}", shown.reference);
-        symbol.spice = spice;
-        self.execute(step, vec![Command::Replace(id, Object::Symbol(symbol))])
+        let symbol = PlacedSymbol {
+            spice,
+            ..symbol.clone()
+        };
+        let command = Command::Replace(symbol_id, Object::Symbol(symbol));
+        self.execute(step, vec![command])
     }
 }
