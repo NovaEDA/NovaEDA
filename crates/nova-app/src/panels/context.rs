@@ -85,6 +85,10 @@ impl NovaApp {
             self.arrange_menu(ui, actions);
             let has_lines = selection.iter().any(|id| !is_part(id));
             self.alike_menu(ui, actions, has_symbols, has_lines);
+            let is_block = |id: &Id| editor.page().blocks.contains_key(id);
+            if has_symbols || selection.iter().any(is_block) {
+                self.entry(ui, actions, &texts.leads.title, Action::LeadOut);
+            }
             let (sheets, shown) = self.sheets();
             if sheets.len() > 1 {
                 ui.menu_button(&texts.sheet.move_to, |ui| {

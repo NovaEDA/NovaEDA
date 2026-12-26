@@ -172,6 +172,7 @@ deeds! {
     GoIn: Sheet, &[Place::Sheet], ["Alt+Down"];
     GoOut: Sheet, &[Place::Sheet], ["Alt+Up"];
     Number: Sheet, &[Place::Sheet], [];
+    LeadOut: Sheet, &[Place::Sheet], ["O"];
     NewSheet: Sheet, &[Place::Sheet], [];
     NextSheet: Sheet, &[Place::Sheet], ["PageDown"];
     SheetBefore: Sheet, &[Place::Sheet], ["PageUp"];
@@ -257,6 +258,7 @@ impl Deed {
             Action::ZoomOut => Deed::ZoomOut,
             Action::ZoomToFit => Deed::Fit,
             Action::Annotate => Deed::Number,
+            Action::LeadOut => Deed::LeadOut,
             Action::NewSheet => Deed::NewSheet,
             Action::NewBlock => Deed::Block,
             Action::GoIn => Deed::GoIn,
@@ -321,6 +323,7 @@ impl Deed {
             Deed::GoIn => &texts.block.go_in,
             Deed::GoOut => &texts.block.go_out,
             Deed::Number => &menu.number,
+            Deed::LeadOut => &texts.leads.title,
             Deed::NewSheet => &texts.sheet.new,
             Deed::NextSheet => &texts.sheet.next,
             Deed::SheetBefore => &texts.sheet.before,
@@ -648,6 +651,7 @@ impl NovaApp {
             Deed::Block => Action::NewBlock,
             Deed::GoIn => Action::GoIn,
             Deed::GoOut => Action::GoOut,
+            Deed::LeadOut => Action::LeadOut,
             Deed::Number => Action::Annotate,
             Deed::NewSheet => Action::NewSheet,
             Deed::NextSheet => Action::SheetBeside(false),

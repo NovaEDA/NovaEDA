@@ -161,8 +161,9 @@ impl NovaApp {
         self.entry(ui, actions, &texts.rotate, Action::Rotate);
         self.entry(ui, actions, &texts.flip, Action::Flip);
         self.arrange_menu(ui, actions);
-        if !seen.on_sheet {
-            self.repeat_entry(ui, actions);
+        match seen.on_sheet {
+            true => self.entry(ui, actions, &self.texts.leads.title, Action::LeadOut),
+            false => self.repeat_entry(ui, actions),
         }
         if seen.on_board {
             self.entry(ui, actions, &self.texts.board.lock, Action::Lock);

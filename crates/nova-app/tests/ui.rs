@@ -701,6 +701,53 @@ fn the_right_button_opens_a_menu_of_what_is_there() {
 }
 
 #[test]
+fn pins_are_led_out_with_wires_and_labels() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    press(&mut window, Key::O);
+    assert!(shows(&window, "Nothing that is selected has a free pin"));
+    let first = place(&mut window, g(0, 0));
+    place(&mut window, g(12, 0));
+    let schematic = |window: &Window| {
+        let editor = window.state().editor().unwrap();
+        editor.project().schematic.clone()
+    };
+    command(&mut window, Key::A);
+    press(&mut window, Key::O);
+    assert!(shows(&window, "4 free pins are selected"));
+    retype(&mut window, "Length of the wires", "-1");
+    button(&mut window, "OK");
+    assert!(is_dialog_open(&window));
+    retype(&mut window, "Length of the wires", "2.54");
+    press(&mut window, Key::Enter);
+    assert!(!is_dialog_open(&window));
+    let mut names: Vec<String> = (schematic(&window).labels.into_values())
+        .map(|label| label.name)
+        .collect();
+    names.sort();
+    assert_eq!(names, ["R1_1", "R1_2", "R2_1", "R2_2"]);
+    assert_eq!(schematic(&window).wires.len(), 4);
+
+    // The menu is there for what is under the pointer, and leaves out a pin
+    // with something in its way.
+    command(&mut window, Key::Z);
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.add_wire(g(0, 4), g(5, 4)).unwrap();
+    editor.select([]);
+    window.run();
+    let at = screen(&window, g(0, 0));
+    right_click_at(&mut window, at);
+    window.get_by_label_contains("Lead pins out…").click();
+    window.run();
+    let editor = window.state().editor().unwrap();
+    assert_eq!(editor.selection().iter().collect::<Vec<_>>(), [&first]);
+    button(&mut window, "OK");
+    let left = "Pins left out, as something is in the way of their wires: 1";
+    assert!(shows(&window, left));
+    assert_eq!(schematic(&window).labels.len(), 1);
+}
+
+#[test]
 fn the_right_button_puts_a_tool_away_without_a_menu() {
     let dir = TempDir::new();
     let mut window = project(&dir);
@@ -1186,6 +1233,17 @@ fn pictures_of_the_window() {
     button(&mut window, "Check");
     press(&mut window, Key::Home);
     write(&mut window, "window.png");
+    let editor = window.state_mut().editor_mut().unwrap();
+    let chip = (editor.place_symbol("std/Logic/ShiftRegister", g(48, 2), 0, false)).unwrap();
+    editor.select([chip]);
+    window.run();
+    press(&mut window, Key::O);
+    write(&mut window, "leads.png");
+    press(&mut window, Key::Enter);
+    press(&mut window, Key::Home);
+    write(&mut window, "leads-done.png");
+    command(&mut window, Key::Z);
+    command(&mut window, Key::Z);
     command(&mut window, Key::Z);
     command(&mut window, Key::Z);
     button(&mut window, "Undo history");

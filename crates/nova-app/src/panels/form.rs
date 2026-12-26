@@ -399,6 +399,17 @@ impl Reader<'_> {
         }
     }
 
+    /// The same, or none if nothing is typed.
+    pub(crate) fn gap_if_given(&mut self) -> Result<Option<i64>, String> {
+        let Some(text) = self.given() else {
+            return Ok(None);
+        };
+        match read_length(&text, self.texts)? {
+            length if length >= 0 => Ok(Some(length)),
+            _ => Err(self.texts.values.no_gap.clone()),
+        }
+    }
+
     pub(crate) fn point(&mut self) -> Result<Point, String> {
         Ok(Point {
             x: self.length()?,

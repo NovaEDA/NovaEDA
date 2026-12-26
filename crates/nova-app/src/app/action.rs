@@ -108,6 +108,8 @@ pub(crate) enum Action {
     GoTo(usize),
     /// Highlights the net under the pointer.
     Highlight,
+    /// Asks how the pins of what is selected are led out.
+    LeadOut,
     /// Asks for the class of the net under the pointer, or of the one with
     /// this name.
     AskClass(Option<String>),
@@ -403,6 +405,7 @@ impl NovaApp {
                     editor.highlight_at(at, reach);
                 }
             }
+            Action::LeadOut => self.ask_to_lead_out(),
             Action::AskClass(net) => {
                 let reach = self.view.reach();
                 let cursor = self.here.cursor;

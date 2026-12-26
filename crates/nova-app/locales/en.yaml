@@ -394,6 +394,20 @@ repeat:
   row_pitch: Row pitch
   no_count: "{text}: not a whole number of more than zero"
 
+# Leading the pins of parts out at once, each with a wire and a label.
+leads:
+  title: Lead pins out…
+  pins: "{count} free pins are selected"
+  end: At the end
+  # Wires without anything at their ends.
+  open: Nothing
+  with_part: Part name in labels
+  length: Length of the wires
+  # What holds if nothing is typed.
+  as_needed: as needed
+  none: Nothing that is selected has a free pin
+  left: "Pins left out, as something is in the way of their wires: {count}"
+
 # Drawing a symbol of a library.
 symbol:
   # What a screen reader calls the surface it is drawn on.
