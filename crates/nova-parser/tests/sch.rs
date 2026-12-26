@@ -24,6 +24,11 @@ fn symbol(id: &str) -> String {
     format!("(symbol \"{id}\" :ref \"R1\" :value \"1k\" :at 0mm 0mm :turn 90deg)")
 }
 
+/// The unit `B` of the symbol [`ID3`].
+fn unit(id: &str) -> String {
+    format!("(unit \"{id}\" :symbol \"{ID3}\" :unit \"B\" :at 5mm 0mm :turn 0deg)")
+}
+
 fn wire(id: &str) -> String {
     format!("(wire \"{id}\" :from 0mm 0mm :to 1mm 0mm)")
 }
@@ -89,6 +94,17 @@ fn rejects_mistakes() {
         (symbol(ID1).replace("90deg", "360deg"), "angle"),
         (symbol(ID1).replace("\"1k\"", "1k"), "quotes"),
         (wire(ID1).replace(":to", ":too"), "needs `:to`"),
+        (unit(ID1).replace(":unit \"B\"", ""), "needs `:unit`"),
+        (unit(ID1).replace("\"B\"", "\"\""), "must not be empty"),
+        (unit(ID1).replace(ID3, "U1"), "UUID"),
+        (
+            unit(ID1).replace("0deg", "0deg :fit no"),
+            "unexpected `:fit`",
+        ),
+        (
+            symbol(ID1).replace(":ref", ":unit \"\" :ref"),
+            "must not be empty",
+        ),
         (
             wire(ID1).replace("1mm 0mm", "1mm 0mm :width 1mm"),
             "unexpected `:width`",
@@ -274,4 +290,21 @@ fn says_what_symbols_are_in_a_simulation() {
         let error = parse_sch_str(&text).unwrap_err().to_string();
         assert!(error.contains(says), "{wrong}: {error}");
     }
+}
+
+#[test]
+fn units_of_a_part_come_back_as_they_were() {
+    let flipped = unit(ID2).replace("0deg", "270deg :flip yes");
+    let symbol = symbol(ID3).replace(":ref", ":unit \"A\" :ref");
+    let text = format!(
+        "(schematic\n  (format 1)\n  {symbol}\n  {}\n  {flipped})\n",
+        unit(ID1)
+    );
+    let read = parse_sch_str(&text).unwrap();
+    assert_eq!(read.symbols[&id(ID3)].unit.as_deref(), Some("A"));
+    let [first, second] = [ID1, ID2].map(|number| &read.units[&id(number)]);
+    assert_eq!((first.symbol, first.unit.as_str()), (id(ID3), "B"));
+    assert_eq!((first.at.x, first.turn, first.flip), (5_000_000, 0, false));
+    assert_eq!((second.turn, second.flip), (270_000, true));
+    assert_eq!(serialize_sch(&read).unwrap(), text);
 }

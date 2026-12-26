@@ -167,10 +167,12 @@ fn part_lines(part: &Part) -> Vec<String> {
         };
         lines.push(labeled(word(link.kind), &text));
     }
-    for pin in pins(part) {
+    for (unit, pin) in info.pins_by_unit() {
         let name = pin.name.as_deref().map(|name| format!(" {name}"));
         let name = name.unwrap_or_default();
-        let text = format!("{} {}{name}", pin.number, word(pin.kind));
+        let unit = unit.map(|unit| format!(" (unit {unit})"));
+        let unit = unit.unwrap_or_default();
+        let text = format!("{} {}{name}{unit}", pin.number, word(pin.kind));
         lines.push(labeled("pin", &text));
     }
     lines.push(labeled("file", &part.file.display().to_string()));
@@ -198,19 +200,13 @@ fn part_json(part: &Part) -> Value {
             "target": link.target,
             "about": link.about,
         })).collect::<Vec<_>>(),
-        "pins": pins(part).map(|pin| json!({
+        "pins": info.pins_by_unit().map(|(unit, pin)| json!({
             "number": pin.number,
             "kind": word(pin.kind),
             "name": pin.name,
+            "unit": unit,
         })).collect::<Vec<_>>(),
         "file": part.file.display().to_string(),
-    })
-}
-
-fn pins(part: &Part) -> impl Iterator<Item = &nova_core::Pin> {
-    part.info.shapes.iter().filter_map(|shape| match shape {
-        nova_core::Shape::Pin(pin) => Some(pin),
-        _ => None,
     })
 }
 

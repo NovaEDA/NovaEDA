@@ -1,10 +1,11 @@
 //! `nova sch`: the schematic of a project.
 
+use std::collections::HashMap;
 use std::path::Path;
 
-use nova_core::reference::natural_cmp;
+use nova_core::reference::{natural_cmp, unit_reference};
 use nova_core::units::format_deg;
-use nova_core::{FindingKind, History, check_design, nets_of, whole};
+use nova_core::{FindingKind, History, Id, PlacedUnit, nets_of, whole};
 use nova_parser::parser::pcb_parser::save_pcb;
 use nova_parser::parser::project::{lock_path, open_project, save_schematic};
 use nova_parser::utils::fs::try_lock;
@@ -14,8 +15,8 @@ use crate::check::finding_json;
 use crate::review::{self, Told};
 use crate::{Outcome, cell, count, open, point_json, point_text, table};
 
-/// Lists the symbols of the schematic, those of a sheet that is used several
-/// times once for each.
+/// Lists the symbols of the schematic and their further units, those of a sheet
+/// that is used several times once for each.
 pub(crate) fn list(path: &Path) -> Result<Outcome, String> {
     let schematic = open(path)?.schematic;
     let schematic = whole(&schematic).schematic;
@@ -25,35 +26,66 @@ pub(crate) fn list(path: &Path) -> Result<Outcome, String> {
     let title = |id| schematic.sheet(id).map(|sheet| sheet.title());
     // One sheet needs no name.
     let has_sheets = schematic.sheets.len() > 1;
+    let row = |name: &str, value, lib, at, turn, sheet| -> Vec<String> {
+        let sheet = has_sheets.then(|| cell(title(sheet)));
+        let cells = [
+            cell(Some(name)),
+            cell(Some(value)),
+            cell(lib),
+            point_text(at),
+            format_deg(turn),
+        ];
+        cells.into_iter().chain(sheet).collect()
+    };
+    let mut further: HashMap<Id, Vec<&PlacedUnit>> = HashMap::new();
+    for unit in schematic.units.values() {
+        further.entry(unit.symbol).or_default().push(unit);
+    }
+    for units in further.values_mut() {
+        units.sort_by(|a, b| natural_cmp(&a.unit, &b.unit));
+    }
     let rows: Vec<_> = (symbols.iter())
-        .map(|(_, symbol)| {
-            let sheet = has_sheets.then(|| cell(title(symbol.sheet)));
-            let cells = [
-                cell(Some(&symbol.reference)),
-                cell(Some(&symbol.value)),
-                cell(symbol.lib.as_deref()),
-                point_text(symbol.at),
-                format_deg(symbol.turn),
-            ];
-            cells.into_iter().chain(sheet).collect()
+        .flat_map(|(id, symbol)| {
+            let name = unit_reference(&symbol.reference, symbol.unit.as_deref());
+            let (value, lib) = (symbol.value.as_str(), symbol.lib.as_deref());
+            let own = row(&name, value, lib, symbol.at, symbol.turn, symbol.sheet);
+            let units = further.get(id).into_iter().flatten().map(|unit| {
+                let name = unit_reference(&symbol.reference, Some(&unit.unit));
+                row(&name, value, lib, unit.at, unit.turn, unit.sheet)
+            });
+            [own].into_iter().chain(units.collect::<Vec<_>>())
         })
         .collect();
     let wires = schematic.wires.len();
 
     Ok(Outcome {
         lines: table(&rows),
-        summary: format!("{}, {}", count(rows.len(), "symbol"), count(wires, "wire")),
+        summary: format!(
+            "{}, {}",
+            count(symbols.len(), "symbol"),
+            count(wires, "wire")
+        ),
         json: json!({
             "symbols": symbols.iter().map(|(id, symbol)| json!({
                 "id": id.to_string(),
                 "reference": symbol.reference,
                 "value": symbol.value,
                 "lib": symbol.lib,
+                "unit": symbol.unit,
                 "footprint": symbol.footprint,
                 "sheet": title(symbol.sheet),
                 "at": point_json(symbol.at),
                 "turn": format_deg(symbol.turn),
                 "flip": symbol.flip,
+            })).collect::<Vec<_>>(),
+            "units": schematic.units.iter().map(|(id, unit)| json!({
+                "id": id.to_string(),
+                "symbol": unit.symbol.to_string(),
+                "unit": unit.unit,
+                "sheet": title(unit.sheet),
+                "at": point_json(unit.at),
+                "turn": format_deg(unit.turn),
+                "flip": unit.flip,
             })).collect::<Vec<_>>(),
             "wires": wires,
         }),
@@ -67,11 +99,15 @@ pub(crate) fn nets(path: &Path) -> Result<Outcome, String> {
     let whole = whole(&project.schematic);
     let nets = nets_of(&whole, &project.libraries);
     // These leave pins out or unconnected, so the list is not the whole circuit.
-    let findings: Vec<_> = (check_design(&project).into_iter())
+    let findings: Vec<_> = (nova_core::erc(&project).into_iter())
         .filter(|finding| {
             matches!(
                 finding.kind,
-                FindingKind::MissingLibrarySymbol | FindingKind::UnsupportedTurn
+                FindingKind::MissingLibrarySymbol
+                    | FindingKind::MissingSymbol
+                    | FindingKind::UnknownUnit
+                    | FindingKind::UnitPlacedTwice
+                    | FindingKind::UnsupportedTurn
             )
         })
         .collect();

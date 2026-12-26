@@ -151,6 +151,15 @@ fn rejects_mistakes() {
         (pin("1").replace("0mm 0mm", "0mm"), "takes 2"),
         (pin("1").replace("0mm 0mm", "0 0"), "length"),
         (pin("\"1\""), "without quotes"),
+        ("(unit \"\")".into(), "must not be empty"),
+        ("(unit \"A\")\n    (unit \"A\")".into(), "given twice"),
+        ("(unit \"A\" (tags \"b\"))".into(), "unknown"),
+        ("(unit \"A\" :about \"b\")".into(), "unexpected"),
+        // A number is there once in the whole part.
+        (
+            format!("{}\n    (unit \"A\" {})", pin("1"), pin("1")),
+            "pin 1",
+        ),
     ] {
         let found = message(&library(&body));
         assert!(found.contains(expected), "{body}: {found}");
@@ -341,4 +350,25 @@ fn a_symbol_takes_over_what_its_group_is_in_a_simulation() {
     assert_eq!(spice("g/Array"), "model Four, pins 1 2 3");
     let twice = library("(spice :as none)\n    (spice :as none)");
     assert!(message(&twice).contains("only once"), "{}", message(&twice));
+}
+
+#[test]
+fn a_part_can_be_drawn_in_units() {
+    let pin = |n: &str| format!("(pin {n} :input :at 0mm 0mm :len 1mm :toward up)");
+    let gate = |name: &str, n: &str| format!("(unit \"{name}\"\n        {})", pin(n));
+    let text = library(&format!(
+        "(group \"Gates\"\n    (stroke :from 0mm 0mm :to 1mm 0mm)\n    {}\n    {}\n    (symbol \"00\"))",
+        gate("A", "1"),
+        gate("B", "2"),
+    ));
+    let read = parse_sym_str(&text).unwrap();
+    let (_, gates) = read.resolve_all().remove(0);
+    let units: Vec<_> = (gates.units.iter())
+        .map(|unit| (unit.name.as_str(), unit.shapes.len()))
+        .collect();
+    assert_eq!(units, [("A", 1), ("B", 1)]);
+    assert_eq!(gates.shapes.len(), 1);
+    let written = serialize_sym(&read).unwrap();
+    assert_eq!(parse_sym_str(&written).unwrap(), read);
+    assert!(written.contains("(unit \"A\""), "{written}");
 }

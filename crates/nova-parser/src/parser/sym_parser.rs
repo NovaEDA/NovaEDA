@@ -11,6 +11,11 @@
 //!     (symbol "0603" :footprint "R_0603")))
 //! ```
 //!
+//! A part that is drawn in several pieces, such as the gates of a chip, has a
+//! `(unit "A" …)` with a drawing and pins for each. What is beside the units is
+//! shown by all of them, and pins there belong to the first one. A number is
+//! used by one pin of the whole part.
+//!
 //! What a symbol is in a simulation can be said too, as in
 //! `(spice :model "1N4148" :pins "2" "1")`.
 //!
@@ -37,7 +42,7 @@ use crate::utils::path::{check_stored_path, is_url};
 
 pub use nova_core::{
     Direction, Entry, Field, Group, Link, LinkKind, Order, Pin, PinKind, Shape, SymbolInfo,
-    SymbolLibrary,
+    SymbolLibrary, SymbolUnit,
 };
 
 keywords! {
@@ -115,7 +120,7 @@ pub fn parse_sym_str(text: &str) -> Result<SymbolLibrary, FileError> {
 /// Writes a library as `.nva_sym` text, in the fixed order and layout.
 ///
 /// Within a symbol or group the order is: tags, links, order, simulation,
-/// fields, shapes, and then the members of a group.
+/// fields, shapes, units, and then the members of a group.
 ///
 /// # Errors
 ///
@@ -221,46 +226,79 @@ fn definition(mut form: Form, is_group: bool) -> Result<Group, ParseError> {
                 }
                 info.fields.push(field);
             }
-            "box" => info.shapes.push(Shape::Box {
-                from: item.point(":from")?,
-                to: item.point(":to")?,
-            }),
-            "stroke" => info.shapes.push(Shape::Stroke {
-                from: item.point(":from")?,
-                to: item.point(":to")?,
-            }),
-            "arc" => info.shapes.push(Shape::Arc {
-                from: item.point(":from")?,
-                over: item.point(":over")?,
-                to: item.point(":to")?,
-            }),
-            "circle" => info.shapes.push(Shape::Circle {
-                at: item.point(":at")?,
-                radius: positive(&mut item, ":radius")?,
-                filled: filled(&mut item)?,
-            }),
-            "polygon" => info.shapes.push(Shape::Polygon {
-                contour: contour(&mut item)?,
-                filled: filled(&mut item)?,
-            }),
-            "text" => {
-                let says = item.value("a text")?.as_string()?;
-                info.shapes.push(Shape::Text(text(&mut item, says)?));
-            }
-            "pin" => {
-                let pin = pin(&mut item)?;
-                if !pins.insert(pin.number.clone()) {
-                    return Err(node.error(format!("pin {} is given twice", pin.number)));
+            "unit" => {
+                let unit = unit(item, &mut pins)?;
+                if info.units.iter().any(|known| known.name == unit.name) {
+                    return Err(node.error(format!("unit {:?} is given twice", unit.name)));
                 }
-                info.shapes.push(Shape::Pin(pin));
+                info.units.push(unit);
+                continue;
             }
-            other => return Err(node.error(format!("unknown entry `{other}`"))),
+            _ => {
+                info.shapes.push(shape(node, item, &mut pins)?);
+                continue;
+            }
         }
         item.end()?;
     }
     info.tags = tags.unwrap_or_default();
     info.spice = spice.unwrap_or_default();
     Ok(Group { info, entries })
+}
+
+/// Reads a piece of a part. `pins` are the numbers that the part has already.
+fn unit(mut form: Form, pins: &mut HashSet<String>) -> Result<SymbolUnit, ParseError> {
+    let name_node = form.value("a name")?;
+    let name = name_node.as_string()?;
+    if name.is_empty() {
+        return Err(name_node.error("the name of a unit must not be empty"));
+    }
+    let nodes = form.finish()?.iter();
+    let shapes = nodes.map(|node| shape(node, Form::new(node)?, pins));
+    let shapes = shapes.collect::<Result<_, _>>()?;
+    Ok(SymbolUnit { name, shapes })
+}
+
+/// Reads one thing of a drawing. `pins` are the numbers that are used already.
+fn shape(node: &Node, mut item: Form, pins: &mut HashSet<String>) -> Result<Shape, ParseError> {
+    let shape = match item.name() {
+        "box" => Shape::Box {
+            from: item.point(":from")?,
+            to: item.point(":to")?,
+        },
+        "stroke" => Shape::Stroke {
+            from: item.point(":from")?,
+            to: item.point(":to")?,
+        },
+        "arc" => Shape::Arc {
+            from: item.point(":from")?,
+            over: item.point(":over")?,
+            to: item.point(":to")?,
+        },
+        "circle" => Shape::Circle {
+            at: item.point(":at")?,
+            radius: positive(&mut item, ":radius")?,
+            filled: filled(&mut item)?,
+        },
+        "polygon" => Shape::Polygon {
+            contour: contour(&mut item)?,
+            filled: filled(&mut item)?,
+        },
+        "text" => {
+            let says = item.value("a text")?.as_string()?;
+            Shape::Text(text(&mut item, says)?)
+        }
+        "pin" => {
+            let pin = pin(&mut item)?;
+            if !pins.insert(pin.number.clone()) {
+                return Err(node.error(format!("pin {} is given twice", pin.number)));
+            }
+            Shape::Pin(pin)
+        }
+        other => return Err(node.error(format!("unknown entry `{other}`"))),
+    };
+    item.end()?;
+    Ok(shape)
 }
 
 fn link(item: &mut Form) -> Result<Link, ParseError> {
@@ -351,6 +389,11 @@ fn definition_node<'a>(word: &'a str, info: &'a SymbolInfo, entries: &'a [Entry]
         items.push(Node::list("field", parts));
     }
     items.extend(info.shapes.iter().map(shape_node));
+    items.extend(info.units.iter().map(|unit| {
+        let name = Node::string(&unit.name);
+        let shapes = unit.shapes.iter().map(shape_node);
+        Node::list("unit", [name].into_iter().chain(shapes))
+    }));
     items.extend(entries.iter().map(entry_node));
     Node::list(word, items)
 }
