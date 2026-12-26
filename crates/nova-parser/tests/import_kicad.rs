@@ -1862,6 +1862,10 @@ fn a_small_file_cannot_fill_the_memory() {
     fails(&format!("{start} {circles}))) {uses})"));
     let about = format!("(property \"Description\" \"{}\")", "a".repeat(200_000));
     fails(&format!("{start}) {about})) {uses})"));
+    // Units without anything in them take room too, for each use.
+    let units = (2..3000).map(|unit| format!("(symbol \"A_{unit}_1\")"));
+    let units: String = units.collect();
+    fails(&format!("{start}) {units})) {uses})"));
 
     let long = "a".repeat(100_000);
     let bus = |name: &str| format!("(label \"{name}\" (at 0 0 0))");

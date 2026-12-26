@@ -277,6 +277,7 @@ pub(super) fn drawing(
     room: &mut Room,
 ) -> Result<Drawing, ParseError> {
     let mut units: Vec<(u32, UnitDrawing)> = Vec::new();
+    let mut places: HashMap<u32, usize> = HashMap::new();
     for (node, rest) in children(items, "symbol") {
         let name = rest.first().and_then(word).unwrap_or_default();
         let numbers = (name.strip_prefix(base))
@@ -286,13 +287,13 @@ pub(super) fn drawing(
         let Some((unit, own_style)) = numbers else {
             return Err(node.error(format!("cannot tell which part of {base:?} {name:?} is")));
         };
-        let index = match units.iter().position(|(known, _)| *known == unit) {
-            Some(index) => index,
-            None => {
-                units.push((unit, UnitDrawing::default()));
-                units.len() - 1
-            }
-        };
+        let index = *places.entry(unit).or_insert(units.len());
+        if index == units.len() {
+            // Each use of the symbol has all of its units, even empty ones.
+            room.take(1, size_of::<(u32, UnitDrawing)>())
+                .map_err(|why| node.error(why))?;
+            units.push((unit, UnitDrawing::default()));
+        }
         // A unit is there even if it has nothing in this style.
         if own_style != 0 && own_style != style {
             continue;

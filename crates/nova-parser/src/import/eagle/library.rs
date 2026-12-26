@@ -178,7 +178,9 @@ impl<'a> Libraries<'a> {
         for gate in members(set, "gates", "gate") {
             let (name, symbol) = (text(gate, "name")?, text(gate, "symbol")?);
             let symbol = (library.symbols.get(symbol)).ok_or_else(|| missing("symbol", symbol))?;
-            (room.take_texts([name])).map_err(|why| Wrong::new(part, why))?;
+            (room.take(1, size_of::<Gate>()))
+                .and_then(|()| room.take_texts([name]))
+                .map_err(|why| Wrong::new(part, why))?;
             let mut own = Gate {
                 name,
                 unit: unused(&mut units, clean(name).trim()),
