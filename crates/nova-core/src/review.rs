@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::check::{check_board, check_schematic, keep_one_each};
 use crate::erc::erc_of;
-use crate::whole::{Whole, whole};
+use crate::whole::{Whole, short, whole};
 use crate::{Board, Exception, Finding, Id, Level, Levels, Project};
 
 /// Something that a check found.
@@ -67,41 +67,53 @@ impl<T: Found> Review<T> {
         levels: &Levels,
         name_of: impl Fn(Id) -> Option<&'a str>,
     ) -> Self {
-        // The exceptions that nothing was found for yet, by their rules.
-        let mut left: HashMap<&str, Vec<(Id, &Exception)>> = HashMap::new();
+        let (mut review, left) = Review::sorted(found, exceptions, levels, &name_of);
+        let is_off = |rule: &str| matches!(levels.get(rule), Some(None));
+        let unused = left.into_iter();
+        let unused = unused.filter(|(_, exception)| !is_off(&exception.rule));
+        let unused = unused.map(|(id, exception)| (id, exception.text(&name_of)));
+        review.unused = unused.collect();
+        review.unused.sort_unstable();
+        review
+    }
+
+    /// The same, but with the exceptions that nothing was found for apart, in
+    /// no order.
+    fn sorted<'a, 'e>(
+        found: Vec<T>,
+        exceptions: &'e BTreeMap<Id, Exception>,
+        levels: &Levels,
+        name_of: impl Fn(Id) -> Option<&'a str>,
+    ) -> (Self, Vec<(Id, &'e Exception)>) {
+        // The exceptions that nothing was found for yet, by what they are
+        // about, so that not each one is looked at for each finding.
+        let mut left: HashMap<&BTreeSet<Id>, Vec<(Id, &Exception)>> = HashMap::new();
         for (id, exception) in exceptions {
-            left.entry(&exception.rule)
-                .or_default()
-                .push((*id, exception));
+            let alike = left.entry(&exception.about).or_default();
+            alike.push((*id, exception));
         }
+        let mut take_exception = |found: &T| {
+            let about = found.about();
+            let left = left.get_mut(&about).filter(|left| !left.is_empty())?;
+            let says = without_names(found.message(), &about, &name_of);
+            let is_for = |it: &Exception| it.rule == found.rule() && it.says == says;
+            let at = left.iter().position(|(_, it)| is_for(it))?;
+            Some(left.remove(at).0)
+        };
         let mut review = Review {
             open: Vec::new(),
             accepted: Vec::new(),
             unused: Vec::new(),
         };
         for found in found {
-            let level = level_in(levels, &found);
-            let exception = left.get_mut(found.rule()).and_then(|left| {
-                let about = found.about();
-                let says = without_names(found.message(), &about, &name_of);
-                let is_for = |it: &Exception| it.about == about && it.says == says;
-                let at = left.iter().position(|(_, it)| is_for(it))?;
-                Some(left.remove(at).0)
-            });
-            match (level, exception) {
+            match (level_in(levels, &found), take_exception(&found)) {
                 (None, _) => {}
                 (Some(_), Some(exception)) => review.accepted.push((exception, found)),
                 (Some(level), None) => review.open.push((level, found)),
             }
         }
         review.open.sort_by_key(|(level, _)| *level);
-        let is_off = |rule: &str| matches!(levels.get(rule), Some(None));
-        let unused = left.into_values().flatten();
-        let unused = unused.filter(|(_, exception)| !is_off(&exception.rule));
-        let unused = unused.map(|(id, exception)| (id, exception.text(&name_of)));
-        review.unused = unused.collect();
-        review.unused.sort_unstable();
-        review
+        (review, left.into_values().flatten().collect())
     }
 
     /// The findings that are errors and not fine as they are.
@@ -137,11 +149,30 @@ impl Exception {
 
     /// What the finding says, with what the objects are called now.
     pub fn text<'a>(&self, name_of: impl Fn(Id) -> Option<&'a str>) -> String {
-        let mut text = self.says.clone();
-        for (number, id) in (1..).zip(&self.about) {
-            text = text.replace(&format!("{{{number}}}"), name_of(*id).unwrap_or("?"));
+        let about: Vec<Id> = self.about.iter().copied().collect();
+        let mut text = String::with_capacity(self.says.len());
+        let mut rest = &*self.says;
+        // What is put in is not looked at again, as a name can have such
+        // numbers too.
+        while let Some((before, after)) = rest.split_once('{') {
+            text += before;
+            let digits = after.trim_start_matches(|letter: char| letter.is_ascii_digit());
+            let number = after[..after.len() - digits.len()].parse::<usize>();
+            let id = number
+                .ok()
+                .and_then(|number| about.get(number.checked_sub(1)?));
+            match (id, digits.strip_prefix('}')) {
+                (Some(id), Some(after)) => {
+                    text += name_of(*id).map_or("?", short);
+                    rest = after;
+                }
+                _ => {
+                    text.push('{');
+                    rest = after;
+                }
+            }
         }
-        text
+        text + rest
     }
 }
 
@@ -213,13 +244,9 @@ pub fn names_on<'a>(board: &'a Board) -> impl Fn(Id) -> Option<&'a str> {
 pub fn review_erc(project: &Project) -> Review<Finding> {
     let whole = whole(&project.schematic);
     let found = erc_of(&whole, &project.libraries);
-    review_schematic(project, &whole, found)
-}
-
-fn review_schematic(project: &Project, whole: &Whole, found: Vec<Finding>) -> Review<Finding> {
     let schematic = &project.schematic;
     let (exceptions, levels) = (&schematic.exceptions, &schematic.levels);
-    Review::new(found, exceptions, levels, names_in(whole))
+    Review::new(found, exceptions, levels, names_in(&whole))
 }
 
 /// Says that something [`review_erc`] found is fine as it is, and why.
@@ -231,19 +258,19 @@ pub fn erc_exception(project: &Project, finding: &Finding, note: impl Into<Strin
 /// and sorts them by what the schematic and the board say about them. As other
 /// checks find more, no exceptions are said to be unused.
 pub fn review_design(project: &Project) -> Review<Finding> {
-    let whole = whole(&project.schematic);
+    let (schematic, board) = (&project.schematic, &project.board);
+    let whole = whole(schematic);
     let mut found = Vec::new();
     check_schematic(&whole, &project.libraries, &mut found);
     keep_one_each(&whole, &mut found);
-    let mut review = review_schematic(project, &whole, found);
+    let (exceptions, levels) = (&schematic.exceptions, &schematic.levels);
+    let (mut review, _) = Review::sorted(found, exceptions, levels, names_in(&whole));
 
-    let board = &project.board;
     let (exceptions, levels) = (&board.exceptions, &board.rules.levels);
     let found = check_board(project);
-    let on_board = Review::new(found, exceptions, levels, names_on(board));
+    let (on_board, _) = Review::sorted(found, exceptions, levels, names_on(board));
     review.open.extend(on_board.open);
     review.open.sort_by_key(|(level, _)| *level);
     review.accepted.extend(on_board.accepted);
-    review.unused.clear();
     review
 }

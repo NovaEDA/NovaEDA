@@ -136,6 +136,18 @@ fn names_are_whole_words_in_a_message() {
 }
 
 #[test]
+fn a_name_with_a_number_in_braces_stays_as_it_is() {
+    let names = |id: Id| (id.as_u128() == 1).then_some("{2}{x}{");
+    let exception = Exception {
+        about: [id(1), id(2)].into(),
+        says: "{1} and {2}, {3}, {0}, {1, {{1}} {".into(),
+        ..Exception::default()
+    };
+    let text = "{2}{x}{ and ?, {3}, {0}, {1, {{2}{x}{} {";
+    assert_eq!(exception.text(names), text);
+}
+
+#[test]
 fn it_can_be_said_how_bad_something_is() {
     let mut project = project();
     accept(&mut project, 3, 100);
