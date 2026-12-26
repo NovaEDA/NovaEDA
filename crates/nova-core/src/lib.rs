@@ -10,7 +10,7 @@
 //! | `edit` | Commands that change a design, with undo and redo, and a pen |
 //!
 //! [`units`], [`reference`](mod@reference) and [`parallel`] are helpers that all
-//! of them use.
+//! of them use. [`paper`] puts pages for printing together.
 //!
 //! [`whole()`] uses each sheet as often as blocks show it, and [`nets()`] says
 //! what the schematic connects. [`check_design`] finds mistakes in a design,
@@ -36,6 +36,7 @@ mod measure;
 mod model;
 mod nets;
 mod pairs;
+pub mod paper;
 pub mod parallel;
 pub mod reference;
 mod review;
