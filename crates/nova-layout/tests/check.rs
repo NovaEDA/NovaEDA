@@ -3,11 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nova_core::{
-    Barred, Caption, Contour, Drawing, FIRST_SHEET, Footprint, Hole, Id, Ink, InkShape, Joint,
-    Keepout, Land, LandKind, LandShape, Layer, NetClass, Part, PlacedSymbol, Plane, Point, Project,
-    Side, Size, Sizes, Text, Track, Via, Zone, distance,
+    Barred, Caption, Contour, Drawing, FIRST_SHEET, Footprint, Found, Hole, Id, Ink, InkShape,
+    Joint, Keepout, Land, LandKind, LandShape, Layer, Level, NetClass, Part, PlacedSymbol, Plane,
+    Point, Project, Side, Size, Sizes, Text, Track, Via, Zone, distance,
 };
-use nova_layout::{BoardItem, Fault, Level, Rule, drc};
+use nova_layout::{BoardEditor, BoardItem, Fault, Rule, drc, drc_exception, review_drc};
 
 const MM: i64 = 1_000_000;
 
@@ -908,6 +908,93 @@ impl Dice {
 
 /// A line with round ends: its ends and how wide it is.
 type Stroke = (Point, Point, i64);
+
+/// What has to be looked at, with how bad it is.
+fn open(project: &Project) -> Vec<(Level, Rule)> {
+    let open = review_drc(project).open;
+    open.iter()
+        .map(|(level, fault)| (*level, fault.rule))
+        .collect()
+}
+
+#[test]
+fn what_the_board_says_is_fine_is_not_open() {
+    let mut project = design();
+    let tracks = &mut project.board.tracks;
+    tracks.insert(id(10), track(at(800, 1000), at(800, 1500), "A"));
+    assert_eq!(open(&project), [(Level::Warning, Rule::LooseEnd)]);
+    let fault = &found(&project, Rule::LooseEnd)[0];
+    let exception = drc_exception(&project.board, fault, "An antenna");
+    project.board.exceptions.insert(id(100), exception);
+    let review = review_drc(&project);
+    assert_eq!((review.open, review.unused), (vec![], vec![]));
+    assert_eq!(review.accepted, [(id(100), fault.clone())]);
+
+    // Another one just like it is not.
+    let tracks = &mut project.board.tracks;
+    tracks.insert(id(11), track(at(1200, 1000), at(1200, 1500), "B"));
+    assert_eq!(open(&project), [(Level::Warning, Rule::LooseEnd)]);
+    // Without the track the exception is for nothing.
+    project.board.tracks.clear();
+    let unused = review_drc(&project).unused;
+    assert_eq!(unused.len(), 1);
+    assert!(
+        unused[0].1.starts_with("Goes nowhere: an end of"),
+        "{unused:?}"
+    );
+}
+
+#[test]
+fn what_gets_worse_has_to_be_looked_at_again() {
+    let mut project = design();
+    // The pads of R1 are 1 mm large, and their edge is at 7.5.
+    let beside = |x| track(at(x, 900), at(x, 1100), "D");
+    project.board.tracks.insert(id(10), beside(725));
+    let fault = &found(&project, Rule::Clearance)[0];
+    let exception = drc_exception(&project.board, fault, "");
+    assert!(exception.says.contains("{1}.1"), "{}", exception.says);
+    project.board.exceptions.insert(id(100), exception);
+    let is_open = |project: &Project| {
+        open(project)
+            .iter()
+            .any(|(_, rule)| *rule == Rule::Clearance)
+    };
+    assert!(!is_open(&project));
+    // The part can be called otherwise, but the gap has to stay.
+    let parts = project.board.parts.values_mut();
+    parts.for_each(|part| part.reference += "0");
+    assert!(!is_open(&project));
+    project.board.tracks.insert(id(10), beside(730));
+    assert!(is_open(&project));
+}
+
+#[test]
+fn a_board_says_how_bad_something_is() {
+    let mut project = design();
+    let tracks = &mut project.board.tracks;
+    tracks.insert(id(10), track(at(800, 1000), at(800, 1500), "A"));
+    let mut set = |level| {
+        let levels = &mut project.board.rules.levels;
+        levels.insert(Rule::LooseEnd.name().into(), level);
+        open(&project)
+    };
+    assert_eq!(set(Some(Level::Error)), [(Level::Error, Rule::LooseEnd)]);
+    assert_eq!(set(None), []);
+    // The check itself still finds it.
+    assert_eq!(drc(&project).len(), 1);
+}
+
+#[test]
+fn a_board_is_not_drawn_again_for_an_exception() {
+    let mut project = design();
+    let mut editor = BoardEditor::new(&project, 0);
+    let place = |editor: &BoardEditor| std::ptr::from_ref(&editor.scene().marks()[0]);
+    let before = place(&editor);
+    project.board.exceptions.insert(id(100), Default::default());
+    project.board.rules.levels.insert("print".into(), None);
+    editor.follow(&project, 1);
+    assert_eq!((place(&editor), editor.revision()), (before, 1));
+}
 
 /// How far two of them are apart, by another way than the program goes.
 fn apart(a: Stroke, b: Stroke) -> f64 {

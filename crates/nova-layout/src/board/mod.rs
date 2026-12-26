@@ -173,6 +173,10 @@ impl BoardEditor {
             return;
         }
         self.revision = revision;
+        // What is said about the checks is not drawn.
+        let (seen, board) = (&mut self.seen.board, &project.board);
+        seen.exceptions.clone_from(&board.exceptions);
+        seen.rules.levels.clone_from(&board.rules.levels);
         if self.seen.is_of(project) {
             return;
         }

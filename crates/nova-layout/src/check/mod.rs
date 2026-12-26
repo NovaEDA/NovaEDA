@@ -13,11 +13,12 @@ mod parts;
 mod print;
 mod sizes;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use nova_core::units::format_mm;
 use nova_core::{
-    Board, FindingKind, Footprint, Id, Layer, Limits, Point, Project, Quantity, parallel,
+    Board, Exception, FindingKind, Footprint, Found, Id, Layer, Level, Limits, Point, Project,
+    Quantity, Review, names_on, parallel,
 };
 
 use crate::copper::{Case, Copper, Demand, Metal, Owner};
@@ -94,15 +95,6 @@ pub enum Rule {
     Schematic,
 }
 
-/// How bad something is that a check finds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Level {
-    /// The board cannot be made, or does not work.
-    Error,
-    /// It may be meant like that.
-    Warning,
-}
-
 impl Rule {
     /// Every rule but those of the design, from the worst to the least.
     pub fn all() -> impl Iterator<Item = Rule> {
@@ -141,7 +133,7 @@ impl Rule {
         .into_iter()
     }
 
-    /// How bad it is to be against it.
+    /// How bad it is to be against it, if the design says nothing about it.
     pub fn level(self) -> Level {
         match self {
             Rule::Outline
@@ -162,8 +154,8 @@ impl Rule {
             | Rule::Spread
             | Rule::Keepout
             | Rule::Courtyard
-            | Rule::Open
-            | Rule::Design(_) => Level::Error,
+            | Rule::Open => Level::Error,
+            Rule::Design(kind) => kind.level(),
             Rule::PinBelow
             | Rule::LooseEnd
             | Rule::LooseVia
@@ -266,16 +258,39 @@ impl Fault {
         self.layer = layer;
         self
     }
+}
 
-    /// How bad it is.
-    pub fn level(&self) -> Level {
+impl Found for Fault {
+    fn rule(&self) -> &'static str {
+        self.rule.name()
+    }
+
+    fn level(&self) -> Level {
         self.rule.level()
+    }
+
+    fn about(&self) -> BTreeSet<Id> {
+        match self.rule {
+            // About whole nets, which get other tracks all the time.
+            Rule::Uncoupled | Rule::Length | Rule::Skew | Rule::Spread => BTreeSet::new(),
+            _ => (self.items.iter())
+                .filter_map(|item| match item {
+                    BoardItem::Outline => None,
+                    BoardItem::Caption(id) | BoardItem::Object(id) => Some(*id),
+                })
+                .collect(),
+        }
+    }
+
+    fn message(&self) -> &str {
+        &self.message
     }
 }
 
 /// Finds everything on the board of a design that is against a rule. Errors
 /// come before warnings, and what is against the same rule is together. The
-/// order is the same every time.
+/// order is the same every time. What the design says about its checks is not
+/// looked at, see [`review_drc`].
 ///
 /// # Examples
 ///
@@ -290,6 +305,24 @@ impl Fault {
 /// ```
 pub fn drc(project: &Project) -> Vec<Fault> {
     Scene::new(project, &mut Filler::default()).check(project)
+}
+
+/// The same, sorted by what the board says about it: what has to be looked at,
+/// and what is fine as it is.
+pub fn review_drc(project: &Project) -> Review<Fault> {
+    review_faults(project, drc(project))
+}
+
+/// Sorts what [`drc`] found as [`review_drc`] does.
+pub fn review_faults(project: &Project, faults: Vec<Fault>) -> Review<Fault> {
+    let board = &project.board;
+    let (exceptions, levels) = (&board.exceptions, &board.rules.levels);
+    Review::new(faults, exceptions, levels, names_on(board))
+}
+
+/// Says that something [`drc`] found is fine as it is, and why.
+pub fn drc_exception(board: &Board, fault: &Fault, note: impl Into<String>) -> Exception {
+    Exception::new(fault, note, names_on(board))
 }
 
 impl Scene {
