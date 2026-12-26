@@ -3,13 +3,13 @@
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Alike, Arrangement, Caption, Command, Contour, Drawing, FIRST_SHEET, Footprint, History, Id,
-    Ink, InkShape, Keepout, Land, LandKind, LandShape, Layer, Object, Part, PlacedSymbol, Plane,
-    Point, Project, Side, Size, Text, Track, Via, Zone,
+    Alike, Arrangement, Array, Caption, Command, Contour, Drawing, FIRST_SHEET, Footprint, History,
+    Id, Ink, InkShape, Keepout, Land, LandKind, LandShape, Layer, Object, Part, PlacedSymbol,
+    Plane, Point, Project, Side, Size, Text, Track, Via, Zone,
 };
 use nova_layout::{
-    BoardEditor, BoardItem, BoardTool, Figure, Film, Place, Step, UpdateOptions, films_of,
-    object_of, update_board,
+    ArrayError, BoardEditor, BoardItem, BoardTool, Figure, Film, Place, Step, UpdateOptions,
+    films_of, object_of, update_board,
 };
 
 const MM: i64 = 1_000_000;
@@ -893,6 +893,164 @@ fn a_duplicate_is_beside_the_original() {
     }
     // What was copied before is not touched by it.
     assert_eq!(desk.editor.paste(&desk.project, mm(0, 0)), None);
+}
+
+fn grid(columns: usize, rows: usize, pitch: Point) -> Array {
+    Array::Grid {
+        columns,
+        rows,
+        pitch,
+    }
+}
+
+#[test]
+fn copper_is_repeated_in_columns_and_rows() {
+    let mut desk = Desk::new(project());
+    let before = desk.project.clone();
+    let array = grid(3, 2, mm(2, 3));
+    assert_eq!(desk.editor.repeat(&desk.project, &array), Ok(None));
+    desk.editor.select([item(VIA), BoardItem::Outline]);
+    let name = desk.take(|editor, project| editor.repeat(project, &array).unwrap());
+    assert_eq!(name, "Repeat via SDA");
+    let vias = desk.project.board.vias.values();
+    let mut places: Vec<Point> = vias.map(|via| via.at).collect();
+    places.sort_by_key(|at| (at.y, at.x));
+    let at = before.board.vias[&id(VIA)].at;
+    let expected = [(0, 0), (2, 0), (4, 0), (0, 3), (2, 3), (4, 3)].map(|(x, y)| Point {
+        x: at.x + x * MM,
+        y: at.y + y * MM,
+    });
+    assert_eq!(places, expected);
+    assert!((desk.project.board.vias.values()).all(|via| via.net.as_deref() == Some("SDA")));
+    // The first one is one of them.
+    assert_eq!(desk.editor.selection().len(), 7);
+    desk.history.undo(&mut desk.project).unwrap();
+    assert_eq!(desk.project, before);
+
+    let many = desk.editor.repeat(&desk.project, &grid(200, 200, mm(1, 1)));
+    assert_eq!(many, Err(ArrayError::TooMany));
+}
+
+#[test]
+fn parts_are_repeated_around_a_point() {
+    let mut desk = Desk::new(project());
+    desk.editor.select([item(PART)]);
+    let array = |turns| Array::Circle {
+        center: mm(20, 10),
+        count: 4,
+        step: None,
+        turns,
+    };
+    let name = desk.take(|editor, project| editor.repeat(project, &array(true)).unwrap());
+    assert_eq!(name, "Repeat R1");
+    let places = |desk: &Desk| {
+        let parts = desk.project.board.parts.values();
+        let places = parts.map(|part| (part.reference.clone(), part.at, part.turn));
+        let mut places: Vec<_> = places.collect();
+        places.sort_by(|a, b| a.0.cmp(&b.0));
+        places
+    };
+    let first = desk.part().turn;
+    let expected = [
+        ("R1".to_string(), mm(20, 20), first),
+        ("R2".to_string(), mm(30, 10), first + 90_000),
+        ("R3".to_string(), mm(20, 0), first + 180_000),
+        ("R4".to_string(), mm(10, 10), first + 270_000),
+    ];
+    assert_eq!(places(&desk), expected);
+
+    desk.history.undo(&mut desk.project).unwrap();
+    desk.editor = BoardEditor::new(&desk.project, 0);
+    desk.editor.select([item(PART)]);
+    desk.take(|editor, project| editor.repeat(project, &array(false)).unwrap());
+    let expected = expected.map(|(name, at, _)| (name, at, first));
+    assert_eq!(places(&desk), expected);
+}
+
+/// Some more parts `R2`, `R10` and `R9`, of which the last is locked.
+fn with_more_parts() -> Desk {
+    let mut project = project();
+    let first = project.board.parts[&id(PART)].clone();
+    for (number, reference, at) in [
+        (60, "R2", mm(3, 30)),
+        (61, "R10", mm(9, 31)),
+        (62, "R9", mm(30, 30)),
+    ] {
+        let part = Part {
+            reference: reference.into(),
+            at,
+            locked: reference == "R9",
+            ..first.clone()
+        };
+        project.board.parts.insert(id(number), part);
+    }
+    Desk::new(project)
+}
+
+#[test]
+fn parts_are_put_in_the_order_of_their_references() {
+    let mut desk = with_more_parts();
+    let place = |desk: &Desk, number| {
+        let part = &desk.project.board.parts[&id(number)];
+        (part.at, part.turn)
+    };
+    let turn = desk.part().turn;
+    desk.editor.select([PART, 60, 61, 62, VIA].map(item));
+    let few = desk.editor.lay_out(&desk.project, &grid(3, 1, mm(1, 1)));
+    let error = few.unwrap_err();
+    assert_eq!(error.to_string(), "there is room for only 3 of the 4 parts");
+    let array = grid(2, 2, mm(8, 5));
+    let name = desk.take(|editor, project| editor.lay_out(project, &array).unwrap());
+    assert_eq!(name, "Arrange 4 items");
+    assert_eq!(place(&desk, PART), (mm(20, 20), turn));
+    assert_eq!(place(&desk, 60), (mm(28, 20), turn));
+    // The locked one keeps its place, and `R10` comes after it.
+    assert_eq!(place(&desk, 62), (mm(30, 30), turn));
+    assert_eq!(place(&desk, 61), (mm(28, 25), turn));
+    assert_eq!(desk.project.board.parts.len(), 4);
+
+    // Around a point they turn as the first one does, however they were.
+    let parts = &mut desk.project.board.parts;
+    parts.get_mut(&id(60)).unwrap().turn = 45_000;
+    parts.get_mut(&id(61)).unwrap().turn = 300_000;
+    desk.editor = BoardEditor::new(&desk.project, 0);
+    desk.editor.select([PART, 60, 61].map(item));
+    let circle = Array::Circle {
+        center: mm(20, 10),
+        count: 3,
+        step: Some(90_000),
+        turns: true,
+    };
+    desk.take(|editor, project| editor.lay_out(project, &circle).unwrap());
+    assert_eq!(place(&desk, 60), (mm(30, 10), turn + 90_000));
+    assert_eq!(place(&desk, 61), (mm(20, 0), turn + 180_000));
+}
+
+#[test]
+fn tracks_go_along_with_parts_that_are_put_in_order() {
+    let mut desk = with_more_parts();
+    let track = Track {
+        // From the left pad of `R2`.
+        from: mm(1, 30),
+        to: mm(1, 35),
+        width: MM / 4,
+        layer: Layer::Top,
+        net: Some("/amp/IN".into()),
+    };
+    desk.project.board.tracks.insert(id(70), track);
+    desk.editor = BoardEditor::new(&desk.project, 0);
+    desk.editor.select([PART, 60].map(item));
+    let turn = desk.part().turn;
+    assert_eq!((turn, desk.editor.is_trailing()), (0, true));
+    desk.take(|editor, project| editor.lay_out(project, &grid(2, 1, mm(8, 5))).unwrap());
+    let tracks = &desk.project.board.tracks;
+    let new: Vec<&Track> = tracks
+        .values()
+        .filter(|track| track.net.as_deref() == Some("/amp/IN"))
+        .collect();
+    let ends = new.iter().flat_map(|track| [track.from, track.to]);
+    assert!(ends.clone().any(|end| end == mm(26, 20)), "{new:?}");
+    assert!(ends.clone().any(|end| end == mm(1, 35)), "{new:?}");
 }
 
 #[test]

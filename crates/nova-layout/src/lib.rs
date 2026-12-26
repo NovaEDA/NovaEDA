@@ -18,9 +18,9 @@ mod step;
 mod update;
 
 pub use board::{
-    BoardEditor, BoardItem, BoardMark, BoardTool, Dragged, DrawnAs, Explained, LengthGoal, NetRow,
-    PairRoute, Preview, Route, RouteMode, Scene, Standing, Step, Trails, Tuning, Twin, copy_layout,
-    films_of, object_of, twins,
+    ArrayError, BoardEditor, BoardItem, BoardMark, BoardTool, Dragged, DrawnAs, Explained,
+    LengthGoal, NetRow, PairRoute, Preview, Route, RouteMode, Scene, Standing, Step, Trails,
+    Tuning, Twin, copy_layout, films_of, object_of, twins,
 };
 pub use check::{Fault, Rule, drc, drc_exception, review_drc, review_faults};
 pub use copper::{

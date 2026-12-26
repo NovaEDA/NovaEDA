@@ -1,8 +1,8 @@
 //! Drawing footprints.
 
 use nova_core::{
-    Align, Arrangement, Contour, Footprint, Hole, Ink, InkShape, Land, LandKind, LandShape,
-    PenKind, Point, Size, Text,
+    Align, Arrangement, Array, Contour, Footprint, Hole, Ink, InkShape, Land, LandKind, LandShape,
+    PenKind, Point, Size, Text, distance,
 };
 use nova_layout::{FootprintEditor, FootprintError, FootprintTool, Piece, PieceId};
 use nova_parser::parser::fp_parser::{parse_fp_str, serialize_fp};
@@ -227,7 +227,12 @@ fn rows_of_pads_are_made_of_one() {
     editor.set_tool(editor.land_tool(LandKind::Smd));
     editor.click(mm(0, 0), 0, false);
     editor.select([PieceId::Land(0)]);
-    editor.repeat(3, 2, mm(2, 5)).unwrap();
+    let grid = |columns, rows, pitch| Array::Grid {
+        columns,
+        rows,
+        pitch,
+    };
+    editor.repeat(&grid(3, 2, mm(2, 5))).unwrap();
     let lands: Vec<(&str, Point)> = (editor.footprint().lands.iter())
         .map(|land| (&*land.number, land.at))
         .collect();
@@ -242,7 +247,7 @@ fn rows_of_pads_are_made_of_one() {
     assert_eq!(lands, expected);
     assert_eq!(names(&editor)[0], "Repeat pad 1");
     assert_eq!(editor.selection().len(), 6);
-    let error = editor.repeat(1000, 1000, mm(1, 1)).unwrap_err();
+    let error = editor.repeat(&grid(1000, 1000, mm(1, 1))).unwrap_err();
     assert_eq!(error, FootprintError::TooMany);
 
     editor.select([PieceId::Land(5)]);
@@ -250,6 +255,32 @@ fn rows_of_pads_are_made_of_one() {
     assert_eq!(editor.footprint().lands[6].number, "7");
     let selected: Vec<_> = editor.selection().iter().copied().collect();
     assert_eq!(selected, [PieceId::Land(6)]);
+}
+
+#[test]
+fn pads_are_made_around_a_point() {
+    let mut editor = editor();
+    editor.set_tool(editor.land_tool(LandKind::Smd));
+    editor.click(mm(5, 0), 0, false);
+    editor.select([PieceId::Land(0)]);
+    let circle = Array::Circle {
+        center: mm(0, 0),
+        count: 8,
+        step: None,
+        turns: true,
+    };
+    editor.repeat(&circle).unwrap();
+    let lands = &editor.footprint().lands;
+    let turns: Vec<u32> = lands.iter().map(|land| land.turn).collect();
+    let expected: Vec<u32> = (0..8).map(|number| number * 45_000).collect();
+    assert_eq!(turns, expected);
+    assert_eq!((lands[2].at, &*lands[2].number), (mm(0, -5), "3"));
+    assert_eq!(lands[4].at, mm(-5, 0));
+    // Each is as far from the point as the first one.
+    let away = |land: &Land| distance(land.at, mm(0, 0));
+    assert!(lands.iter().all(|land| (away(land) - 5e6).abs() < 1.0));
+    editor.undo();
+    assert_eq!(editor.footprint().lands.len(), 1);
 }
 
 #[test]

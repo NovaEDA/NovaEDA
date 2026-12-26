@@ -38,6 +38,9 @@ pub(super) enum Change {
     Turn(Point, u32),
     /// To the other side of the board, mirrored left to right at a point.
     Flip(Point),
+    /// The point `from` goes to `to`, and everything turns about it,
+    /// counter-clockwise in millidegrees.
+    Put { from: Point, to: Point, turn: u32 },
 }
 
 impl Change {
@@ -59,6 +62,14 @@ impl Change {
                 let (x, y) = from(pivot);
                 beside(pivot, 0, x.saturating_neg(), y)
             }
+            Change::Put {
+                from: pivot,
+                to,
+                turn,
+            } => {
+                let (x, y) = from(pivot);
+                beside(to, turn, x, y)
+            }
         }
     }
 
@@ -66,7 +77,9 @@ impl Change {
     fn turn(self, turn: u32) -> u32 {
         match self {
             Change::Move(_) => turn,
-            Change::Turn(_, angle) => (turn % FULL_TURN + angle % FULL_TURN) % FULL_TURN,
+            Change::Turn(_, angle) | Change::Put { turn: angle, .. } => {
+                (turn % FULL_TURN + angle % FULL_TURN) % FULL_TURN
+            }
             Change::Flip(_) => (FULL_TURN - turn % FULL_TURN) % FULL_TURN,
         }
     }
@@ -185,7 +198,7 @@ fn changed_caption(caption: Caption, place: &Place, change: Change) -> Caption {
             ..caption
         },
         // About itself, as it belongs to its part.
-        Change::Turn(_, angle) => {
+        Change::Turn(_, angle) | Change::Put { turn: angle, .. } => {
             let turn = match place.side {
                 Side::Top => angle % FULL_TURN,
                 Side::Bottom => FULL_TURN - angle % FULL_TURN,
@@ -251,7 +264,9 @@ fn changed_drawing(board: &Board, mut drawing: Drawing, change: Change) -> Drawi
     if let InkShape::Text(text) = &mut drawing.ink.shape {
         match change {
             Change::Move(_) => {}
-            Change::Turn(_, angle) => *text = text.turned(angle, false),
+            Change::Turn(_, angle) | Change::Put { turn: angle, .. } => {
+                *text = text.turned(angle, false);
+            }
             Change::Flip(_) => *text = text.turned(0, true),
         }
     }
@@ -268,6 +283,10 @@ fn changed_dimension(dimension: &Dimension, change: Change) -> Dimension {
         Change::Move(by) => dimension.moved(by),
         Change::Turn(pivot, angle) => dimension.turned(pivot, angle),
         Change::Flip(pivot) => dimension.mirrored(pivot.x),
+        Change::Put { from, to, turn } => dimension.turned(from, turn).moved(Point {
+            x: to.x.saturating_sub(from.x),
+            y: to.y.saturating_sub(from.y),
+        }),
     };
     if let Plane::Ink(side) = changed.plane {
         changed.plane = Plane::Ink(change.side(side));

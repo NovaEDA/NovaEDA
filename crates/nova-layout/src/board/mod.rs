@@ -1,5 +1,6 @@
 //! The board of a design being laid out.
 
+mod array;
 mod clipboard;
 mod drag;
 mod explain;
@@ -33,6 +34,7 @@ use crate::{Filler, Film};
 
 use item::Change;
 
+pub use array::ArrayError;
 pub use drag::Dragged;
 pub use explain::Explained;
 pub use goals::{LengthGoal, NetRow, Standing};

@@ -14,8 +14,8 @@ const APART: i64 = 1_000_000;
 /// What was copied, and the area that it took.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Clipboard {
-    objects: Vec<Object>,
-    area: Area,
+    pub(super) objects: Vec<Object>,
+    pub(super) area: Area,
 }
 
 impl BoardEditor {
@@ -69,7 +69,7 @@ impl BoardEditor {
     }
 
     /// Some items as they would be copied.
-    fn taken(&self, items: impl Iterator<Item = BoardItem>) -> Clipboard {
+    pub(super) fn taken(&self, items: impl Iterator<Item = BoardItem>) -> Clipboard {
         let taken = items.filter_map(|item| {
             let object = object_of(&self.seen.board, item.id()?)?;
             Some((object, self.scene.area_of(item)))
@@ -102,31 +102,40 @@ impl BoardEditor {
         if objects.is_empty() {
             return None;
         }
-        let mut parts = Parts::of(project);
-        let copies = objects.into_iter().map(|object| {
-            let mut object = changed_object(&project.board, object, Change::Move(by));
-            if let Object::Part(part) = &mut object {
-                parts.add(part);
-            }
-            object
-        });
-        let copies: Vec<Object> = copies.collect();
+        let moved = |object| changed_object(&project.board, object, Change::Move(by));
+        let copies = numbered(project, objects.into_iter().map(moved));
         let name = named(verb, &copies);
-        let ids: Vec<Id> = copies.iter().map(|_| Id::new_v4()).collect();
+        let (ids, commands) = added(copies);
         // They are likely to be moved next.
         self.tool = BoardTool::Select;
-        self.fresh = ids.iter().copied().map(BoardItem::Object).collect();
-        let commands = ids.into_iter().zip(copies);
-        let commands = commands.map(|(id, object)| Command::Add(id, object));
-        Some(Step {
-            name,
-            commands: commands.collect(),
-        })
+        self.fresh = ids;
+        Some(Step { name, commands })
     }
 }
 
+/// Copies whose parts can be put beside those that are there.
+pub(super) fn numbered(project: &Project, copies: impl Iterator<Item = Object>) -> Vec<Object> {
+    let mut parts = Parts::of(project);
+    let copies = copies.map(|mut object| {
+        if let Object::Part(part) = &mut object {
+            parts.add(part);
+        }
+        object
+    });
+    copies.collect()
+}
+
+/// What adds these, and what they are then.
+pub(super) fn added(objects: Vec<Object>) -> (Vec<BoardItem>, Vec<Command>) {
+    let added = objects.into_iter().map(|object| {
+        let id = Id::new_v4();
+        (BoardItem::Object(id), Command::Add(id, object))
+    });
+    added.unzip()
+}
+
 /// Such as `Cut R1` or `Cut 3 items`.
-fn named(verb: &str, objects: &[Object]) -> String {
+pub(super) fn named(verb: &str, objects: &[Object]) -> String {
     match objects {
         [only] => format!("{verb} {}", object_name(only)),
         _ => format!("{verb} {} items", objects.len()),
