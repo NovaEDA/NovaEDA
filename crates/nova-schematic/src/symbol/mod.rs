@@ -368,7 +368,7 @@ impl SymbolEditor {
     }
 
     /// The pins that are in another unit than the one that is drawn.
-    fn pins_beside(&self) -> impl Iterator<Item = &Pin> {
+    pub fn pins_beside(&self) -> impl Iterator<Item = &Pin> {
         let drawn = self.drawn();
         let units = drawn.units.iter().enumerate();
         let units = units.filter(|(index, _)| Some(*index) != self.unit);

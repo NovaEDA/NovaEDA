@@ -313,9 +313,26 @@ impl Editor {
         self.show([id]);
     }
 
+    /// Selects all that shows these parts on the shown sheet, by the IDs that
+    /// their symbols have in the whole design. If nothing does, the sheet of
+    /// the first one is shown.
+    pub fn show_parts(&mut self, symbols: &BTreeSet<Id>) {
+        let shown = |editor: &Self| -> Vec<Id> {
+            let parts = editor.parts().map(|(id, _)| id);
+            let own = parts.filter(|id| symbols.contains(&editor.whole_symbol(*id)));
+            own.collect()
+        };
+        let mut found = shown(self);
+        if found.is_empty() {
+            self.show(symbols.iter().copied());
+            found = shown(self);
+        }
+        self.select(found);
+    }
+
     /// What shows a pin of a net, by its ID in the whole design. For a unit
     /// that is on no sheet it is the symbol.
-    pub(crate) fn shown_by(&self, whole: &Whole, pin: &NetPin) -> Id {
+    pub fn shown_by(&self, whole: &Whole, pin: &NetPin) -> Id {
         let schematic = &whole.schematic;
         let further = || {
             let symbol = schematic.symbols.get(&pin.symbol)?;
