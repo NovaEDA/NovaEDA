@@ -13,7 +13,7 @@ use nova_core::{Area, left_out_parts};
 use nova_layout::{Bulk, Look};
 use nova_vision::{Bounds, Camera, Renderer, Scene};
 
-use crate::app::{Action, NovaApp};
+use crate::app::{Action, NovaApp, Window};
 use crate::canvas::BOARD;
 use crate::document::Document;
 use crate::language::Texts;
@@ -193,7 +193,7 @@ impl NovaApp {
                 picture: None,
             });
         }
-        if self.scene.is_none()
+        if self.state(Window::Board).scene.is_none()
             && let Some(graphics) = &mut self.graphics
             && let Some(picture) = graphics.picture.take()
         {
@@ -202,16 +202,13 @@ impl NovaApp {
     }
 
     /// Does what was asked for to the board that is looked at. Returns `false`
-    /// if it is not, or if it is about something else.
+    /// if it is not, or if it is about something else. It is always looked at
+    /// in the window of the board.
     pub(crate) fn perform_on_scene(&mut self, action: &Action) -> bool {
-        let Some(page) = &mut self.scene else {
+        let Some(page) = &mut self.here.scene else {
             let is_asked = *action == Action::ToggleScene;
-            if is_asked && self.document.is_some() {
-                self.commit_fields();
-                self.cursor = None;
-                self.message.clear();
-                let document = self.document.as_ref();
-                self.scene = document.map(|document| ScenePage::new(document, &self.texts));
+            if is_asked {
+                self.show_scene();
             }
             return is_asked;
         };
@@ -224,15 +221,31 @@ impl NovaApp {
             Action::ZoomToFit => page.fit_pending = true,
             Action::LookFrom(angle) => page.look_from(*angle),
             Action::ShowParts(is_shown) => page.with_parts = *is_shown,
-            Action::ToggleScene | Action::ClosePage => self.scene = None,
+            Action::ToggleScene | Action::ClosePage => self.here.scene = None,
             // The rest is about the design, which is out of sight.
             _ => {}
         }
         true
     }
 
+    fn show_scene(&mut self) {
+        self.commit_fields();
+        self.open_window(Window::Board);
+        let Some(document) = &self.document else {
+            return;
+        };
+        if self.state(Window::Board).scene.is_some() {
+            return;
+        }
+        let scene = ScenePage::new(document, &self.texts);
+        let state = self.state_mut(Window::Board);
+        state.cursor = None;
+        state.message.clear();
+        state.scene = Some(scene);
+    }
+
     pub(crate) fn scene_panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let Some(page) = &self.scene else {
+        let Some(page) = &self.here.scene else {
             return;
         };
         let texts = &self.texts.scene;
@@ -270,7 +283,7 @@ impl NovaApp {
     }
 
     fn scene_canvas(&mut self, ui: &mut egui::Ui) {
-        let Some(page) = &mut self.scene else {
+        let Some(page) = &mut self.here.scene else {
             return;
         };
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());

@@ -227,7 +227,7 @@ impl NovaApp {
         self.commit_fields();
         if let Some(editor) = self.editor() {
             let asking = Fabricating::new(editor);
-            self.dialog = Some(Dialog::Fabrication(Box::new(asking)));
+            self.here.dialog = Some(Dialog::Fabrication(Box::new(asking)));
         }
     }
 
@@ -262,7 +262,7 @@ impl NovaApp {
                 dialog.set_file_name(name).save_file()
             }
         };
-        self.dialog = Some(Dialog::Fabrication(asking));
+        self.here.dialog = Some(Dialog::Fabrication(asking));
         if let Some(target) = target {
             self.export_fabrication(&target, answer != Fabricated::Folder);
         }
@@ -272,7 +272,7 @@ impl NovaApp {
     /// file. If the popup for that is open, those are written that are chosen
     /// in it, in the format that is, and it closes.
     pub fn export_fabrication(&mut self, target: &Path, is_packed: bool) {
-        let asking = self.dialog.take();
+        let asking = self.here.dialog.take();
         let Some(editor) = self.editor() else {
             return;
         };
@@ -289,7 +289,7 @@ impl NovaApp {
         }
         if let Some(whole) = asking.and_then(|asking| whole(&project, asking.format)) {
             match write_replacing(target, whole) {
-                Ok(()) => self.message = self.texts.files.wrote.replace("{file}", &shown),
+                Ok(()) => self.here.message = self.texts.files.wrote.replace("{file}", &shown),
                 Err(error) => self.report(format!("{shown}: {error}")),
             }
             return;
@@ -306,7 +306,7 @@ impl NovaApp {
             Ok(()) => {
                 let count = files.len().to_string();
                 let wrote = self.texts.fab.wrote.replace("{count}", &count);
-                self.message = wrote.replace("{file}", &shown);
+                self.here.message = wrote.replace("{file}", &shown);
             }
             Err(error) => self.report(format!("{shown}: {error}")),
         }

@@ -1,7 +1,7 @@
 //! The standard library, from which every project can take parts.
 
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use nova_layout::packages;
@@ -52,33 +52,33 @@ impl NovaApp {
         if let [first, ..] = shelf.problems() {
             let text = &self.texts.symbols.left_out;
             let text = text.replace("{count}", &shelf.problems().len().to_string());
-            self.message = text.replace("{problem}", &first.to_string());
+            self.here.message = text.replace("{problem}", &first.to_string());
         }
         self.standard = Standard::Here(shelf);
     }
 
     /// Every symbol that can be placed: those of the project and those it can
     /// take.
-    pub(crate) fn symbol_catalog(&mut self) -> Rc<[Choice]> {
+    pub(crate) fn symbol_catalog(&mut self) -> Arc<[Choice]> {
         self.wait_for_library();
         if let Some(catalog) = &self.catalog {
-            return Rc::clone(catalog);
+            return Arc::clone(catalog);
         }
         let Some(document) = &self.document else {
-            return Rc::default();
+            return Arc::default();
         };
         let libraries = &document.editor.project().libraries;
         let heading = &self.texts.symbols.standard;
         let catalog = symbol_choices(libraries, self.standard.shelf(), heading);
-        Rc::clone(self.catalog.insert(catalog))
+        Arc::clone(self.catalog.insert(catalog))
     }
 
     /// Every footprint that can be used: those of the project and those it can
     /// take.
-    pub(crate) fn footprint_catalog(&mut self) -> Rc<[Choice]> {
+    pub(crate) fn footprint_catalog(&mut self) -> Arc<[Choice]> {
         self.wait_for_library();
         let Some(document) = &self.document else {
-            return Rc::default();
+            return Arc::default();
         };
         let libraries = &document.editor.project().libraries;
         footprint_choices(libraries, self.standard.shelf(), &self.texts)

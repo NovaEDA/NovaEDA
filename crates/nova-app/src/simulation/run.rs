@@ -62,16 +62,18 @@ impl std::fmt::Debug for Job {
 }
 
 impl Running {
-    /// Starts to work a simulation out. `ctx` is told when it has ended.
+    /// Starts to work a simulation out. The window that `ctx` draws now is told
+    /// when it has ended.
     pub(super) fn new(job: Job, ctx: &egui::Context) -> std::io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let (sender, end) = channel();
         let (stopped, ctx) = (Arc::clone(&stop), ctx.clone());
+        let window = ctx.viewport_id();
         let work = move || {
             let end = job.run(&stopped);
             // Nobody waits for it any more if the page was closed.
             let _ = sender.send((job, end));
-            ctx.request_repaint();
+            ctx.request_repaint_of(window);
         };
         let worker = thread::Builder::new().name("simulation".into());
         Ok(Running {

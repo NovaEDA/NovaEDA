@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -160 1024 1024" role="img" aria-labelledby="title">
+  <title id="title">NovaEDA — NE</title>
+  <rect y="-160" width="1024" height="1024" rx="228" fill="#F6F2E8"/>
+  <path fill="#104455" fill-rule="evenodd" d="
+    M64 112 L112 64 H208 L512 408 V64 H888
+    A72 72 0 0 1 888 208 H656 V288 H884 V416 H656 V496
+    H960 V592 L912 640 H512 L208 296 V568
+    A72 72 0 0 1 64 568 Z
+    M360 276 Q368 344 436 352 Q368 360 360 428
+    Q352 360 284 352 Q352 344 360 276 Z
+    M108 568 a28 28 0 1 0 56 0 a28 28 0 1 0 -56 0 Z
+    M860 136 a28 28 0 1 0 56 0 a28 28 0 1 0 -56 0 Z"/>
+  <g fill="none" stroke="#EAA43B" stroke-width="26">
+    <circle cx="136" cy="568" r="41"/>
+    <circle cx="888" cy="136" r="41"/>
+  </g>
+</svg>

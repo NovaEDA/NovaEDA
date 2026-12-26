@@ -3,7 +3,7 @@
 
 use std::fmt::Debug;
 use std::hash::Hash;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use eframe::egui::{
     self, Align, Button, Key, Popup, RichText, Role, ScrollArea, Sense, Shape, Vec2, WidgetInfo,
@@ -40,7 +40,7 @@ impl NovaApp {
     }
 
     fn properties(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let texts = Rc::clone(&self.texts);
+        let texts = Arc::clone(&self.texts);
         let texts = &texts.properties;
         let Some(editor) = self.editor() else {
             return;
@@ -203,7 +203,7 @@ impl NovaApp {
                 (editor.set_block(id, &name, size)).map_err(|error| error.to_string())
             });
             if let Err(error) = done {
-                self.message = error;
+                self.here.message = error;
             }
             return;
         }
@@ -216,13 +216,13 @@ impl NovaApp {
             (editor.set_sketch(id, ink)).map_err(|error| error.to_string())
         });
         if let Err(error) = done {
-            self.message = error;
+            self.here.message = error;
         }
     }
 
     /// The value of the selected symbols, to give all of them the same one.
     fn value_of_many(&mut self, ui: &mut egui::Ui) {
-        let texts = Rc::clone(&self.texts);
+        let texts = Arc::clone(&self.texts);
         let Some(editor) = self.editor() else {
             return;
         };

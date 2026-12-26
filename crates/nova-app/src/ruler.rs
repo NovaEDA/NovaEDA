@@ -128,18 +128,18 @@ impl NovaApp {
     pub(crate) fn perform_on_ruler(&mut self, action: &Action) -> bool {
         match action {
             Action::Measure => {
-                self.ruler = match self.ruler {
+                self.here.ruler = match self.here.ruler {
                     None => Some(Ruler::default()),
                     Some(_) => None,
                 };
                 return true;
             }
             Action::Cancel => {
-                let Some(ruler) = &mut self.ruler else {
+                let Some(ruler) = &mut self.here.ruler else {
                     return false;
                 };
                 if !ruler.clear() {
-                    self.ruler = None;
+                    self.here.ruler = None;
                 }
                 return true;
             }
@@ -155,8 +155,7 @@ impl NovaApp {
             | Action::FootprintTool(_)
             | Action::EditSymbol(_)
             | Action::EditFootprint(_)
-            | Action::ClosePage
-            | Action::ToggleBoard => self.ruler = None,
+            | Action::ClosePage => self.here.ruler = None,
             _ => {}
         }
         false
@@ -170,7 +169,7 @@ impl NovaApp {
         view: &View,
         cursor: Option<Point>,
     ) {
-        if let Some(ruler) = &self.ruler {
+        if let Some(ruler) = &self.here.ruler {
             let painter = ui.painter_at(response.rect);
             ruler.paint(&painter, view, cursor, &self.texts);
         }
@@ -178,6 +177,6 @@ impl NovaApp {
 
     /// Whether the pointer measures.
     pub(crate) fn is_measuring(&self) -> bool {
-        self.ruler.is_some()
+        self.here.ruler.is_some()
     }
 }

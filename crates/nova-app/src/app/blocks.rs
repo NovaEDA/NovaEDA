@@ -12,7 +12,7 @@ impl NovaApp {
             Action::NewBlock => {
                 self.commit_fields();
                 let sheets = self.sheets_for_blocks();
-                self.dialog = Some(Dialog::Block(NewBlock::new(sheets)));
+                self.here.dialog = Some(Dialog::Block(NewBlock::new(sheets)));
             }
             Action::GoIn => self.go_in(),
             Action::GoOut => {
@@ -53,7 +53,7 @@ impl NovaApp {
         };
         match self.editor_mut().is_some_and(|editor| editor.enter(block)) {
             true => self.follow_sheet(),
-            false => self.message.clone_from(&self.texts.block.no_sheet),
+            false => self.here.message.clone_from(&self.texts.block.no_sheet),
         }
     }
 

@@ -401,9 +401,9 @@ fn the_layout_of_a_block_is_copied_to_the_others() {
     let dir = TempDir::new();
     let (mut window, [_, two, _, four]) = board(&dir);
     command(&mut window, Key::B);
-    let at = window.state().board_position(g(0, 0)).unwrap();
+    let at = screen(&window, g(0, 0));
     click_at(&mut window, at);
-    let at = window.state().board_position(g(0, 0)).unwrap();
+    let at = screen(&window, g(0, 0));
     right_click_at(&mut window, at);
     button(&mut window, "Copy the layout of Left to Right");
     assert_eq!(last_step(&window), "Copy the layout of Left to Right");

@@ -2,7 +2,7 @@
 
 use nova_core::{Area, FIRST_SHEET, Id, Place, Sheet};
 
-use super::{Action, Dialog, NovaApp};
+use super::{Action, Dialog, NovaApp, Window};
 use crate::canvas::{Gesture, View};
 use crate::panels::Naming;
 
@@ -38,7 +38,7 @@ impl NovaApp {
             }
             Action::NewSheet => {
                 self.commit_fields();
-                self.dialog = Some(Dialog::Sheet(Naming::new(None, String::new())));
+                self.here.dialog = Some(Dialog::Sheet(Naming::new(None, String::new())));
             }
             Action::RenameSheet(id) => {
                 self.commit_fields();
@@ -55,7 +55,7 @@ impl NovaApp {
                         }
                     })
                 });
-                self.dialog = naming.map(Dialog::Sheet);
+                self.here.dialog = naming.map(Dialog::Sheet);
             }
             Action::MoveSheet(id, place) => self.edit(|editor| editor.move_sheet(*id, *place)),
             Action::DeleteSheet(id) => self.delete_sheet(*id),
@@ -90,7 +90,7 @@ impl NovaApp {
         let Some(name) = sheet.map(|sheet| sheet.title().to_string()) else {
             return;
         };
-        self.message = self.texts.sheet.deleted.replace("{name}", &name);
+        self.here.message = self.texts.sheet.deleted.replace("{name}", &name);
         self.edit(|editor| editor.delete_sheet(id));
         self.follow_sheet();
     }
@@ -131,8 +131,10 @@ impl NovaApp {
         let left = std::mem::replace(&mut self.view, view);
         self.views.insert(self.viewed, left);
         self.viewed = sheet;
-        self.gesture = Gesture::None;
-        self.cursor = None;
+        // The board can lead to another sheet too.
+        let state = self.state_mut(Window::Schematic);
+        state.gesture = Gesture::None;
+        state.cursor = None;
     }
 
     /// Scrolls to what is selected on the sheet, if it is out of sight.

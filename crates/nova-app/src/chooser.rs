@@ -3,7 +3,7 @@
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use eframe::egui::collapsing_header::paint_default_icon;
 use eframe::egui::{self, Align, Button, Key, Label, Layout, RichText, ScrollArea, Sense, Vec2};
@@ -77,7 +77,7 @@ pub(crate) fn symbol_choices(
     libraries: &Libraries,
     shelf: Option<&Shelf>,
     heading: &str,
-) -> Rc<[Choice]> {
+) -> Arc<[Choice]> {
     let modules = libraries.modules.modules.iter();
     let modules = modules.map(|module| (&module.name, &module.symbols));
     let symbols = libraries.symbols.iter();
@@ -149,7 +149,7 @@ pub(crate) fn footprint_choices(
     libraries: &Libraries,
     shelf: Option<&Shelf>,
     texts: &Texts,
-) -> Rc<[Choice]> {
+) -> Arc<[Choice]> {
     let choice = |footprint: &Footprint, group: &str| {
         let name = &footprint.name;
         let about = footprint.about.as_deref().unwrap_or_default();
@@ -269,7 +269,7 @@ impl Purpose {
 /// What the popup shows.
 #[derive(Debug)]
 pub(crate) struct Chooser {
-    catalog: Rc<[Choice]>,
+    catalog: Arc<[Choice]>,
     purpose: Purpose,
     search: String,
     rows: Vec<Row>,
@@ -299,7 +299,7 @@ pub(crate) enum Chosen {
 impl Chooser {
     /// Opens with all of the catalog listed, and `chosen` marked. The standard
     /// library is folded, as it can be far larger than all the rest.
-    pub(crate) fn new(catalog: Rc<[Choice]>, purpose: Purpose, chosen: Option<String>) -> Self {
+    pub(crate) fn new(catalog: Arc<[Choice]>, purpose: Purpose, chosen: Option<String>) -> Self {
         let mut folded = HashSet::new();
         for choice in &*catalog {
             if choice.origin != Origin::Standard {
@@ -337,7 +337,7 @@ impl Chooser {
     /// Lists all in their groups, or what the search finds with the
     /// best names first.
     fn list(&mut self) {
-        let catalog = Rc::clone(&self.catalog);
+        let catalog = Arc::clone(&self.catalog);
         self.rows.clear();
         let wanted = self.search.to_lowercase();
         let words: Vec<&str> = wanted.split_whitespace().collect();
@@ -522,7 +522,7 @@ impl Chooser {
             let middle = position as f32 * row - (ui.available_height() - row) / 2.0;
             area = area.vertical_scroll_offset(middle.max(0.0));
         }
-        let catalog = Rc::clone(&self.catalog);
+        let catalog = Arc::clone(&self.catalog);
         let searching = !self.search.trim().is_empty();
         let mut clicked = None;
         let mut taken = false;

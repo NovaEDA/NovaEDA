@@ -10,7 +10,7 @@ use nova_schematic::{draw, to_pdf, to_svg};
 
 use super::{Dialog, Fields, NovaApp};
 use crate::Document;
-use crate::canvas::{Gesture, View};
+use crate::canvas::View;
 
 /// What a schematic can be written as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +74,7 @@ impl NovaApp {
             Ok((document, notes)) => {
                 self.adopt(document);
                 if !notes.is_empty() {
-                    self.dialog = Some(Dialog::Notes(notes.join("\n")));
+                    self.here.dialog = Some(Dialog::Notes(notes.join("\n")));
                 }
             }
             Err(error) => self.report(error),
@@ -86,14 +86,13 @@ impl NovaApp {
         self.recent.add(document.manifest());
         self.catalog = None;
         self.last_symbol = None;
-        self.message = self.texts.files.opened.replace("{name}", document.name());
+        self.here.message = self.texts.files.opened.replace("{name}", document.name());
         if document.lost().is_some() {
-            self.dialog = Some(Dialog::Lost);
+            self.here.dialog = Some(Dialog::Lost);
         }
         self.document = Some(document);
         self.findings = None;
         self.fields = Fields::default();
-        self.gesture = Gesture::None;
         self.view = View::default();
         self.view.fit_pending = true;
         self.viewed = FIRST_SHEET;
@@ -108,7 +107,7 @@ impl NovaApp {
         };
         match document.save() {
             Ok(()) => {
-                self.message = self.texts.files.saved.replace("{name}", document.name());
+                self.here.message = self.texts.files.saved.replace("{name}", document.name());
                 true
             }
             Err(error) => {
@@ -123,7 +122,7 @@ impl NovaApp {
         match self.try_export(kind, path) {
             Ok(()) => {
                 let file = path.display().to_string();
-                self.message = self.texts.files.wrote.replace("{file}", &file);
+                self.here.message = self.texts.files.wrote.replace("{file}", &file);
             }
             Err(error) => self.report(error),
         }

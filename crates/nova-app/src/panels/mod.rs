@@ -10,6 +10,7 @@ mod page;
 mod repeat;
 mod settings;
 mod sheets;
+mod start;
 mod target;
 mod variants;
 
@@ -24,40 +25,41 @@ pub(crate) use sheets::{Named, Naming};
 pub(crate) use target::{Target, Targeted};
 pub(crate) use variants::{Listed, Listing, call, is_fitted};
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use eframe::egui::{self, Button, Response};
 use nova_core::{LabelKind, Sheet};
 use nova_schematic::Tool;
 
-use crate::app::{Action, NovaApp};
+use crate::app::{Action, NovaApp, Window};
 use crate::keys::{Deed, SHEET_PENS};
 
 impl NovaApp {
     pub(crate) fn panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         egui::Panel::top("menu").show(ui, |ui| self.menu(ui, actions));
-        if self.plots.is_some() {
+        if self.here.plots.is_some() {
             return self.plot_panels(ui, actions);
         }
-        if self.scene.is_some() {
+        if self.here.scene.is_some() {
             return self.scene_panels(ui, actions);
         }
         if self.is_simulating() {
             return self.simulation_panels(ui, actions);
         }
-        if self.document.is_none() {
-            egui::CentralPanel::default().show(ui, |ui| self.welcome(ui, actions));
-            return;
+        if self.window == Window::Start || self.document.is_none() {
+            return self.start_panels(ui, actions);
         }
-        if let (Some(document), Some(page)) = (&self.document, &mut self.board)
-            && (page.is_in_front() || self.is_split)
-        {
-            page.follow(&document.editor);
+        if self.window == Window::Board {
+            // Another project can have come into the window.
+            self.prepare_board();
+            if let (Some(document), Some(page)) = (&self.document, &mut self.board) {
+                page.follow(&document.editor);
+            }
         }
-        match &self.page {
-            Some(_) => return self.page_panels(ui, actions),
-            None if self.board_page().is_some() => return self.board_panels(ui, actions),
-            None => {}
+        match (&self.here.page, self.window) {
+            (Some(_), _) => return self.page_panels(ui, actions),
+            (None, Window::Board) => return self.board_panels(ui, actions),
+            (None, _) => {}
         }
         egui::Panel::top("actions").show(ui, |ui| self.actions(ui, actions));
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
@@ -70,41 +72,12 @@ impl NovaApp {
             .default_size(260.0)
             .resizable(true)
             .show(ui, |ui| self.inspector(ui, actions));
-        egui::CentralPanel::no_frame().show(ui, |ui| self.drawings(ui, actions));
-    }
-
-    /// The sheet or the board, or both of them with a line above the one that
-    /// is worked on.
-    pub(crate) fn drawings(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let is_on_board = self.board_page().is_some();
-        if !self.is_split {
-            return match is_on_board {
-                true => self.board_canvas(ui, actions),
-                false => self.canvas(ui, actions),
-            };
-        }
-        let whole = ui.available_rect_before_wrap();
-        let (mut left, mut right) = whole.split_left_right_at_fraction(0.5);
-        left.max.x -= 1.0;
-        right.min.x += 1.0;
-        let mut show = |area, is_board| {
-            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
-            match is_board {
-                true => self.board_canvas(&mut ui, actions),
-                false => self.canvas(&mut ui, actions),
-            }
-            if is_board == is_on_board {
-                let line = egui::Stroke::new(2.0, ui.visuals().selection.bg_fill);
-                ui.painter().hline(area.x_range(), area.top() + 1.0, line);
-            }
-        };
-        show(left, false);
-        show(right, true);
+        egui::CentralPanel::no_frame().show(ui, |ui| self.canvas(ui, actions));
     }
 
     /// How many things are selected of what is worked on.
     fn selected_count(&self) -> usize {
-        match (&self.page, self.board_page()) {
+        match (&self.here.page, self.board_page()) {
             (Some(page), _) => page.selected_count(),
             (None, Some(board)) => board.editor().selection().len(),
             (None, None) => self.editor().map_or(0, |editor| editor.selection().len()),
@@ -133,7 +106,7 @@ impl NovaApp {
     /// The names of the steps of what is being edited, in the order they were
     /// taken, and how many of them are in effect.
     fn steps(&self) -> (Vec<&str>, usize) {
-        if let Some(page) = &self.page {
+        if let Some(page) = &self.here.page {
             page.steps()
         } else if let Some(editor) = self.editor() {
             let history = editor.history();
@@ -165,33 +138,6 @@ impl NovaApp {
                 self.history_popup(ui, history, actions);
             });
         }
-    }
-
-    fn welcome(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let texts = &self.texts.welcome;
-        ui.vertical_centered(|ui| {
-            ui.add_space(ui.available_height() / 4.0);
-            ui.heading("Nova");
-            ui.add_space(12.0);
-            if ui.button(&texts.new).clicked() {
-                actions.push(Action::New);
-            }
-            if ui.button(&texts.open).clicked() {
-                actions.push(Action::Open);
-            }
-            if ui.button(&texts.import).clicked() {
-                actions.push(Action::Import);
-            }
-            if !self.recent.paths().is_empty() {
-                ui.add_space(24.0);
-                ui.label(&texts.recent);
-                for path in self.recent.paths() {
-                    if ui.link(path.display().to_string()).clicked() {
-                        actions.push(Action::OpenPath(path.clone()));
-                    }
-                }
-            }
-        });
     }
 
     /// What the pointer does on the sheet, one button below the other.
@@ -265,7 +211,7 @@ impl NovaApp {
         let Some(editor) = self.editor() else {
             return;
         };
-        let texts = Rc::clone(&self.texts);
+        let texts = Arc::clone(&self.texts);
         let texts = &texts.actions;
         let tool = editor.tool().clone();
         ui.horizontal_wrapped(|ui| {
@@ -313,7 +259,7 @@ impl NovaApp {
 
     pub(crate) fn status(&self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            if let Some(cursor) = self.cursor {
+            if let Some(cursor) = self.here.cursor {
                 let millimeters = |value: i64| value as f64 / 1e6;
                 ui.monospace(format!(
                     "x {:8.2} mm  y {:8.2} mm",
@@ -323,10 +269,11 @@ impl NovaApp {
                 ui.separator();
             }
             let measured = self
+                .here
                 .ruler
                 .as_ref()
                 .and_then(|ruler| ruler.result(&self.texts));
-            ui.label(measured.as_ref().unwrap_or(&self.message));
+            ui.label(measured.as_ref().unwrap_or(&self.here.message));
         });
     }
 }

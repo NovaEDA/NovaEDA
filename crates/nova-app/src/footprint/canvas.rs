@@ -18,25 +18,25 @@ use super::FootprintPage;
 impl NovaApp {
     /// Draws the footprint and lets the pointer act on it.
     pub(crate) fn footprint_canvas(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let Some(Page::Footprint(FootprintPage { editor, view, .. })) = &mut self.page else {
+        let Some(Page::Footprint(FootprintPage { editor, view, .. })) = &mut self.here.page else {
             return;
         };
         let bounds = || editor.area().map(|area| (area.from, area.to));
         let response = surface(ui, &self.texts.footprint.canvas, view, bounds);
-        self.cursor = response.hover_pos().map(|position| view.to_sheet(position));
-        if let Some(ruler) = &mut self.ruler {
+        self.here.cursor = response.hover_pos().map(|position| view.to_sheet(position));
+        if let Some(ruler) = &mut self.here.ruler {
             let spot = |at| editor.spot(at, view.reach());
             let cursor = ruler.follow(ui, &response, view, spot);
             let view = *view;
-            self.cursor = None;
+            self.here.cursor = None;
             self.paint_footprint(ui, response.rect);
             self.paint_ruler(ui, &response, &view, cursor);
-            self.cursor = cursor;
+            self.here.cursor = cursor;
             return;
         }
         let menu_at = menu_point(&response, view, editor);
-        if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.gesture) {
-            self.message = error;
+        if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.here.gesture) {
+            self.here.message = error;
         }
         self.paint_footprint(ui, response.rect);
         self.context_menu(&response, menu_at, actions);
@@ -56,7 +56,7 @@ impl NovaApp {
         painter.hline(rect.x_range(), origin.y, stroke);
         painter.vline(origin.x, rect.y_range(), stroke);
 
-        let shift = shift_of(self.gesture, editor.grid());
+        let shift = shift_of(self.here.gesture, editor.grid());
         for (id, mark) in editor.drawing() {
             let selected = editor.selection().contains(&id);
             let by = if selected { shift } else { Point::default() };
@@ -66,7 +66,7 @@ impl NovaApp {
             let color = colors.mark(mark.film, selected && !on_hole);
             paint_mark(&painter, view, mark, by, color);
         }
-        if let Some(cursor) = self.cursor {
+        if let Some(cursor) = self.here.cursor {
             for mark in editor.preview(cursor) {
                 let color = colors.mark(mark.film, false).gamma_multiply(0.6);
                 paint_mark(&painter, view, &mark, Point::default(), color);
@@ -77,7 +77,7 @@ impl NovaApp {
                 painter.circle_filled(view.to_screen(*point), 3.0, SELECTED);
             }
         }
-        if let Gesture::Box { from, to } = self.gesture {
+        if let Gesture::Box { from, to } = self.here.gesture {
             paint_area(&painter, view, from, to);
         }
     }

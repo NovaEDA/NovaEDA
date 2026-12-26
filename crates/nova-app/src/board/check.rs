@@ -1,7 +1,7 @@
 //! What is against the rules of the board: the list of it, and the marks on
 //! the drawing.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use eframe::egui::{self, Button, Color32, ComboBox, RichText, ScrollArea, Stroke};
 use nova_core::{Point, Project};
@@ -168,13 +168,13 @@ impl NovaApp {
         let project = document.editor.project();
         page.editor.follow(project, document.editor.revision());
         let faults = Faults::new(&page.editor, project);
-        self.message = self.texts.problems.found(faults.all.len());
+        self.here.message = self.texts.problems.found(faults.all.len());
         page.faults = Some(faults);
     }
 
     /// What is wrong, once that was asked for. A click on a line goes there.
     pub(super) fn fault_list(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let texts = Rc::clone(&self.texts);
+        let texts = Arc::clone(&self.texts);
         let (Some(document), Some(page)) = (&self.document, &mut self.board) else {
             return;
         };

@@ -1,6 +1,6 @@
 //! The values of the symbol that is drawn, and the list of its pins.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use eframe::egui::{self, Button};
 use nova_core::reference::natural_cmp;
@@ -33,8 +33,8 @@ impl NovaApp {
         if (self.symbol_page()).is_some_and(|page| !page.values.is_of(shape)) {
             self.commit_page();
         }
-        let texts = Rc::clone(&self.texts);
-        let Some(Page::Symbol(SymbolPage { editor, values, .. })) = &mut self.page else {
+        let texts = Arc::clone(&self.texts);
+        let Some(Page::Symbol(SymbolPage { editor, values, .. })) = &mut self.here.page else {
             return;
         };
         ui.heading(match shape.map(|at| &editor.shapes()[at]) {

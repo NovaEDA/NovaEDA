@@ -211,13 +211,13 @@ impl NovaApp {
     /// Shows all pins of the open symbol in a table.
     pub(super) fn ask_for_pins(&mut self) {
         if let Some(editor) = self.symbol_editor() {
-            self.dialog = Some(Dialog::Pins(PinTable::new(editor)));
+            self.here.dialog = Some(Dialog::Pins(PinTable::new(editor)));
         }
     }
 
     /// Gives the open symbol the pins of the table.
     pub(crate) fn set_pins(&mut self, table: &PinTable) -> Result<(), String> {
-        let Some(Page::Symbol(page)) = &mut self.page else {
+        let Some(Page::Symbol(page)) = &mut self.here.page else {
             return Ok(());
         };
         let given = |name: &String| (!name.trim().is_empty()).then(|| name.trim().to_string());

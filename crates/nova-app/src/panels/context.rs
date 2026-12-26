@@ -32,17 +32,17 @@ impl NovaApp {
             return;
         }
         if opened_at.is_some() {
-            self.menu_at = opened_at;
+            self.here.menu_at = opened_at;
         }
         let before = actions.len();
-        response.context_menu(|ui| match &self.page {
+        response.context_menu(|ui| match &self.here.page {
             Some(page) => self.page_menu(ui, page, actions),
             None if self.board_page().is_some() => self.board_menu(ui, actions),
             None => self.sheet_menu(ui, actions),
         });
         if actions.len() > before {
             // What is done where the pointer is means where it was.
-            self.cursor = self.menu_at;
+            self.here.cursor = self.here.menu_at;
         }
     }
 
@@ -209,7 +209,7 @@ impl NovaApp {
         let editor = &mut document.editor;
         if let Some(details) = Details::of(editor, id, &self.texts) {
             editor.show([id]);
-            self.dialog = Some(Dialog::Symbol(Box::new(details)));
+            self.here.dialog = Some(Dialog::Symbol(Box::new(details)));
         }
     }
 }

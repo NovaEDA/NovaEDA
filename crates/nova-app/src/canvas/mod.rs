@@ -54,6 +54,8 @@ pub(crate) struct View {
     rect: Rect,
     /// Whether to show the whole drawing when the canvas is drawn next.
     pub fit_pending: bool,
+    /// Whether the whole drawing is shown, and nothing else was looked at since.
+    is_whole: bool,
 }
 
 impl Default for View {
@@ -71,6 +73,7 @@ impl View {
             center: (0.0, 0.0),
             rect: Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0)),
             fit_pending: false,
+            is_whole: false,
         }
     }
 
@@ -109,6 +112,7 @@ impl View {
     }
 
     pub(crate) fn center_on(&mut self, point: Point) {
+        self.is_whole = false;
         self.center = (point.x as f64, point.y as f64);
     }
 
@@ -138,6 +142,7 @@ impl View {
 
     /// Shows the sheet larger or smaller around the middle.
     pub(crate) fn zoom(&mut self, factor: f64) {
+        self.is_whole = false;
         let most = 200.0 / self.unit as f64;
         self.scale = (self.scale * factor).clamp(LEAST_SCALE, most);
     }
@@ -154,6 +159,7 @@ impl View {
     }
 
     fn pan(&mut self, by: Vec2) {
+        self.is_whole &= by == Vec2::ZERO;
         self.center.0 -= f64::from(by.x) / self.scale;
         self.center.1 -= f64::from(by.y) / self.scale;
     }
@@ -202,9 +208,13 @@ pub(crate) fn surface(
     let size = ui.available_size();
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     response.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, name));
+    // It stays whole if the window gets smaller or larger.
+    let is_resized = view.is_whole && view.rect.size() != rect.size();
     view.rect = rect;
-    if std::mem::take(&mut view.fit_pending) {
-        *view = View::fitting(rect, bounds(), view.unit);
+    if std::mem::take(&mut view.fit_pending) || is_resized {
+        let bounds = bounds();
+        *view = View::fitting(rect, bounds, view.unit);
+        view.is_whole = bounds.is_some();
     }
     if let Some(pointer) = response.hover_pos() {
         let (scroll, zoom) = ui.input(|i| (i.smooth_scroll_delta(), i.zoom_delta()));
@@ -222,21 +232,15 @@ pub(crate) fn surface(
 impl NovaApp {
     /// Draws the sheet and lets the pointer act on it.
     pub(crate) fn canvas(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        // The board is worked on while both are shown.
-        let is_beside = self.board_page().is_some();
         let Some(document) = &mut self.document else {
             return;
         };
         let editor = &mut document.editor;
         let bounds = || editor.drawing().bounds();
         let response = surface(ui, &self.texts.sheet.name, &mut self.view, bounds);
-        if is_beside {
-            self.paint(ui, response.rect, None);
-            return;
-        }
         let view = &self.view;
-        self.cursor = response.hover_pos().map(|position| view.to_sheet(position));
-        if let Some(ruler) = &mut self.ruler {
+        self.here.cursor = response.hover_pos().map(|position| view.to_sheet(position));
+        if let Some(ruler) = &mut self.here.ruler {
             let spot = |at| editor.connect_point(at, view.reach());
             let cursor = ruler.follow(ui, &response, view, spot);
             self.paint(ui, response.rect, None);
@@ -244,8 +248,8 @@ impl NovaApp {
             return;
         }
         let menu_at = menu_point(&response, view, editor);
-        if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.gesture) {
-            self.message = error;
+        if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.here.gesture) {
+            self.here.message = error;
         }
         // The first click of the two has selected it.
         let pointer = response.interact_pointer_pos().map(|p| view.to_sheet(p));
@@ -266,7 +270,7 @@ impl NovaApp {
             let reach = view.reach();
             self.pick_pin(at, reach);
         }
-        self.paint(ui, response.rect, self.cursor);
+        self.paint(ui, response.rect, self.here.cursor);
         self.context_menu(&response, menu_at, actions);
     }
 
@@ -280,7 +284,7 @@ impl NovaApp {
         painter.rect_filled(rect, 0.0, colors.sheet());
         paint_grid(&painter, view, GRID, colors.dot(0x3b));
 
-        let shift = shift_of(self.gesture, GRID);
+        let shift = shift_of(self.here.gesture, GRID);
         for (number, item) in editor.drawing().items.iter().enumerate() {
             let selected = item.id.is_some_and(|id| editor.selection().contains(&id));
             let highlighted = editor.highlight().is_some_and(|net| net.contains(number));
@@ -313,7 +317,7 @@ impl NovaApp {
         if let Some(end) = self.picked_pin().and_then(|pin| editor.pin_end(pin)) {
             paint_ring(&painter, view, Area { from: end, to: end });
         }
-        if let (Some(_), Gesture::Box { from, to }) = (cursor, self.gesture) {
+        if let (Some(_), Gesture::Box { from, to }) = (cursor, self.here.gesture) {
             paint_area(&painter, view, from, to);
         }
     }

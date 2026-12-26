@@ -139,7 +139,7 @@ impl NovaApp {
     /// Asks for the numbers of a new footprint.
     pub(crate) fn ask_to_make_footprint(&mut self) {
         let making = Making::new(&self.texts);
-        self.dialog = Some(Dialog::Make(Box::new(making)));
+        self.here.dialog = Some(Dialog::Make(Box::new(making)));
     }
 
     /// Saves what was made in the project, and opens it.

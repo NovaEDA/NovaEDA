@@ -1,16 +1,16 @@
-//! What is drawn in the place of the sheet: a symbol or a footprint of a
-//! library.
+//! What is drawn in the place of the sheet or the board: a symbol or a
+//! footprint of a library.
 
 use nova_core::Steps;
 use nova_schematic::GRID;
 
-use super::{Action, Dialog, NovaApp};
+use super::{Action, Dialog, NovaApp, Window};
 use crate::canvas::{Gesture, View};
 use crate::footprint::FootprintPage;
 use crate::panels::{Repeat, Target};
 use crate::symbol::SymbolPage;
 
-/// What is open in the place of the sheet.
+/// What is open in the place of the sheet or the board.
 #[derive(Debug)]
 pub(crate) enum Page {
     Symbol(SymbolPage),
@@ -38,6 +38,11 @@ impl Page {
             Page::Symbol(page) => page.lib(),
             Page::Footprint(page) => page.editor.footprint().name.clone(),
         }
+    }
+
+    /// Whether it is of the same thing as another one.
+    fn is_same(&self, other: &Page) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other) && self.name() == other.name()
     }
 
     pub(crate) fn view(&self) -> &View {
@@ -93,37 +98,48 @@ impl NovaApp {
     /// Whether something with changes that are not saved is open in the place
     /// of the sheet.
     pub(crate) fn is_page_changed(&self) -> bool {
-        self.page.as_ref().is_some_and(Page::is_changed)
+        self.here.page.as_ref().is_some_and(Page::is_changed)
     }
 
-    /// Opens something in the place of the sheet.
+    /// Opens something in the place of the sheet or the board. Something that
+    /// is open in another window already is only shown there, as what is saved
+    /// in one of them would be lost by the other.
     pub(crate) fn show_page(&mut self, mut page: Page) {
         self.commit_fields();
-        self.gesture = Gesture::None;
-        self.cursor = None;
-        self.message.clear();
+        let others = Window::ALL.into_iter().filter(|it| *it != self.window);
+        let holder = others.into_iter().find(|window| {
+            let open = self.state(*window).page.as_ref();
+            open.is_some_and(|open| open.is_same(&page))
+        });
+        if let Some(holder) = holder {
+            self.open_window(holder);
+            return;
+        }
+        self.here.gesture = Gesture::None;
+        self.here.cursor = None;
+        self.here.message.clear();
         page.view_mut().fit_pending = true;
-        self.page = Some(page);
+        self.here.page = Some(page);
     }
 
     /// Goes back to the sheet.
     pub(crate) fn leave_page(&mut self) {
-        if self.page.take().is_some() {
-            self.gesture = Gesture::None;
-            self.cursor = None;
+        if self.here.page.take().is_some() {
+            self.here.gesture = Gesture::None;
+            self.here.cursor = None;
         }
     }
 
     /// Puts what was typed in the panel into what is open in the place of the
     /// sheet. Returns whether that was possible, and says why if it was not.
     pub(crate) fn commit_page(&mut self) -> bool {
-        let result = match &mut self.page {
+        let result = match &mut self.here.page {
             None => Ok(()),
             Some(Page::Symbol(page)) => page.commit(&self.texts),
             Some(Page::Footprint(page)) => page.commit(&self.texts),
         };
         if let Err(error) = result {
-            self.message = error;
+            self.here.message = error;
             return false;
         }
         true
@@ -133,7 +149,7 @@ impl NovaApp {
     /// Returns whether it is saved.
     pub fn save_page(&mut self) -> bool {
         self.commit_page()
-            && match self.page {
+            && match self.here.page {
                 None => false,
                 Some(Page::Symbol(_)) => self.save_symbol(),
                 Some(Page::Footprint(_)) => self.save_footprint(),
@@ -143,7 +159,7 @@ impl NovaApp {
     /// Does what was asked for to what is open in the place of the sheet.
     /// Returns `false` if there is nothing, or if it is about something else.
     pub(super) fn perform_on_page(&mut self, action: &Action) -> bool {
-        if self.page.is_none() {
+        if self.here.page.is_none() {
             return false;
         }
         if *action != Action::Cancel && !self.commit_page() {
@@ -153,7 +169,7 @@ impl NovaApp {
         if self.perform_on_symbol(action) || self.perform_on_footprint(action) {
             return true;
         }
-        let Some(page) = &mut self.page else {
+        let Some(page) = &mut self.here.page else {
             return false;
         };
         match action {
@@ -168,7 +184,7 @@ impl NovaApp {
             }
             Action::Duplicate => with_editor!(page, editor => editor.duplicate()),
             Action::Repeat if with_editor!(page, editor => editor.selection().is_empty()) => {
-                self.message = self.texts.properties.nothing.clone();
+                self.here.message = self.texts.properties.nothing.clone();
             }
             Action::Repeat => {
                 let repeat = match page {
@@ -176,14 +192,14 @@ impl NovaApp {
                     Page::Symbol(_) => Repeat::new(1, 2, 2 * GRID),
                     Page::Footprint(_) => Repeat::new(2, 1, GRID),
                 };
-                self.dialog = Some(Dialog::Repeat(repeat));
+                self.here.dialog = Some(Dialog::Repeat(repeat));
             }
             Action::Delete => with_editor!(page, editor => editor.delete_selection()),
             Action::SelectAll => with_editor!(page, editor => editor.select_all()),
             Action::Rotate => with_editor!(page, editor => editor.rotate()),
             Action::Flip => with_editor!(page, editor => editor.flip()),
             Action::Arrange(how) => with_editor!(page, editor => editor.arrange(*how)),
-            Action::Cancel => match std::mem::take(&mut self.gesture) {
+            Action::Cancel => match std::mem::take(&mut self.here.gesture) {
                 Gesture::None | Gesture::Draw => with_editor!(page, editor => editor.cancel()),
                 // What is being dragged is put back first.
                 Gesture::Move { .. } | Gesture::Box { .. } => {}
@@ -194,7 +210,7 @@ impl NovaApp {
             Action::Save => {
                 self.save_page();
             }
-            Action::SaveAs => self.dialog = Some(Dialog::Target(page.target())),
+            Action::SaveAs => self.here.dialog = Some(Dialog::Target(page.target())),
             Action::ClosePage => self.leave_page(),
             _ => return false,
         }
@@ -204,7 +220,7 @@ impl NovaApp {
     /// Repeats what is selected as often as the user said.
     pub(crate) fn repeat_selected(&mut self, repeat: &Repeat) -> Result<(), String> {
         let (columns, rows, pitch) = repeat.read(&self.texts)?;
-        let Some(page) = &mut self.page else {
+        let Some(page) = &mut self.here.page else {
             return Ok(());
         };
         with_editor!(page, editor => {

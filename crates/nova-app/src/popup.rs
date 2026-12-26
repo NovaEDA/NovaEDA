@@ -2,13 +2,14 @@
 
 use eframe::egui::{self, Id, Modal, ModalResponse};
 
-/// Shows a popup in the middle of the window. No two have the same name.
+/// Shows a popup in the middle of the window. No two in it have the same name.
 pub(crate) fn popup<R>(
     ctx: &egui::Context,
     name: &str,
     content: impl FnOnce(&mut egui::Ui) -> R,
 ) -> ModalResponse<R> {
-    let id = Id::unique(name);
+    // What is known about it is kept for all windows at one place.
+    let id = Id::unique((name, ctx.viewport_id()));
     let shown = Modal::new(id).show(ctx, content);
     // Where it is and how high it may be depend on how large it was the last
     // time, so it is only right once that stays the same.

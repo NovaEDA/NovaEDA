@@ -1,14 +1,14 @@
 //! What the menus, buttons and keys do.
 
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::sync::Arc;
 
-use eframe::egui::{self, Event, Popup, ViewportCommand};
+use eframe::egui::{self, Event, Popup, ViewportCommand, ViewportId};
 use nova_core::{Alike, Arrangement, Id, LabelKind, Layer, Measure, PenKind, Point};
 use nova_layout::{DrawnAs, Film, FootprintTool, PieceId, RouteMode, Twin};
 use nova_schematic::{Editor, PinStep, SymbolTool, Tool};
 
-use super::{Dialog, Export, NovaApp};
+use super::{Dialog, Export, NovaApp, Window};
 use crate::board::{ToolKind, Typed};
 use crate::canvas::Gesture;
 use crate::chooser::{Chooser, Purpose};
@@ -26,6 +26,8 @@ pub(crate) enum Action {
     OpenPath(PathBuf),
     Save,
     CloseProject,
+    /// Closes the window of the schematic or of the board.
+    CloseWindow,
     Quit,
     /// Asks how the program is to look and behave.
     Settings,
@@ -132,10 +134,12 @@ pub(crate) enum Action {
     SelectPiece(PieceId),
     /// Draws the footprint or the board on another grid.
     SetGrid(i64),
-    /// Goes to the board, or back to the sheet.
+    /// Opens a window, or brings it to the front.
+    ShowWindow(Window),
+    /// Goes from the schematic to the board, or back.
     ToggleBoard,
-    /// Shows the sheet and the board side by side, or one at a time.
-    ToggleSplit,
+    /// Shows the schematic and the board side by side.
+    ShowBoth,
     /// Shows the board in three dimensions, or goes back from there.
     ToggleScene,
     /// Looks at the board from somewhere else.
@@ -210,6 +214,10 @@ impl Action {
                 | Action::OpenPath(_)
                 | Action::Save
                 | Action::CloseProject
+                | Action::CloseWindow
+                | Action::ShowWindow(_)
+                | Action::ToggleBoard
+                | Action::ShowBoth
                 | Action::Quit
                 | Action::Settings
                 | Action::ListKeys
@@ -222,7 +230,15 @@ impl Action {
 impl NovaApp {
     /// Runs the action, or first asks about unsaved changes it would lose.
     pub(crate) fn request(&mut self, action: Action, ctx: &egui::Context) {
-        let discards = matches!(
+        if !self.has_to_wait(&action) {
+            self.perform(action, ctx);
+        }
+    }
+
+    /// Asks about changes that an action would lose. Returns whether it has to
+    /// wait for the answer.
+    fn has_to_wait(&mut self, action: &Action) -> bool {
+        let leaves_project = matches!(
             action,
             Action::New
                 | Action::Open
@@ -231,22 +247,44 @@ impl NovaApp {
                 | Action::CloseProject
                 | Action::Quit
         );
-        let is_in_front = self.plots.is_some() || self.scene.is_some() || self.is_simulating();
-        if discards || (action == Action::ClosePage && !is_in_front) {
-            self.commit_fields();
-            if !self.commit_page() {
-                return;
+        let is_in_front =
+            self.here.plots.is_some() || self.here.scene.is_some() || self.is_simulating();
+        let leaves_page =
+            *action == Action::CloseWindow || (*action == Action::ClosePage && !is_in_front);
+        if !leaves_project && !leaves_page {
+            return false;
+        }
+        self.commit_fields();
+        let here = self.window;
+        let others = Window::ALL
+            .into_iter()
+            .filter(|it| leaves_project && *it != here);
+        for window in std::iter::once(here).chain(others) {
+            self.enter(window);
+            let is_right = self.commit_page();
+            // If it is not, that is said in the window; the value has to be
+            // looked at first.
+            let has_to_wait = !is_right || self.is_page_changed();
+            if is_right && has_to_wait {
+                self.here.dialog = Some(Dialog::Unsaved(action.clone()));
             }
-            if self.is_page_changed() || (discards && self.is_changed()) {
-                self.dialog = Some(Dialog::Unsaved(action));
-                return;
+            self.enter(here);
+            if has_to_wait {
+                if window != here {
+                    self.open_window(window);
+                }
+                return true;
             }
         }
-        self.perform(action, ctx);
+        if leaves_project && self.is_changed() {
+            self.here.dialog = Some(Dialog::Unsaved(action.clone()));
+            return true;
+        }
+        false
     }
 
     pub(crate) fn perform(&mut self, action: Action, ctx: &egui::Context) {
-        if action == Action::Cancel && !self.is_covered() && self.finder.take().is_some() {
+        if action == Action::Cancel && !self.is_covered() && self.here.finder.take().is_some() {
             return;
         }
         if self.perform_on_simulation(&action, ctx)
@@ -258,7 +296,10 @@ impl NovaApp {
             || self.perform_on_blocks(&action)
             || self.perform_on_variants(&action)
             || self.perform_on_board(&action)
+            || self.perform_on_windows(&action, ctx)
             || self.perform_on_files(&action, ctx)
+            // The rest is about a drawing.
+            || self.window == Window::Start
         {
             return;
         }
@@ -282,7 +323,7 @@ impl NovaApp {
                 self.edit(Editor::cut);
             }
             Action::Paste => {
-                let at = self.cursor.unwrap_or_else(|| self.view.middle());
+                let at = self.here.cursor.unwrap_or_else(|| self.view.middle());
                 let at = nova_schematic::snap(at, nova_schematic::GRID);
                 self.edit(|editor| editor.paste(at));
             }
@@ -304,7 +345,7 @@ impl NovaApp {
             Action::Details(id) => self.show_details(id),
             Action::Cancel => {
                 // What is being dragged is put back first.
-                if std::mem::take(&mut self.gesture) == Gesture::None
+                if std::mem::take(&mut self.here.gesture) == Gesture::None
                     && let Some(editor) = self.editor_mut()
                 {
                     editor.cancel();
@@ -320,20 +361,20 @@ impl NovaApp {
                 self.commit_fields();
                 let catalog = self.symbol_catalog();
                 let chooser = Chooser::new(catalog, Purpose::Place, self.last_symbol.clone());
-                self.dialog = Some(Dialog::Choose(chooser));
+                self.here.dialog = Some(Dialog::Choose(chooser));
             }
             Action::Annotate => self.edit(|editor| editor.annotate(false)),
             Action::Check => {
                 let checked = (self.editor())
                     .map(|editor| (editor.revision(), nova_core::erc(editor.project())));
                 if let Some((_, found)) = &checked {
-                    self.message = self.texts.problems.found(found.len());
+                    self.here.message = self.texts.problems.found(found.len());
                     self.findings = checked;
                 }
             }
             Action::Highlight => {
                 let reach = self.view.reach();
-                let cursor = self.cursor;
+                let cursor = self.here.cursor;
                 if let (Some(editor), Some(at)) = (self.editor_mut(), cursor) {
                     editor.highlight_at(at, reach);
                 }
@@ -361,6 +402,10 @@ impl NovaApp {
             | Action::OpenPath(_)
             | Action::Save
             | Action::CloseProject
+            | Action::CloseWindow
+            | Action::ShowWindow(_)
+            | Action::ToggleBoard
+            | Action::ShowBoth
             | Action::Quit
             | Action::Settings
             | Action::ListKeys
@@ -378,8 +423,6 @@ impl NovaApp {
             | Action::FootprintTool(_)
             | Action::SelectPiece(_)
             | Action::SetGrid(_)
-            | Action::ToggleBoard
-            | Action::ToggleSplit
             | Action::UpdateBoard
             | Action::SetUpBoard
             | Action::WorkOn(_)
@@ -427,10 +470,22 @@ impl NovaApp {
         }
     }
 
+    /// Opens and closes windows. Returns whether the action was about that.
+    fn perform_on_windows(&mut self, action: &Action, ctx: &egui::Context) -> bool {
+        match action {
+            Action::ShowWindow(window) => self.open_window(*window),
+            Action::ToggleBoard => self.open_window(self.window.other()),
+            Action::ShowBoth => self.show_both(ctx),
+            Action::CloseWindow => self.close_window(),
+            _ => return false,
+        }
+        true
+    }
+
     /// Performs what is about whole files and about the program itself. Returns
     /// whether the action was one of those.
     fn perform_on_files(&mut self, action: &Action, ctx: &egui::Context) -> bool {
-        let texts = Rc::clone(&self.texts);
+        let texts = Arc::clone(&self.texts);
         let files = &texts.files;
         let ask = |title: &str| rfd::FileDialog::new().set_title(title);
         match action {
@@ -463,15 +518,18 @@ impl NovaApp {
                 self.save();
             }
             Action::CloseProject => {
+                self.close_design_windows();
                 self.close_document();
-                self.message.clear();
+                self.here.message.clear();
             }
             Action::Quit => {
-                self.quitting = true;
+                self.is_quitting = true;
                 if let Some(document) = &mut self.document {
                     document.let_go();
                 }
-                ctx.send_viewport_cmd(ViewportCommand::Close);
+                // The others go with it.
+                ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+                ctx.request_repaint_of(ViewportId::ROOT);
             }
             Action::Settings => self.ask_for_settings(Part::General),
             Action::ListKeys => self.ask_for_settings(Part::Keys),
@@ -558,7 +616,7 @@ impl NovaApp {
     /// Turns keys into actions. Keys typed into a text field are left to it.
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
         // An open popup or menu takes the keys itself.
-        if self.dialog.is_some() || Popup::is_any_open(ctx) {
+        if self.here.dialog.is_some() || Popup::is_any_open(ctx) {
             return;
         }
         let mut actions = self.asked_by_keys(ctx);

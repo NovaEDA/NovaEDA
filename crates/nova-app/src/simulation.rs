@@ -16,7 +16,7 @@ use nova_parser::utils::fs::write_replacing;
 use nova_schematic::{Editor, SIMULATIONS_STEP};
 use nova_sim::{Engine, Trouble, Waves, write_value};
 
-use crate::app::{Action, NovaApp};
+use crate::app::{Action, NovaApp, Window};
 use crate::language::Texts;
 
 use form::{Draft, kind_name, kinds, own_name};
@@ -153,23 +153,27 @@ impl Ended {
 }
 
 impl NovaApp {
-    /// Whether the simulations are in front of the design.
+    /// Whether the simulations are in front of the schematic, in the window for
+    /// that.
     pub(crate) fn is_simulating(&self) -> bool {
-        self.simulation.as_ref().is_some_and(|page| page.is_shown)
+        let is_shown = self.simulation.as_ref().is_some_and(|page| page.is_shown);
+        is_shown && self.window == Window::Schematic
     }
 
     /// Does what was asked for to the simulations. Returns `false` if they are
     /// not in front, or if it is about something else.
     pub(crate) fn perform_on_simulation(&mut self, action: &Action, ctx: &egui::Context) -> bool {
-        if self.plots.is_some() || self.scene.is_some() {
+        if self.here.plots.is_some() {
             return false;
         }
         if !self.is_simulating() {
             let is_asked = *action == Action::ToggleSimulation;
             if is_asked && self.document.is_some() {
                 self.commit_fields();
-                self.cursor = None;
-                self.message.clear();
+                self.open_window(Window::Schematic);
+                let state = self.state_mut(Window::Schematic);
+                state.cursor = None;
+                state.message.clear();
                 self.simulation.get_or_insert_default().is_shown = true;
             }
             return is_asked;
@@ -179,11 +183,11 @@ impl NovaApp {
         };
         match action {
             action if action.is_of_program() => return false,
-            Action::SetVariant(_) => return false,
+            // The view in space is in the other window.
+            Action::SetVariant(_) | Action::ToggleScene => return false,
             Action::ToggleSimulation | Action::ClosePage => self.leave_simulation(),
             Action::Show(_) => {
                 self.leave_simulation();
-                self.show_board(false);
                 return false;
             }
             Action::Simulate => self.start_simulation(ctx),
@@ -237,9 +241,9 @@ impl NovaApp {
     }
 
     /// Goes back to the design. What is being worked out is stopped.
-    fn leave_simulation(&mut self) {
+    pub(crate) fn leave_simulation(&mut self) {
         // It was about the simulation.
-        self.message.clear();
+        self.here.message.clear();
         self.commit_fields();
         if let Some(page) = &mut self.simulation {
             page.is_shown = false;
@@ -285,7 +289,7 @@ impl NovaApp {
         match editor.set_simulations(simulations) {
             Ok(()) if old_name != new_name => page.rename(&old_name, &new_name),
             Ok(()) => {}
-            Err(error) => self.message = error.to_string(),
+            Err(error) => self.here.message = error.to_string(),
         }
     }
 
@@ -299,10 +303,10 @@ impl NovaApp {
 
     /// Begins to work out the simulation that is looked at.
     fn start_simulation(&mut self, ctx: &egui::Context) {
-        self.message.clear();
+        self.here.message.clear();
         self.commit_fields();
         // Something that was typed cannot be like that.
-        if !self.message.is_empty() {
+        if !self.here.message.is_empty() {
             return;
         }
         let engine = self.engine();
@@ -350,7 +354,7 @@ impl NovaApp {
             return self.report(texts.over_design.replace("{file}", &file));
         }
         match write_replacing(path, outcome.waves.csv()) {
-            Ok(()) => self.message = texts.wrote.replace("{file}", &file),
+            Ok(()) => self.here.message = texts.wrote.replace("{file}", &file),
             Err(error) => self.report(format!("{file}: {error}")),
         }
     }
@@ -363,13 +367,13 @@ impl NovaApp {
             return;
         };
         if let Some(message) = page.follow(ui.ctx(), editor, &self.texts) {
-            self.message = message;
+            self.here.message = message;
         }
-        let texts = std::rc::Rc::clone(&self.texts);
+        let texts = std::sync::Arc::clone(&self.texts);
         egui::Panel::top("actions").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| self.simulation_buttons(ui, &mut page, actions));
         });
-        egui::Panel::bottom("status").show(ui, |ui| match &*self.message {
+        egui::Panel::bottom("status").show(ui, |ui| match &*self.here.message {
             "" => ui.weak(&texts.simulation.hint),
             message => ui.label(message),
         });
@@ -458,7 +462,7 @@ impl NovaApp {
 
     /// Changes which simulations there are, or which one is looked at.
     fn change_simulations(&mut self, asked: Asked) {
-        let texts = std::rc::Rc::clone(&self.texts);
+        let texts = std::sync::Arc::clone(&self.texts);
         let (Some(document), Some(page)) = (&mut self.document, &mut self.simulation) else {
             return;
         };
@@ -508,7 +512,7 @@ impl NovaApp {
         };
         match editor.set_simulations(simulations) {
             Ok(()) => page.chosen = chosen,
-            Err(error) => self.message = error.to_string(),
+            Err(error) => self.here.message = error.to_string(),
         }
     }
 }

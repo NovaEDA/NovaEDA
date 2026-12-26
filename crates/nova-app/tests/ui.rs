@@ -48,9 +48,13 @@ fn without_a_project_it_offers_to_make_or_open_one() {
     let mut window = window(NovaApp::new(Some(config)));
     window.get_by_label("New project…");
     window.get_by_label("Open project…");
-    window.get_by_label_contains("blink.nva_prj").click();
+    window.get_by_label("No project is open");
+    window.get_by_label_contains("blink (").click();
     window.run();
     assert!(window.state().editor().is_some());
+    window.get_by_label("Show board");
+    button(&mut window, "Show schematic");
+    window.get_by_label("Wire");
 }
 
 /// Which library symbol is in hand.
@@ -354,6 +358,34 @@ fn dragging_moves_what_is_under_the_pointer_and_a_box_selects() {
     let (from, to) = (screen(&window, g(-12, -12)), screen(&window, g(20, 16)));
     drag(&mut window, from, to);
     assert!(window.state().editor().unwrap().selection().contains(&id));
+}
+
+#[test]
+fn the_whole_drawing_stays_in_sight_when_the_window_is_resized() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    place(&mut window, g(0, 0));
+    place(&mut window, g(60, 0));
+    let resize = |window: &mut Window, width| {
+        window.set_size(egui::Vec2::new(width, 800.0));
+        window.run();
+    };
+    let ends = |window: &Window| (screen(window, g(0, 0)).x, screen(window, g(60, 0)).x);
+    press(&mut window, Key::Home);
+    let (left, right) = ends(&window);
+    resize(&mut window, 800.0);
+    let (new_left, new_right) = ends(&window);
+    assert!(new_right - new_left < right - left && new_right < 800.0);
+    resize(&mut window, 1280.0);
+    assert_eq!(ends(&window), (left, right));
+
+    // What the user looks at is left as large as it is.
+    press(&mut window, Key::Escape);
+    command(&mut window, Key::Plus);
+    let (left, right) = ends(&window);
+    resize(&mut window, 800.0);
+    let (new_left, new_right) = ends(&window);
+    assert!(((new_right - new_left) - (right - left)).abs() < 0.01);
 }
 
 #[test]
@@ -1061,11 +1093,13 @@ fn writes_drawings_and_the_netlist() {
 fn the_window_title_says_what_is_open_and_whether_it_is_saved() {
     let dir = TempDir::new();
     let mut window = project(&dir);
-    assert_eq!(window.state().title(), "blink - Nova");
+    assert_eq!(window.state().title(), "blink - Schematic - Nova");
     place(&mut window, g(0, 0));
-    assert_eq!(window.state().title(), "blink* - Nova");
+    assert_eq!(window.state().title(), "blink* - Schematic - Nova");
     command(&mut window, Key::S);
-    assert_eq!(window.state().title(), "blink - Nova");
+    assert_eq!(window.state().title(), "blink - Schematic - Nova");
+    command(&mut window, Key::B);
+    assert_eq!(window.state().title(), "blink - Board - Nova");
 }
 
 /// Writes pictures of the window and its popups to look at, if

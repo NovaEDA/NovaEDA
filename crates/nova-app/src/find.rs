@@ -1,7 +1,7 @@
 //! Finding parts and nets of the design by what is written on them.
 
 use std::cmp::Reverse;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use eframe::egui::{self, Align2, Button, Key, RichText, ScrollArea, Vec2};
 use nova_core::reference::natural_cmp;
@@ -224,24 +224,24 @@ impl Finder {
 impl NovaApp {
     /// Opens the window for finding something, or goes on in it.
     pub(crate) fn ask_to_find(&mut self) {
-        let finder = self.finder.get_or_insert_default();
+        let finder = self.here.finder.get_or_insert_default();
         finder.focus = true;
     }
 
     /// Shows the window for finding something, if it is open.
     pub(crate) fn find(&mut self, ctx: &egui::Context) {
-        let is_covered = self.is_covered() || self.dialog.is_some();
-        let Some(mut finder) = self.finder.take() else {
+        let is_covered = self.is_covered() || self.here.dialog.is_some() || self.is_waiting();
+        let Some(mut finder) = self.here.finder.take() else {
             return;
         };
         if self.document.is_none() {
             return;
         }
         if is_covered {
-            self.finder = Some(finder);
+            self.here.finder = Some(finder);
             return;
         }
-        let texts = Rc::clone(&self.texts);
+        let texts = Arc::clone(&self.texts);
         let (asked, is_other) = finder.show(ctx, &texts);
         if asked == Asked::Close {
             return;
@@ -273,7 +273,7 @@ impl NovaApp {
             }
             Asked::Nothing | Asked::Close => {}
         }
-        self.finder = Some(finder);
+        self.here.finder = Some(finder);
     }
 
     /// Selects symbols of a sheet, or parts of the board if that is worked

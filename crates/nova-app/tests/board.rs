@@ -274,11 +274,10 @@ fn the_board_is_saved_with_the_design() {
     assert!(!window.state().editor().unwrap().is_changed());
     let saved = parse_pcb(dir.path("blink/blink.nva_pcb")).unwrap();
     assert_eq!(saved.parts[&id(ONE)].turn, 90_000);
-    // Another project begins with its sheet.
+    // The window is there for another project too.
     window.state_mut().create(&dir.path("other"));
     window.run();
-    window.get_by_label("Schematic");
-    button(&mut window, "Show board");
+    window.get_by_label("Board drawing");
     assert!(editor(&window).scene().marks().is_empty());
 }
 
@@ -1683,38 +1682,6 @@ fn a_tool_highlights_nets_of_the_board() {
     command(&mut window, Key::B);
     command(&mut window, Key::B);
     assert_eq!(editor(&window).highlight(), Some("IN"));
-}
-
-#[test]
-fn the_sheet_and_the_board_are_shown_side_by_side() {
-    let dir = TempDir::new();
-    let (mut window, [first, second]) = linked(&dir);
-    window.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::B);
-    window.run();
-    let sheet = window.get_by_label("Schematic").rect();
-    let board = window.get_by_label("Board drawing").rect();
-    assert!(sheet.max.x <= board.min.x && board.width() > 300.0);
-    assert!(
-        window.state().board_editor().is_none(),
-        "the sheet is worked on"
-    );
-    window.state_mut().editor_mut().unwrap().select([first]);
-    window.run();
-
-    // A click on the other side works there at once.
-    let state = window.state();
-    let at = state.board_position(mm(30, 10)).unwrap();
-    click_at(&mut window, at);
-    assert_eq!(selected(&window), [item(TWO)]);
-    assert_eq!(on_sheet(&window), [second]);
-    window.get_by_label("Schematic");
-    click_at(&mut window, sheet.left_bottom() + Vec2::new(20.0, -20.0));
-    assert!(window.state().board_editor().is_none());
-    assert!(on_sheet(&window).is_empty());
-    button(&mut window, "View");
-    window.get_by_label_contains("Show one at a time").click();
-    window.run();
-    assert!(window.query_by_label("Board drawing").is_none());
 }
 
 #[test]
