@@ -115,6 +115,7 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
             variant,
             output,
         }) => export::pos(path, variant.as_deref(), output.as_deref()),
+        Command::Export(ExportCommand::Board(asked)) => export::board(asked),
         Command::Export(ExportCommand::Gerber { path, output }) => export::gerber(path, output),
         Command::Export(ExportCommand::Drill { path, output }) => export::drill(path, output),
         Command::Export(ExportCommand::Fab {

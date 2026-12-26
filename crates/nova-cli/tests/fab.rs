@@ -171,3 +171,86 @@ fn writes_all_of_a_board_into_a_packed_folder() {
     let run = near.nova(&["export", "odb", "blink", "-o", "blink.tgz"]);
     assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
 }
+
+#[test]
+fn writes_the_board_as_a_document_with_a_page_for_each_layer() {
+    let dir = project("");
+    let run = dir.nova(&["export", "board", "blink", "-o", "blink.pdf"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    // Only the copper has something on it, and the outline is on both pages.
+    assert!(
+        run.stdout.contains("wrote blink.pdf: 2 pages"),
+        "{}",
+        run.stdout
+    );
+    let pdf = dir.read("blink.pdf");
+    for title in ["blink, copper-top, 1:1", "blink, copper-bottom, 1:1"] {
+        assert!(pdf.contains(&format!("({title}) Tj")), "{pdf}");
+    }
+
+    let run = dir.nova(&[
+        "export",
+        "board",
+        "blink",
+        "-o",
+        "blink.pdf",
+        "--together",
+        "--scale",
+        "2",
+        "--json",
+    ]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let json: serde_json::Value = serde_json::from_str(&run.stdout).unwrap();
+    let page = ["copper-top", "copper-bottom", "outline"];
+    assert_eq!(json["pages"], serde_json::json!([page]));
+    assert!(dir.read("blink.pdf").contains("(blink, 2:1) Tj"));
+}
+
+#[test]
+fn writes_the_board_as_a_picture_with_the_wanted_layers() {
+    let dir = project("");
+    let export = |more: &[&str]| {
+        let mut args = vec!["export", "board", "blink"];
+        args.extend(more);
+        dir.nova(&args)
+    };
+    let run = export(&["-o", "a.svg", "--layers", "Outline, copper-bottom"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains("wrote a.svg: 2 layers"),
+        "{}",
+        run.stdout
+    );
+    let svg = dir.read("a.svg");
+    assert!(svg.contains("id=\"copper-bottom\"") && svg.contains("id=\"outline\""));
+    assert!(!svg.contains("copper-top") && !svg.contains("matrix(-1"));
+
+    let run = export(&[
+        "-o",
+        "a.svg",
+        "--layers",
+        "copper-bottom",
+        "--mirror",
+        "back",
+    ]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(dir.read("a.svg").contains("matrix(-1"));
+
+    for (args, message) in [
+        (
+            &["-o", "a.svg", "--layers", "gold"][..],
+            "only copper-top, ",
+        ),
+        (&["-o", "a.svg", "--layers", ","], "names no layer"),
+        (&["-o", "a.svg", "--scale", "2"], "--scale is only for PDF"),
+        (&["-o", "a.pdf", "--scale", "0"], "from 0.01 to 100"),
+        (&["-o", "a.pdf", "--scale", "nan"], "from 0.01 to 100"),
+        (&["-o", "a.png"], "has to end with .svg or .pdf"),
+        (&["-o", "blink/blink.nva_pcb"], "has to end with"),
+    ] {
+        let run = export(args);
+        assert_eq!(run.code, 2, "{args:?}: {}", run.stdout);
+        assert!(run.stderr.contains(message), "{args:?}: {}", run.stderr);
+    }
+    assert!(!dir.path("a.pdf").exists() && !dir.path("a.png").exists());
+}

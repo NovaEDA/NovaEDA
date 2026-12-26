@@ -1,5 +1,7 @@
 //! `nova export`: files made from a design.
 
+mod board;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::SystemTime;
@@ -19,6 +21,8 @@ use crate::check::finding_json;
 use crate::output::warn;
 use crate::pcb::side_name;
 use crate::{Outcome, count, open};
+
+pub(crate) use board::board;
 
 /// Opens a design as it is built in a variant, whatever the case of its name,
 /// or without one as it is.
