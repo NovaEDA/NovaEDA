@@ -26,7 +26,9 @@ use crate::canvas::View;
 use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
 use crate::footprint::Making;
-use crate::panels::{Changing, Listing, Naming, NetPins, NewBlock, Part, Repeat, Target, Values};
+use crate::panels::{
+    Changing, Listing, Naming, NetPins, NewBlock, Part, Problems, Repeat, Target, Values,
+};
 use crate::scene::Graphics;
 use crate::settings::Settings;
 use crate::simulation::SimulationPage;
@@ -160,8 +162,8 @@ pub struct NovaApp {
     views: HashMap<Id, View>,
     /// The pins of the highlighted net, as they are listed.
     pub(crate) net_pins: Option<NetPins>,
-    /// What the rules check found, and the state of the design then.
-    pub(crate) findings: Option<(u64, Vec<Finding>)>,
+    /// What is wrong with the schematic, once that was asked for.
+    pub(crate) findings: Option<Problems<Finding>>,
     /// The library that every project can take parts from.
     pub(crate) standard: Standard,
     /// The symbols that can be placed, once they were listed.

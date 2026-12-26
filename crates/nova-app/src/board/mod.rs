@@ -15,16 +15,15 @@ use std::collections::BTreeSet;
 
 use eframe::egui;
 use nova_core::{Id, Layer, Point, Project, left_out_parts};
-use nova_layout::{BoardEditor, BoardItem, DrawnAs, Step, copy_layout};
+use nova_layout::{BoardEditor, BoardItem, DrawnAs, Fault, Step, copy_layout};
 
 use crate::app::{Action, NovaApp, Window};
 use crate::canvas::{Gesture, View};
 use crate::language::Texts;
-use crate::panels::Values;
+use crate::panels::{Problems, Values};
 use crate::settings::Settings;
 
 use canvas::Pictures;
-use check::Faults;
 use lengths::Lengths;
 use tools::Last;
 
@@ -45,7 +44,7 @@ pub(crate) struct BoardPage {
     values: Values<BoardItem>,
     last: Last,
     /// What is wrong with the board, once that was asked for.
-    faults: Option<Faults>,
+    faults: Option<Problems<Fault>>,
     /// How long the nets are, while that is listed.
     lengths: Option<Lengths>,
     /// How tracks are bent, as it was typed.
@@ -254,7 +253,7 @@ impl NovaApp {
             }
             Action::Check => self.check_the_board(),
             Action::SetUpBoard => self.ask_to_set_up(),
-            Action::ShowFault(number) => page.go_to_fault(*number),
+            Action::ShowProblem(number) => page.go_to_fault(*number),
             // These are about the sheet, which is out of sight.
             Action::Tool(_)
             | Action::Draw(_)

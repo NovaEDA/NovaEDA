@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::{self, Event, Popup, ViewportCommand, ViewportId};
-use nova_core::{Alike, Arrangement, Id, LabelKind, Layer, Measure, PenKind, Point};
+use nova_core::{Alike, Arrangement, Command, Id, LabelKind, Layer, Measure, PenKind, Point};
 use nova_layout::{DrawnAs, Film, FootprintTool, PieceId, RouteMode, Twin};
 use nova_schematic::{Editor, PinStep, SymbolTool, Tool};
 
@@ -13,7 +13,7 @@ use crate::board::{ToolKind, Typed};
 use crate::canvas::Gesture;
 use crate::chooser::{Chooser, Purpose};
 use crate::keys::Place;
-use crate::panels::Part;
+use crate::panels::{Part, Problems};
 use crate::scene::Angle;
 
 /// Something the user asked for, by a menu, a button or a key.
@@ -104,7 +104,7 @@ pub(crate) enum Action {
     GoTo(usize),
     /// Highlights the net under the pointer.
     Highlight,
-    /// Selects and shows what a finding is about.
+    /// Selects and shows these.
     Show(Vec<Id>),
     /// Shows everything about a symbol.
     Details(Id),
@@ -172,9 +172,11 @@ pub(crate) enum Action {
     Bend,
     /// Ends a track where it is.
     Finish,
-    /// Selects and shows what a problem of the board is about, which has
-    /// this place in the list.
-    ShowFault(usize),
+    /// Selects and shows what a problem is about, which has this place among
+    /// all that were found.
+    ShowProblem(usize),
+    /// Makes a step of this name.
+    Step(&'static str, Vec<Command>),
     /// Shows or hides what is on a film of the board.
     ShowFilm(Film, bool),
     /// Asks how often to repeat what is selected of the symbol or the
@@ -365,11 +367,11 @@ impl NovaApp {
             }
             Action::Annotate => self.edit(|editor| editor.annotate(false)),
             Action::Check => {
-                let checked = (self.editor())
-                    .map(|editor| (editor.revision(), nova_core::erc(editor.project())));
-                if let Some((_, found)) = &checked {
-                    self.here.message = self.texts.problems.found(found.len());
-                    self.findings = checked;
+                if let Some(editor) = self.editor() {
+                    let review = nova_core::review_erc(editor.project());
+                    let found = Problems::new(editor.revision(), review);
+                    self.here.message = self.texts.problems.found(found.count());
+                    self.findings = Some(found);
                 }
             }
             Action::Highlight => {
@@ -383,6 +385,13 @@ impl NovaApp {
             Action::ZoomOut => self.view.zoom(0.8),
             Action::ZoomToFit => self.view.fit_pending = true,
             Action::Show(ids) => self.show_things(ids),
+            Action::ShowProblem(number) => {
+                let problems = self.findings.as_mut();
+                if let Some(finding) = problems.and_then(|problems| problems.look_at(number)) {
+                    self.show_things(finding.ids);
+                }
+            }
+            Action::Step(name, commands) => self.edit(|editor| editor.execute(name, commands)),
             Action::OpenLink(lib, target) => {
                 if let Err(error) = self.open_link(&lib, &target, ctx) {
                     self.report(error);
@@ -458,7 +467,6 @@ impl NovaApp {
             | Action::Bend
             | Action::Finish
             | Action::ShowFilm(..)
-            | Action::ShowFault(_)
             | Action::EditPins
             | Action::Repeat
             | Action::ShowPlot(..)

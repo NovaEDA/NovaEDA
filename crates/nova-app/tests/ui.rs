@@ -926,6 +926,36 @@ fn the_rules_check_lists_problems_and_selects_what_they_are_about() {
 }
 
 #[test]
+fn a_problem_of_the_sheet_can_be_fine() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    place(&mut window, g(0, 0));
+    button(&mut window, "Check");
+    button(&mut window, "R1: pin 1 is not connected");
+    let reason = window.get_by_role_and_label(Role::TextInput, "Reason");
+    reason.focus();
+    window.run();
+    window.event(egui::Event::Text("For a probe".into()));
+    window.run();
+    press(&mut window, Key::Enter);
+    let schematic = |window: &Window| {
+        let editor = window.state().editor().unwrap();
+        editor.project().schematic.clone()
+    };
+    let exceptions = schematic(&window).exceptions;
+    let exception = exceptions.values().next().unwrap();
+    assert_eq!(exception.says, "{1}: pin 1 is not connected");
+    assert_eq!(exception.note, "For a probe");
+    assert_eq!(exceptions.len(), 1);
+    assert!(shows(&window, "Problems (1)") && shows(&window, "Accepted (1)"));
+
+    // It is saved with the design, and still there when that is opened.
+    command(&mut window, Key::S);
+    let text = std::fs::read_to_string(dir.path("blink/blink.nva_sch")).unwrap();
+    assert!(text.contains(":note \"For a probe\""), "{text}");
+}
+
+#[test]
 fn the_history_names_every_step_and_goes_back_to_it() {
     let dir = TempDir::new();
     let mut window = project(&dir);

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use eframe::egui::{
     self, Align, Button, Key, Popup, RichText, Role, ScrollArea, Sense, Shape, Vec2, WidgetInfo,
 };
-use nova_core::{FIRST_SHEET, Id, Ink, LabelKind, Schematic, Sketch, whole};
+use nova_core::{FIRST_SHEET, Id, Ink, LabelKind, Schematic, Sketch, review_erc, whole};
 use nova_parser::parser::sch_parser::serialize_sch;
 use nova_schematic::Editor;
 
@@ -337,40 +337,15 @@ impl NovaApp {
             });
     }
 
+    /// What is wrong, once that was asked for. A click on a line goes there.
     fn findings_list(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let Some((revision, _)) = self.findings else {
+        let (Some(document), Some(findings)) = (&self.document, &mut self.findings) else {
             return;
         };
         // Once checked, the list follows the design.
-        if let Some(editor) = self.editor()
-            && editor.revision() != revision
-        {
-            self.findings = Some((editor.revision(), nova_core::erc(editor.project())));
-        }
-        let Some((_, findings)) = &self.findings else {
-            return;
-        };
-        let texts = &self.texts.problems;
-        let title = texts.title.replace("{count}", &findings.len().to_string());
-        egui::CollapsingHeader::new(title)
-            .id_salt("problems")
-            .default_open(true)
-            .show(ui, |ui| {
-                if findings.is_empty() {
-                    ui.weak(&texts.none);
-                }
-                ScrollArea::vertical()
-                    .id_salt("problem-list")
-                    .max_height(240.0)
-                    .show_rows(ui, 18.0, findings.len(), |ui, rows| {
-                        for finding in &findings[rows] {
-                            let text = Button::new(&finding.message).frame(false).truncate();
-                            if ui.add(text).on_hover_text(&finding.message).clicked() {
-                                actions.push(Action::Show(finding.ids.clone()));
-                            }
-                        }
-                    });
-            });
+        let project = document.editor.project();
+        findings.follow(document.editor.revision(), || review_erc(project));
+        findings.show(ui, project, &self.texts, actions);
     }
 
     pub(crate) fn history_list(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {

@@ -6,7 +6,6 @@ use std::time::SystemTime;
 
 use eframe::egui::{self, Button, Key, ScrollArea};
 use nova_core::Project;
-use nova_layout::Level;
 use nova_layout::fab::{Content, Fabrication, Sheet, pack, pack_tar};
 use nova_parser::utils::fs::write_replacing;
 use nova_schematic::Editor;
@@ -68,14 +67,13 @@ impl Fabricating {
     fn new(editor: &Editor) -> Self {
         let project = &*shown(editor);
         let fab = Fabrication::new(project);
-        let faults = nova_layout::drc(project);
-        let errors = faults.iter().filter(|fault| fault.level() == Level::Error);
+        let errors = nova_layout::review_drc(project).errors().count();
         let contents = fab.contents().into_iter();
         Fabricating {
             format: Format::Gerber,
             contents: contents.map(|content| (content, true)).collect(),
             height: 0.0,
-            errors: errors.count(),
+            errors,
             notes: fab.notes,
             variant: editor.variant().map(str::to_string),
         }

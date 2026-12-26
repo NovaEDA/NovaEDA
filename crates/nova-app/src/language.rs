@@ -70,7 +70,10 @@ texts! {
         title, nothing, many, reference, value, different, footprint, name, kind, signal, global, port, power, ground, wire,
         no_connect, open_data_sheet,
     }
-    problems: Problems { title, none, one, many, all }
+    problems: ProblemTexts {
+        title, none, one, many, all, severity, error, warning, off, reason, reason_hint, accept,
+        accepted, take_back, unused, remove_unused, changed, set_back,
+    }
     variants: VariantTexts {
         ask, about, variant, none, shown, add, copy, copied, remove, up, down, fitted, leave_out,
         fit, change_symbol,
@@ -200,7 +203,7 @@ impl ShapeTexts {
     }
 }
 
-impl Problems {
+impl ProblemTexts {
     /// How many there are.
     pub(crate) fn found(&self, count: usize) -> String {
         match count {

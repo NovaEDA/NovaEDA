@@ -15,9 +15,9 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use nova_app::NovaApp;
 use nova_core::{
     Barred, Command, Contour, CustomRule, Dimension, Drawing, FIRST_SHEET, Footprint, Id, Ink,
-    InkShape, Joint, Keepout, Kind, LabelKind, Land, Layer, Making, Measure, NetClass, Object,
-    Part, PlacedSymbol, Plane, Point, Project, Quantity, Rules, Side, Size, Sizes, Span, Teardrops,
-    Text, Track, Via, Which, Zone,
+    InkShape, Joint, Keepout, Kind, LabelKind, Land, Layer, Level, Making, Measure, NetClass,
+    Object, Part, PlacedSymbol, Plane, Point, Project, Quantity, Rules, Side, Size, Sizes, Span,
+    Teardrops, Text, Track, Via, Which, Zone,
 };
 use nova_layout::{BoardEditor, BoardItem, BoardTool, Film, RouteMode, Tuning};
 use nova_parser::parser::fp_parser::save_fp;
@@ -584,6 +584,11 @@ fn pictures_of_the_board() {
     button(&mut window, NARROW);
     point_at(&mut window, mm(5, 20));
     write(&mut window, "board-problem.png");
+    retype(&mut window, "Reason", "A fuse");
+    write(&mut window, "board-judge.png");
+    button(&mut window, "Accept");
+    button(&mut window, "Accepted (1)");
+    write(&mut window, "board-accepted.png");
     button(&mut window, "Board setup…");
     button(&mut window, "New class");
     retype(&mut window, "Name", "Power");
@@ -1225,6 +1230,84 @@ fn problems_of_one_kind_are_listed() {
     // Without any of that kind all of them are listed again.
     command(&mut window, Key::Z);
     assert!(shows(&window, OPEN));
+}
+
+#[test]
+fn a_problem_that_is_fine_is_listed_apart() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    put_narrow_track(&mut window);
+    button(&mut window, "Check");
+    let all = open_problems(&window);
+    let can_accept = |window: &Window| window.query_by_label("Accept").is_some();
+    assert!(!can_accept(&window), "none is looked at yet");
+    button(&mut window, NARROW);
+    retype(&mut window, "Reason", "A fuse");
+    button(&mut window, "Accept");
+    assert_eq!(last_step(&window), Some("Accept a problem"));
+    let exceptions = &project(&window).board.exceptions;
+    let exception = exceptions.values().next().unwrap();
+    assert_eq!((&*exception.rule, &*exception.note), ("width", "A fuse"));
+    assert_eq!(open_problems(&window), all - 1);
+    // It is still looked at, now as what is fine.
+    assert!(shows(&window, "Accepted (1)") && shows(&window, "A fuse"));
+    assert!(!can_accept(&window));
+
+    button(&mut window, "Look at it again");
+    assert_eq!(open_problems(&window), all);
+    assert!(project(&window).board.exceptions.is_empty());
+    command(&mut window, Key::Z);
+    assert_eq!(open_problems(&window), all - 1);
+    // Without the track there is nothing to be fine.
+    let track = Command::Remove(id(9));
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.execute("Remove it", vec![track]).unwrap();
+    window.run();
+    button(&mut window, "Exceptions not needed (1)");
+    assert!(shows(&window, NARROW));
+    button(&mut window, "Remove them");
+    assert!(project(&window).board.exceptions.is_empty());
+    assert!(!shows(&window, "Exceptions not needed (1)"));
+}
+
+#[test]
+fn a_kind_of_problem_can_be_less_bad_or_left_out() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    put_narrow_track(&mut window);
+    button(&mut window, "Check");
+    let all = open_problems(&window);
+    let choose = |window: &mut Window, level: &str| {
+        (window.get_by_role_and_label(Role::ComboBox, "Severity of this kind")).click();
+        window.run();
+        button(window, level);
+    };
+    button(&mut window, NARROW);
+    choose(&mut window, "Warning");
+    let level = |window: &Window| project(window).board.rules.levels.get("width").copied();
+    assert_eq!(level(&window), Some(Some(Level::Warning)));
+    assert_eq!(open_problems(&window), all);
+    // What it is anyway is not said.
+    choose(&mut window, "Error");
+    assert_eq!(level(&window), None);
+    choose(&mut window, "Off");
+    assert_eq!(level(&window), Some(None));
+    assert_eq!(open_problems(&window), all - 1);
+    assert!(!shows(&window, NARROW));
+    button(&mut window, "Changed severities (1)");
+    assert!(shows(&window, "Width"));
+    button(&mut window, "Set back");
+    assert_eq!(level(&window), None);
+    assert!(shows(&window, NARROW));
+    assert_eq!(last_step(&window), Some("Change a severity"));
+}
+
+/// How many problems of the board have to be looked at, as the list says.
+fn open_problems(window: &Window) -> usize {
+    let title = window.get_by_label_contains("Problems (");
+    let label = title.accesskit_node().label().unwrap();
+    let count = label.trim_start_matches("Problems (").trim_end_matches(')');
+    count.parse().unwrap()
 }
 
 #[test]

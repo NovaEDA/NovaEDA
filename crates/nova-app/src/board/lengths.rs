@@ -8,11 +8,10 @@ use nova_core::Project;
 use nova_core::units::format_mm;
 use nova_layout::{BoardEditor, BoardTool, NetRow, Standing, Tuning};
 
-use super::check::{ERROR, WARNING};
 use crate::app::{Action, NovaApp};
 use crate::keys::Deed;
 use crate::language::Texts;
-use crate::panels::read_length;
+use crate::panels::{ERROR, WARNING, read_length};
 
 /// All nets with how long they are.
 #[derive(Debug)]

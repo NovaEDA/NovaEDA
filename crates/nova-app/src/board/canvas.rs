@@ -12,6 +12,7 @@ use nova_layout::{
 use nova_schematic::Editor;
 
 use super::BoardPage;
+use super::check::paint as paint_faults;
 use crate::app::{Action, NovaApp, parts_of};
 use crate::canvas::{
     Areas, BOARD, Colors, Drawn, Gesture, SELECTED, View, follow_pointer, paint_area,
@@ -75,7 +76,7 @@ impl NovaApp {
             paint_ring(&painter, &page.view, pad);
         }
         if let Some(faults) = &page.faults {
-            faults.paint(&painter, &page.view, self.here.cursor);
+            paint_faults(faults, &painter, &page.view, self.here.cursor);
         }
         page.paint_plan(&painter, self.here.cursor.zip(plan.as_ref()), colors);
         if page.editor.is_routing() {
