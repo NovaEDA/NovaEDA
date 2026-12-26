@@ -32,6 +32,7 @@ impl Editor {
             reference,
             value: info.name,
             footprint: None,
+            fields: Default::default(),
             at,
             turn: turn % FULL_TURN,
             flip,

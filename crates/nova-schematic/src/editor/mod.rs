@@ -4,6 +4,7 @@ mod add;
 mod blocks;
 mod buses;
 mod clipboard;
+mod parts;
 mod properties;
 mod sheets;
 mod simulations;
@@ -24,6 +25,7 @@ use crate::{Drawing, Highlight, Tool};
 pub(crate) use add::path;
 pub use blocks::PinStep;
 pub(crate) use blocks::rectangle;
+pub use parts::PartTexts;
 pub use simulations::SIMULATIONS_STEP;
 
 /// The grid that pins, wires and labels are on, `1.27mm`.
@@ -62,6 +64,12 @@ pub enum EditError {
     /// Another simulation has the name.
     #[error("another simulation is called {0:?}")]
     SimulationName(String),
+    /// Another column of the bill of materials shows the same.
+    #[error("there are two columns for {0:?}")]
+    ColumnName(String),
+    /// What is known about a part cannot be called so.
+    #[error("a property cannot be called {0:?}")]
+    FieldName(String),
     /// The object to change is not there.
     #[error("there is no such object")]
     Missing,

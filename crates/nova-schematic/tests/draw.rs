@@ -43,6 +43,7 @@ fn place(project: &mut Project, number: u128, lib: &str, turn: u32, flip: bool) 
         reference: "J1".into(),
         value: "in".into(),
         footprint: None,
+        fields: Default::default(),
         at: at(10, 10),
         turn,
         flip,

@@ -275,6 +275,7 @@ impl Editor {
                     reference: format!("{}?", prefix.as_deref().unwrap_or("U")),
                     value: String::new(),
                     footprint: None,
+                    fields: Default::default(),
                     at: snap(cursor, GRID),
                     turn: *turn,
                     flip: *flip,

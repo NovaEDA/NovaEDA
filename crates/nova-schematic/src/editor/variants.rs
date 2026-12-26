@@ -136,7 +136,11 @@ impl Editor {
 }
 
 /// Changes what is different in a variant.
-fn change(build: &mut Build, variant: &str, change: impl FnOnce(&mut nova_core::Variation)) {
+pub(super) fn change(
+    build: &mut Build,
+    variant: &str,
+    change: impl FnOnce(&mut nova_core::Variation),
+) {
     let mut variation = build.variants.remove(variant).unwrap_or_default();
     change(&mut variation);
     build.set(variant, variation);
