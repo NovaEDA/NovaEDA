@@ -108,6 +108,9 @@ pub(crate) enum Action {
     GoTo(usize),
     /// Highlights the net under the pointer.
     Highlight,
+    /// Asks for the class of the net under the pointer, or of the one with
+    /// this name.
+    AskClass(Option<String>),
     /// Selects and shows these.
     Show(Vec<Id>),
     /// Shows everything about a symbol.
@@ -399,6 +402,16 @@ impl NovaApp {
                 if let (Some(editor), Some(at)) = (self.editor_mut(), cursor) {
                     editor.highlight_at(at, reach);
                 }
+            }
+            Action::AskClass(net) => {
+                let reach = self.view.reach();
+                let cursor = self.here.cursor;
+                let net = net.or_else(|| {
+                    let editor = self.editor_mut()?;
+                    editor.highlight_at(cursor?, reach);
+                    Some(editor.highlight()?.net().name.clone())
+                });
+                self.ask_for_class(net);
             }
             Action::ZoomIn => self.view.zoom(1.25),
             Action::ZoomOut => self.view.zoom(0.8),

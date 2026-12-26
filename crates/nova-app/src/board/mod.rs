@@ -257,6 +257,15 @@ impl NovaApp {
                     page.editor.set_highlight(net);
                 }
             }
+            Action::AskClass(net) => {
+                let (at, reach) = (self.here.cursor, page.view.reach());
+                let under = || {
+                    let project = self.document.as_ref()?.editor.project();
+                    page.editor.net_at(project, at?, reach)
+                };
+                let net = net.clone().or_else(under);
+                self.ask_for_class(net);
+            }
             Action::Check => self.check_the_board(),
             Action::SetUpBoard => self.ask_to_set_up(),
             Action::ShowProblem(number) => page.go_to_fault(*number),

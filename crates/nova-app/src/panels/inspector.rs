@@ -313,16 +313,25 @@ impl NovaApp {
             drop(whole);
             self.net_pins = Some(NetPins { of, pins });
         }
-        let Some(NetPins { of, pins }) = &self.net_pins else {
+        let (Some(NetPins { of, pins }), Some(editor)) = (&self.net_pins, self.editor()) else {
             return;
         };
-        let title = self.texts.net.title.replace("{name}", &of.1);
+        let texts = &self.texts.net;
+        let title = texts.title.replace("{name}", &of.1);
+        let rules = &editor.project().board.rules;
+        let class = rules.class_of(&of.1).map(|class| class.name.as_str());
+        let class = texts
+            .class
+            .replace("{class}", class.unwrap_or(&texts.no_class));
         egui::CollapsingHeader::new(title)
             .id_salt("net")
             .default_open(true)
             .show(ui, |ui| {
+                if ui.button(class).clicked() {
+                    actions.push(Action::AskClass(Some(of.1.clone())));
+                }
                 if pins.is_empty() {
-                    ui.weak(&self.texts.net.no_pins);
+                    ui.weak(&texts.no_pins);
                 }
                 ScrollArea::vertical()
                     .id_salt("net-pins")

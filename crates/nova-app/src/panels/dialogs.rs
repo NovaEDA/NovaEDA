@@ -133,6 +133,7 @@ impl NovaApp {
                 Changed::Nothing => {}
                 Changed::So => self.change_settings(changing.settings),
             },
+            Dialog::NetClass(asking) => self.class_dialog(ctx, asking),
             Dialog::Repeat(mut repeat) => match repeat.show(ctx, &texts) {
                 Repeated::Open => self.here.dialog = Some(Dialog::Repeat(repeat)),
                 Repeated::Nothing => {}

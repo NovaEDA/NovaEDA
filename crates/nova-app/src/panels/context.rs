@@ -106,6 +106,7 @@ impl NovaApp {
         ui.separator();
         let highlight = &texts.net.highlight;
         self.entry(ui, actions, highlight, Action::Highlight);
+        self.entry(ui, actions, &texts.net.ask_class, Action::AskClass(None));
         self.general_menu(ui, actions, selection.is_empty());
     }
 
@@ -146,6 +147,7 @@ impl NovaApp {
         ui.separator();
         let highlight = &texts.net.highlight;
         self.entry(ui, actions, highlight, Action::Highlight);
+        self.entry(ui, actions, &texts.net.ask_class, Action::AskClass(None));
         self.general_menu(ui, actions, selection.is_empty());
     }
 

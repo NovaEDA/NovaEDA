@@ -261,6 +261,14 @@ net:
   title: "Net {name}"
   no_pins: It joins no pins
   highlight: Highlight net
+  # How the net is drawn on the board.
+  class: "Net class: {class}"
+  ask_class: Net class…
+  class_of: "Net class of {name}"
+  no_class: Usual sizes
+  new_class: New class
+  no_net: There is no net here
+  still_in: "{name} is still in the class {class}, which has a pattern for its name"
 
 history:
   title: History

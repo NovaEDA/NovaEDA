@@ -1762,6 +1762,61 @@ fn a_net_is_highlighted_on_both_sides() {
 }
 
 #[test]
+fn a_net_gets_its_class_on_the_sheet_or_on_the_board() {
+    let dir = TempDir::new();
+    let (mut window, _) = linked(&dir);
+    let class = |window: &Window, net: &str| {
+        let rules = &project(window).board.rules;
+        rules.class_of(net).map(|class| class.name.clone())
+    };
+    let sheet = window.state_mut().editor_mut().unwrap();
+    sheet.highlight_net("OUT");
+    window.run();
+    button(&mut window, "Net class: Usual sizes");
+    assert!(shows(&window, "Net class of OUT"));
+    radio(&mut window, "New class");
+    answer(&mut window, "OK");
+    assert!(shows(&window, "A class needs a name"));
+    retype(&mut window, "New class", "fast");
+    answer(&mut window, "OK");
+    assert!(!is_dialog_open(&window));
+    assert_eq!(class(&window, "OUT").as_deref(), Some("fast"));
+    assert!(shows(&window, "Net class: fast"));
+
+    // On the board it is the net under the pointer.
+    button(&mut window, "Show board");
+    let pad = screen(&window, mm(8, 10));
+    right_click_at(&mut window, pad);
+    button(&mut window, "Net class…");
+    assert!(shows(&window, "Net class of IN"));
+    radio(&mut window, "fast");
+    press(&mut window, Key::Enter);
+    assert_eq!(class(&window, "IN").as_deref(), Some("fast"));
+    assert_eq!(project(&window).board.rules.classes.len(), 1);
+    let free = screen(&window, mm(1, 1));
+    right_click_at(&mut window, free);
+    button(&mut window, "Net class…");
+    assert!(!is_dialog_open(&window));
+    assert!(shows(&window, "There is no net here"));
+}
+
+#[test]
+fn a_net_can_stay_in_a_class_that_has_a_pattern_for_it() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let mut rules = project(&window).board.rules.clone();
+    rules.set_class("I*", Some("inputs"));
+    execute(&mut window, Command::SetRules(rules));
+    let pad = screen(&window, mm(8, 10));
+    right_click_at(&mut window, pad);
+    button(&mut window, "Net class…");
+    radio(&mut window, "Usual sizes");
+    answer(&mut window, "OK");
+    let still = "IN is still in the class inputs, which has a pattern for its name";
+    assert!(shows(&window, still));
+}
+
+#[test]
 fn a_tool_highlights_nets_of_the_board() {
     let dir = TempDir::new();
     let mut window = board(&dir);

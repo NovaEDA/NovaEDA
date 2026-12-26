@@ -28,8 +28,8 @@ use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
 use crate::footprint::Making;
 use crate::panels::{
-    Billing, Changing, Listing, Naming, NetPins, NewBlock, Part, PartTable, Problems, Repeat,
-    Target, Values,
+    Billing, Changing, Classing, Listing, Naming, NetPins, NewBlock, Part, PartTable, Problems,
+    Repeat, Target, Values,
 };
 use crate::scene::Graphics;
 use crate::settings::Settings;
@@ -69,8 +69,10 @@ pub(crate) enum Dialog {
     Block(NewBlock),
     /// The pins of a symbol.
     Pins(PinTable),
-    /// How often to repeat a part of a symbol or a footprint.
+    /// How often to repeat what is selected.
     Repeat(Repeat),
+    /// The class that a net gets.
+    NetClass(Classing),
     /// What the board lacks of the schematic.
     Update(Box<Updating>),
     /// The layers and the rules of the board.

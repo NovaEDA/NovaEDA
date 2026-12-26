@@ -83,7 +83,10 @@ texts! {
         ask, about, references, filter, together, alike, new_column, add, bad_name, none,
     }
     bom: BomTexts { ask, column, title, common, quantity, usual, count, save }
-    net: NetTexts { title, no_pins, highlight }
+    net: NetTexts {
+        title, no_pins, highlight, class, ask_class, class_of, no_class, new_class, no_net,
+        still_in,
+    }
     history: History { title, opened }
     files: Files {
         new_project, untitled, open_project, project, import, importable, export, opened, saved,
