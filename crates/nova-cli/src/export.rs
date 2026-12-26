@@ -1,6 +1,7 @@
 //! `nova export`: files made from a design.
 
 mod board;
+mod step;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -23,6 +24,7 @@ use crate::pcb::side_name;
 use crate::{Outcome, count, open};
 
 pub(crate) use board::board;
+pub(crate) use step::step;
 
 /// Opens a design as it is built in a variant, whatever the case of its name,
 /// or without one as it is.
