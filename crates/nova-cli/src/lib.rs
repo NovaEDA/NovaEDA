@@ -101,8 +101,15 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Export(ExportCommand::Bom {
             path,
             variant,
+            columns,
+            group_by,
             output,
-        }) => export::bom(path, variant.as_deref(), output.as_deref()),
+        }) => export::bom(
+            path,
+            variant.as_deref(),
+            (columns.as_deref(), group_by.as_deref()),
+            output.as_deref(),
+        ),
         Command::Export(ExportCommand::Pos {
             path,
             variant,

@@ -355,6 +355,10 @@ pub(crate) enum ExportCommand {
     },
 
     /// The bill of materials, as CSV.
+    ///
+    /// Its columns and lines are those that the design has for it. A column
+    /// shows References, Quantity, Value, Footprint, Symbol or a property of the
+    /// parts, such as Manufacturer. With `--json` all that is known is told.
     Bom {
         /// A project folder or project file.
         #[arg(default_value = ".")]
@@ -362,6 +366,14 @@ pub(crate) enum ExportCommand {
         /// The variant that is built. It is the design itself if left out.
         #[arg(long, value_name = "NAME")]
         variant: Option<String>,
+        /// The columns, as in `Quantity,Value,"Part number=MPN"`: what each shows,
+        /// and after `=` what is written above it.
+        #[arg(long, value_name = "NAMES", value_delimiter = ',')]
+        columns: Option<Vec<String>>,
+        /// What the parts in a line have in common, as in `Value,Footprint`. With
+        /// `""` each part has a line of its own.
+        #[arg(long, value_name = "NAMES", value_delimiter = ',')]
+        group_by: Option<Vec<String>>,
         /// The file to write. It is printed if left out.
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
