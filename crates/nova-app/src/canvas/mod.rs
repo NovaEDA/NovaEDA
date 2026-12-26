@@ -54,6 +54,8 @@ pub(crate) struct View {
     rect: Rect,
     /// Whether to show the whole drawing when the canvas is drawn next.
     pub fit_pending: bool,
+    /// Whether the whole drawing is shown, and nothing else was looked at since.
+    is_whole: bool,
 }
 
 impl Default for View {
@@ -71,6 +73,7 @@ impl View {
             center: (0.0, 0.0),
             rect: Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0)),
             fit_pending: false,
+            is_whole: false,
         }
     }
 
@@ -109,6 +112,7 @@ impl View {
     }
 
     pub(crate) fn center_on(&mut self, point: Point) {
+        self.is_whole = false;
         self.center = (point.x as f64, point.y as f64);
     }
 
@@ -138,6 +142,7 @@ impl View {
 
     /// Shows the sheet larger or smaller around the middle.
     pub(crate) fn zoom(&mut self, factor: f64) {
+        self.is_whole = false;
         let most = 200.0 / self.unit as f64;
         self.scale = (self.scale * factor).clamp(LEAST_SCALE, most);
     }
@@ -154,6 +159,7 @@ impl View {
     }
 
     fn pan(&mut self, by: Vec2) {
+        self.is_whole &= by == Vec2::ZERO;
         self.center.0 -= f64::from(by.x) / self.scale;
         self.center.1 -= f64::from(by.y) / self.scale;
     }
@@ -202,9 +208,13 @@ pub(crate) fn surface(
     let size = ui.available_size();
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     response.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, name));
+    // It stays whole if the window gets smaller or larger.
+    let is_resized = view.is_whole && view.rect.size() != rect.size();
     view.rect = rect;
-    if std::mem::take(&mut view.fit_pending) {
-        *view = View::fitting(rect, bounds(), view.unit);
+    if std::mem::take(&mut view.fit_pending) || is_resized {
+        let bounds = bounds();
+        *view = View::fitting(rect, bounds, view.unit);
+        view.is_whole = bounds.is_some();
     }
     if let Some(pointer) = response.hover_pos() {
         let (scroll, zoom) = ui.input(|i| (i.smooth_scroll_delta(), i.zoom_delta()));

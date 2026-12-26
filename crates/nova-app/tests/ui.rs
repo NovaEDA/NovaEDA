@@ -357,6 +357,34 @@ fn dragging_moves_what_is_under_the_pointer_and_a_box_selects() {
 }
 
 #[test]
+fn the_whole_drawing_stays_in_sight_when_the_window_is_resized() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    place(&mut window, g(0, 0));
+    place(&mut window, g(60, 0));
+    let resize = |window: &mut Window, width| {
+        window.set_size(egui::Vec2::new(width, 800.0));
+        window.run();
+    };
+    let ends = |window: &Window| (screen(window, g(0, 0)).x, screen(window, g(60, 0)).x);
+    press(&mut window, Key::Home);
+    let (left, right) = ends(&window);
+    resize(&mut window, 800.0);
+    let (new_left, new_right) = ends(&window);
+    assert!(new_right - new_left < right - left && new_right < 800.0);
+    resize(&mut window, 1280.0);
+    assert_eq!(ends(&window), (left, right));
+
+    // What the user looks at is left as large as it is.
+    press(&mut window, Key::Escape);
+    command(&mut window, Key::Plus);
+    let (left, right) = ends(&window);
+    resize(&mut window, 800.0);
+    let (new_left, new_right) = ends(&window);
+    assert!(((new_right - new_left) - (right - left)).abs() < 0.01);
+}
+
+#[test]
 fn what_is_copied_can_be_pasted() {
     let dir = TempDir::new();
     let mut window = project(&dir);
