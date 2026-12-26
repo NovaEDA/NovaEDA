@@ -1,5 +1,7 @@
 //! A small board.
 
+#![allow(dead_code)]
+
 use std::collections::BTreeSet;
 
 use nova_core::{

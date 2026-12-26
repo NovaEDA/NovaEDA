@@ -104,10 +104,7 @@ impl<'p> Fabrication<'p> {
         if board.outline.is_none() {
             notes.push("The board has no outline".to_string());
         }
-        notes.extend(missing.iter().map(|(name, references)| {
-            let references = few(references);
-            format!("No library has the footprint {name} of {references}")
-        }));
+        notes.extend(unknown_footprints(&missing));
         let captions = board.parts.values().filter(|part| part.caption.is_some());
         let mut texts: Vec<&str> = captions.map(|part| part.reference.as_str()).collect();
         let printed = board
@@ -228,8 +225,18 @@ impl<'p> Fabrication<'p> {
     }
 }
 
+/// Tells about the footprints that no library has, each with the references of
+/// the parts that need it.
+pub(crate) fn unknown_footprints(missing: &BTreeMap<&str, Vec<&str>>) -> Vec<String> {
+    let notes = missing.iter().map(|(name, references)| {
+        let references = few(references);
+        format!("No library has the footprint {name} of {references}")
+    });
+    notes.collect()
+}
+
 /// The names, or only the first ones and how many more there are.
-fn few(names: &[&str]) -> String {
+pub(crate) fn few(names: &[&str]) -> String {
     const MOST: usize = 10;
     match names.len().checked_sub(MOST).filter(|more| *more > 1) {
         Some(more) => format!("{} and {more} more", names[..MOST].join(", ")),
@@ -338,7 +345,7 @@ fn layer_number(layer: Layer, layers: usize) -> usize {
 
 /// The year, the month, the day, the hour, the minute and the second of a time
 /// in Greenwich. All before 1970 is the start of that.
-fn civil_time(time: SystemTime) -> [u64; 6] {
+pub(crate) fn civil_time(time: SystemTime) -> [u64; 6] {
     let seconds = time.duration_since(SystemTime::UNIX_EPOCH);
     let seconds = seconds.map_or(0, |since| since.as_secs());
     let (days, rest) = (seconds / 86_400, seconds % 86_400);

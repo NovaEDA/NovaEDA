@@ -14,6 +14,7 @@ mod letters;
 mod look;
 pub mod packages;
 mod shape;
+mod step;
 mod update;
 
 pub use board::{
@@ -31,4 +32,5 @@ pub use footprint::{FootprintEditor, FootprintError, FootprintTool, Piece, Piece
 pub use letters::{letters, letters_on};
 pub use look::{Bulk, Cover, Look, Wall};
 pub use shape::{Blob, Gap, Island};
+pub use step::{StepBoard, StepOptions, board_step};
 pub use update::{BoardUpdate, Change, UpdateOptions, caption_of, update_board};
