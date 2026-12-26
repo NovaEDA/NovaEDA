@@ -78,6 +78,10 @@ texts! {
         ask, about, variant, none, shown, add, copy, copied, remove, up, down, fitted, leave_out,
         fit, change_symbol,
     }
+    parts: PartTexts {
+        ask, about, references, filter, together, alike, new_column, add, bad_name, none,
+    }
+    bom: BomTexts { ask, column, title, common, quantity, usual, count, save }
     net: NetTexts { title, no_pins, highlight }
     history: History { title, opened }
     files: Files {
@@ -174,7 +178,7 @@ texts! {
     symbols: Symbols { title, search, nothing, footprint, standard, left_out }
     details: DetailTexts {
         ask, position, rotation, mirrored, yes, no, library_symbol, no_library_symbol,
-        library_footprint, description, keywords, order, data_sheet, note, pins, no_pins, number,
+        library_footprint, description, keywords, data_sheet, note, pins, no_pins, number,
         name, kind = "type", net, not_connected, marked,
     }
     pin_types: PinTypes {

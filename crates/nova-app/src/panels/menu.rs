@@ -95,6 +95,7 @@ impl NovaApp {
             self.entry(ui, actions, &texts.export_netlist, export(Export::Netlist));
         }
         if seen.can_edit() && self.here.page.is_none() {
+            self.entry(ui, actions, &self.texts.bom.ask, Action::ListBom);
             self.entry(ui, actions, &self.texts.fab.ask, Action::Fabricate);
         }
         ui.separator();
@@ -189,6 +190,7 @@ impl NovaApp {
         self.entry(ui, actions, &self.texts.menu.check, Action::Check);
         self.entry(ui, actions, &self.texts.lengths.title, Action::ListLengths);
         self.entry(ui, actions, &self.texts.setup.ask, Action::SetUpBoard);
+        self.entry(ui, actions, &self.texts.parts.ask, Action::ListParts);
         self.entry(ui, actions, &self.texts.variants.ask, Action::ListVariants);
         let simulation = &self.texts.simulation.title;
         self.entry(ui, actions, simulation, Action::ToggleSimulation);
@@ -199,6 +201,7 @@ impl NovaApp {
         let texts = &self.texts.menu;
         self.entry(ui, actions, &texts.number, Action::Annotate);
         self.entry(ui, actions, &texts.check, Action::Check);
+        self.entry(ui, actions, &self.texts.parts.ask, Action::ListParts);
         self.entry(ui, actions, &self.texts.variants.ask, Action::ListVariants);
         let simulation = &self.texts.simulation.title;
         self.entry(ui, actions, simulation, Action::ToggleSimulation);

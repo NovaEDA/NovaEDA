@@ -2,13 +2,15 @@
 
 use std::collections::{HashMap, HashSet};
 
-use eframe::egui::{self, Button, Grid, Key, RichText, ScrollArea, TextEdit, Vec2};
+use eframe::egui::{self, Button, Grid, Key, Modifiers, RichText, ScrollArea, TextEdit, Vec2};
 use nova_core::reference::natural_cmp;
 use nova_core::units::format_mm;
-use nova_core::{Id, LinkKind, PinKind, Project, Shape, Spice, nets};
+use nova_core::{
+    Fields, Id, LinkKind, MAKER, PART_NUMBER, PinKind, Project, Shape, Spice, is_field_name, nets,
+};
 use nova_schematic::Editor;
 
-use crate::language::{PinTypes, Texts};
+use crate::language::{PartTexts, PinTypes, Texts};
 use crate::panels::{Rows, is_fitted};
 use crate::popup::popup;
 use crate::spice;
@@ -33,6 +35,10 @@ pub(crate) struct Details {
     pub reference: String,
     pub value: String,
     pub footprint: String,
+    /// What else is known about it, by name.
+    fields: Vec<(String, String)>,
+    /// What one more of these is to be called.
+    new_field: String,
     /// Whether it is put on the board.
     pub is_fitted: bool,
     /// What it is in a simulation.
@@ -112,10 +118,6 @@ impl Details {
             if !info.tags.is_empty() {
                 library.push(row(&texts.keywords, info.tags.join(", ")));
             }
-            if let Some(order) = &info.order {
-                library.push(row(&texts.order, format!("{} {}", order.maker, order.code)));
-            }
-            library.extend(info.fields.into_iter().map(|f| (f.name, f.value)));
             for link in info.links {
                 let kind = match link.kind {
                     LinkKind::Datasheet => &texts.data_sheet,
@@ -161,6 +163,8 @@ impl Details {
             reference: symbol.reference.clone(),
             value: symbol.value.clone(),
             footprint: symbol.footprint.clone().unwrap_or_default(),
+            fields: fields_of(editor, id),
+            new_field: String::new(),
             is_fitted: is_fitted(editor, id).unwrap_or(true),
             spice,
             variant: editor.variant().map(str::to_string),
@@ -172,6 +176,11 @@ impl Details {
             links,
             pins,
         })
+    }
+
+    /// What is known about it, as it was typed.
+    pub(crate) fn fields(&self) -> Fields {
+        self.fields.iter().cloned().collect()
     }
 
     /// What it is in a simulation, as it was typed.
@@ -231,7 +240,7 @@ impl Details {
     }
 
     fn facts(&mut self, ui: &mut egui::Ui, texts: &Texts, answer: &mut Answer) {
-        let fitted = &texts.variants.fitted;
+        let (words, fitted) = (&texts.parts, &texts.variants.fitted);
         let (texts, titles) = (&texts.details, &texts.properties);
         Grid::new("facts")
             .num_columns(2)
@@ -252,6 +261,14 @@ impl Details {
                 ui.label("");
                 ui.checkbox(&mut self.is_fitted, fitted);
                 ui.end_row();
+                for (name, text) in &mut self.fields {
+                    let title = ui.label(&*name);
+                    ui.add(TextEdit::singleline(text).desired_width(f32::INFINITY))
+                        .labelled_by(title.id);
+                    ui.end_row();
+                }
+                self.ask_for_field(ui, words);
+                ui.end_row();
                 for (name, value) in &self.placement {
                     fact(ui, name, value);
                 }
@@ -271,6 +288,25 @@ impl Details {
                     ui.end_row();
                 }
             });
+    }
+
+    /// Lets one more thing be said about it.
+    fn ask_for_field(&mut self, ui: &mut egui::Ui, words: &PartTexts) {
+        let title = ui.label(&words.new_column).id;
+        ui.horizontal(|ui| {
+            let field = TextEdit::singleline(&mut self.new_field).desired_width(160.0);
+            let field = ui.add(field).labelled_by(title);
+            let name = self.new_field.trim();
+            let is_new = !self.fields.iter().any(|(own, _)| own == name);
+            let is_possible = is_new && is_field_name(name);
+            let add = ui.add_enabled(is_possible, Button::new(&words.add));
+            // Enter is for this field then, and not for the whole popup.
+            let enter = || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+            if add.clicked() || (is_possible && field.lost_focus() && enter()) {
+                self.fields.push((name.to_string(), String::new()));
+                self.new_field.clear();
+            }
+        });
     }
 
     fn pin_table(&self, ui: &mut egui::Ui, texts: &Texts) {
@@ -306,6 +342,17 @@ fn fact(ui: &mut egui::Ui, name: &str, value: &str) {
     ui.label(name);
     ui.add(egui::Label::new(RichText::new(value).strong()).wrap());
     ui.end_row();
+}
+
+/// What is known about a part: who makes it, how it is ordered and all else.
+fn fields_of(editor: &Editor, id: Id) -> Vec<(String, String)> {
+    let texts = editor.texts_of(id).unwrap_or_default();
+    let mut others = texts.fields;
+    let first = [MAKER, PART_NUMBER].map(|name| {
+        let text = others.remove(name).unwrap_or_default();
+        (name.to_string(), text)
+    });
+    first.into_iter().chain(others).collect()
 }
 
 /// The net of each pin of a symbol that is connected to something.

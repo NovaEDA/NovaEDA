@@ -194,6 +194,10 @@ pub(crate) enum Action {
     SetVariant(Option<String>),
     /// Asks which variants there are.
     ListVariants,
+    /// Shows what is written about all parts in a table.
+    ListParts,
+    /// Asks how the bill of materials is laid out, and writes it.
+    ListBom,
     /// Shows the simulations of the design, or goes back from there.
     ToggleSimulation,
     /// Works out the simulation that is looked at.
@@ -297,6 +301,7 @@ impl NovaApp {
             || self.perform_on_sheets(&action)
             || self.perform_on_blocks(&action)
             || self.perform_on_variants(&action)
+            || self.perform_on_parts(&action)
             || self.perform_on_board(&action, ctx)
             || self.perform_on_windows(&action, ctx)
             || self.perform_on_files(&action, ctx)
@@ -458,6 +463,8 @@ impl NovaApp {
             | Action::SetFitted(_)
             | Action::SetVariant(_)
             | Action::ListVariants
+            | Action::ListParts
+            | Action::ListBom
             | Action::ToggleSimulation
             | Action::Simulate
             | Action::StopSimulation

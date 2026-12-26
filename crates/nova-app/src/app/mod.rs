@@ -27,7 +27,8 @@ use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
 use crate::footprint::Making;
 use crate::panels::{
-    Changing, Listing, Naming, NetPins, NewBlock, Part, Problems, Repeat, Target, Values,
+    Billing, Changing, Listing, Naming, NetPins, NewBlock, Part, PartTable, Problems, Repeat,
+    Target, Values,
 };
 use crate::scene::Graphics;
 use crate::settings::Settings;
@@ -79,6 +80,10 @@ pub(crate) enum Dialog {
     Fabrication(Box<Fabricating>),
     /// Which variants there are.
     Variants(Listing),
+    /// What is written about all parts.
+    Parts(Box<PartTable>),
+    /// How the bill of materials is laid out.
+    Bom(Box<Billing>),
     /// How the program looks and behaves.
     Settings(Box<Changing>),
 }

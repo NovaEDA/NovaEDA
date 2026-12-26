@@ -216,6 +216,31 @@ variants:
   fit: Fit on the board
   change_symbol: Change symbol…
 
+# What is written about all parts of the design.
+parts:
+  ask: Table of parts…
+  about: "What is typed for a line is so for all its parts. Cells of a spreadsheet can be pasted."
+  references: References
+  filter: Filter
+  together: Parts that are alike on one line
+  alike: "They have the same value, footprint and library symbol"
+  new_column: New property
+  add: Add
+  bad_name: "A property cannot be called \"{name}\""
+  none: There are no such parts
+
+# How the bill of materials is laid out.
+bom:
+  ask: Bill of materials…
+  column: Column
+  title: Title
+  # Said of what all parts of a line have in common.
+  common: Same in a line
+  quantity: Quantity
+  usual: Set back
+  count: "{parts} parts in {lines} lines"
+  save: Save as CSV…
+
 # The highlighted net.
 net:
   title: "Net {name}"
@@ -598,7 +623,6 @@ details:
   library_footprint: Library footprint
   description: Description
   keywords: Keywords
-  order: Order
   data_sheet: Data sheet
   note: Note
   pins: "Pins ({count})"

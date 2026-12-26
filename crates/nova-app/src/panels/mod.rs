@@ -1,25 +1,30 @@
 //! The menus, buttons and panels around the sheet.
 
 mod blocks;
+mod bom;
 mod context;
 mod dialogs;
 mod form;
 mod inspector;
 mod menu;
 mod page;
+mod parts;
 mod problems;
 mod repeat;
 mod settings;
 mod sheets;
 mod start;
+mod table;
 mod target;
 mod variants;
 
 pub(crate) use blocks::{BlockAsked, NewBlock};
+pub(crate) use bom::Billing;
 pub(crate) use context::menu_point;
 pub(crate) use form::{Reader, Rows, Values, choose_grid, read_length};
 pub(crate) use inspector::{Edited, NetPins, arrow_button, text_field};
 pub(crate) use page::{ToolButton, numbered_list};
+pub(crate) use parts::PartTable;
 pub(crate) use problems::{ERROR, Problems, WARNING, color_of};
 pub(crate) use repeat::{Repeat, Repeated};
 pub(crate) use settings::{Changed, Changing, Part};

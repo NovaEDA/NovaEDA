@@ -113,6 +113,8 @@ impl NovaApp {
                     }
                 }
             },
+            Dialog::Parts(table) => self.parts_dialog(ctx, table),
+            Dialog::Bom(billing) => self.bom_dialog(ctx, &texts, billing),
             Dialog::Settings(mut changing) => match changing.show(ctx, &texts) {
                 Changed::Open => self.here.dialog = Some(Dialog::Settings(changing)),
                 Changed::Nothing => {}
@@ -148,6 +150,7 @@ impl NovaApp {
                     .set_properties(id, &details.reference, &details.value, footprint)
                     .and_then(|()| editor.set_fitted([id], details.is_fitted))
                     .and_then(|()| editor.set_spice(id, details.spice(texts)))
+                    .and_then(|()| editor.set_fields(id, details.fields()))
                     .map(|()| true)
                     .map_err(|error| error.to_string())
             }),
