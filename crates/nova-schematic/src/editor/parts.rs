@@ -43,6 +43,14 @@ impl Editor {
         texts.collect()
     }
 
+    /// What is written about one part of the design in the variant that is
+    /// shown, or `None` if there is no such part.
+    pub fn texts_of(&self, id: Id) -> Option<PartTexts> {
+        let symbol = self.project.schematic.symbols.get(&id)?;
+        let mut book = PartBook::new(&self.project.libraries);
+        Some(PartTexts::of(&symbol.in_variant(self.variant()), &mut book))
+    }
+
     /// The references that each part of the design has: one, or if blocks show
     /// its sheet one for every time that it is there.
     pub fn part_references(&self) -> BTreeMap<Id, Vec<String>> {
@@ -113,12 +121,9 @@ impl Editor {
     /// Returns the errors of [`Editor::set_part_texts`], and
     /// [`EditError::Missing`] if there is no such symbol.
     pub fn set_fields(&mut self, id: Id, fields: Fields) -> Result<(), EditError> {
-        let symbol = self.project.schematic.symbols.get(&id);
-        let shown = (symbol.ok_or(EditError::Missing)?).in_variant(self.variant());
-        let mut book = PartBook::new(&self.project.libraries);
         let texts = PartTexts {
             fields,
-            ..PartTexts::of(&shown, &mut book)
+            ..self.texts_of(id).ok_or(EditError::Missing)?
         };
         self.set_part_texts([(id, texts)])
     }
