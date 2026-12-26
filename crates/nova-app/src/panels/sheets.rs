@@ -1,7 +1,7 @@
 //! The row of tabs below the sheet, one for each sheet, and the popup that
 //! asks what a sheet is called.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use eframe::egui::{self, Button, Key, Role, ScrollArea, TextEdit, WidgetInfo};
 use nova_core::{FIRST_SHEET, Id};
@@ -98,7 +98,7 @@ impl Naming {
 impl NovaApp {
     /// A tab for each place where a sheet is, and a button that adds one.
     pub(crate) fn sheet_tabs(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let texts = Rc::clone(&self.texts);
+        let texts = Arc::clone(&self.texts);
         let texts = &texts.sheet;
         let (places, shown) = self.places();
         let (sheets, _) = self.sheets();

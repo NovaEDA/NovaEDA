@@ -172,9 +172,10 @@ fn the_board_is_shown_in_front_of_the_design_until_it_is_closed() {
     assert_eq!(parts(&window), 2);
     assert!(window.query_by_label("Edit").is_none());
 
+    // It is looked at in the window of the board.
     button(&mut window, "Close");
     assert!(!is_shown(&window));
-    assert!(shows(&window, "Show board"));
+    assert!(shows(&window, "Show schematic"));
     assert!(!is_dialog_open(&window));
 }
 
@@ -257,7 +258,8 @@ fn pictures_of_the_board() {
     let app = design(&dir, &[Some("pyramid.stl"), None, Some("sheet.step")]);
     dir.write("blink/lib/pyramid.stl", PYRAMID);
     dir.write("blink/lib/sheet.step", SHEET);
-    let look = |app: NovaApp, name: &str| {
+    let look = |mut app: NovaApp, name: &str| {
+        app.open_window(nova_app::Window::Schematic);
         let mut window: Window = Harness::builder()
             .with_size(Vec2::new(1280.0, 800.0))
             .with_max_steps(20)

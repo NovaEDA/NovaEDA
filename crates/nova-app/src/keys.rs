@@ -8,7 +8,7 @@ use nova_layout::DrawnAs;
 use nova_schematic::Tool;
 use serde::{Deserialize, Serialize};
 
-use crate::app::{Action, NovaApp, Page};
+use crate::app::{Action, NovaApp, Page, Window};
 use crate::board::ToolKind;
 use crate::language::Texts;
 
@@ -37,8 +37,8 @@ const EVERYWHERE: &[Place] = &[
     Place::Simulation,
 ];
 const DESIGN: &[Place] = &[Place::Sheet, Place::Board];
-const DESIGN_AND_SCENE: &[Place] = &[Place::Sheet, Place::Board, Place::Scene];
-const DESIGN_AND_SIMULATION: &[Place] = &[Place::Sheet, Place::Board, Place::Simulation];
+/// The design, and what is shown of it in the place of its drawings.
+const ALL_DESIGN: &[Place] = &[Place::Sheet, Place::Board, Place::Scene, Place::Simulation];
 const DRAWN: &[Place] = &[Place::Board, Place::Symbol, Place::Footprint];
 const ALL_DRAWN: &[Place] = &[Place::Sheet, Place::Board, Place::Symbol, Place::Footprint];
 
@@ -122,15 +122,16 @@ deeds! {
     New: Files, EVERYWHERE, ["Ctrl+N"];
     Open: Files, EVERYWHERE, ["Ctrl+O"];
     Save: Files, EVERYWHERE, ["Ctrl+S"];
+    CloseWindow: Files, EVERYWHERE, ["Ctrl+W"];
     Quit: Files, EVERYWHERE, ["Ctrl+Q"];
     Settings: Files, EVERYWHERE, ["Ctrl+Comma"];
     Keys: Files, EVERYWHERE, ["F1"];
 
     Find: Design, DESIGN, ["Ctrl+F"];
-    ShowBoard: Design, DESIGN, ["Ctrl+B"];
-    ShowBoth: Design, DESIGN, ["Ctrl+Shift+B"];
-    ShowScene: Design, DESIGN_AND_SCENE, ["Alt+3"];
-    ShowSimulation: Design, DESIGN_AND_SIMULATION, ["Alt+4"];
+    ShowBoard: Design, EVERYWHERE, ["Ctrl+B"];
+    ShowBoth: Design, EVERYWHERE, ["Ctrl+Shift+B"];
+    ShowScene: Design, ALL_DESIGN, ["Alt+3"];
+    ShowSimulation: Design, ALL_DESIGN, ["Alt+4"];
     Simulate: Design, &[Place::Simulation], ["F5"];
     UpdateBoard: Design, DESIGN, ["F8"];
     Check: Design, DESIGN, [];
@@ -221,7 +222,8 @@ impl Deed {
             Action::ListKeys => Deed::Keys,
             Action::Find => Deed::Find,
             Action::ToggleBoard => Deed::ShowBoard,
-            Action::ToggleSplit => Deed::ShowBoth,
+            Action::ShowBoth => Deed::ShowBoth,
+            Action::CloseWindow => Deed::CloseWindow,
             Action::ToggleScene => Deed::ShowScene,
             Action::ToggleSimulation => Deed::ShowSimulation,
             Action::Simulate => Deed::Simulate,
@@ -262,6 +264,7 @@ impl Deed {
             Deed::New => &menu.new,
             Deed::Open => &menu.open,
             Deed::Save => &menu.save,
+            Deed::CloseWindow => &texts.windows.close,
             Deed::Quit => &menu.quit,
             Deed::Settings => &texts.settings.ask,
             Deed::Keys => &texts.settings.ask_keys,
@@ -513,17 +516,19 @@ pub(crate) fn pressed(ctx: &egui::Context) -> Option<KeyboardShortcut> {
 impl NovaApp {
     /// What is worked on, if something is open.
     pub(crate) fn place(&self) -> Option<Place> {
-        if self.plots.is_some() {
+        if self.here.plots.is_some() {
             return Some(Place::Plots);
         }
-        if self.scene.is_some() {
+        if self.here.scene.is_some() {
             return Some(Place::Scene);
         }
         if self.is_simulating() {
             return Some(Place::Simulation);
         }
-        self.document.as_ref()?;
-        Some(match &self.page {
+        if self.document.is_none() || self.window == Window::Start {
+            return None;
+        }
+        Some(match &self.here.page {
             Some(Page::Symbol(_)) => Place::Symbol,
             Some(Page::Footprint(_)) => Place::Footprint,
             None if self.board_page().is_some() => Place::Board,
@@ -587,7 +592,8 @@ impl NovaApp {
             Deed::Keys => Action::ListKeys,
             Deed::Find => Action::Find,
             Deed::ShowBoard => Action::ToggleBoard,
-            Deed::ShowBoth => Action::ToggleSplit,
+            Deed::ShowBoth => Action::ShowBoth,
+            Deed::CloseWindow => Action::CloseWindow,
             Deed::ShowScene => Action::ToggleScene,
             Deed::ShowSimulation => Action::ToggleSimulation,
             Deed::Simulate => Action::Simulate,

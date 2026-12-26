@@ -259,23 +259,6 @@ fn a_saved_project_has_a_file_for_each_sheet() {
     assert_eq!(shown(&window), "blink");
 }
 
-#[test]
-fn sheets_are_chosen_beside_the_board_too() {
-    let dir = TempDir::new();
-    let (mut window, _) = two_sheets(&dir);
-    command(&mut window, Key::B);
-    assert!(window.query_by_label("New sheet").is_none());
-    button(&mut window, "View");
-    window.get_by_label_contains("Show side by side").click();
-    window.run();
-    go_to(&mut window, "blink");
-    assert_eq!(shown(&window), "blink");
-    assert!(
-        window.state().board_editor().is_some(),
-        "that is still worked on"
-    );
-}
-
 /// Writes pictures of the window to look at. Does nothing unless the variable
 /// `NOVA_PICTURES` names a folder for them.
 #[test]

@@ -48,9 +48,13 @@ fn without_a_project_it_offers_to_make_or_open_one() {
     let mut window = window(NovaApp::new(Some(config)));
     window.get_by_label("New project…");
     window.get_by_label("Open project…");
-    window.get_by_label_contains("blink.nva_prj").click();
+    window.get_by_label("No project is open");
+    window.get_by_label_contains("blink (").click();
     window.run();
     assert!(window.state().editor().is_some());
+    window.get_by_label("Show board");
+    button(&mut window, "Show schematic");
+    window.get_by_label("Wire");
 }
 
 /// Which library symbol is in hand.
@@ -1089,11 +1093,13 @@ fn writes_drawings_and_the_netlist() {
 fn the_window_title_says_what_is_open_and_whether_it_is_saved() {
     let dir = TempDir::new();
     let mut window = project(&dir);
-    assert_eq!(window.state().title(), "blink - Nova");
+    assert_eq!(window.state().title(), "blink - Schematic - Nova");
     place(&mut window, g(0, 0));
-    assert_eq!(window.state().title(), "blink* - Nova");
+    assert_eq!(window.state().title(), "blink* - Schematic - Nova");
     command(&mut window, Key::S);
-    assert_eq!(window.state().title(), "blink - Nova");
+    assert_eq!(window.state().title(), "blink - Schematic - Nova");
+    command(&mut window, Key::B);
+    assert_eq!(window.state().title(), "blink - Board - Nova");
 }
 
 /// Writes pictures of the window and its popups to look at, if

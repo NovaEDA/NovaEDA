@@ -1,13 +1,14 @@
-//! What is picked on the sheet and on the board, each taken over to the other.
+//! What is picked on the sheet and on the board, each taken over to the other
+//! window.
 
 use std::collections::BTreeSet;
 
 use nova_core::{Area, Id, NetPin, Point, Project, whole};
 use nova_layout::BoardItem;
 
-use super::NovaApp;
+use super::{NovaApp, Window};
 
-/// What is picked on the side that is worked on.
+/// What is picked in the window that is worked in.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct Picked {
     /// The symbols, or the symbols of the parts.
@@ -23,8 +24,7 @@ impl NovaApp {
         self.picked_pin.as_ref()
     }
 
-    /// Remembers the pin or the pad at a point that was clicked on the side
-    /// that is worked on.
+    /// Remembers the pin or the pad at a point that was clicked in this window.
     pub(crate) fn pick_pin(&mut self, at: Point, reach: i64) {
         self.picked_pin = match (&self.board_page(), self.editor()) {
             (Some(page), Some(editor)) => {
@@ -40,7 +40,7 @@ impl NovaApp {
         };
     }
 
-    /// Takes what was picked since the last time over to the other side, and
+    /// Takes what was picked since the last time over to the other window, and
     /// goes there on it.
     pub(crate) fn link_sides(&mut self) {
         let picked = self.picked();
@@ -55,9 +55,12 @@ impl NovaApp {
             self.picked_pin = None;
         }
         let pin = self.picked_pin.clone();
-        let is_on_board = self.board_page().is_some();
+        let is_on_board = self.worked_on == Window::Board;
+        if !self.is_open(self.worked_on.other()) {
+            // It is taken over once the other is opened.
+            return;
+        }
         let (Some(document), Some(page)) = (&mut self.document, &mut self.board) else {
-            // It is taken over once there is a board to look at.
             return;
         };
         self.linked = picked.clone();
@@ -100,7 +103,7 @@ impl NovaApp {
         }
     }
 
-    /// Takes what is picked on the side that is worked on as known, so that
+    /// Takes what is picked in the window that is worked in as known, so that
     /// only what is picked from now on is taken over.
     pub(crate) fn know_picked(&mut self) {
         self.linked = self.picked();
@@ -111,7 +114,8 @@ impl NovaApp {
             return Picked::default();
         };
         let project = editor.project();
-        match self.board_page() {
+        let board = self.board.as_ref();
+        match board.filter(|_| self.worked_on == Window::Board) {
             Some(page) => Picked {
                 symbols: (page.editor().selection().iter())
                     .filter_map(|item| match item {

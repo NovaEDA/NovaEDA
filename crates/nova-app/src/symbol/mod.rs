@@ -76,7 +76,7 @@ impl NovaApp {
     }
 
     fn symbol_page(&self) -> Option<&SymbolPage> {
-        match &self.page {
+        match &self.here.page {
             Some(Page::Symbol(page)) => Some(page),
             _ => None,
         }
@@ -145,7 +145,7 @@ impl NovaApp {
         let (library, group) = (library.to_string(), group.to_string());
         if !target.is_move {
             self.show_symbol(library, group, symbol, inherited);
-        } else if let Some(Page::Symbol(page)) = &mut self.page {
+        } else if let Some(Page::Symbol(page)) = &mut self.here.page {
             page.editor.move_to(name, inherited);
             page.library = library;
             page.group = group;
@@ -156,7 +156,7 @@ impl NovaApp {
 
     /// Writes the open symbol into its library. Returns whether it is saved.
     pub(crate) fn save_symbol(&mut self) -> bool {
-        let (Some(document), Some(Page::Symbol(page))) = (&mut self.document, &mut self.page)
+        let (Some(document), Some(Page::Symbol(page))) = (&mut self.document, &mut self.here.page)
         else {
             return false;
         };
@@ -167,7 +167,7 @@ impl NovaApp {
         }
         page.editor.mark_saved();
         let lib = page.lib();
-        self.message = self.texts.files.saved.replace("{name}", &lib);
+        self.here.message = self.texts.files.saved.replace("{name}", &lib);
         self.catalog = None;
         self.last_symbol = Some(lib);
         true
@@ -176,7 +176,7 @@ impl NovaApp {
     /// Does what was asked for to the open symbol. Returns `false` if there is
     /// none, or if it is about something else.
     pub(crate) fn perform_on_symbol(&mut self, action: &Action) -> bool {
-        let Some(Page::Symbol(SymbolPage { editor, .. })) = &mut self.page else {
+        let Some(Page::Symbol(SymbolPage { editor, .. })) = &mut self.here.page else {
             return false;
         };
         match action {
@@ -208,7 +208,7 @@ impl NovaApp {
             }
         };
         let target = Target::of_symbol(library, group, String::new(), false);
-        self.dialog = Some(Dialog::Target(target));
+        self.here.dialog = Some(Dialog::Target(target));
     }
 
     /// Asks which footprint the symbol that is drawn, or else every selected
@@ -226,12 +226,12 @@ impl NovaApp {
         };
         let catalog = self.footprint_catalog();
         let chooser = Chooser::new(catalog, Purpose::TakeFootprint, chosen);
-        self.dialog = Some(Dialog::Choose(chooser));
+        self.here.dialog = Some(Dialog::Choose(chooser));
     }
 
     /// Gives the footprint to what it was chosen for.
     pub(crate) fn take_footprint(&mut self, name: &str) {
-        if let Some(Page::Symbol(page)) = &mut self.page {
+        if let Some(Page::Symbol(page)) = &mut self.here.page {
             let mut symbol = page.editor.symbol().clone();
             symbol.footprint = Some(name.to_string());
             page.editor.set_properties(symbol);

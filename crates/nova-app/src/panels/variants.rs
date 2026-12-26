@@ -1,7 +1,7 @@
 //! The variants of a design: which one is shown, the popup that lists them,
 //! and what is different in them.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use eframe::egui::{self, Checkbox, ComboBox, Grid, Key, Response, ScrollArea, TextEdit, Vec2};
 use nova_core::{Id, Variant};
@@ -205,7 +205,7 @@ impl NovaApp {
                 self.commit_fields();
                 if let Some(editor) = self.editor() {
                     let listing = Listing::new(&editor.project().schematic.variants);
-                    self.dialog = Some(Dialog::Variants(listing));
+                    self.here.dialog = Some(Dialog::Variants(listing));
                 }
             }
             Action::SetFitted(is_fitted) => {
@@ -226,7 +226,7 @@ impl NovaApp {
                 let chosen = selected.find_map(|symbol| symbol.lib.clone());
                 let catalog = self.symbol_catalog();
                 let chooser = Chooser::new(catalog, Purpose::TakeSymbol, chosen);
-                self.dialog = Some(Dialog::Choose(chooser));
+                self.here.dialog = Some(Dialog::Choose(chooser));
             }
             _ => return false,
         }
@@ -310,7 +310,7 @@ impl NovaApp {
 
     /// The lines of a menu that put what is selected on the board or not.
     pub(super) fn fitted_menu(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let texts = Rc::clone(&self.texts);
+        let texts = Arc::clone(&self.texts);
         let fitted = self.selected_fitted();
         for (is_fitted, name) in [
             (true, &texts.variants.leave_out),

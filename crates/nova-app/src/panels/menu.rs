@@ -1,9 +1,9 @@
-//! The menus at the top of the window.
+//! The menus at the top of a window.
 
 use eframe::egui;
 use nova_core::Arrangement;
 
-use crate::app::{Action, Export, NovaApp, Page};
+use crate::app::{Action, Export, NovaApp, Page, Window};
 
 /// What is looked at, which decides what the menus have.
 #[derive(Debug, Clone, Copy)]
@@ -13,6 +13,8 @@ struct Seen {
     on_simulation: bool,
     on_board: bool,
     on_sheet: bool,
+    /// Whether this is the window to start from.
+    on_start: bool,
     /// Whether a design is there and nothing hides it but a simulation.
     has_design: bool,
 }
@@ -21,23 +23,24 @@ impl Seen {
     /// Whether the sheet, the board or what is drawn in their place is in
     /// sight.
     fn can_edit(&self) -> bool {
-        self.has_design && !self.on_simulation
+        self.has_design && !self.on_simulation && !self.on_start
     }
 }
 
 impl NovaApp {
     fn seen(&self) -> Seen {
         // What is behind files that are looked at is out of reach.
-        let on_plots = self.plots.is_some();
-        let on_scene = self.scene.is_some();
+        let on_plots = self.here.plots.is_some();
+        let on_scene = self.here.scene.is_some();
         // The sheet is out of sight while something is drawn in its place.
-        let on_board = self.board_page().is_some();
+        let is_free = self.here.page.is_none();
         Seen {
             on_plots,
             on_scene,
             on_simulation: self.is_simulating() && !on_plots && !on_scene,
-            on_board,
-            on_sheet: self.page.is_none() && !on_board,
+            on_board: is_free && self.window == Window::Board,
+            on_sheet: is_free && self.window == Window::Schematic,
+            on_start: self.window == Window::Start,
             has_design: self.document.is_some() && !on_plots && !on_scene,
         }
     }
@@ -77,7 +80,7 @@ impl NovaApp {
             ui.separator();
             self.entry(ui, actions, &texts.save, Action::Save);
         }
-        if let Some(page) = self.page.as_ref().filter(|_| seen.can_edit()) {
+        if let Some(page) = self.here.page.as_ref().filter(|_| seen.can_edit()) {
             let (save_as, close) = match page {
                 Page::Symbol(_) => (&texts.save_symbol_as, &texts.close_symbol),
                 Page::Footprint(_) => (&texts.save_footprint_as, &texts.close_footprint),
@@ -91,7 +94,7 @@ impl NovaApp {
             self.entry(ui, actions, &texts.export_pdf, export(Export::Pdf));
             self.entry(ui, actions, &texts.export_netlist, export(Export::Netlist));
         }
-        if seen.can_edit() && self.page.is_none() {
+        if seen.can_edit() && self.here.page.is_none() {
             self.entry(ui, actions, &self.texts.fab.ask, Action::Fabricate);
         }
         ui.separator();
@@ -116,6 +119,10 @@ impl NovaApp {
         ui.separator();
         if seen.has_design {
             self.entry(ui, actions, &texts.close, Action::CloseProject);
+        }
+        if !seen.on_start {
+            let close = &self.texts.windows.close;
+            self.entry(ui, actions, close, Action::CloseWindow);
         }
         self.entry(ui, actions, &texts.quit, Action::Quit);
     }
@@ -163,16 +170,18 @@ impl NovaApp {
         self.entry(ui, actions, &texts.zoom_in, Action::ZoomIn);
         self.entry(ui, actions, &texts.zoom_out, Action::ZoomOut);
         self.entry(ui, actions, &texts.zoom_to_fit, Action::ZoomToFit);
+        ui.separator();
+        if self.document.is_some() {
+            self.entry(ui, actions, self.other_side(), Action::ToggleBoard);
+            let both = &self.texts.board.show_both;
+            self.entry(ui, actions, both, Action::ShowBoth);
+        }
+        let start = Action::ShowWindow(Window::Start);
+        self.entry(ui, actions, &self.texts.windows.show_start, start);
         if !seen.can_edit() || !(seen.on_sheet || seen.on_board) {
             return;
         }
         ui.separator();
-        self.entry(ui, actions, self.other_side(), Action::ToggleBoard);
-        let split = match self.is_split {
-            true => &self.texts.board.show_one,
-            false => &self.texts.board.show_both,
-        };
-        self.entry(ui, actions, split, Action::ToggleSplit);
         self.entry(ui, actions, &self.texts.scene.title, Action::ToggleScene);
         self.entry(ui, actions, &self.texts.update.ask, Action::UpdateBoard);
     }

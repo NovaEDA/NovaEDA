@@ -39,7 +39,7 @@ impl NovaApp {
                     self.measure_button(ui, actions);
                 });
             });
-        let is_symbol = matches!(self.page, Some(Page::Symbol(_)));
+        let is_symbol = matches!(self.here.page, Some(Page::Symbol(_)));
         egui::Panel::right("inspector")
             .default_size(280.0)
             .resizable(true)
@@ -65,7 +65,7 @@ impl NovaApp {
 
     /// The tools of what is drawn, in the order they are listed.
     pub(crate) fn page_tools(&self) -> Vec<ToolButton<'_>> {
-        match &self.page {
+        match &self.here.page {
             None => Vec::new(),
             Some(Page::Symbol(page)) => page.tools(&self.texts),
             Some(Page::Footprint(page)) => page.tools(&self.texts),
@@ -73,7 +73,7 @@ impl NovaApp {
     }
 
     fn page_actions(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let Some(page) = &self.page else {
+        let Some(page) = &self.here.page else {
             return;
         };
         ui.horizontal_wrapped(|ui| {

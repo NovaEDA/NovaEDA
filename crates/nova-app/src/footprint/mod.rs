@@ -57,7 +57,7 @@ impl NovaApp {
     }
 
     fn footprint_page(&self) -> Option<&FootprintPage> {
-        match &self.page {
+        match &self.here.page {
             Some(Page::Footprint(page)) => Some(page),
             _ => None,
         }
@@ -97,7 +97,7 @@ impl NovaApp {
     /// Asks for the name of a new footprint.
     pub(crate) fn ask_for_new_footprint(&mut self) {
         let target = Target::of_footprint(String::new(), false);
-        self.dialog = Some(Dialog::Target(target));
+        self.here.dialog = Some(Dialog::Target(target));
     }
 
     /// Asks which footprint to draw, with that of the only selected part
@@ -115,7 +115,7 @@ impl NovaApp {
         };
         let catalog = self.footprint_catalog();
         let chooser = Chooser::new(catalog, Purpose::DrawFootprint, chosen);
-        self.dialog = Some(Dialog::Choose(chooser));
+        self.here.dialog = Some(Dialog::Choose(chooser));
     }
 
     /// Checks that a footprint of this name can be added to the project.
@@ -139,7 +139,7 @@ impl NovaApp {
                 name: name.to_string(),
                 ..Footprint::default()
             });
-        } else if let Some(Page::Footprint(page)) = &mut self.page {
+        } else if let Some(Page::Footprint(page)) = &mut self.here.page {
             let known = page.editor.footprint().name.clone();
             page.beside.get_or_insert(known);
             page.editor.rename(name);
@@ -150,7 +150,8 @@ impl NovaApp {
 
     /// Writes the open footprint. Returns whether it is saved.
     pub(crate) fn save_footprint(&mut self) -> bool {
-        let (Some(document), Some(Page::Footprint(page))) = (&mut self.document, &mut self.page)
+        let (Some(document), Some(Page::Footprint(page))) =
+            (&mut self.document, &mut self.here.page)
         else {
             return false;
         };
@@ -162,14 +163,14 @@ impl NovaApp {
         }
         page.beside = None;
         page.editor.mark_saved();
-        self.message = self.texts.files.saved.replace("{name}", &name);
+        self.here.message = self.texts.files.saved.replace("{name}", &name);
         true
     }
 
     /// Does what was asked for to the open footprint. Returns `false` if there
     /// is none, or if it is about something else.
     pub(crate) fn perform_on_footprint(&mut self, action: &Action) -> bool {
-        let Some(Page::Footprint(FootprintPage { editor, .. })) = &mut self.page else {
+        let Some(Page::Footprint(FootprintPage { editor, .. })) = &mut self.here.page else {
             return false;
         };
         match action {

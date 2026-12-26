@@ -1,6 +1,6 @@
 //! The values of the footprint that is drawn, and the list of its pads.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use eframe::egui::{self, Button};
 use nova_core::Land;
@@ -32,8 +32,9 @@ impl NovaApp {
         if !page.values.is_of(id) {
             self.commit_page();
         }
-        let texts = Rc::clone(&self.texts);
-        let Some(Page::Footprint(FootprintPage { editor, values, .. })) = &mut self.page else {
+        let texts = Arc::clone(&self.texts);
+        let Some(Page::Footprint(FootprintPage { editor, values, .. })) = &mut self.here.page
+        else {
             return;
         };
         let words = &texts.footprint;

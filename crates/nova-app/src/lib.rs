@@ -1,8 +1,9 @@
 //! The desktop editor of Nova.
 //!
 //! What the editor does to a design is in
-//! [`nova_schematic::Editor`]; this crate is the window around it: the files,
-//! the menus and panels, and the sheet on which the schematic is drawn.
+//! [`nova_schematic::Editor`]; this crate is the windows around it: the files,
+//! the menus and panels, and the surfaces on which the schematic and the board
+//! are drawn.
 
 mod app;
 mod board;
@@ -24,6 +25,6 @@ mod simulation;
 mod spice;
 mod symbol;
 
-pub use app::{Export, NovaApp};
+pub use app::{Desktop, Export, NovaApp, Window};
 pub use document::{Document, Lost, Recent, config_folder};
 pub use language::Texts;

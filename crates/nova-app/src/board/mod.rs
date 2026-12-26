@@ -1,4 +1,4 @@
-//! The board of the design, which is shown in the place of the sheet.
+//! The board of the design, which has a window of its own.
 
 mod canvas;
 mod check;
@@ -13,11 +13,10 @@ mod update;
 
 use std::collections::BTreeSet;
 
-use eframe::egui::{self, Popup};
 use nova_core::{Id, Layer, Point, Project, left_out_parts};
 use nova_layout::{BoardEditor, BoardItem, DrawnAs, Step, copy_layout};
 
-use crate::app::{Action, NovaApp};
+use crate::app::{Action, NovaApp, Window};
 use crate::canvas::{Gesture, View};
 use crate::language::Texts;
 use crate::panels::Values;
@@ -36,10 +35,9 @@ pub(crate) use setup::{SetUp, Setup};
 pub(crate) use tools::{ToolKind, modes};
 pub(crate) use update::{Updated, Updating};
 
-/// The board as it is shown. It stays as it is while the sheet is in front.
+/// The board as it is shown. It stays as it is while its window is closed.
 #[derive(Debug)]
 pub(crate) struct BoardPage {
-    is_shown: bool,
     editor: BoardEditor,
     pub(crate) view: View,
     pictures: Pictures,
@@ -58,19 +56,19 @@ pub(crate) struct BoardPage {
 }
 
 impl NovaApp {
-    /// The board, while it is in front.
+    /// The board, in the window for it.
     pub(crate) fn board_page(&self) -> Option<&BoardPage> {
-        let is_covered = self.page.is_some();
-        (self.board.as_ref()).filter(|page| page.is_shown && !is_covered)
+        let is_covered = self.here.page.is_some();
+        (self.board.as_ref()).filter(|_| self.window == Window::Board && !is_covered)
     }
 
-    /// What is done to the board, while it is in front.
+    /// What is done to the board, in the window for it.
     pub fn board_editor(&self) -> Option<&BoardEditor> {
         self.board_page().map(|page| &page.editor)
     }
 
-    /// Looks at the board, whether it is in front or not.
-    fn prepare_board(&mut self) {
+    /// Makes sure that the board can be shown.
+    pub(crate) fn prepare_board(&mut self) {
         let Some(document) = &self.document else {
             return;
         };
@@ -83,7 +81,6 @@ impl NovaApp {
             let mut view = View::new(editor.grid());
             view.fit_pending = true;
             self.board = Some(BoardPage {
-                is_shown: false,
                 editor,
                 view,
                 pictures: Pictures::default(),
@@ -95,48 +92,6 @@ impl NovaApp {
                 lengths: None,
                 typed: Typed::default(),
             });
-        }
-    }
-
-    /// Goes to the board or back to the sheet.
-    pub(crate) fn show_board(&mut self, is_shown: bool) {
-        if self.document.is_none() {
-            return;
-        }
-        self.prepare_board();
-        self.commit_fields();
-        self.link_sides();
-        if let Some(page) = &mut self.board {
-            page.is_shown = is_shown;
-        }
-        self.know_picked();
-        self.gesture = Gesture::None;
-        self.cursor = None;
-    }
-
-    /// Works on the other one of the sheet and the board, while both are
-    /// shown, once it is clicked.
-    pub(crate) fn change_sides(&mut self, ctx: &egui::Context) {
-        let is_covered = self.is_covered() || self.dialog.is_some();
-        if !self.is_split || is_covered || Popup::is_any_open(ctx) {
-            return;
-        }
-        let Some(page) = &self.board else {
-            return;
-        };
-        let behind = match page.is_shown {
-            true => &self.view,
-            false => &page.view,
-        };
-        let pressed = ctx.input(|input| {
-            let pointer = &input.pointer;
-            pointer
-                .any_pressed()
-                .then(|| pointer.interact_pos())
-                .flatten()
-        });
-        if pressed.is_some_and(|at| behind.rect().contains(at)) {
-            self.show_board(!page.is_shown);
         }
     }
 
@@ -154,7 +109,7 @@ impl NovaApp {
             return;
         };
         if let Err(error) = page.act(&mut document.editor, act) {
-            self.message = error;
+            self.here.message = error;
         }
     }
 
@@ -165,7 +120,7 @@ impl NovaApp {
             return;
         };
         let end = page.editor.led_to();
-        let at: Point = self.cursor.or(end).unwrap_or_default();
+        let at: Point = self.here.cursor.or(end).unwrap_or_default();
         let reach = page.view.reach();
         self.act_on_board(|board, project| {
             board.go_to_layer(project, at, reach, layer)?;
@@ -180,24 +135,15 @@ impl NovaApp {
             return true;
         };
         if let Err(error) = page.commit(&mut document.editor, &self.texts) {
-            self.message = error;
+            self.here.message = error;
             return false;
         }
         true
     }
 
-    /// Does what was asked for to the board. Returns `false` if that is not in
-    /// front, or if it is about something else.
+    /// Does what was asked for to the board. Returns `false` in another window,
+    /// or if it is about something else.
     pub(crate) fn perform_on_board(&mut self, action: &Action) -> bool {
-        if *action == Action::ToggleBoard {
-            self.show_board(self.board_page().is_none());
-            return true;
-        }
-        if *action == Action::ToggleSplit {
-            self.is_split = !self.is_split;
-            self.prepare_board();
-            return true;
-        }
         if *action == Action::UpdateBoard {
             self.ask_to_update();
             return true;
@@ -249,7 +195,7 @@ impl NovaApp {
             Action::Bend => page.editor.bend_otherwise(),
             Action::Finish => self.change_board(BoardEditor::finish),
             Action::Rotate | Action::Flip | Action::Delete if page.editor.is_all_held() => {
-                self.message = page.held(&self.texts);
+                self.here.message = page.held(&self.texts);
             }
             Action::Rotate => self.change_board(BoardEditor::rotate),
             Action::Flip => self.change_board(BoardEditor::flip),
@@ -270,7 +216,7 @@ impl NovaApp {
             }
             Action::Cancel => {
                 // What is being dragged is put back first.
-                if std::mem::take(&mut self.gesture) == Gesture::None {
+                if std::mem::take(&mut self.here.gesture) == Gesture::None {
                     page.editor.cancel();
                 }
             }
@@ -281,7 +227,7 @@ impl NovaApp {
             Action::WorkOn(layer) => self.work_on(*layer),
             Action::ShowFilm(film, is_shown) => page.editor.show(*film, *is_shown),
             Action::Highlight => {
-                let (at, reach) = (self.cursor, page.view.reach());
+                let (at, reach) = (self.here.cursor, page.view.reach());
                 if let (Some(at), Some(document)) = (at, &self.document) {
                     let project = document.editor.project();
                     let net = page.editor.net_at(project, at, reach);
@@ -312,11 +258,6 @@ impl BoardPage {
     /// What figures that are drawn become.
     pub(crate) fn drawn_as(&self) -> DrawnAs {
         self.last.drawn_as
-    }
-
-    /// Whether it is worked on, if nothing covers it.
-    pub(crate) fn is_in_front(&self) -> bool {
-        self.is_shown
     }
 
     pub(crate) fn editor(&self) -> &BoardEditor {

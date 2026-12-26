@@ -473,7 +473,7 @@ impl NovaApp {
         self.commit_fields();
         if let Some(editor) = self.editor() {
             let setup = Setup::new(&editor.project().board);
-            self.dialog = Some(Dialog::Setup(Box::new(setup)));
+            self.here.dialog = Some(Dialog::Setup(Box::new(setup)));
         }
     }
 

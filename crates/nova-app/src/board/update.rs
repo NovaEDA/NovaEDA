@@ -4,7 +4,7 @@ use eframe::egui::{self, Button, Key, ScrollArea};
 use nova_core::Project;
 use nova_layout::{BoardItem, BoardUpdate, UpdateOptions, update_board};
 
-use crate::app::{Dialog, NovaApp};
+use crate::app::{Dialog, NovaApp, Window};
 use crate::language::Texts;
 use crate::popup::popup;
 
@@ -114,13 +114,13 @@ impl NovaApp {
         self.commit_fields();
         if let Some(editor) = self.editor() {
             let updating = Updating::new(editor.project());
-            self.dialog = Some(Dialog::Update(Box::new(updating)));
+            self.here.dialog = Some(Dialog::Update(Box::new(updating)));
         }
     }
 
     /// Brings the board up to date and shows what is new on it.
     pub(crate) fn update_board(&mut self, updating: Updating) {
-        self.show_board(true);
+        self.open_window(Window::Board);
         let BoardUpdate { step, added, .. } = updating.update;
         self.change_board(|_, _| step);
         if let Some(page) = &mut self.board

@@ -50,7 +50,10 @@ texts! {
         generate_footprint,
         save_footprint_as, close_footprint,
     }
-    welcome: Welcome { new, open, import, recent }
+    windows: WindowTexts { schematic, board, is_open, show_start, close }
+    welcome: Welcome {
+        new, open, import, recent, none, hint, not_saved, sheets, symbols, parts, layers, size,
+    }
     tools: Tools { select, symbol, wire, label, global_label, power, ground, port, no_connect, bus, block, highlight }
     sheet: Sheet {
         name, new, rename, delete, move_left, move_right, next, before, move_to, deleted,
@@ -108,7 +111,7 @@ texts! {
         body_height, middle_width, middle_height, tab_width, tab_height, without, no_places, polar,
     }
     board: BoardTexts {
-        canvas, show_board, show_schematic, show_both, show_one, layers, shown, top, inner, bottom, thru, drill,
+        canvas, show_board, show_schematic, show_both, layers, shown, top, inner, bottom, thru, drill,
         ink_top, ink_bottom, courtyard_top, courtyard_bottom, note, edge, air, outline, reference,
         part, track, via, zone, keepout, area, bars_nothing, cut, many, side, layer, on_layer, from_layer, to_layer,
         print_reference, clearance, least_width, pads, solid, thermal, apart, gap, spoke, rank,

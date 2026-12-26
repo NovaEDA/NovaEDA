@@ -11,7 +11,10 @@ use super::TempDir;
 
 pub type Window = Harness<'static, NovaApp>;
 
-pub fn window(app: NovaApp) -> Window {
+/// The window of the schematic if a project is open, or else the one to start
+/// from.
+pub fn window(mut app: NovaApp) -> Window {
+    app.open_window(nova_app::Window::Schematic);
     let mut window = Harness::builder()
         .with_size(Vec2::new(1280.0, 800.0))
         // Opening a project lays out several new panels at once.

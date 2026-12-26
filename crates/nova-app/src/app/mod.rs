@@ -1,4 +1,4 @@
-//! The state of the window and what can be done in it.
+//! The state of the program and what can be done in its windows.
 
 mod action;
 mod blocks;
@@ -8,28 +8,26 @@ mod page;
 mod rescue;
 mod sheets;
 mod standard;
+mod window;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, ViewportCommand};
+use eframe::egui;
 use nova_core::{FIRST_SHEET, Finding, Id, LabelKind, LinkKind, NetPin, Point};
 use nova_parser::utils::open::{link_location, open_document};
 use nova_parser::utils::path::is_url;
 use nova_schematic::{EditError, Editor};
 
 use crate::board::{BoardPage, Fabricating, Setup, Updating};
-use crate::canvas::{Gesture, View};
+use crate::canvas::View;
 use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
-use crate::find::Finder;
 use crate::footprint::Making;
 use crate::panels::{Changing, Listing, Naming, NetPins, NewBlock, Part, Repeat, Target, Values};
-use crate::plots::PlotPage;
-use crate::ruler::Ruler;
-use crate::scene::{Graphics, ScenePage};
+use crate::scene::Graphics;
 use crate::settings::Settings;
 use crate::simulation::SimulationPage;
 use crate::symbol::PinTable;
@@ -42,6 +40,8 @@ use link::Picked;
 pub(crate) use link::parts_of;
 pub(crate) use page::Page;
 use standard::Standard;
+pub use window::{Desktop, Window};
+use window::{Shared, WindowState};
 
 /// A question or message that is in the way until answered.
 #[derive(Debug)]
@@ -115,39 +115,49 @@ impl Default for Fields {
     }
 }
 
-/// The window of the editor.
+/// The editor, whose windows show one design.
 pub struct NovaApp {
     pub(crate) document: Option<Document>,
     /// The board, once it was shown.
     pub(crate) board: Option<BoardPage>,
-    /// What is drawn in the place of the sheet or the board.
-    pub(crate) page: Option<Page>,
-    /// Files for a factory that are looked at, in front of all the rest.
-    pub(crate) plots: Option<PlotPage>,
-    /// The board in three dimensions, in front of all the rest too.
-    pub(crate) scene: Option<ScenePage>,
-    /// The simulations and their results, in front of the design while they
-    /// are looked at.
+    /// The simulations and their results, which are in front of the schematic
+    /// while they are looked at.
     pub(crate) simulation: Option<SimulationPage>,
+    /// The window that is drawn now.
+    pub(crate) window: Window,
+    /// What that has for itself.
+    pub(crate) here: WindowState,
+    /// What the other windows have, each at its place in the list of them.
+    away: [WindowState; 3],
+    /// The window that the user went to last.
+    front: Window,
+    /// The one for the design that the user was in last.
+    pub(crate) worked_on: Window,
+    /// The one that the system gives the keys.
+    focused: Option<Window>,
+    /// The one that is to come to the front.
+    raised: Option<Window>,
+    /// What the windows know of one another.
+    shared: Shared,
+    /// Counts what is changed other than by a step in the design.
+    changes: u64,
+    /// The picture of the program, once it was shown.
+    logo: Option<egui::TextureHandle>,
     /// What draws the board, once the window is there.
     pub(crate) graphics: Option<Graphics>,
     pub(crate) recent: Recent,
-    /// What the user chose for the window.
+    /// What the user chose for the program.
     pub(crate) settings: Settings,
     /// The folder that is kept in, if it is kept at all.
     config: Option<PathBuf>,
-    /// What the window says, in its language.
-    pub(crate) texts: Rc<Texts>,
+    /// What the windows say, in their language.
+    pub(crate) texts: Arc<Texts>,
     /// How the shown sheet is seen.
     pub(crate) view: View,
     /// The sheet that it is of.
     viewed: Id,
     /// How the other sheets were seen last.
     views: HashMap<Id, View>,
-    pub(crate) gesture: Gesture,
-    /// What happened last, shown at the bottom.
-    pub(crate) message: String,
-    pub(crate) dialog: Option<Dialog>,
     /// The pins of the highlighted net, as they are listed.
     pub(crate) net_pins: Option<NetPins>,
     /// What the rules check found, and the state of the design then.
@@ -155,58 +165,55 @@ pub struct NovaApp {
     /// The library that every project can take parts from.
     pub(crate) standard: Standard,
     /// The symbols that can be placed, once they were listed.
-    pub(crate) catalog: Option<Rc<[Choice]>>,
+    pub(crate) catalog: Option<Arc<[Choice]>>,
     /// The library symbol that was placed last.
     pub(crate) last_symbol: Option<String>,
     /// The name the label tool places.
     pub(crate) label_name: String,
     pub(crate) focus_label: bool,
     pub(crate) fields: Fields,
-    /// Where the pointer is on the sheet.
-    pub(crate) cursor: Option<Point>,
-    quitting: bool,
-    title: String,
+    is_quitting: bool,
+    /// Whether the start window was to be closed while it could not ask.
+    is_leaving: bool,
     /// How long changes stay without a copy, if copies are made.
     autosave: Option<Duration>,
     /// When the next copy is to be made, if something changed.
     copy_due: Option<Instant>,
-    /// Whether the sheet and the board are shown side by side.
-    pub(crate) is_split: bool,
     /// What was taken over last between them.
     linked: Picked,
     /// The pin that was clicked last.
     pub(crate) picked_pin: Option<NetPin>,
-    /// What is looked for, while the window for that is open.
-    pub(crate) finder: Option<Finder>,
-    /// What the pointer measures with, instead of what it does else.
-    pub(crate) ruler: Option<Ruler>,
-    /// Where the menu of what is on a drawing was opened.
-    pub(crate) menu_at: Option<Point>,
 }
 
 impl NovaApp {
-    /// A window in English with nothing open. `config` is the folder for the
+    /// The program in English with nothing open. `config` is the folder for the
     /// settings and the list of recent projects; without one they are
     /// forgotten at the end.
     pub fn new(config: Option<PathBuf>) -> Self {
         let (settings, error) = Settings::load(config.as_deref());
         let recent = config.as_ref().map(|folder| folder.join("recent"));
+        let mut here = WindowState::default();
+        here.message = error.unwrap_or_default();
         NovaApp {
             document: None,
             board: None,
-            page: None,
-            plots: None,
-            scene: None,
             simulation: None,
+            window: Window::Start,
+            here,
+            away: Default::default(),
+            front: Window::Start,
+            worked_on: Window::Schematic,
+            focused: None,
+            raised: None,
+            shared: Shared::default(),
+            changes: 0,
+            logo: None,
             graphics: None,
             recent: Recent::load(recent),
-            texts: Rc::default(),
+            texts: Arc::default(),
             view: View::default(),
             viewed: FIRST_SHEET,
             views: HashMap::new(),
-            gesture: Gesture::None,
-            message: error.unwrap_or_default(),
-            dialog: None,
             net_pins: None,
             findings: None,
             standard: Standard::default(),
@@ -215,32 +222,27 @@ impl NovaApp {
             label_name: String::new(),
             focus_label: false,
             fields: Fields::default(),
-            cursor: None,
-            quitting: false,
-            title: String::new(),
+            is_quitting: false,
+            is_leaving: false,
             autosave: settings.autosave(),
             copy_due: None,
-            is_split: false,
             linked: Picked::default(),
             picked_pin: None,
-            finder: None,
-            ruler: None,
-            menu_at: None,
             settings,
             config,
         }
     }
 
-    /// Shows the window in another language than English.
+    /// Shows the windows in another language than English.
     pub fn set_language(&mut self, texts: Texts) {
-        self.texts = Rc::new(texts);
+        self.texts = Arc::new(texts);
     }
 
     /// Asks how the program is to look and behave.
     pub(crate) fn ask_for_settings(&mut self, part: Part) {
         self.commit_fields();
         let changing = Changing::new(self.settings.clone(), part);
-        self.dialog = Some(Dialog::Settings(Box::new(changing)));
+        self.here.dialog = Some(Dialog::Settings(Box::new(changing)));
     }
 
     /// Takes over what the user chose, and keeps it.
@@ -248,6 +250,7 @@ impl NovaApp {
         if settings == self.settings {
             return;
         }
+        self.changes += 1;
         self.set_autosave(settings.autosave());
         if let Some(page) = &mut self.board {
             page.editor_mut().set_trailing(settings.is_trailing);
@@ -269,37 +272,28 @@ impl NovaApp {
         self.document.as_mut().map(|document| &mut document.editor)
     }
 
-    /// What happened last.
+    /// What happened last in the window that was drawn last.
     pub fn message(&self) -> &str {
-        &self.message
+        &self.here.message
     }
 
-    /// The title of the window.
+    /// The title of that window.
     pub fn title(&self) -> &str {
-        &self.title
+        &self.here.title
     }
 
     /// Where a point of the sheet, or of what is open in its place, is on the
     /// screen.
     pub fn screen_position(&self, point: Point) -> egui::Pos2 {
         let board = self.board_page().map_or(&self.view, |board| &board.view);
-        let view = self.page.as_ref().map_or(board, Page::view);
+        let view = self.here.page.as_ref().map_or(board, Page::view);
         view.to_screen(point)
     }
 
-    /// Where a point of the board is on the screen, while that is shown.
-    pub fn board_position(&self, point: Point) -> Option<egui::Pos2> {
-        let is_seen = self.page.is_none() && self.is_split;
-        let page = self
-            .board_page()
-            .or(self.board.as_ref().filter(|_| is_seen))?;
-        Some(page.view.to_screen(point))
-    }
-
-    /// Whether the sheet and the board are out of sight.
+    /// Whether the drawing of this window is out of sight.
     pub(crate) fn is_covered(&self) -> bool {
-        let is_in_front = self.plots.is_some() || self.scene.is_some();
-        is_in_front || self.page.is_some() || self.is_simulating()
+        let is_in_front = self.here.plots.is_some() || self.here.scene.is_some();
+        is_in_front || self.here.page.is_some() || self.is_simulating()
     }
 
     fn is_changed(&self) -> bool {
@@ -308,8 +302,8 @@ impl NovaApp {
 
     /// Shows an error until the user closes it.
     pub(crate) fn report(&mut self, error: String) {
-        self.message = error.lines().next().unwrap_or_default().to_string();
-        self.dialog = Some(Dialog::Error(error));
+        self.here.message = error.lines().next().unwrap_or_default().to_string();
+        self.here.dialog = Some(Dialog::Error(error));
     }
 
     /// Runs an edit and says why if it cannot be made.
@@ -318,7 +312,7 @@ impl NovaApp {
             return;
         };
         if let Err(error) = edit(&mut document.editor) {
-            self.message = error.to_string();
+            self.here.message = error.to_string();
         }
     }
 
@@ -352,7 +346,7 @@ impl NovaApp {
             Ok(())
         };
         if let Err(error) = result {
-            self.message = error.to_string();
+            self.here.message = error.to_string();
         }
     }
 
@@ -385,66 +379,5 @@ impl NovaApp {
             .filter(|link| link.kind == LinkKind::Datasheet)
             .map(|link| link.target)
             .collect()
-    }
-
-    /// Keeps the title, and asks before closing loses changes.
-    fn watch_window(&mut self, ctx: &egui::Context) {
-        if ctx.input(|input| input.viewport().close_requested()) && !self.quitting {
-            self.commit_fields();
-            if !self.commit_page() {
-                // Why is said below; the value has to be looked at first.
-                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            } else if self.is_page_changed() || self.is_changed() {
-                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-                self.dialog = Some(Dialog::Unsaved(Action::Quit));
-            } else if let Some(document) = &mut self.document {
-                document.let_go();
-            }
-        }
-    }
-
-    fn show_title(&mut self, ctx: &egui::Context) {
-        let title = match &self.document {
-            Some(document) => {
-                let mark = if document.editor.is_changed() {
-                    "*"
-                } else {
-                    ""
-                };
-                let design = format!("{}{mark} - Nova", document.name());
-                match &self.page {
-                    Some(page) if page.is_changed() => format!("{}* - {design}", page.name()),
-                    Some(page) => format!("{} - {design}", page.name()),
-                    None => design,
-                }
-            }
-            None => "Nova".to_string(),
-        };
-        if title != self.title {
-            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
-            self.title = title;
-        }
-    }
-}
-
-impl eframe::App for NovaApp {
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        self.know_graphics(frame.wgpu_render_state());
-        ctx.set_theme(self.settings.theme);
-        self.watch_window(&ctx);
-        self.shortcuts(&ctx);
-        self.change_sides(&ctx);
-        self.follow_sheet();
-        let mut actions = Vec::new();
-        self.panels(ui, &mut actions);
-        for action in actions {
-            self.request(action, &ctx);
-        }
-        self.find(&ctx);
-        self.link_sides();
-        self.dialogs(&ctx);
-        self.keep_copy(&ctx);
-        self.show_title(&ctx);
     }
 }

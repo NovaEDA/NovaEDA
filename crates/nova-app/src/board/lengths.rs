@@ -1,7 +1,7 @@
 //! How long the nets of the board are, and how tracks are bent to make them
 //! longer.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use eframe::egui::{self, Button, RichText, ScrollArea, TextEdit};
 use nova_core::Project;
@@ -137,7 +137,7 @@ impl NovaApp {
     /// How long the nets are, once that was asked for. A click on one shows it
     /// apart from the others.
     pub(super) fn length_list(&mut self, ui: &mut egui::Ui) {
-        let texts = Rc::clone(&self.texts);
+        let texts = Arc::clone(&self.texts);
         let (Some(document), Some(page)) = (&self.document, &mut self.board) else {
             return;
         };

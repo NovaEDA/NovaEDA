@@ -232,21 +232,15 @@ pub(crate) fn surface(
 impl NovaApp {
     /// Draws the sheet and lets the pointer act on it.
     pub(crate) fn canvas(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        // The board is worked on while both are shown.
-        let is_beside = self.board_page().is_some();
         let Some(document) = &mut self.document else {
             return;
         };
         let editor = &mut document.editor;
         let bounds = || editor.drawing().bounds();
         let response = surface(ui, &self.texts.sheet.name, &mut self.view, bounds);
-        if is_beside {
-            self.paint(ui, response.rect, None);
-            return;
-        }
         let view = &self.view;
-        self.cursor = response.hover_pos().map(|position| view.to_sheet(position));
-        if let Some(ruler) = &mut self.ruler {
+        self.here.cursor = response.hover_pos().map(|position| view.to_sheet(position));
+        if let Some(ruler) = &mut self.here.ruler {
             let spot = |at| editor.connect_point(at, view.reach());
             let cursor = ruler.follow(ui, &response, view, spot);
             self.paint(ui, response.rect, None);
@@ -254,8 +248,8 @@ impl NovaApp {
             return;
         }
         let menu_at = menu_point(&response, view, editor);
-        if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.gesture) {
-            self.message = error;
+        if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.here.gesture) {
+            self.here.message = error;
         }
         // The first click of the two has selected it.
         let pointer = response.interact_pointer_pos().map(|p| view.to_sheet(p));
@@ -276,7 +270,7 @@ impl NovaApp {
             let reach = view.reach();
             self.pick_pin(at, reach);
         }
-        self.paint(ui, response.rect, self.cursor);
+        self.paint(ui, response.rect, self.here.cursor);
         self.context_menu(&response, menu_at, actions);
     }
 
@@ -290,7 +284,7 @@ impl NovaApp {
         painter.rect_filled(rect, 0.0, colors.sheet());
         paint_grid(&painter, view, GRID, colors.dot(0x3b));
 
-        let shift = shift_of(self.gesture, GRID);
+        let shift = shift_of(self.here.gesture, GRID);
         for (number, item) in editor.drawing().items.iter().enumerate() {
             let selected = item.id.is_some_and(|id| editor.selection().contains(&id));
             let highlighted = editor.highlight().is_some_and(|net| net.contains(number));
@@ -323,7 +317,7 @@ impl NovaApp {
         if let Some(end) = self.picked_pin().and_then(|pin| editor.pin_end(pin)) {
             paint_ring(&painter, view, Area { from: end, to: end });
         }
-        if let (Some(_), Gesture::Box { from, to }) = (cursor, self.gesture) {
+        if let (Some(_), Gesture::Box { from, to }) = (cursor, self.here.gesture) {
             paint_area(&painter, view, from, to);
         }
     }

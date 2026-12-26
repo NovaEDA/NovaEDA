@@ -3,7 +3,7 @@
 use eframe::egui::Vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use nova_app::{NovaApp, Texts};
+use nova_app::{NovaApp, Texts, Window};
 
 mod common;
 
@@ -34,6 +34,7 @@ fn another_language_replaces_the_texts_it_has() {
     app.set_language(Texts::parse(yaml).unwrap());
     app.create(&dir.path("blink"));
     assert_eq!(app.message(), "blink ist offen");
+    app.open_window(Window::Schematic);
 
     let window = window(app);
     window.get_by_label("Datei");

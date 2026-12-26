@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui;
 
-use super::{Dialog, NovaApp};
+use super::{Dialog, NovaApp, Window};
 use crate::language::Texts;
 use crate::popup::popup;
 
@@ -21,7 +21,7 @@ impl NovaApp {
         let (Some(every), Some(document)) = (self.autosave, &mut self.document) else {
             return;
         };
-        if self.quitting || !document.lacks_copy() {
+        if self.is_quitting || !document.lacks_copy() {
             self.copy_due = None;
             return;
         }
@@ -34,15 +34,16 @@ impl NovaApp {
         }
         self.copy_due = None;
         if let Err(error) = document.keep_copy() {
-            self.message = error;
+            self.here.message = error;
         }
     }
 
     /// Closes the project. What is not saved of it is given up.
     pub(super) fn close_document(&mut self) {
-        self.leave_page();
-        self.plots = None;
-        self.scene = None;
+        for window in Window::ALL {
+            self.state_mut(window).leave_project();
+        }
+        self.changes += 1;
         self.simulation = None;
         self.board = None;
         if let Some(mut document) = self.document.take() {
@@ -87,7 +88,7 @@ impl NovaApp {
                 }
             }
             (_, true) => document.forget_copy(),
-            _ => self.dialog = Some(Dialog::Lost),
+            _ => self.here.dialog = Some(Dialog::Lost),
         }
     }
 }

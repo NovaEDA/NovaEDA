@@ -17,31 +17,31 @@ use super::SymbolPage;
 impl NovaApp {
     /// Draws the symbol and lets the pointer act on it.
     pub(crate) fn symbol_canvas(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let Some(Page::Symbol(SymbolPage { editor, view, .. })) = &mut self.page else {
+        let Some(Page::Symbol(SymbolPage { editor, view, .. })) = &mut self.here.page else {
             return;
         };
         let response = surface(ui, &self.texts.symbol.canvas, view, || editor.bounds());
-        self.cursor = response.hover_pos().map(|position| view.to_sheet(position));
-        if let Some(ruler) = &mut self.ruler {
+        self.here.cursor = response.hover_pos().map(|position| view.to_sheet(position));
+        if let Some(ruler) = &mut self.here.ruler {
             let spot = |at| snap(at, FINE_GRID);
             let cursor = ruler.follow(ui, &response, view, spot);
             let view = *view;
-            self.cursor = None;
+            self.here.cursor = None;
             self.paint_symbol(ui, response.rect);
             self.paint_ruler(ui, &response, &view, cursor);
-            self.cursor = cursor;
+            self.here.cursor = cursor;
             return;
         }
         let menu_at = menu_point(&response, view, editor);
-        if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.gesture) {
-            self.message = error;
+        if let Err(error) = follow_pointer(ui, &response, view, editor, &mut self.here.gesture) {
+            self.here.message = error;
         }
         self.paint_symbol(ui, response.rect);
         self.context_menu(&response, menu_at, actions);
     }
 
     fn paint_symbol(&self, ui: &egui::Ui, rect: Rect) {
-        let Some(Page::Symbol(SymbolPage { editor, view, .. })) = &self.page else {
+        let Some(Page::Symbol(SymbolPage { editor, view, .. })) = &self.here.page else {
             return;
         };
         let painter = ui.painter_at(rect);
@@ -55,7 +55,7 @@ impl NovaApp {
         painter.hline(rect.x_range(), origin.y, stroke);
         painter.vline(origin.x, rect.y_range(), stroke);
 
-        let shift = shift_of(self.gesture, editor.step());
+        let shift = shift_of(self.here.gesture, editor.step());
         for (index, drawing) in editor.drawings().iter().enumerate() {
             let selected = editor.selection().contains(&index);
             for item in &drawing.items {
@@ -71,7 +71,7 @@ impl NovaApp {
             let color = colors.item(item, 90);
             paint_item(&painter, view, item, Point::default(), color, false);
         }
-        if let Some(cursor) = self.cursor {
+        if let Some(cursor) = self.here.cursor {
             for item in editor.preview(cursor) {
                 let color = colors.item(&item, 140);
                 paint_item(&painter, view, &item, Point::default(), color, false);
@@ -82,7 +82,7 @@ impl NovaApp {
                 painter.circle_filled(view.to_screen(*point), 3.0, SELECTED);
             }
         }
-        if let Gesture::Box { from, to } = self.gesture {
+        if let Gesture::Box { from, to } = self.here.gesture {
             paint_area(&painter, view, from, to);
         }
     }

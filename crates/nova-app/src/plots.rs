@@ -184,14 +184,14 @@ impl NovaApp {
         plots.sort_by(|a, b| (rank(a.kind), &a.name).cmp(&(rank(b.kind), &b.name)));
         let mut view = View::new(GRID / 4);
         view.fit_pending = true;
-        self.cursor = None;
-        self.scene = None;
-        self.plots = Some(PlotPage { plots, view });
+        self.here.cursor = None;
+        self.here.scene = None;
+        self.here.plots = Some(PlotPage { plots, view });
     }
 
     /// The names of the files that are shown, the lowest first.
     pub fn shown_plots(&self) -> Vec<&str> {
-        let plots = self.plots.iter().flat_map(|page| &page.plots);
+        let plots = self.here.plots.iter().flat_map(|page| &page.plots);
         let shown = plots.filter(|plot| plot.is_shown);
         shown.map(|plot| plot.name.as_str()).collect()
     }
@@ -199,7 +199,7 @@ impl NovaApp {
     /// Does what was asked for to the files that are looked at. Returns
     /// `false` if there are none, or if it is about something else.
     pub(crate) fn perform_on_plots(&mut self, action: &Action) -> bool {
-        let Some(page) = &mut self.plots else {
+        let Some(page) = &mut self.here.plots else {
             return false;
         };
         match action {
@@ -225,8 +225,8 @@ impl NovaApp {
                 }
             }
             Action::ClosePage => {
-                self.plots = None;
-                self.cursor = None;
+                self.here.plots = None;
+                self.here.cursor = None;
             }
             // The rest is about the design, which is out of sight.
             _ => {}
@@ -266,7 +266,7 @@ impl NovaApp {
 
     /// All files, the uppermost first.
     fn plot_list(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let Some(page) = &self.plots else {
+        let Some(page) = &self.here.plots else {
             return;
         };
         for (number, plot) in page.plots.iter().enumerate().rev() {
@@ -296,7 +296,7 @@ impl NovaApp {
     }
 
     fn plot_canvas(&mut self, ui: &mut egui::Ui) {
-        let Some(page) = &mut self.plots else {
+        let Some(page) = &mut self.here.plots else {
             return;
         };
         let bounds = || {
@@ -306,7 +306,7 @@ impl NovaApp {
         };
         let response = surface(ui, &self.texts.plots.title, &mut page.view, bounds);
         let view = &page.view;
-        self.cursor = response.hover_pos().map(|position| {
+        self.here.cursor = response.hover_pos().map(|position| {
             // As it is in the files, where `y` grows upward.
             let at = view.to_sheet(position);
             Point { x: at.x, y: -at.y }
@@ -318,7 +318,7 @@ impl NovaApp {
             plot.areas
                 .paint(&painter, view, color(plot.kind, &self.settings.colors));
         }
-        if let Some(ruler) = &mut self.ruler {
+        if let Some(ruler) = &mut self.here.ruler {
             let view = page.view;
             let cursor = ruler.follow(ui, &response, &view, |at| at);
             self.paint_ruler(ui, &response, &view, cursor);

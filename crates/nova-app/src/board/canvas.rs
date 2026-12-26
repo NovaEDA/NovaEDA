@@ -33,7 +33,6 @@ const NOTE: Color32 = Color32::from_rgb(0xd8, 0xe4, 0xf0);
 impl NovaApp {
     /// Draws the board and lets the pointer act on it.
     pub(crate) fn board_canvas(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let is_beside = self.board_page().is_none();
         let (Some(document), Some(page)) = (&mut self.document, &mut self.board) else {
             return;
         };
@@ -46,25 +45,11 @@ impl NovaApp {
             let part = parts_of(project, &[pin.symbol].into()).into_iter().next()?;
             board.pad_area(project, part, &pin.number)
         };
-        if is_beside {
-            // The sheet is worked on while both are shown.
-            page.paint(
-                &painter,
-                document.editor.project(),
-                Gesture::None,
-                colors,
-                None,
-            );
-            if let Some(pad) = pad(&page.editor, document.editor.project()) {
-                paint_ring(&painter, &page.view, pad);
-            }
-            return;
-        }
-        self.cursor = response
+        self.here.cursor = response
             .hover_pos()
             .map(|position| page.view.to_sheet(position));
         let view = page.view;
-        if let Some(ruler) = &mut self.ruler {
+        if let Some(ruler) = &mut self.here.ruler {
             let project = document.editor.project();
             let spot = |at| page.editor.spot(project, at, view.reach());
             let cursor = ruler.follow(ui, &response, &view, spot);
@@ -78,20 +63,21 @@ impl NovaApp {
             texts: &self.texts,
         };
         let menu_at = menu_point(&response, &view, &laid);
-        if let Err(error) = follow_pointer(ui, &response, &view, &mut laid, &mut self.gesture) {
-            self.message = error;
+        if let Err(error) = follow_pointer(ui, &response, &view, &mut laid, &mut self.here.gesture)
+        {
+            self.here.message = error;
         }
         let project = document.editor.project();
         let reach = page.view.reach();
-        let plan = (self.cursor).map(|cursor| page.editor.preview(project, cursor, reach));
-        page.paint(&painter, project, self.gesture, colors, plan.as_ref());
+        let plan = (self.here.cursor).map(|cursor| page.editor.preview(project, cursor, reach));
+        page.paint(&painter, project, self.here.gesture, colors, plan.as_ref());
         if let Some(pad) = pad(&page.editor, document.editor.project()) {
             paint_ring(&painter, &page.view, pad);
         }
         if let Some(faults) = &page.faults {
-            faults.paint(&painter, &page.view, self.cursor);
+            faults.paint(&painter, &page.view, self.here.cursor);
         }
-        page.paint_plan(&painter, self.cursor.zip(plan.as_ref()), colors);
+        page.paint_plan(&painter, self.here.cursor.zip(plan.as_ref()), colors);
         if page.editor.is_routing() {
             let at = response.rect.left_bottom() + Vec2::new(8.0, -8.0);
             let mut keys = self.texts.board.route_keys.clone();
@@ -174,6 +160,21 @@ impl Drawn for Laid<'_> {
 }
 
 impl BoardPage {
+    /// Paints all of the board in the place that `painter` is for.
+    pub(crate) fn paint_whole(
+        &mut self,
+        painter: &egui::Painter,
+        project: &Project,
+        colors: &Colors,
+    ) {
+        let area = self.editor.scene().area();
+        let bounds = area.map(|area| (area.from, area.to));
+        let view = View::fitting(painter.clip_rect(), bounds, self.editor.grid());
+        let own = std::mem::replace(&mut self.view, view);
+        self.paint(painter, project, Gesture::None, colors, None);
+        self.view = own;
+    }
+
     fn paint(
         &mut self,
         painter: &egui::Painter,

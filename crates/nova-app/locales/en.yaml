@@ -46,12 +46,30 @@ menu:
   save_footprint_as: Save footprint as…
   close_footprint: Close footprint
 
-# Shown while no project is open.
+# The windows, whose names are in their titles.
+windows:
+  schematic: Schematic
+  board: Board
+  # Said of one that is on the screen.
+  is_open: Open
+  show_start: Show start window
+  close: Close window
+
+# The window to start from.
 welcome:
   new: New project…
   open: Open project…
   import: Import design…
   recent: Recent projects
+  none: No project is open
+  hint: "Open a project or make a new one. Its schematic and its board open from here, each in its own window."
+  not_saved: Not saved
+  # What the pictures of the schematic and the board say about them.
+  sheets: "Sheets: {count}"
+  symbols: "Symbols: {count}"
+  parts: "Parts: {count}"
+  layers: "Copper layers: {count}"
+  size: "{width} × {height} mm"
 
 # The column left of the sheet.
 tools:
@@ -593,7 +611,6 @@ board:
   show_board: Show board
   show_schematic: Show schematic
   show_both: Show side by side
-  show_one: Show one at a time
   layers: Layers
   # What a screen reader calls the box that shows or hides a layer.
   shown: "Show {name}"
