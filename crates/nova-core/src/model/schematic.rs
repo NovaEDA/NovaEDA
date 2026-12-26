@@ -319,6 +319,7 @@ impl PlacedSymbol {
     ///     flip: false,
     ///     build: Default::default(),
     ///     spice: Default::default(),
+    ///     fields: Default::default(),
     /// };
     /// // A point to the right of the origin turns to above it.
     /// assert_eq!(symbol.place(Point { x: 2, y: 0 }), Some(Point { x: 10, y: 8 }));
