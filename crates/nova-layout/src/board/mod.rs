@@ -1,5 +1,6 @@
 //! The board of a design being laid out.
 
+mod clipboard;
 mod drag;
 mod explain;
 mod goals;
@@ -72,7 +73,8 @@ pub struct BoardEditor {
     filler: Filler,
     selection: BTreeSet<BoardItem>,
     /// What was made last, which is selected once it is on the board.
-    fresh: Option<BoardItem>,
+    fresh: Vec<BoardItem>,
+    clipboard: clipboard::Clipboard,
     tool: BoardTool,
     /// How wide new tracks are, if not as the rules say.
     width: Option<i64>,
@@ -146,7 +148,8 @@ impl BoardEditor {
             scene: Scene::new(project, &mut filler),
             filler,
             selection: BTreeSet::new(),
-            fresh: None,
+            fresh: Vec::new(),
+            clipboard: clipboard::Clipboard::default(),
             tool: BoardTool::Select,
             width: None,
             straight_first: true,
@@ -183,8 +186,9 @@ impl BoardEditor {
         }
         // What is not there any more cannot stay selected.
         self.selection.retain(|item| self.scene.has(*item));
-        if let Some(item) = self.fresh.take() {
-            self.select([item]);
+        if !self.fresh.is_empty() {
+            let fresh = std::mem::take(&mut self.fresh);
+            self.select(fresh);
         }
         // Nor can a route go on from it.
         self.take_route();
