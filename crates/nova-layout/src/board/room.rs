@@ -124,6 +124,19 @@ pub(super) struct Moved {
     pub stuck: BTreeSet<Id>,
 }
 
+impl Moved {
+    /// Only what is loose in an area.
+    pub(super) fn near(&self, area: &Area) -> Self {
+        let loose = self.loose.iter();
+        let loose = loose.filter(|(_, loose)| touches(&loose.around, area));
+        Moved {
+            gone: self.gone.clone(),
+            loose: loose.map(|(at, loose)| (*at, loose.clone())).collect(),
+            stuck: self.stuck.clone(),
+        }
+    }
+}
+
 /// What of the board counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Whom {

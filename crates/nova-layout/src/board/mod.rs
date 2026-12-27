@@ -2,8 +2,10 @@
 
 mod array;
 mod clipboard;
+mod complete;
 mod drag;
 mod explain;
+mod fan;
 mod goals;
 mod item;
 mod lanes;
@@ -37,6 +39,7 @@ use item::Change;
 pub use array::ArrayError;
 pub use drag::Dragged;
 pub use explain::Explained;
+pub use fan::{FanOut, Fanned};
 pub use goals::{LengthGoal, NetRow, Standing};
 pub use item::{BoardItem, object_of};
 pub use pair::PairRoute;

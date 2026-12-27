@@ -29,6 +29,8 @@ pub struct Air {
 pub struct Links {
     /// The group of each piece of copper, and then of each island.
     groups: Vec<u32>,
+    /// Where the islands of each fill begin in that.
+    firsts: Vec<usize>,
 }
 
 impl Links {
@@ -101,12 +103,19 @@ impl Links {
         }
         Links {
             groups: (0..count).map(|item| groups.of(item) as u32).collect(),
+            firsts,
         }
     }
 
     /// The group of a piece of copper. Copper of one group is connected.
     pub fn group(&self, copper: usize) -> u32 {
         self.groups[copper]
+    }
+
+    /// The group of a piece of the copper of a zone, by the number of the fill
+    /// and that of the piece in it.
+    pub fn island_group(&self, fill: usize, island: usize) -> u32 {
+        self.groups[self.firsts[fill] + island]
     }
 
     /// The shortest lines that would connect all copper of the same net.

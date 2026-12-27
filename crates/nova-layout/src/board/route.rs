@@ -11,7 +11,7 @@ use nova_core::{
 
 use super::push::{ALL_TRIES, Shoved};
 use super::room::{Form, Ground, Planned, Whom};
-use super::walk::{Hurdle, Leg, MOST_HURDLES, Walk, heading};
+use super::walk::{Hurdle, Leg, MOST_HURDLES, Walk, heading, length};
 use super::{BoardEditor, BoardTool, Step};
 use crate::{Blob, Copper, Figure, Film, Layers, Mark, Owner, track_mark};
 
@@ -87,6 +87,44 @@ impl Route {
     /// Where it goes on from.
     pub fn end(&self) -> Point {
         self.last().at
+    }
+
+    /// The layer that it goes on on.
+    pub(super) fn layer(&self) -> Layer {
+        self.last().layer
+    }
+
+    /// How many places are fixed on its way.
+    pub(super) fn len(&self) -> usize {
+        self.stops.len()
+    }
+
+    /// The places that are fixed, each with the layers that it is on.
+    pub(super) fn places(&self) -> impl Iterator<Item = (Point, Layer)> {
+        let before = self.stops.windows(2).map(|two| (two[1].at, two[0].layer));
+        let after = self.stops.iter().map(|stop| (stop.at, stop.layer));
+        before.chain(after)
+    }
+
+    /// How long all of it is.
+    pub(super) fn long(&self) -> i64 {
+        let ends = self.stops.iter().zip(&self.stops[1..]);
+        let parts = ends.map(|(from, to)| {
+            let corner = to.bend.unwrap_or(to.at);
+            length(from.at, corner).saturating_add(length(corner, to.at))
+        });
+        parts.fold(0, i64::saturating_add)
+    }
+
+    /// The same when it goes on on another layer, to which a via leads or
+    /// what is there.
+    pub(super) fn on_layer(&self, layer: Layer, with_via: bool) -> Route {
+        let mut route = self.clone();
+        if let Some(last) = route.stops.last_mut() {
+            last.has_via |= with_via;
+            last.layer = layer;
+        }
+        route
     }
 
     /// Takes back the last stop. Returns the layer that it goes on on, or
@@ -533,7 +571,7 @@ impl BoardEditor {
 
     /// The route when it goes on to a target around everything that is in the
     /// way, or as near to it as it can. There is none if it cannot get there.
-    fn led_around(
+    pub(super) fn led_around(
         &self,
         project: &Project,
         ground: &Ground,
@@ -578,7 +616,7 @@ impl BoardEditor {
 
     /// Why a route cannot be where it is, if it cannot. Only what leads to the
     /// last stops is looked at, or all of it if there are none.
-    fn route_clash(
+    pub(super) fn route_clash(
         &self,
         project: &Project,
         ground: &Ground,
@@ -616,7 +654,7 @@ impl BoardEditor {
     }
 
     /// Why a via of a route cannot be where it is, if it cannot.
-    fn via_clash(
+    pub(super) fn via_clash(
         &self,
         project: &Project,
         ground: &Ground,
@@ -681,17 +719,7 @@ impl BoardEditor {
             // Only the layer changes.
             led.stops.pop();
         }
-        let metal = &self.scene.metal;
-        let net = led.net().and_then(|net| metal.net(net));
-        let place = led.end();
-        let [from, to] = [led.last().layer, layer].map(|layer| metal.layer_number(layer));
-        let near = metal.copper_near(&Blob::dot(place, 0).area(), 0);
-        let is_joined = near.into_iter().any(|number| {
-            let copper = &metal.copper[number];
-            (copper.net == net && copper.layers.has(from) && copper.layers.has(to))
-                && copper.blob.distance(place) <= 0.0
-        });
-        let has_via = led.last().has_via || !is_joined;
+        let has_via = led.last().has_via || !self.layers_at(&led).contains(&layer);
         if let Some(last) = led.stops.last_mut() {
             (last.layer, last.has_via) = (layer, has_via);
         }
@@ -701,6 +729,30 @@ impl BoardEditor {
         self.set_route(led);
         self.set_layer(layer);
         Ok(())
+    }
+
+    /// The layers that a route can go on on from where it ends: its own, and
+    /// those to which copper leads that is there.
+    pub(super) fn layers_at(&self, route: &Route) -> Vec<Layer> {
+        if route.last().has_via {
+            return self.layers.clone();
+        }
+        let metal = &self.scene.metal;
+        let net = route.net().and_then(|net| metal.net(net));
+        let (at, on) = (route.end(), route.last().layer);
+        let number = metal.layer_number(on);
+        let near = metal.copper_near(&Blob::dot(at, 0).area(), 0).into_iter();
+        let near = near.map(|copper| &metal.copper[copper]);
+        let there: Vec<Layers> = near
+            .filter(|copper| copper.net == net && copper.layers.has(number))
+            .filter(|copper| copper.blob.distance(at) <= 0.0)
+            .map(|copper| copper.layers)
+            .collect();
+        let is_there = |layer: &Layer| {
+            let number = metal.layer_number(*layer);
+            *layer == on || there.iter().any(|layers| layers.has(number))
+        };
+        self.layers.iter().copied().filter(is_there).collect()
     }
 
     /// Whether the via at the end of a route can be there. Others are pushed
@@ -790,7 +842,7 @@ pub(super) fn via_marks(copper: Blob, drill: Option<Blob>) -> impl Iterator<Item
 }
 
 /// The point of a piece of copper that a track goes to.
-fn anchor(copper: &Copper, at: Point, on_grid: Point, reach: i64) -> Point {
+pub(super) fn anchor(copper: &Copper, at: Point, on_grid: Point, reach: i64) -> Point {
     match copper.owner {
         Owner::Land(..) | Owner::Via(_) => {
             let middle = copper.blob.middle();
