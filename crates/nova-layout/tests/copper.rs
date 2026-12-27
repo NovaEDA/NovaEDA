@@ -352,6 +352,36 @@ fn a_zone_can_be_filled_with_lines() {
 }
 
 #[test]
+fn vias_far_larger_than_a_zone_do_not_hold_it_up() {
+    let mut project = project();
+    let zone = project.board.zones.get_mut(&id(1)).unwrap();
+    zone.contour = Contour::rectangle(t(50, 50), t(60, 60));
+    zone.width = 1;
+    let fine = Hatch {
+        width: 5_000,
+        gap: 5_000,
+        turn: 45_000,
+    };
+    // One is over all of the openings, and many are too much to look at.
+    for count in [1, 200] {
+        for number in 0..count {
+            let large = Via {
+                size: 100_000 * MM,
+                ..via(t(55, 55), "GND")
+            };
+            project.board.vias.insert(id(10 + number), large);
+        }
+        let [whole, lines] = [None, Some(fine)].map(|hatch| {
+            project.board.zones.get_mut(&id(1)).unwrap().hatch = hatch;
+            let islands = only(&project);
+            assert_eq!(islands.len(), 1);
+            islands[0].size()
+        });
+        assert!((lines / whole - 1.0).abs() < 0.001, "{count}");
+    }
+}
+
+#[test]
 fn lines_connect_what_a_whole_zone_does() {
     let mut seed = 7u64;
     let mut roll = move |from: i64, to: i64| {

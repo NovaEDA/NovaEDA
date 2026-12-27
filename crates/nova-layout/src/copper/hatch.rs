@@ -11,7 +11,8 @@ use nova_core::{Area, Hatch, Point};
 use crate::Blob;
 use crate::shape::{Clip, Island, grow, touches};
 
-/// Copper with more openings than that is filled all over.
+/// Copper with more openings than that is filled all over, and so is copper for
+/// which more of them would have to be compared with what is connected to it.
 const MOST: i128 = 1_000_000;
 
 /// An opening of less than this part of a whole one is not made.
@@ -43,16 +44,25 @@ pub(super) fn hatched(
     };
     let openings = Openings::new(hatch);
     let [columns, rows] = openings.over(&area);
-    let count = |(from, to): (i64, i64)| i128::from(to) - i128::from(from) + 1;
-    if count(columns) * count(rows) > MOST {
+    if count(columns, rows) > MOST {
         return islands;
     }
     let mut covered = HashSet::new();
+    let mut left = MOST;
     for blob in solid.iter().filter(|blob| touches(&blob.area(), &area)) {
-        let [columns, rows] = openings.over(&blob.area());
+        let own = openings.over(&blob.area());
+        // It can be far larger than the copper.
+        let [columns, rows] = [common(columns, own[0]), common(rows, own[1])];
+        left -= count(columns, rows);
+        if left < 0 {
+            return islands;
+        }
         for place in places(columns, rows) {
-            let opening = Blob::polygon(openings.at(place));
-            if opening.gap(blob).width <= 0.0 {
+            let is_open = || {
+                let opening = Blob::polygon(openings.at(place));
+                opening.gap(blob).width > 0.0
+            };
+            if !covered.contains(&place) && !is_open() {
                 covered.insert(place);
             }
         }
@@ -83,6 +93,21 @@ pub(super) fn hatched(
 /// The groups that lines are added to: the copper, and the openings in it.
 const COPPER: usize = 0;
 const OPEN: usize = 1;
+
+/// How many openings are in these columns and rows.
+fn count(columns: (i64, i64), rows: (i64, i64)) -> i128 {
+    let [columns, rows] = [columns, rows].map(|(from, to)| {
+        let count = i128::from(to) - i128::from(from) + 1;
+        count.max(0)
+    });
+    columns.saturating_mul(rows)
+}
+
+/// Those that are in both ranges. There are none if the end is before the
+/// beginning.
+fn common(one: (i64, i64), other: (i64, i64)) -> (i64, i64) {
+    (one.0.max(other.0), one.1.min(other.1))
+}
 
 fn places(columns: (i64, i64), rows: (i64, i64)) -> impl Iterator<Item = (i64, i64)> {
     (rows.0..=rows.1).flat_map(move |row| (columns.0..=columns.1).map(move |column| (column, row)))
@@ -116,7 +141,7 @@ impl Openings {
             let along = turned.map(|corner| corner[way] / self.pitch);
             let first = along.into_iter().fold(f64::INFINITY, f64::min);
             let last = along.into_iter().fold(f64::NEG_INFINITY, f64::max);
-            (first.floor() as i64 - 1, last.ceil() as i64)
+            ((first.floor() - 1.0) as i64, last.ceil() as i64)
         })
     }
 
