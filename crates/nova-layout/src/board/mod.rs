@@ -13,6 +13,7 @@ mod lanes;
 mod line;
 mod meander;
 mod net;
+mod number;
 mod pair;
 mod push;
 mod room;
