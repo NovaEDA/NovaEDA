@@ -18,12 +18,12 @@ use crate::parser::project::{
     Library, LibraryFile, library_folders, load_libraries, read_libraries,
 };
 use crate::parser::sym_parser::{save_sym, serialize_sym};
-use crate::utils::fs::{check_inside, write_new};
+use crate::utils::fs::{check_inside, write_new, write_replacing};
 use crate::utils::path::is_valid_file_name;
 
 /// The environment variable that names the folder of the standard library, in
-/// the place of the one that comes with the program. If it is empty there is
-/// none.
+/// the place of the one that comes with the program or was loaded. If it is
+/// empty there is none.
 pub const FOLDER_VARIABLE: &str = "NOVA_LIBRARY";
 
 /// Where the standard library is, beside or above the program.
@@ -33,14 +33,82 @@ const FOLDER: &str = "library/std";
 /// built is this far below the folder of its source.
 const NEAR: usize = 4;
 
+/// The file that says which of the libraries that were loaded is used.
+const CURRENT: &str = "current";
+
 /// The folder of the standard library, if there is one: the one that
-/// [`FOLDER_VARIABLE`] names, or else the one that comes with the program.
+/// [`FOLDER_VARIABLE`] names, or else the one that comes with the program, or
+/// else the one that was loaded.
 pub fn standard_folder() -> Option<PathBuf> {
     match std::env::var_os(FOLDER_VARIABLE) {
         Some(folder) if folder.is_empty() => None,
         Some(folder) => Some(folder.into()),
-        None => folder_near(&std::env::current_exe().ok()?.canonicalize().ok()?),
+        None => {
+            let program = std::env::current_exe();
+            let program = program.and_then(|program| program.canonicalize()).ok();
+            let near = program.and_then(|program| folder_near(&program));
+            near.or_else(|| loaded_folder(&data_folder()?))
+        }
     }
+}
+
+/// Where the program keeps what it loads: large files that it can load again.
+pub fn data_folder() -> Option<PathBuf> {
+    let variable = |name| {
+        std::env::var_os(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    if cfg!(target_os = "windows") {
+        // Not the one that goes along to other computers.
+        Some(variable("LOCALAPPDATA")?.join("Nova"))
+    } else if cfg!(target_os = "macos") {
+        Some(variable("HOME")?.join("Library/Application Support/Nova"))
+    } else {
+        let data = variable("XDG_DATA_HOME");
+        let data = data.or_else(|| Some(variable("HOME")?.join(".local/share")));
+        Some(data?.join("nova"))
+    }
+}
+
+/// The folder in that of [`data_folder`] in which each library that is loaded
+/// has a folder of its own.
+pub fn loads_folder(data: &Path) -> PathBuf {
+    data.join("library")
+}
+
+/// The standard library that was loaded, if there is one, which
+/// [`use_loaded`] says.
+pub fn loaded_folder(data: &Path) -> Option<PathBuf> {
+    let loads = loads_folder(data);
+    let name = std::fs::read_to_string(loads.join(CURRENT)).ok()?;
+    let name = Some(name.trim()).filter(|name| is_valid_file_name(name))?;
+    Some(loads.join(name).join("std")).filter(|folder| folder.is_dir())
+}
+
+/// Makes a library that was loaded the standard library. `name` is that of its
+/// folder in [`loads_folder`], and its parts are in the folder `std` of that.
+///
+/// The one that was used before is used until this is done, also if the
+/// program ends in between.
+///
+/// # Errors
+///
+/// Returns the error of writing that down.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use nova_parser::parser::shelf::{loaded_folder, use_loaded};
+///
+/// let data = Path::new("data");
+/// use_loaded(data, "parts-1")?;
+/// assert_eq!(loaded_folder(data), Some("data/library/parts-1/std".into()));
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn use_loaded(data: &Path, name: &str) -> std::io::Result<()> {
+    write_replacing(&loads_folder(data).join(CURRENT), name)
 }
 
 /// The folder `library/std` in the folder of a program or in one above it.
