@@ -4,7 +4,7 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use nova_core::{Array, Id, Point, Project};
+use nova_core::{Array, Contour, Id, Ink, InkShape, Object, Plane, Point, Project, Side};
 use nova_layout::{BoardEditor, BoardItem, BoardKind, Step, UpdateOptions, update_board};
 
 use common::*;
@@ -217,4 +217,52 @@ fn some_kinds_can_be_passed_over() {
     bench.show(project);
     bench.editor.set_pickable(BoardKind::Track, false);
     assert_eq!(bench.editor.hit(on_both, REACH), Some(items(&[1])[0]));
+}
+
+#[test]
+fn a_drawing_of_several_pieces_is_placed_as_a_group() {
+    let mut bench = bench();
+    let circle = |x: i64| Ink {
+        shape: InkShape::Circle {
+            at: mm(x, 3),
+            radius: MM,
+            filled: true,
+        },
+        width: 0,
+    };
+    let before = bench.project.board.drawings.len();
+    let plane = Plane::Ink(Side::Top);
+    act(&mut bench, |editor, project| {
+        editor.place_artwork(project, vec![circle(3), circle(6)], plane, "logo")
+    });
+    assert_eq!(bench.project.board.drawings.len(), before + 2);
+    assert_eq!(groups(&bench), named(&[("Group 1", 2), ("logo", 2)]));
+    assert_eq!(bench.editor.group().unwrap().1.name, "logo");
+    // One piece needs no group, and nothing is no step.
+    act(&mut bench, |editor, project| {
+        editor.place_artwork(project, vec![circle(9)], plane, "dot")
+    });
+    assert_eq!(selected(&bench).len(), 1);
+    assert_eq!(bench.project.board.groups.len(), 2);
+    let nothing = (bench.editor).place_artwork(&bench.project, vec![], plane, "none");
+    assert!(nothing.is_none());
+}
+
+#[test]
+fn another_outline_takes_the_place_of_all_edges() {
+    let hole = Object::Cut(Contour::circle(mm(4, 4), MM));
+    let mut bench = Bench::around(vec![hole]);
+    let outline = Contour::rectangle(mm(0, 0), mm(50, 40));
+    let holes = [mm(5, 5), mm(45, 35)].map(|at| Contour::circle(at, 2 * MM));
+    let contours = std::iter::once(outline.clone()).chain(holes.clone());
+    let contours: Vec<Contour> = contours.collect();
+    act(&mut bench, |editor, project| {
+        editor.take_edges(project, contours)
+    });
+    let board = &bench.project.board;
+    assert_eq!(board.outline.as_ref(), Some(&outline));
+    let cuts: Vec<&Contour> = board.cuts.values().collect();
+    assert!(cuts.len() == 2 && holes.iter().all(|hole| cuts.contains(&hole)));
+    assert_eq!(selected(&bench).len(), 3);
+    assert!(bench.editor.take_edges(&bench.project, vec![]).is_none());
 }

@@ -1,6 +1,7 @@
 //! The board of a design being laid out.
 
 mod array;
+mod artwork;
 mod clipboard;
 mod complete;
 mod drag;
