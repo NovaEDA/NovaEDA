@@ -12,14 +12,13 @@ use std::fmt;
 use std::path::Path;
 
 use nova_core::{Align, Project, Text};
-use roxmltree::{Document, ParsingOptions};
 
 use super::build::board::{Footprints, link_by_reference};
 use super::build::page::Place;
 use super::build::schematic::upward_point;
 use super::build::{Notes, length, millidegrees};
 use super::curves::{self, Curve, Spot};
-use super::{ImportError, ImportedDesign, kicad};
+use super::{ImportError, ImportedDesign, kicad, xml};
 
 type Xml<'a> = roxmltree::Node<'a, 'a>;
 
@@ -86,13 +85,7 @@ fn with_drawing(
     if !start.starts_with('<') {
         return Err(ImportError::new(file, foreign));
     }
-    // The files name a DTD, which is not read.
-    let options = ParsingOptions {
-        allow_dtd: true,
-        ..ParsingOptions::default()
-    };
-    let document = Document::parse_with_options(text, options)
-        .map_err(|error| ImportError::new(file, error))?;
+    let document = xml::parse(text).map_err(|error| ImportError::new(file, error))?;
     let root = document.root_element();
     let found = (Some(root).filter(|root| root.has_tag_name("eagle")))
         .and_then(|root| child(root, "drawing"))

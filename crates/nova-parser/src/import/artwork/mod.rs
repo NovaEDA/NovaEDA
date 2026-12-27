@@ -17,7 +17,7 @@ use std::path::Path;
 
 use nova_core::{Area, Contour, Corner, Ink, InkShape, Point};
 
-use self::areas::{Rule, Surface, cut_white, surfaces};
+use self::areas::{Effort, Rule, Surface, cut_white, surfaces};
 use self::lines::{Line, Matrix};
 use super::ImportError;
 use super::build::Notes;
@@ -33,6 +33,13 @@ const MOST_LINES: usize = 200_000;
 const FARTHEST: f64 = 1e6;
 
 const TOO_MANY: &str = "the drawing has more than 200000 lines";
+
+/// The most things of a file that are looked at. Those that are used again and
+/// again count each time, even if nothing of them is drawn.
+const MOST_VISITS: usize = 5_000_000;
+
+/// The most corners that its lines can have on a board.
+const MOST_CORNERS: usize = 2_000_000;
 
 /// A drawing that is not on a board yet.
 ///
@@ -148,11 +155,17 @@ struct Sketched {
     notes: Notes,
     /// How many lines there are so far.
     count: usize,
+    /// How many things were looked at.
+    visits: usize,
 }
 
 impl Sketched {
     fn add(&mut self, figure: Figure) -> Result<(), String> {
-        self.count(figure.lines.iter().map(|line| line.legs.len()).sum())?;
+        let legs = figure.lines.iter().map(|line| line.legs.len());
+        self.count = self.count.saturating_add(legs.sum());
+        if self.count > MOST_LINES {
+            return Err(TOO_MANY.into());
+        }
         let mut spots = figure.lines.iter().flat_map(Line::extremes);
         if !spots.all(|(x, y)| x.is_finite() && y.is_finite()) {
             return Err("a number in it cannot be read".into());
@@ -163,11 +176,11 @@ impl Sketched {
         Ok(())
     }
 
-    /// Counts lines, or something that can have some.
-    fn count(&mut self, lines: usize) -> Result<(), String> {
-        self.count = self.count.saturating_add(lines);
-        match self.count > MOST_LINES {
-            true => Err(TOO_MANY.into()),
+    /// Counts what is looked at.
+    fn visit(&mut self, count: usize) -> Result<(), String> {
+        self.visits = self.visits.saturating_add(count);
+        match self.visits > MOST_VISITS {
+            true => Err("it uses the same things too often".into()),
             false => Ok(()),
         }
     }
@@ -284,7 +297,18 @@ impl Artwork {
         {
             return Err("the drawing is larger than any board, or too far away from it".into());
         }
-        Ok(Matrix::scaled(1e6, 1e6).after(&place))
+        let way = Matrix::scaled(1e6, 1e6).after(&place);
+        let lines = self
+            .shown(&placing.without)
+            .flat_map(|figure| &figure.lines);
+        let mut corners = 0;
+        for line in lines {
+            corners += line.placed(&way).corner_count();
+            if corners > MOST_CORNERS {
+                return Err("its curves are too many or too large".into());
+            }
+        }
+        Ok(way)
     }
 
     /// What there is to print, first the areas and then the lines.
@@ -298,11 +322,13 @@ impl Artwork {
     /// it would be larger than any board.
     pub fn inks(&self, placing: &Placing) -> Result<Vec<Ink>, String> {
         let way = self.way(placing)?;
+        let mut effort = Effort::default();
         if placing.fill {
             let (closed, open) = self.joined(placing, &way);
-            let filled = surfaces(closed, Rule::EvenOdd).into_iter().map(filled);
-            let lines = open.iter().flat_map(|chain| inks_of(chain, placing.pen));
-            return Ok(filled.chain(lines).collect());
+            let surfaces = surfaces(closed, Rule::EvenOdd, &mut effort)?;
+            let mut inks = filled(surfaces, &mut effort)?;
+            inks.extend(open.iter().flat_map(|chain| inks_of(chain, placing.pen)));
+            return Ok(inks);
         }
         let mut areas: Vec<Surface> = Vec::new();
         let mut inks: Vec<Ink> = Vec::new();
@@ -319,10 +345,10 @@ impl Artwork {
                     };
                     line.contour()
                 });
-                let own = surfaces(contours.collect(), rule);
+                let own = surfaces(contours.collect(), rule, &mut effort)?;
                 match paint {
                     Paint::Ink => areas.extend(own),
-                    Paint::White => cut_white(&mut areas, own),
+                    Paint::White => cut_white(&mut areas, own, &mut effort)?,
                 }
             }
             if let Some((_, width)) = figure.pen {
@@ -331,8 +357,9 @@ impl Artwork {
                 inks.extend(lines.iter().flat_map(|line| line.inks(width.max(1))));
             }
         }
-        let areas = areas.into_iter().map(filled);
-        Ok(areas.chain(inks).collect())
+        let mut all = filled(areas, &mut effort)?;
+        all.append(&mut inks);
+        Ok(all)
     }
 
     /// The closed lines of the drawing, the largest one first. Lines that end
@@ -490,11 +517,12 @@ fn inks_of(chain: &Chain, width: i64) -> Vec<Ink> {
     shapes.map(|shape| Ink { shape, width }).collect()
 }
 
-/// A filled area.
-fn filled(surface: Surface) -> Ink {
-    let (contour, filled) = (surface.contour(), true);
-    Ink {
-        shape: InkShape::Polygon { contour, filled },
-        width: 0,
-    }
+/// Filled areas.
+fn filled(surfaces: Vec<Surface>, effort: &mut Effort) -> Result<Vec<Ink>, String> {
+    let inks = surfaces.into_iter().map(|surface| {
+        let (contour, filled) = (surface.contour(effort)?, true);
+        let shape = InkShape::Polygon { contour, filled };
+        Ok(Ink { shape, width: 0 })
+    });
+    inks.collect()
 }

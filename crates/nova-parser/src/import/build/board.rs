@@ -198,7 +198,8 @@ pub(crate) fn loops(edges: &[Curve]) -> (Vec<Contour>, Vec<Chain>) {
 
     // The pieces that end in each place.
     let mut ends: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
-    for (index, (from, _, to)) in pieces.iter().enumerate() {
+    // The last one of each is the first in the file.
+    for (index, (from, _, to)) in pieces.iter().enumerate().rev() {
         ends.entry(cell(*from)).or_default().push(index);
         ends.entry(cell(*to)).or_default().push(index);
     }
@@ -213,8 +214,12 @@ pub(crate) fn loops(edges: &[Curve]) -> (Vec<Contour>, Vec<Chain>) {
             let Some(there) = ends.get_mut(&cell) else {
                 continue;
             };
-            there.retain(|index| !is_used[*index]);
-            let found = (there.iter().copied()).find(|index| {
+            // Many lines can meet in one place, so that not all are looked at.
+            while there.last().is_some_and(|index| is_used[*index]) {
+                there.pop();
+            }
+            let left = there.iter().rev().copied().filter(|index| !is_used[*index]);
+            let found = left.into_iter().find(|index| {
                 let (from, _, to) = pieces[*index];
                 is_near(from, at) || is_near(to, at)
             });

@@ -3,12 +3,13 @@
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 
-use roxmltree::{Document, Node, ParsingOptions};
+use roxmltree::{Document, Node};
 
 use super::areas::Rule;
 use super::lines::{Leg, Line, Matrix, Turn};
 use super::{Figure, Paint, Sketched};
 use crate::import::curves::Spot;
+use crate::import::xml;
 
 type Xml<'a> = Node<'a, 'a>;
 
@@ -28,13 +29,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Sketched, String> {
     }
     let text = std::str::from_utf8(bytes).map_err(|_| "it is not written in UTF-8")?;
     let text = text.trim_start_matches('\u{feff}');
-    // Some programs name a DTD, which is not read.
-    let options = ParsingOptions {
-        allow_dtd: true,
-        ..ParsingOptions::default()
-    };
-    let document =
-        Document::parse_with_options(text, options).map_err(|error| error.to_string())?;
+    let document = xml::parse(text)?;
     let root = document.root_element();
     if root.tag_name().name() != "svg" {
         return Err("this is not an SVG file".into());
@@ -293,6 +288,8 @@ impl<'a> Reader<'a> {
         if depth > DEEPEST {
             return Err("its groups are too deep in each other".into());
         }
+        // Each setting of the sheet is looked at.
+        self.drawing.visit(1 + self.sheet.0.len() / 16)?;
         let mut look = look.clone();
         let mut is_shown = true;
         let attributes = node.attributes().filter(|one| one.namespace().is_none());
@@ -382,8 +379,6 @@ impl<'a> Reader<'a> {
         look: &Look,
         depth: usize,
     ) -> Result<(), String> {
-        // Uses of nothing are to come to an end too.
-        self.drawing.count(1)?;
         let link = node.attribute("href").or(node.attribute((XLINK, "href")));
         let used = link.and_then(|link| self.named.get(link.trim().strip_prefix('#')?));
         let Some(used) = used.copied() else {

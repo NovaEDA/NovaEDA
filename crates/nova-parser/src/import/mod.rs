@@ -23,6 +23,7 @@ mod build;
 mod curves;
 mod eagle;
 pub mod kicad;
+mod xml;
 
 use std::collections::HashSet;
 use std::fmt;

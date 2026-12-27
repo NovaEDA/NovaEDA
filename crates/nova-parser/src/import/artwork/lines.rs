@@ -172,6 +172,27 @@ impl Line {
         }
     }
 
+    /// The most corners that it can have. It is in nanometers.
+    pub(super) fn corner_count(&self) -> usize {
+        let mut last = self.start;
+        let counts = self.legs.iter().map(|leg| match leg {
+            Leg::Straight(to) => {
+                last = *to;
+                1
+            }
+            Leg::Round(turn) => {
+                last = turn.at(1.0);
+                turn_pieces(turn)
+            }
+            Leg::Bent([first, second, to]) => {
+                let all = [last, *first, *second, *to];
+                last = *to;
+                bent_pieces(all)
+            }
+        });
+        1 + counts.sum::<usize>()
+    }
+
     /// The corners of the line, which is in nanometers. The last one is its
     /// end, unless it is closed.
     pub(super) fn corners(&self) -> Vec<Corner> {
@@ -243,17 +264,22 @@ impl Line {
     }
 }
 
+/// How many pieces show a part of an ellipse, or of a circle, whose pieces are
+/// arcs.
+fn turn_pieces(turn: &Turn) -> usize {
+    if turn.radius().is_some() {
+        // Three points tell what a circle is as long as they are apart.
+        return if turn.is_whole() { 2 } else { 1 };
+    }
+    let size = |way: Spot| way.0.hypot(way.1);
+    let radius = size(turn.u).max(size(turn.v)).max(2.0 * ERROR);
+    let step = 2.0 * (1.0 - ERROR / radius).acos();
+    (turn.sweep.abs() / step).ceil().clamp(1.0, 1000.0) as usize
+}
+
 /// Adds the corners of an arc, of which the last one is there already.
 fn add_turn(corners: &mut Vec<Corner>, turn: &Turn) {
-    let size = |way: Spot| way.0.hypot(way.1);
-    let count = if turn.radius().is_some() {
-        // Three points tell what a circle is as long as they are apart.
-        if turn.is_whole() { 2 } else { 1 }
-    } else {
-        let radius = size(turn.u).max(size(turn.v)).max(2.0 * ERROR);
-        let step = 2.0 * (1.0 - ERROR / radius).acos();
-        (turn.sweep.abs() / step).ceil().clamp(1.0, 1000.0) as usize
-    };
+    let count = turn_pieces(turn);
     for step in 0..count {
         let part = |step: f64| turn.at(step / count as f64);
         if turn.radius().is_some()

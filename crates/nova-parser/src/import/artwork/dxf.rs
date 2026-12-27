@@ -223,6 +223,7 @@ impl<'t> Reader<'_, 't> {
     ) -> Result<(), String> {
         let mut entities = entities.iter();
         while let Some(entity) = entities.next() {
+            self.drawing.visit(1 + entity.pairs.len() / 16)?;
             // The corners of these follow as things of their own.
             let mut corners = Vec::new();
             if entity.kind == "POLYLINE" {
@@ -312,8 +313,7 @@ impl<'t> Reader<'_, 't> {
         let own = Matrix::scaled(factor(41), factor(42))
             .after(&Matrix::moved(-block.base.0, -block.base.1));
         for number in 0..columns.saturating_mul(rows) {
-            // Uses of blocks without lines are to come to an end too.
-            self.drawing.count(1)?;
+            self.drawing.visit(1)?;
             let (row, column) = (number / columns, number % columns);
             let beside = Matrix::moved(column as f64 * apart.0, row as f64 * apart.1);
             let place = place.after(&turned).after(&beside).after(&own);

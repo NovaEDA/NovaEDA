@@ -326,6 +326,15 @@ fn layers_can_be_left_out() {
 }
 
 #[test]
+fn many_lines_that_meet_in_one_place_are_no_trouble() {
+    let star = (0..20_000).map(|ray| line((f64::from(ray), 9.0), (0.0, 0.0)));
+    let artwork = read("star.dxf", &drawn(&star.collect::<String>())).unwrap();
+    let start = std::time::Instant::now();
+    assert!(artwork.contours(&Placing::default()).is_err());
+    assert!(start.elapsed().as_secs() < 20);
+}
+
+#[test]
 fn files_that_would_never_end_are_refused() {
     // Each block has ten of the next one, which would be 10^12 lines.
     let mut text = String::from("0 SECTION\n2 BLOCKS\n");
@@ -338,7 +347,31 @@ fn files_that_would_never_end_are_refused() {
     }
     text += "0 ENDSEC\n0 SECTION\n2 ENTITIES\n0 INSERT\n2 B0\n10 0\n20 0\n0 ENDSEC\n0 EOF";
     let message = read("bomb.dxf", &dxf(&text)).unwrap_err();
-    assert!(message.contains("more than"), "{message}");
+    assert!(message.contains("too often"), "{message}");
+
+    // A block of nothing that is used in rows, again and again.
+    let nothing = "0 TEXT\n8 0\n1 a\n".repeat(1_000);
+    let text = format!(
+        "0 SECTION\n2 BLOCKS\n0 BLOCK\n2 A\n{nothing}0 ENDBLK\n0 ENDSEC
+        0 SECTION\n2 ENTITIES\n0 INSERT\n2 A\n70 9999\n71 9999\n0 ENDSEC\n0 EOF"
+    );
+    let message = read("rows.dxf", &dxf(&text)).unwrap_err();
+    assert!(message.contains("too often"), "{message}");
+
+    // Curves that would be of far more pieces than the file is long.
+    let bend = "c1e6 1e6 -1e6 1e6 1 0".repeat(5_000);
+    let text = svg("", &format!(r#"<path d="M0 0{bend}"/>"#));
+    let artwork = read("curves.svg", &text).unwrap();
+    let message = artwork.inks(&Placing::default()).unwrap_err();
+    assert!(message.contains("too many"), "{message}");
+
+    // Short names for long texts.
+    let text = format!(
+        "<!DOCTYPE svg [<!ENTITY a '{}'>]><svg>{}</svg>",
+        "x".repeat(100_000),
+        "&a;".repeat(10_000)
+    );
+    assert!(read("names.svg", &text).is_err());
 
     // A group that is in itself.
     let inner = r##"<g id="a"><path d="M0 0h1"/><use href="#a"/></g>"##;
