@@ -110,6 +110,7 @@ impl Editor {
             .filter(|(id, _)| self.whole_symbol(*id) == pin.symbol);
         let mut ends = own.filter_map(|(_, part)| {
             let info = self.project().libraries.symbol(part.lib.as_deref()?)?;
+            let info = info.swapped(&part.swaps);
             let mut pins = info.pins_of(part.unit.as_deref());
             part.place(pins.find(|known| known.number == pin.number)?.at)
         });
@@ -211,6 +212,7 @@ fn pin_numbers(project: &Project, part: &PlacedSymbol) -> Vec<String> {
     let lib = part.lib.as_deref();
     let info = lib.and_then(|lib| project.libraries.symbol(lib));
     let info = info.unwrap_or_default();
+    let info = info.swapped(&part.swaps);
     let pins = info.pins_of(part.unit.as_deref());
     pins.map(|pin| pin.number.clone()).collect()
 }
@@ -234,7 +236,11 @@ fn items_of(editor: &Editor, net: &Net) -> Vec<bool> {
     for pin in &net.pins {
         for (id, part) in parts.get(&pin.symbol).into_iter().flatten() {
             let kind = (part.lib.as_deref().unwrap_or(""), part.unit.as_deref());
-            let numbers = (known.entry(kind)).or_insert_with(|| pin_numbers(project, part));
+            let swapped = (!part.swaps.is_empty()).then(|| pin_numbers(project, part));
+            let numbers = match &swapped {
+                Some(numbers) => numbers,
+                None => (known.entry(kind)).or_insert_with(|| pin_numbers(project, part)),
+            };
             if let Some(at) = numbers.iter().position(|number| *number == pin.number) {
                 pins.insert((*id, at));
             }

@@ -191,6 +191,7 @@ impl Editor {
         let Some(info) = lib.and_then(|lib| self.project.libraries.symbol(lib)) else {
             return Vec::new();
         };
+        let info = info.swapped(&part.swaps);
         let pins = info.pins_of(part.unit.as_deref());
         let pins = pins.filter(|pin| pin.kind != PinKind::Unconnected);
         let open = |pin: &Pin| {

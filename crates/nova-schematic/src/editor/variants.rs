@@ -124,6 +124,7 @@ impl Editor {
                 symbol.lib = Some(lib.to_string());
                 // Another part can have other units, or none.
                 symbol.unit = symbol.unit.take().filter(|unit| info.has_unit(Some(unit)));
+                symbol.swaps.fit(&info);
                 return;
             };
             let is_other = symbol.lib.as_deref() != Some(lib);

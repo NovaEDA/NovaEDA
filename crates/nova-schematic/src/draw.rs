@@ -292,11 +292,12 @@ pub(crate) fn draw_page(
                 .or_insert_with(|| libraries.symbol(lib))
                 .as_ref()
         });
-        if let Some(info) = info {
+        let info = info.map(|info| info.swapped(&symbol.swaps));
+        if let Some(info) = &info {
             let pins = info.pins_of(symbol.unit.as_deref());
             pin_ends.extend(pins.filter_map(|pin| symbol.place(pin.at)));
         }
-        symbol_items(info, symbol, Some(id), &mut items);
+        symbol_items(info.as_deref(), symbol, Some(id), &mut items);
     }
     for (id, block) in &schematic.blocks {
         let sheet = sheets.iter().find(|sheet| sheet.file == block.file);
