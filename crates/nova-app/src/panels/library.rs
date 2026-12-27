@@ -22,6 +22,8 @@ pub(crate) struct Supply {
     version: Option<String>,
     /// Whether there is anything about it in the start window.
     is_shown: bool,
+    /// How high that was when it was drawn last.
+    height: f32,
     load: Option<Load>,
     end: Option<End>,
 }
@@ -120,6 +122,7 @@ impl NovaApp {
             is_shown: version.is_none() && !self.settings.is_library_declined,
             version,
             depot,
+            height: 0.0,
             load: None,
             end: None,
         });
@@ -139,15 +142,26 @@ impl NovaApp {
         let Some(supply) = self.supply.as_ref().filter(|supply| supply.is_shown) else {
             return;
         };
-        let shown = egui::Panel::bottom("library").show(ui, |ui| supply.show(ui, &self.texts));
-        match (shown.inner, &mut self.supply) {
-            (Some(Wish::Load), Some(supply)) => supply.begin(),
-            (Some(Wish::Stop), Some(supply)) => {
+        let shown = egui::Panel::bottom("library").show(ui, |ui| {
+            let wish = supply.show(ui, &self.texts);
+            (wish, ui.min_rect().height())
+        });
+        let (wish, height) = shown.inner;
+        let Some(supply) = &mut self.supply else {
+            return;
+        };
+        if std::mem::replace(&mut supply.height, height) != height {
+            // The panel is only as high as that when it is drawn again.
+            ui.ctx().request_repaint();
+        }
+        match wish {
+            Some(Wish::Load) => supply.begin(),
+            Some(Wish::Stop) => {
                 if let Some(load) = &supply.load {
                     load.stop();
                 }
             }
-            (Some(Wish::Hide), Some(supply)) => {
+            Some(Wish::Hide) => {
                 supply.is_shown = false;
                 supply.end = None;
                 if supply.version.is_none() {
@@ -156,7 +170,7 @@ impl NovaApp {
                     self.change_settings(settings);
                 }
             }
-            _ => return,
+            None => return,
         }
         ui.ctx().request_repaint();
     }

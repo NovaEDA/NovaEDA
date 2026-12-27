@@ -9,7 +9,7 @@ use std::time::Duration;
 use common::TempDir;
 use common::server::Server;
 use common::window::{Window, button, press, shows, window};
-use eframe::egui::Key;
+use eframe::egui::{Key, Vec2};
 use egui_kittest::kittest::Queryable;
 use nova_app::NovaApp;
 use nova_app::Window as View;
@@ -17,6 +17,9 @@ use nova_app::library::{Depot, Halt, Phase};
 use nova_parser::parser::shelf::{Shelf, loaded_folder};
 
 const MODULES: &str = include_str!("../../../example/files/chips.nva_mod");
+/// How high the line at the bottom of the window is at least.
+const STATUS: f32 = 20.0;
+
 const PART: &str = "R_0603/Resistor/0603";
 
 const FILES: [(&str, &str); 4] = [
@@ -161,6 +164,36 @@ fn nothing_is_unpacked_outside_of_the_folder() {
 }
 
 #[test]
+fn long_names_are_read_up_to_a_limit() {
+    let (dir, server) = (TempDir::new(), Server::new());
+    let depot = depot(&dir, &server);
+    // As git writes them.
+    let archive = |name: &str| {
+        let mut archive = tar::Builder::new(Vec::new());
+        let path = format!("std/{name}.nva_mod");
+        let said = [("path", path.as_bytes())];
+        archive.append_pax_extensions(said).unwrap();
+        let mut header = tar::Header::new_ustar();
+        header.set_size(MODULES.len() as u64);
+        header.set_mode(0o644);
+        header.set_path("cut.data").unwrap();
+        header.set_cksum();
+        archive.append(&header, MODULES.as_bytes()).unwrap();
+        archive.into_inner().unwrap()
+    };
+    let name = "R".repeat(120);
+    server.publish_archive("1", &archive(&name), (1, MODULES.len()), as_is);
+    let folder = load(&depot).unwrap();
+    assert_eq!(names(&folder), [format!("{name}.nva_mod")]);
+
+    server.publish_archive("2", &archive(&"R".repeat(5000)), (1, MODULES.len()), as_is);
+    let Err(Halt::Failed(message)) = load(&depot) else {
+        panic!("a name of any length was read");
+    };
+    assert!(message.contains("a name is too long"), "{message}");
+}
+
+#[test]
 fn a_load_can_be_stopped_and_only_one_goes_on() {
     let (dir, server) = (TempDir::new(), Server::new());
     let depot = depot(&dir, &server);
@@ -249,6 +282,11 @@ fn the_library_is_not_offered_again_to_who_did_not_want_it() {
     window.get_by_label("Download").click();
     wait(&mut window, "The parts library could not be downloaded");
     assert!(shows(&window, "404"));
+    // The panel gets as high as what it says, also if that takes more lines.
+    window.set_size(Vec2::new(640.0, 400.0));
+    window.run();
+    let bottom = window.get_by_label("Not now").rect().bottom();
+    assert!(bottom < 400.0 - STATUS, "{bottom}");
     button(&mut window, "Not now");
     assert!(!shows(&window, "Parts library"));
     let window = start(&dir, &depot);
@@ -271,8 +309,6 @@ fn wait(window: &mut Window, text: &str) {
     for _ in 0..1000 {
         window.step();
         if window.query_by_label(text).is_some() {
-            // The panel has its new height one step later.
-            window.step();
             return;
         }
         std::thread::sleep(Duration::from_millis(5));
