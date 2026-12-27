@@ -40,6 +40,7 @@ impl NovaApp {
                 self.commit_fields();
                 self.here.dialog = Some(Dialog::Sheet(Naming::new(None, String::new())));
             }
+            Action::ChoosePaper => self.ask_for_paper(),
             Action::RenameSheet(id) => {
                 self.commit_fields();
                 let naming = self.place_at(*id).and_then(|place| {

@@ -283,6 +283,11 @@ impl NovaApp {
         let colors = &self.settings.colors;
         painter.rect_filled(rect, 0.0, colors.sheet());
         paint_grid(&painter, view, GRID, colors.dot(0x3b));
+        if let Some(Area { from, to }) = editor.drawing().paper {
+            let paper = Rect::from_two_pos(view.to_screen(from), view.to_screen(to));
+            let stroke = Stroke::new(1.0, colors.dot(0x60));
+            painter.rect_stroke(paper, 0.0, stroke, StrokeKind::Middle);
+        }
 
         let shift = shift_of(self.here.gesture, GRID);
         for (number, item) in editor.drawing().items.iter().enumerate() {

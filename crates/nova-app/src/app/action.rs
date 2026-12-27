@@ -80,6 +80,8 @@ pub(crate) enum Action {
     SheetBeside(bool),
     /// Asks what a new sheet is called.
     NewSheet,
+    /// Asks for the paper of the sheets and what is in their title block.
+    ChoosePaper,
     RenameSheet(Id),
     /// Moves a sheet to a place in the list.
     MoveSheet(Id, usize),
@@ -494,6 +496,7 @@ impl NovaApp {
             | Action::ShowSheet(_)
             | Action::SheetBeside(_)
             | Action::NewSheet
+            | Action::ChoosePaper
             | Action::RenameSheet(_)
             | Action::MoveSheet(..)
             | Action::DeleteSheet(_)

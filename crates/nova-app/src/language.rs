@@ -58,6 +58,10 @@ texts! {
     sheet: Sheet {
         name, new, rename, delete, move_left, move_right, next, before, move_to, deleted,
     }
+    heading: HeadingTexts {
+        ask, paper, no_paper, own_size, width, height, upright, for_all, title, company, revision, date, notes,
+        each_line,
+    }
     block: BlockTexts {
         new, rename, sheet, new_sheet, draw, go_in, go_out, update, pins, up, down, across, no_sheet,
     }

@@ -226,6 +226,8 @@ impl NovaApp {
         self.entry(ui, actions, &sheet.new, Action::NewSheet);
         self.entry(ui, actions, &sheet.next, Action::SheetBeside(false));
         self.entry(ui, actions, &sheet.before, Action::SheetBeside(true));
+        let paper = &self.texts.heading.ask;
+        self.entry(ui, actions, paper, Action::ChoosePaper);
         ui.separator();
         let block = &self.texts.block;
         self.entry(ui, actions, &block.new, Action::NewBlock);

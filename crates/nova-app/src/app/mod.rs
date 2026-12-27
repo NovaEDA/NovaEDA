@@ -28,8 +28,8 @@ use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
 use crate::footprint::Making;
 use crate::panels::{
-    Billing, Changing, Classing, Leading, Listing, Naming, NetPins, NewBlock, Part, PartTable,
-    Problems, Repeat, Target, Values,
+    Billing, Changing, Classing, Leading, Listing, Naming, NetPins, NewBlock, Papering, Part,
+    PartTable, Problems, Repeat, Target, Values,
 };
 use crate::scene::Graphics;
 use crate::settings::Settings;
@@ -65,6 +65,8 @@ pub(crate) enum Dialog {
     Target(Target),
     /// What a sheet is called.
     Sheet(Naming),
+    /// The paper of the sheets, and what is in their title block.
+    Heading(Box<Papering>),
     /// What a new block shows.
     Block(NewBlock),
     /// The pins of a symbol.

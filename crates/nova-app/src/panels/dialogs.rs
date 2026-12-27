@@ -134,6 +134,7 @@ impl NovaApp {
                 Changed::So => self.change_settings(changing.settings),
             },
             Dialog::Leads(leading) => self.leads_dialog(ctx, leading),
+            Dialog::Heading(papering) => self.heading_dialog(ctx, papering),
             Dialog::NetClass(asking) => self.class_dialog(ctx, asking),
             Dialog::Numbering(asking) => self.numbering_dialog(ctx, asking),
             Dialog::Repeat(mut repeat) => match repeat.show(ctx, &texts) {

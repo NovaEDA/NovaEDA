@@ -99,6 +99,23 @@ sheet:
   move_to: Move to sheet
   deleted: "{name} is deleted. Undo brings it back; its file is not touched."
 
+# The paper of the sheets and what is written in its corner.
+heading:
+  ask: Paper and title block…
+  paper: Paper
+  no_paper: None
+  own_size: Own size
+  width: Width
+  height: Height
+  upright: Upright
+  for_all: For all sheets
+  title: Title
+  company: Company
+  revision: Revision
+  date: Date
+  notes: Notes
+  each_line: One in each line
+
 # A block shows a sheet inside of another one.
 block:
   new: New block…

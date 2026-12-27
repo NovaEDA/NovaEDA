@@ -176,6 +176,7 @@ deeds! {
     Number: Sheet, DESIGN, [];
     LeadOut: Sheet, &[Place::Sheet], ["O"];
     NewSheet: Sheet, &[Place::Sheet], [];
+    ChoosePaper: Sheet, &[Place::Sheet], [];
     NextSheet: Sheet, &[Place::Sheet], ["PageDown"];
     SheetBefore: Sheet, &[Place::Sheet], ["PageUp"];
     SheetLine: Sheet, &[Place::Sheet], ["I"];
@@ -269,6 +270,7 @@ impl Deed {
             Action::Complete => Deed::Complete,
             Action::FanOut(FanOut::Open) => Deed::FanOut,
             Action::NewSheet => Deed::NewSheet,
+            Action::ChoosePaper => Deed::ChoosePaper,
             Action::NewBlock => Deed::Block,
             Action::GoIn => Deed::GoIn,
             Action::GoOut => Deed::GoOut,
@@ -336,6 +338,7 @@ impl Deed {
             Deed::Number => &menu.number,
             Deed::LeadOut => &texts.leads.title,
             Deed::NewSheet => &texts.sheet.new,
+            Deed::ChoosePaper => &texts.heading.ask,
             Deed::NextSheet => &texts.sheet.next,
             Deed::SheetBefore => &texts.sheet.before,
             Deed::Route => &board.route,
@@ -670,6 +673,7 @@ impl NovaApp {
             Deed::LeadOut => Action::LeadOut,
             Deed::Number => Action::Annotate,
             Deed::NewSheet => Action::NewSheet,
+            Deed::ChoosePaper => Action::ChoosePaper,
             Deed::NextSheet => Action::SheetBeside(false),
             Deed::SheetBefore => Action::SheetBeside(true),
             Deed::Bend => Action::Bend,
