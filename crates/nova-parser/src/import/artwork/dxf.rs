@@ -243,6 +243,7 @@ impl<'t> Reader<'_, 't> {
             let own = entity.text(8).unwrap_or("0");
             // What is on layer 0 of a block is on the layer that it is put on.
             let own = layer.filter(|_| own == "0").unwrap_or(own);
+            self.drawing.visit(own.len() / 16)?;
             let is_on_paper = entity.whole(67) == 1;
             let is_seen = entity.whole(60) == 0 && !own.eq_ignore_ascii_case("defpoints");
             if is_on_paper || !is_seen {

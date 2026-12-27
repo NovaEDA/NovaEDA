@@ -391,6 +391,16 @@ fn files_that_would_never_end_are_refused() {
     let message = read("digits.dxf", &dxf(&text)).unwrap_err();
     assert!(message.contains("too often"), "{message}");
 
+    // A long name of a layer, which counts for all that is put on it.
+    let name = "L".repeat(1_000_000);
+    let nothing = "0 TEXT\n8 0\n".repeat(1_000);
+    let text = format!(
+        "0 SECTION\n2 BLOCKS\n0 BLOCK\n2 A\n{nothing}0 ENDBLK\n0 ENDSEC
+        0 SECTION\n2 ENTITIES\n0 INSERT\n8 {name}\n2 A\n0 ENDSEC\n0 EOF"
+    );
+    let message = read("layer.dxf", &dxf(&text)).unwrap_err();
+    assert!(message.contains("too often"), "{message}");
+
     // A long line that is hidden, and many remarks, both used often.
     let uses = r##"<use href="#a"/>"##.repeat(5_000);
     let long = format!(
