@@ -8,6 +8,7 @@ mod clipboard;
 mod group;
 mod leads;
 mod parts;
+mod pieces;
 mod properties;
 mod sheets;
 mod simulations;
@@ -33,6 +34,7 @@ use clipboard::Clipboard;
 pub use group::SheetKind;
 pub use leads::{LeadEnd, Leads, Led};
 pub use parts::PartTexts;
+pub use pieces::{Excerpt, Joined, Joining};
 pub use simulations::SIMULATIONS_STEP;
 pub use units::PartUnit;
 
@@ -378,8 +380,14 @@ impl Editor {
     fn execute_numbered(
         &mut self,
         name: impl Into<String>,
-        mut commands: Vec<Command>,
+        commands: Vec<Command>,
     ) -> Result<(), EditError> {
+        self.execute(name, self.numbered(commands)?)
+    }
+
+    /// Some commands with those that number the symbols of a sheet that is used
+    /// several times, as [`Editor::execute_numbered`] does.
+    fn numbered(&self, mut commands: Vec<Command>) -> Result<Vec<Command>, EditError> {
         let before = &self.project.schematic;
         let has_block = commands.iter().any(|command| {
             matches!(
@@ -401,7 +409,7 @@ impl Editor {
             }
             commands.extend(number_copies(&after, before));
         }
-        self.execute(name, commands)
+        Ok(commands)
     }
 
     /// Such as `Move R1` or `Delete 3 objects`.

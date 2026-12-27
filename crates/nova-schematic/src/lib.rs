@@ -20,8 +20,8 @@ mod tool;
 
 pub use draw::{Anchor, Drawing, Figure, Item, Layer, draw, draw_sheets, symbol_items};
 pub use editor::{
-    EditError, Editor, GRID, LeadEnd, Leads, Led, PartTexts, PartUnit, PinStep, SIMULATIONS_STEP,
-    SheetKind,
+    EditError, Editor, Excerpt, GRID, Joined, Joining, LeadEnd, Leads, Led, PartTexts, PartUnit,
+    PinStep, SIMULATIONS_STEP, SheetKind,
 };
 pub use highlight::Highlight;
 pub use nova_core::paper::TooLarge;

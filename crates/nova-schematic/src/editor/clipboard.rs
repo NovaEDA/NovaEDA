@@ -151,7 +151,7 @@ impl Editor {
 
 /// The name, or if it is one of `names`, the same with the next free number.
 /// Those are in small letters.
-fn free_name(name: &str, names: &[String]) -> String {
+pub(super) fn free_name(name: &str, names: &[String]) -> String {
     let is_free = |name: &str| !names.contains(&name.to_lowercase());
     if name.is_empty() || is_free(name) {
         return name.to_string();
@@ -165,7 +165,7 @@ fn free_name(name: &str, names: &[String]) -> String {
 }
 
 /// The least `x` and `y` of the objects.
-fn top_left(objects: &[(Id, Object)]) -> Point {
+pub(super) fn top_left(objects: &[(Id, Object)]) -> Point {
     let points = objects.iter().flat_map(|(_, object)| points_of(object));
     points
         .reduce(|a, b| Point {
