@@ -1,6 +1,7 @@
 // Each test file uses a part of these helpers.
 #![allow(dead_code)]
 
+pub mod server;
 pub mod window;
 
 use std::path::PathBuf;

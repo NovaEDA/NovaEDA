@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use nova_app::library::Depot;
 use nova_app::{Desktop, NovaApp, Window, config_folder};
 use nova_parser::parser::shelf::standard_folder;
 
@@ -28,6 +29,11 @@ fn main() -> eframe::Result {
             let mut app = NovaApp::new(config_folder());
             if let Some(folder) = standard_folder() {
                 app.use_library(folder);
+            }
+            if let Some(depot) = Depot::usual() {
+                let used = depot.clone();
+                std::thread::spawn(move || used.tidy());
+                app.use_depot(depot);
             }
             if let Some(path) = path {
                 app.open(&path);

@@ -358,6 +358,7 @@ impl NovaApp {
             Some((viewport.outer_rect?, viewport.inner_rect?.size()))
         });
         ctx.set_theme(self.settings.theme);
+        self.follow_library();
         self.follow_focus(&ctx);
         self.watch_window(&ctx);
         if let Some(asking) = self.asking() {

@@ -33,6 +33,8 @@ pub(crate) enum Action {
     Settings,
     /// Shows which keys do what.
     ListKeys,
+    /// Shows what there is to do about the standard library.
+    ShowLibrary,
     Export(Export),
     /// Asks which files to make for the factory.
     Fabricate,
@@ -261,6 +263,7 @@ impl Action {
                 | Action::Quit
                 | Action::Settings
                 | Action::ListKeys
+                | Action::ShowLibrary
                 | Action::OpenPlots
                 | Action::OpenPlotFolder
         )
@@ -470,6 +473,7 @@ impl NovaApp {
             | Action::Quit
             | Action::Settings
             | Action::ListKeys
+            | Action::ShowLibrary
             | Action::Export(_)
             | Action::Fabricate
             | Action::Print
@@ -608,6 +612,7 @@ impl NovaApp {
             }
             Action::Settings => self.ask_for_settings(Part::General),
             Action::ListKeys => self.ask_for_settings(Part::Keys),
+            Action::ShowLibrary => self.show_library(),
             Action::Export(kind) => {
                 let Some(document) = &self.document else {
                     return true;

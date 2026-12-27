@@ -34,6 +34,8 @@ pub(crate) struct Settings {
     pub mode: RouteMode,
     /// The program that simulates. Empty if it is found by itself.
     pub ngspice: String,
+    /// Whether the user did not want the standard library when it was offered.
+    pub is_library_declined: bool,
     pub keys: Keymap,
     pub colors: Colors,
 }
@@ -47,6 +49,7 @@ impl Default for Settings {
             is_trailing: true,
             mode: RouteMode::default(),
             ngspice: String::new(),
+            is_library_declined: false,
             keys: Keymap::default(),
             colors: Colors::default(),
         }
@@ -71,6 +74,8 @@ struct Written {
     in_the_way: Option<InTheWay>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     ngspice: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    without_library: Option<bool>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     keys: BTreeMap<Deed, Vec<String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -160,6 +165,7 @@ impl Settings {
                 Some(InTheWay::Push) => RouteMode::Push,
             },
             ngspice: written.ngspice,
+            is_library_declined: written.without_library.unwrap_or_default(),
             keys: Keymap::read(written.keys)?,
             colors,
         })
@@ -194,6 +200,7 @@ impl Settings {
                     RouteMode::Push => InTheWay::Push,
                 }),
             ngspice: self.ngspice.trim().to_string(),
+            without_library: self.is_library_declined.then_some(true),
             keys: self.keys.written(),
             colors: colors.collect(),
         };
@@ -238,6 +245,7 @@ mod tests {
 
         settings.theme = ThemePreference::Dark;
         settings.colors.is_sheet_dark = true;
+        settings.is_library_declined = true;
         settings.autosave = 0;
         settings.grid = 50_000;
         settings.is_trailing = false;

@@ -91,6 +91,7 @@ impl NovaApp {
             let project = app.editor().map(|editor| editor.project());
             project.is_some_and(|project| project.libraries.symbol(lib).is_some())
         };
+        self.wait_for_library();
         known(self) || (self.take(lib) && known(self))
     }
 
@@ -101,6 +102,7 @@ impl NovaApp {
         if self.footprint(name).is_some() {
             return true;
         }
+        self.wait_for_library();
         let shelf = self.standard.shelf();
         if shelf.is_some_and(|shelf| shelf.footprint(name).is_some()) {
             return self.take(name);
@@ -131,6 +133,7 @@ impl NovaApp {
     /// Whether what is to be drawn is yet to be taken, but could not be changed
     /// then, as it is in a module. That is reported.
     pub(crate) fn is_fixed(&mut self, name: &str) -> bool {
+        self.wait_for_library();
         let Some(document) = &self.document else {
             return false;
         };

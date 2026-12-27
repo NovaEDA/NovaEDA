@@ -29,7 +29,7 @@ use crate::details::Details;
 use crate::footprint::Making;
 use crate::panels::{
     Adding, Billing, Bringing, Changing, Classing, Leading, Listing, Naming, NetPins, NewBlock,
-    Papering, Part, PartTable, Problems, Repeat, Target, Values,
+    Papering, Part, PartTable, Problems, Repeat, Supply, Target, Values,
 };
 use crate::scene::Graphics;
 use crate::settings::Settings;
@@ -166,7 +166,7 @@ pub struct NovaApp {
     /// What the windows know of one another.
     shared: Shared,
     /// Counts what is changed other than by a step in the design.
-    changes: u64,
+    pub(crate) changes: u64,
     /// The picture of the program, once it was shown.
     logo: Option<egui::TextureHandle>,
     /// What draws the board, once the window is there.
@@ -176,6 +176,8 @@ pub struct NovaApp {
     pub(crate) settings: Settings,
     /// The folder that is kept in, if it is kept at all.
     config: Option<PathBuf>,
+    /// Loading the standard library, if it can be loaded.
+    pub(crate) supply: Option<Supply>,
     /// What the windows say, in their language.
     pub(crate) texts: Arc<Texts>,
     /// How the shown sheet is seen.
@@ -256,6 +258,7 @@ impl NovaApp {
             picked_pin: None,
             settings,
             config,
+            supply: None,
         }
     }
 

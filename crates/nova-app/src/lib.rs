@@ -15,6 +15,7 @@ mod find;
 mod footprint;
 mod keys;
 mod language;
+pub mod library;
 mod panels;
 mod plots;
 mod popup;
