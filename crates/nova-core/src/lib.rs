@@ -71,8 +71,8 @@ pub use lists::{BomLine, PartBook, Position, bom, bom_as, left_out_parts, positi
 pub use measure::{distance, distance_to_line, is_inside, snap};
 pub use model::{
     Analysis, BUILT_IN_COLUMNS, Barred, Block, BlockPin, Board, BomColumn, BomLayout, Build,
-    Caption, CustomRule, Dimension, Drawing, Exception, FIRST_SHEET, FOOTPRINT, Fields, Joint,
-    Keepout, Kind, Label, LabelKind, Layer, Level, Levels, Libraries, Limits, MAKER, Making,
+    Caption, CustomRule, Dimension, Drawing, Exception, FIRST_SHEET, FOOTPRINT, Fields, Hatch,
+    Joint, Keepout, Kind, Label, LabelKind, Layer, Level, Levels, Libraries, Limits, MAKER, Making,
     Measure, NetClass, NoConnect, PART_NUMBER, Part, PlacedSymbol, PlacedUnit, Plain, Plane,
     Project, QUANTITY, Quantity, REFERENCES, Role, Rules, SYMBOL, Schematic, Sheet, Side,
     Simulation, Sizes, Sketch, Source, Span, Spice, Teardrops, Thing, Track, VALUE, Variant,

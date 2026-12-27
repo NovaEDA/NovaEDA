@@ -8,8 +8,8 @@ use super::objects::{
 };
 use crate::units::{format_deg, format_mm};
 use crate::{
-    Barred, Board, Caption, Contour, CustomRule, Dimension, Drawing, Hole, Joint, Keepout, Part,
-    Plane, Rules, Size, Teardrops, Track, Via, Zone,
+    Barred, Board, Caption, Contour, CustomRule, Dimension, Drawing, Hatch, Hole, Joint, Keepout,
+    Part, Plane, Rules, Size, Teardrops, Track, Via, Zone,
 };
 
 /// What a board has only once, besides its outline.
@@ -315,12 +315,21 @@ impl Compared for Zone {
                 format!("thermal {} {}", format_mm(gap), format_mm(spoke))
             }
         };
+        let hatch = self.hatch.map(|Hatch { width, gap, turn }| {
+            format!(
+                "{} {} {}",
+                format_mm(width),
+                format_mm(gap),
+                format_deg(turn)
+            )
+        });
         let mut properties = vec![("layers", list(&self.layers))];
         properties.extend(contour_properties(&self.contour));
         properties.extend([
             ("clearance", Some(format_mm(self.clearance))),
             ("width", Some(format_mm(self.width))),
             ("joint", Some(joint)),
+            ("hatch", hatch),
             ("rank", Some(self.rank.to_string())),
             ("net", self.net.clone()),
         ]);

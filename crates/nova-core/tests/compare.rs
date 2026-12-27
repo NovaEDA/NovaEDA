@@ -1,5 +1,5 @@
 use nova_core::{
-    Analysis, Board, Caption, Change, ChangeKind, Contour, CustomRule, Dimension, Id, Ink,
+    Analysis, Board, Caption, Change, ChangeKind, Contour, CustomRule, Dimension, Hatch, Id, Ink,
     InkShape, Keepout, Kind, Label, LabelKind, Layer, Measure, Merged, NoConnect, Part,
     PlacedSymbol, Plane, Point, Quantity, Rules, Schematic, Side, Simulation, Sketch, Source, Span,
     Track, Variant, Via, Which, Wire, Zone, diff_boards, diff_schematics, merge_boards,
@@ -211,6 +211,11 @@ fn board_changes_include_the_outline() {
         contour: Contour::rectangle(mm(0, 0), mm(5, 5)),
         clearance: 200_000,
         width: 250_000,
+        hatch: Some(Hatch {
+            width: 300_000,
+            gap: 600_000,
+            turn: 45_000,
+        }),
         ..Zone::default()
     };
     new.zones.insert(id(4), zone);
@@ -227,7 +232,7 @@ fn board_changes_include_the_outline() {
             "+ track: from 0mm 0mm, to 1mm 0mm, width 0.25mm, layer top",
             "+ track of GND: from 0mm 0mm, to 1mm 0mm, width 0.25mm, layer top",
             "+ zone of GND: layers top inner1, from 0mm 0mm, to 5mm 5mm, clearance 0.2mm, \
-             width 0.25mm, joint solid, rank 0",
+             width 0.25mm, joint solid, hatch 0.3mm 0.6mm 45deg, rank 0",
         ]
     );
 }

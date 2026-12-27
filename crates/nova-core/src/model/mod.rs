@@ -12,7 +12,8 @@ mod simulation;
 mod variant;
 
 pub use board::{
-    Barred, Board, Caption, Drawing, Joint, Keepout, Layer, Part, Plane, Side, Track, Via, Zone,
+    Barred, Board, Caption, Drawing, Hatch, Joint, Keepout, Layer, Part, Plane, Side, Track, Via,
+    Zone,
 };
 pub use bom::{
     BUILT_IN_COLUMNS, BomColumn, BomLayout, FOOTPRINT, MAKER, PART_NUMBER, QUANTITY, REFERENCES,

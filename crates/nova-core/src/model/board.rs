@@ -297,6 +297,22 @@ pub struct Zone {
     pub joint: Joint,
     /// Where zones overlap, the one with the higher rank is filled.
     pub rank: u32,
+    /// The lines that it is filled with, or `None` if it is filled all over.
+    pub hatch: Option<Hatch>,
+}
+
+/// How a zone is filled with lines that go across one another, such as on a
+/// board that is to bend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Hatch {
+    /// The width of the lines, more than zero. They are never narrower than the
+    /// least width of the zone.
+    pub width: i64,
+    /// How far the lines are apart from edge to edge, more than zero.
+    pub gap: i64,
+    /// How far the lines are turned counter-clockwise, in millidegrees. Without
+    /// a turn they are level and upright.
+    pub turn: u32,
 }
 
 /// How the copper of a zone goes to a land.
