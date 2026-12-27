@@ -245,6 +245,36 @@ fn says_what_is_known_about_parts() {
 }
 
 #[test]
+fn says_which_pins_have_changed_places() {
+    let text = format!(
+        "(schematic\n  (format 1)\n  \
+         (symbol \"{ID1}\" :ref \"U1\" :value \"\" :at 0mm 0mm :turn 0deg\n    \
+         (swap \"1\" \"2\")\n    \
+         (swap \"3\" \"10\" \"4\")))\n"
+    );
+    let schematic = parse_sch_str(&text).unwrap();
+    let swaps = &schematic.symbols[&id(ID1)].swaps;
+    assert_eq!(
+        ["1", "2", "3", "10", "4", "5"].map(|place| swaps.at(place)),
+        ["2", "1", "10", "4", "3", "5"]
+    );
+    assert_eq!(serialize_sch(&schematic).unwrap(), text);
+
+    for wrong in [
+        "(swap)",
+        "(swap \"1\")",
+        "(swap \"3\" \"3\")",
+        "(swap \"5\" \"4\")",
+    ] {
+        let text = text.replace("(swap \"1\" \"2\")", wrong);
+        let error = parse_sch_str(&text).unwrap_err().to_string();
+        assert!(error.contains("two pins or more"), "{wrong}: {error}");
+    }
+    let odd = text.replace("\"1\" \"2\"", "\"1\" 2");
+    assert!(parse_sch_str(&odd).is_err());
+}
+
+#[test]
 fn says_what_symbols_are_in_a_simulation() {
     let part = |id: &str, rest: &str| {
         format!("(symbol \"{id}\" :ref \"D1\" :value \"x\" :at 0mm 0mm :turn 0deg\n    {rest})")
