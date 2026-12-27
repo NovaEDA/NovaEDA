@@ -1,8 +1,8 @@
 use std::fs;
 
 use nova_core::{
-    Barred, Board, Caption, InkShape, Joint, Kind, Layer, Making, Plane, Point, Quantity, Side,
-    Size, Sizes, Span, Teardrops, Via,
+    Barred, Board, Caption, Hatch, InkShape, Joint, Kind, Layer, Making, Plane, Point, Quantity,
+    Side, Size, Sizes, Span, Teardrops, Via,
 };
 use nova_parser::parser::pcb_parser::{parse_pcb, parse_pcb_str, save_pcb, serialize_pcb};
 use nova_parser::parser::sexpr::FileError;
@@ -92,7 +92,7 @@ fn full() -> String {
         ),
         format!(
             "(zone \"{}\" :layers top :from 0mm 0mm :to 9mm 9mm :clearance 0.2mm \
-             :width 0.25mm :apart)",
+             :width 0.25mm :apart :hatch 0.3mm 0.6mm 45deg)",
             id(9)
         ),
         format!(
@@ -221,6 +221,13 @@ fn everything_on_a_board_is_read_and_written_as_it_was() {
     assert!(joints.eq([thermal, Joint::Solid, Joint::Apart]));
     let zone = board.zones.values().next().unwrap();
     assert_eq!((zone.layers.len(), zone.rank), (3, 2));
+    let hatch = Hatch {
+        width: 300_000,
+        gap: 600_000,
+        turn: 45_000,
+    };
+    let hatches = board.zones.values().map(|zone| zone.hatch);
+    assert!(hatches.eq([None, None, Some(hatch)]));
     let keepout = board.keepouts.values().next().unwrap();
     let barred = [Barred::Tracks, Barred::Vias, Barred::Fill];
     assert!(keepout.barred.iter().eq(&barred));
@@ -320,6 +327,13 @@ fn rejects_mistakes() {
         ("(defaults :pair-gap 0mm)".into(), "more than zero"),
         ("(rule \"a\" :clearance min -1mm)".into(), "negative"),
         ("(rule \"a\" :wings min 1mm)".into(), "unexpected `:wings`"),
+        (
+            format!(
+                "(zone \"{ID1}\" :layers top :from 0mm 0mm :to 1mm 1mm :clearance 0mm \
+                 :width 1mm :hatch 1mm 0mm 0deg)"
+            ),
+            "more than zero",
+        ),
         (
             format!("(via \"{ID1}\" :at 0mm 0mm :size 1mm :drill 1mm :layers bottom top)"),
             "front to the back",

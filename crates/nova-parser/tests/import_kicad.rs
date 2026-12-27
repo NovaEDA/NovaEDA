@@ -3,7 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use nova_core::{
-    Align, Barred, Caption, Contour, Dimension, Drawing, FIRST_SHEET, Ink, InkShape, Joint,
+    Align, Barred, Caption, Contour, Dimension, Drawing, FIRST_SHEET, Hatch, Ink, InkShape, Joint,
     Keepout, LabelKind, LandKind, LandShape, Layer, Limits, Making, Measure, Net, NetClass, Part,
     Plane, Point, Schematic, Shape, Side, Size, Sizes, Teardrops, Text, Via, check_design, erc,
     id_in, is_inside, nets, whole,
@@ -988,7 +988,7 @@ const COPPER: &str = r#"(kicad_pcb (version 20240108)
     (connect_pads (clearance 0.4)) (min_thickness 0.3) (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.6))
     (polygon (pts (xy 0 0) (arc (start 10 0) (mid 15 5) (end 10 10)) (xy 0 10)))
     (filled_polygon (layer "F.Cu") (pts (xy 0 0) (xy 10 0) (xy 10 10))))
-  (zone (net 1) (net_name "GND") (layer "F.Cu") (connect_pads yes (clearance 0)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))
+  (zone (net 1) (net_name "GND") (layer "F.Cu") (connect_pads yes (clearance 0)) (fill yes (mode hatch) (hatch_thickness 0.4) (hatch_gap 0.9) (hatch_orientation 30)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))
   (zone (net 0) (net_name "") (layers "*.Cu") (connect_pads no (clearance 0.1)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1)))
     (polygon (pts (xy 0.5 0.1) (xy 0.6 0.1) (xy 0.6 0.2))))
 )"#;
@@ -1129,6 +1129,12 @@ fn takes_over_the_copper_of_a_board() {
     assert!(round.contour.corners.len() > 5);
     let solid = zone(0, 0);
     assert_eq!((solid.joint, solid.width), (Joint::Solid, 250_000));
+    let hatch = Hatch {
+        width: 400_000,
+        gap: 900_000,
+        turn: 30_000,
+    };
+    assert_eq!((solid.hatch, round.hatch), (Some(hatch), None));
     let apart = zone(0, 100_000);
     assert_eq!((apart.joint, &apart.net), (Joint::Apart, &None));
     assert_eq!(apart.layers.len(), 4);

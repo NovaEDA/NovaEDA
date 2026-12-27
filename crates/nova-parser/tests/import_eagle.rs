@@ -3,7 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use nova_core::{
-    Align, Barred, Caption, Contour, Direction, Ink, InkShape, Joint, LabelKind, LandKind,
+    Align, Barred, Caption, Contour, Direction, Hatch, Ink, InkShape, Joint, LabelKind, LandKind,
     LandShape, Layer, Limits, Measure, Net, NetClass, PinKind, Plane, Point, Side, Sizes, Text,
     Via, Zone, check_design, nets, text_width,
 };
@@ -549,7 +549,7 @@ const COPPER: &str = r#"<plain>
     <via x="12" y="5" extent="1-15" drill="0.3"/>
     <via x="13" y="5" extent="1-16" drill="0.3" diameter="0.6"/>
     <polygon width="0.2" layer="1" isolate="0.3" rank="2"><vertex x="0" y="0"/><vertex x="1" y="0"/><vertex x="1" y="1"/></polygon>
-    <polygon width="0.3" layer="16" pour="hatch" thermals="no"><vertex x="0" y="0"/><vertex x="1" y="0"/><vertex x="1" y="1"/></polygon>
+    <polygon width="0.3" layer="16" pour="hatch" spacing="1" thermals="no"><vertex x="0" y="0"/><vertex x="1" y="0"/><vertex x="1" y="1"/></polygon>
     <polygon width="0.2" layer="2" pour="cut"><vertex x="0" y="0"/><vertex x="1" y="0"/><vertex x="1" y="1"/></polygon>
   </signal>
 </signals>"#;
@@ -637,9 +637,16 @@ fn takes_over_the_copper_of_a_board() {
             spoke: 200_000,
         },
         rank: 5,
+        hatch: None,
     };
     assert_eq!(zone(Layer::Top), &expected);
     assert_eq!(zone(Layer::Bottom).joint, Joint::Solid);
+    let hatch = Hatch {
+        width: 300_000,
+        gap: 700_000,
+        turn: 0,
+    };
+    assert_eq!(zone(Layer::Bottom).hatch, Some(hatch));
 
     let mut keepouts: Vec<_> = (board.keepouts.values())
         .map(|keepout| {
@@ -674,9 +681,7 @@ fn takes_over_the_copper_of_a_board() {
     assert_eq!((drawings[1].plane, drawings.len()), (Plane::Note, 2));
 
     let notes = design.notes.join("\n");
-    for note in ["1 drawing: on the solder mask", "hatched"] {
-        assert!(notes.contains(note), "{note}: {notes}");
-    }
+    assert!(notes.contains("1 drawing: on the solder mask"), "{notes}");
 }
 
 #[test]

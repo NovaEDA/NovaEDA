@@ -42,8 +42,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
 use nova_core::{
-    Barred, Caption, Contour, Dimension, Drawing, Hole, Joint, Keepout, Layer, Limits, Making,
-    Measure, NetClass, Plane, Rules, Sizes, Teardrops, Via, Zone,
+    Barred, Caption, Contour, Dimension, Drawing, Hatch, Hole, Joint, Keepout, Layer, Limits,
+    Making, Measure, NetClass, Plane, Rules, Sizes, Teardrops, Via, Zone,
 };
 use uuid::Uuid;
 
@@ -614,6 +614,14 @@ fn zone(form: &mut Form) -> Result<Zone, ParseError> {
             rank.ok_or_else(|| node.error("a rank is a whole number"))?
         }
     };
+    let hatch = match form.optional::<3>(":hatch")? {
+        None => None,
+        Some([width, gap, turn]) => Some(Hatch {
+            width: width.as_positive_length()?,
+            gap: gap.as_positive_length()?,
+            turn: turn.as_angle()?,
+        }),
+    };
     Ok(Zone {
         net: form.optional_string(":net")?,
         layers: layers(form)?,
@@ -622,6 +630,7 @@ fn zone(form: &mut Form) -> Result<Zone, ParseError> {
         width: positive(form, ":width")?,
         joint,
         rank,
+        hatch,
     })
 }
 
@@ -644,6 +653,10 @@ fn zone_parts(zone: &Zone) -> Vec<Node<'_>> {
     }
     if zone.rank != 0 {
         parts.extend([Node::atom(":rank"), Node::atom(zone.rank.to_string())]);
+    }
+    if let Some(Hatch { width, gap, turn }) = zone.hatch {
+        parts.push(Node::atom(":hatch"));
+        parts.extend([Node::length(width), Node::length(gap), Node::angle(turn)]);
     }
     parts
 }

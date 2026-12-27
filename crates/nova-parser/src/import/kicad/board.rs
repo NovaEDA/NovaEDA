@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::RangeInclusive;
 
 use nova_core::{
-    Barred, Board, Drawing, Id, Ink, InkShape, Joint, Keepout, Layer, Part, Plane, Side, Teardrops,
-    Track, Via, Zone,
+    Barred, Board, Drawing, Hatch, Id, Ink, InkShape, Joint, Keepout, Layer, Part, Plane, Side,
+    Teardrops, Track, Via, Zone,
 };
 
 use super::dimensions::{self, Measured};
@@ -15,7 +15,7 @@ use super::texts::{self, effects, text_box};
 use super::{children, curve, find, is_filled, is_yes, list, number, pair, rules, word};
 use crate::import::build::board::{Footprints, add_tracks, caption, cut};
 use crate::import::build::{
-    EMPTY_ZONE, Ids, MASK_DRAWING, Notes, PICTURE, clean, clean_number, length, point,
+    EMPTY_ZONE, Ids, MASK_DRAWING, Notes, PICTURE, clean, clean_number, length, millidegrees, point,
 };
 use crate::import::curves::{self, Curve};
 use crate::parser::sexpr::{self, FileError, Node, ParseError, Value};
@@ -87,6 +87,22 @@ fn plane(name: &str) -> Option<Plane> {
         "F.Mask" | "B.Mask" | "F.Paste" | "B.Paste" | "F.Adhes" | "B.Adhes" => None,
         _ => Some(copper(name).map_or(Plane::Note, Plane::Copper)),
     }
+}
+
+/// Reads `(mode hatch) (hatch_thickness 1) (hatch_gap 1.5) (hatch_orientation
+/// 45)`.
+fn hatch(fill: &[Node]) -> Result<Option<Hatch>, ParseError> {
+    let first = |name: &'static str| find(fill, name).and_then(<[Node]>::first);
+    if first("mode").and_then(word) != Some("hatch") {
+        return Ok(None);
+    }
+    let turn = first("hatch_orientation").map(number).transpose()?;
+    let hatch = Hatch {
+        width: measure(fill, "hatch_thickness")?.unwrap_or_default(),
+        gap: measure(fill, "hatch_gap")?.unwrap_or_default(),
+        turn: millidegrees(turn.unwrap_or_default()),
+    };
+    Ok(Some(hatch).filter(|hatch| hatch.width > 0 && hatch.gap > 0))
 }
 
 /// The length that follows `name`, if there is one.
@@ -391,6 +407,7 @@ impl Reader<'_> {
             width: measure(items, "min_thickness")?.unwrap_or(250_000).max(1),
             joint,
             rank: rank.unwrap_or_default(),
+            hatch: hatch(fill)?,
         };
         self.board.zones.insert(self.ids.take(id), zone);
         Ok(())
