@@ -1,6 +1,6 @@
 //! Finding what is at a point or in a rectangle.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use nova_core::{
     Id, Libraries, PlacedSymbol, Point, Schematic, distance, distance_to_line, is_inside, snap,
@@ -94,7 +94,7 @@ impl Editor {
                 continue;
             };
             let away = distance_from(&item.figure, point);
-            if away <= tolerance {
+            if away <= tolerance && self.is_picked(id) {
                 consider((priority(item), away), id);
             }
         }
@@ -105,7 +105,7 @@ impl Editor {
             let inside = self.index.bodies.get(&id).is_some_and(|(low, high)| {
                 (low.x..=high.x).contains(&point.x) && (low.y..=high.y).contains(&point.y)
             });
-            if inside {
+            if inside && self.is_picked(id) {
                 consider((3, 0), id);
             }
         }
@@ -113,7 +113,8 @@ impl Editor {
     }
 
     /// The objects in the rectangle from `a` to `b`: those wholly inside, or,
-    /// if `b` is left of `a`, those the rectangle touches.
+    /// if `b` is left of `a`, those the rectangle touches. A group that is not
+    /// wholly inside is not either.
     pub fn hit_box(&self, a: Point, b: Point) -> Vec<Id> {
         let low = Point {
             x: a.x.min(b.x),
@@ -124,7 +125,7 @@ impl Editor {
             y: a.y.max(b.y),
         };
         let touching = b.x < a.x;
-        let mut ids: Vec<Id> = (self.page.ids())
+        let inside: BTreeSet<Id> = (self.page.ids())
             .filter(|&id| {
                 self.index.bounds.get(&id).is_some_and(|&(from, to)| {
                     if touching {
@@ -135,8 +136,10 @@ impl Editor {
                 })
             })
             .collect();
-        ids.sort_unstable();
-        ids
+        let is_whole = |id: Id| touching || !self.is_of_more(id, &inside);
+        let ids = inside.iter().copied();
+        ids.filter(|id| self.is_picked(*id) && is_whole(*id))
+            .collect()
     }
 
     /// Whether something at this point can be connected to: the end of a pin,

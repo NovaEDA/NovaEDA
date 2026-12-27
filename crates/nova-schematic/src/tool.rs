@@ -129,18 +129,7 @@ impl Editor {
         }
         match self.tool.clone() {
             Tool::Select => {
-                let hit = self.hit(at, tolerance);
-                let mut selection = if add {
-                    self.selection().clone()
-                } else {
-                    Default::default()
-                };
-                if let Some(id) = hit
-                    && !selection.remove(&id)
-                {
-                    selection.insert(id);
-                }
-                self.select(selection);
+                self.pick_at(at, tolerance, add);
             }
             Tool::Wire { from } => {
                 let to = self.connect_point(at, tolerance);

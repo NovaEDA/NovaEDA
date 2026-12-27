@@ -4,6 +4,7 @@ mod add;
 mod blocks;
 mod buses;
 mod clipboard;
+mod group;
 mod leads;
 mod parts;
 mod properties;
@@ -27,6 +28,8 @@ use crate::{Drawing, Highlight, Tool};
 pub(crate) use add::path;
 pub use blocks::PinStep;
 pub(crate) use blocks::rectangle;
+use clipboard::Clipboard;
+pub use group::SheetKind;
 pub use leads::{LeadEnd, Leads, Led};
 pub use parts::PartTexts;
 pub use simulations::SIMULATIONS_STEP;
@@ -111,8 +114,9 @@ pub struct Editor {
     /// What the further units on it are drawn as.
     pub(crate) units: BTreeMap<Id, ShownUnit>,
     selection: BTreeSet<Id>,
-    /// What was copied, with the IDs that units name their symbols by.
-    clipboard: Vec<(Id, Object)>,
+    /// The kinds of things that are not picked.
+    passed_over: BTreeSet<SheetKind>,
+    clipboard: Clipboard,
     pub(crate) tool: Tool,
     drawing: Drawing,
     pub(crate) index: Index,
@@ -147,7 +151,8 @@ impl Editor {
             page,
             units,
             selection: BTreeSet::new(),
-            clipboard: Vec::new(),
+            passed_over: BTreeSet::new(),
+            clipboard: Clipboard::default(),
             tool: Tool::Select,
             drawing,
             index,
@@ -247,9 +252,9 @@ impl Editor {
         sheet == Some(self.place.sheet)
     }
 
-    /// Selects everything on the shown sheet.
+    /// Selects everything on the shown sheet that can be picked.
     pub fn select_all(&mut self) {
-        let ids: Vec<Id> = self.page.ids().collect();
+        let ids: Vec<Id> = self.page.ids().filter(|id| self.is_picked(*id)).collect();
         self.select(ids);
     }
 

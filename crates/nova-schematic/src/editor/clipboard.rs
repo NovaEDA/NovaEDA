@@ -3,19 +3,39 @@
 use std::collections::HashMap;
 
 use nova_core::reference::{FreeReferences, split_reference};
-use nova_core::{Command, Id, Object, PlacedUnit, Point};
+use nova_core::{Bundle, Command, Id, Object, PlacedUnit, Point};
 
 use super::{EditError, Editor, GRID, map_points, points_of};
 
+/// Things that were copied.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Clipboard {
+    /// The things with the IDs that units name their symbols by.
+    pieces: Vec<(Id, Object)>,
+    /// Which of them went together, by the same IDs.
+    groups: Vec<Bundle>,
+}
+
 impl Editor {
+    /// What is selected as it can be put down again.
+    fn copies(&self) -> Clipboard {
+        let pieces = self.pieces();
+        let selected = self.selected().into_iter().map(|(id, _)| id);
+        let own: HashMap<Id, Id> = selected.zip(pieces.iter().map(|(id, _)| *id)).collect();
+        Clipboard {
+            groups: self.copied_groups(&own),
+            pieces,
+        }
+    }
+
     /// Copies what is selected. Returns whether anything was. Units whose
     /// symbol is not selected are copied as a part of their own.
     pub fn copy(&mut self) -> bool {
-        let pieces = self.pieces();
-        if pieces.is_empty() {
+        let taken = self.copies();
+        if taken.pieces.is_empty() {
             return false;
         }
-        self.clipboard = pieces;
+        self.clipboard = taken;
         true
     }
 
@@ -43,7 +63,7 @@ impl Editor {
     /// Returns [`EditError::Endless`] if a sheet would be inside itself, and
     /// [`EditError::Command`] if an object cannot be added.
     pub fn paste(&mut self, at: Point) -> Result<(), EditError> {
-        let corner = top_left(&self.clipboard);
+        let corner = top_left(&self.clipboard.pieces);
         let by = Point {
             x: at.x.saturating_sub(corner.x),
             y: at.y.saturating_sub(corner.y),
@@ -62,15 +82,11 @@ impl Editor {
             x: 2 * GRID,
             y: 2 * GRID,
         };
-        self.add_copies("Duplicate", self.pieces(), by)
+        self.add_copies("Duplicate", self.copies(), by)
     }
 
-    fn add_copies(
-        &mut self,
-        verb: &str,
-        pieces: Vec<(Id, Object)>,
-        by: Point,
-    ) -> Result<(), EditError> {
+    fn add_copies(&mut self, verb: &str, taken: Clipboard, by: Point) -> Result<(), EditError> {
+        let Clipboard { pieces, groups } = taken;
         if pieces.is_empty() {
             return Ok(());
         }
@@ -85,7 +101,7 @@ impl Editor {
         let blocks = self.page.blocks.values();
         let mut names: Vec<String> = blocks.map(|block| block.name.to_lowercase()).collect();
         let mut ids = Vec::with_capacity(pieces.len());
-        let commands: Vec<Command> = (pieces.into_iter())
+        let mut commands: Vec<Command> = (pieces.into_iter())
             .map(|(old_id, object)| {
                 let mut object = map_points(object, &moved);
                 object.set_sheet(self.place.sheet);
@@ -126,6 +142,7 @@ impl Editor {
             1 => format!("{verb} 1 object"),
             count => format!("{verb} {count} objects"),
         };
+        commands.extend(self.regrouped(groups, &new));
         self.execute_numbered(name, commands)?;
         self.select(ids);
         Ok(())

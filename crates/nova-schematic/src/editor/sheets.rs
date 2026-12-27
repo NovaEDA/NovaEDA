@@ -1,5 +1,7 @@
 //! Going from sheet to sheet, and changing the list of them.
 
+use std::collections::BTreeSet;
+
 use nova_core::{Command, FIRST_SHEET, Id, Object, Place, Schematic, Sheet, id_in, whole};
 
 use super::{EditError, Editor, object_of};
@@ -251,12 +253,13 @@ impl Editor {
         }
         let name = format!("{} to {to}", self.step_name("Move"));
         let moved: Vec<(Id, Object)> = self.selected();
-        let ids: Vec<Id> = moved.iter().map(|(id, _)| *id).collect();
+        let ids: BTreeSet<Id> = moved.iter().map(|(id, _)| *id).collect();
+        let groups = self.resettled(&ids, sheet);
         let commands = moved.into_iter().map(|(id, mut object)| {
             object.set_sheet(sheet);
             Command::Replace(id, object)
         });
-        self.execute_numbered(name, commands.collect())?;
+        self.execute_numbered(name, commands.chain(groups).collect())?;
         self.show(ids);
         Ok(())
     }

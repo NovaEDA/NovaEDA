@@ -200,6 +200,7 @@ impl Editor {
             }
         }
         let mut commands = Vec::new();
+        let mut heirs = HashMap::new();
         for id in ids {
             let heir = schematic.symbols.get(id).and_then(|symbol| {
                 let units = staying.get(id)?.iter();
@@ -213,10 +214,12 @@ impl Editor {
                 Some((heir, symbol)) => {
                     commands.push(Command::Replace(*id, Object::Symbol(symbol)));
                     commands.push(Command::Remove(heir));
+                    heirs.insert(heir, *id);
                 }
                 None => commands.push(Command::Remove(*id)),
             }
         }
+        commands.extend(self.without(ids, &heirs));
         commands
     }
 

@@ -20,6 +20,7 @@ mod tool;
 pub use draw::{Anchor, Drawing, Figure, Item, Layer, draw, symbol_items};
 pub use editor::{
     EditError, Editor, GRID, LeadEnd, Leads, Led, PartTexts, PartUnit, PinStep, SIMULATIONS_STEP,
+    SheetKind,
 };
 pub use highlight::Highlight;
 pub use nova_core::paper::TooLarge;
