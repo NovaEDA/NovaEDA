@@ -238,7 +238,7 @@ impl BoardEditor {
         let on_grid = snap(at, self.grid);
         match &mut self.tool {
             BoardTool::Select => {
-                self.pick(at, reach, add);
+                self.pick_at(at, reach, add);
                 Ok(None)
             }
             BoardTool::Highlight => {

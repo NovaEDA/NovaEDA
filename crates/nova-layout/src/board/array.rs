@@ -5,6 +5,7 @@ use nova_core::reference::natural_cmp;
 use nova_core::{Area, Array, Id, Object, Part, Point, Project, Shift};
 
 use super::clipboard::{added, named, numbered};
+use super::group::regrouped;
 use super::item::{Change, changed_object};
 use super::{BoardEditor, BoardItem, BoardTool, Step};
 
@@ -45,7 +46,7 @@ impl BoardEditor {
     /// Returns [`ArrayError::TooMany`] if that would be a great many.
     pub fn repeat(&mut self, project: &Project, array: &Array) -> Result<Option<Step>, ArrayError> {
         let taken = self.taken(self.selection.iter().copied());
-        let objects = taken.objects;
+        let (objects, groups) = (taken.objects, taken.groups);
         if array.count().saturating_mul(objects.len()) > MOST {
             return Err(ArrayError::TooMany);
         }
@@ -62,7 +63,8 @@ impl BoardEditor {
         if copies.is_empty() {
             return Ok(None);
         }
-        let (ids, commands) = added(copies);
+        let (ids, mut commands) = added(copies);
+        commands.extend(regrouped(project, &groups, &ids, objects.len()));
         let first = self.selection.iter().copied();
         self.tool = BoardTool::Select;
         self.fresh = first.chain(ids).collect();

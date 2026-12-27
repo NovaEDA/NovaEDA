@@ -1,10 +1,11 @@
 //! Copying what is selected on a board.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use nova_core::reference::{FreeReferences, split_reference};
 use nova_core::{Area, Command, Id, Object, Part, Point, Project, snap, whole};
 
+use super::group::{Copied, regrouped};
 use super::item::{Change, changed_object, object_name};
 use super::{BoardEditor, BoardItem, BoardTool, Step, object_of};
 
@@ -16,6 +17,8 @@ const APART: i64 = 1_000_000;
 pub(super) struct Clipboard {
     pub(super) objects: Vec<Object>,
     pub(super) area: Area,
+    /// Which of them went together.
+    pub(super) groups: Copied,
 }
 
 impl BoardEditor {
@@ -34,7 +37,9 @@ impl BoardEditor {
         let name = named("Cut", &taken.objects);
         let ids = items.into_iter().filter_map(BoardItem::id);
         let ids = ids.filter(|id| object_of(&project.board, *id).is_some());
-        let commands = ids.map(Command::Remove).collect();
+        let ids: BTreeSet<Id> = ids.collect();
+        let mut commands = self.leaving(project, &ids);
+        commands.extend(ids.into_iter().map(Command::Remove));
         (self.keep(taken) > 0).then_some(Step { name, commands })
     }
 
@@ -46,40 +51,44 @@ impl BoardEditor {
     /// new part is of the board alone, as the schematic has only one: it gets
     /// a reference of its own and keeps the nets of its lands.
     pub fn paste(&mut self, project: &Project, at: Point) -> Option<Step> {
-        let Clipboard { objects, area } = self.clipboard.clone();
+        let taken = self.clipboard.clone();
         let by = Point {
-            x: at.x.saturating_sub(area.from.x),
-            y: at.y.saturating_sub(area.from.y),
+            x: at.x.saturating_sub(taken.area.from.x),
+            y: at.y.saturating_sub(taken.area.from.y),
         };
-        self.add_copies("Paste", project, objects, snap(by, self.grid))
+        self.add_copies("Paste", project, taken, snap(by, self.grid))
     }
 
     /// Adds a copy of what is selected to the right of it, and selects the
     /// copy, as [`BoardEditor::paste`] does. What was copied before stays so.
     pub fn duplicate(&mut self, project: &Project) -> Option<Step> {
-        let Clipboard { objects, area } = self.taken(self.selection.iter().copied());
-        let width = area.to.x.saturating_sub(area.from.x);
+        let taken = self.taken(self.selection.iter().copied());
+        let width = taken.area.to.x.saturating_sub(taken.area.from.x);
         let grid = self.grid.max(1);
         let steps = width.saturating_add(APART).div_euclid(grid) + 1;
         let by = Point {
             x: steps.saturating_mul(grid),
             y: 0,
         };
-        self.add_copies("Duplicate", project, objects, by)
+        self.add_copies("Duplicate", project, taken, by)
     }
 
     /// Some items as they would be copied.
     pub(super) fn taken(&self, items: impl Iterator<Item = BoardItem>) -> Clipboard {
         let taken = items.filter_map(|item| {
-            let object = object_of(&self.seen.board, item.id()?)?;
-            Some((object, self.scene.area_of(item)))
+            let id = item.id()?;
+            Some((id, object_of(&self.seen.board, id)?))
         });
-        let (objects, areas): (Vec<Object>, Vec<Option<Area>>) = taken.unzip();
-        let areas = areas.into_iter().flatten();
+        // In the order of the IDs, by which those of a group are found.
+        let taken: BTreeMap<Id, Object> = taken.collect();
+        let (ids, objects): (Vec<Id>, Vec<Object>) = taken.into_iter().unzip();
+        let areas = ids.iter();
+        let areas = areas.filter_map(|id| self.scene.area_of(BoardItem::Object(*id)));
         let area = Area::around(areas.flat_map(|area| [area.from, area.to]));
         Clipboard {
             objects,
             area: area.unwrap_or_default(),
+            groups: self.copied_groups(&ids),
         }
     }
 
@@ -96,16 +105,20 @@ impl BoardEditor {
         &mut self,
         verb: &str,
         project: &Project,
-        objects: Vec<Object>,
+        taken: Clipboard,
         by: Point,
     ) -> Option<Step> {
+        let Clipboard {
+            objects, groups, ..
+        } = taken;
         if objects.is_empty() {
             return None;
         }
         let moved = |object| changed_object(&project.board, object, Change::Move(by));
         let copies = numbered(project, objects.into_iter().map(moved));
         let name = named(verb, &copies);
-        let (ids, commands) = added(copies);
+        let (ids, mut commands) = added(copies);
+        commands.extend(regrouped(project, &groups, &ids, ids.len()));
         // They are likely to be moved next.
         self.tool = BoardTool::Select;
         self.fresh = ids;

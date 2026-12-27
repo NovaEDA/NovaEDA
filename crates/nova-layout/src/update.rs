@@ -1,12 +1,12 @@
 //! Bringing the board up to date with the schematic.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use nova_core::reference::natural_cmp;
 use nova_core::{
-    Area, Board, Caption, Command, Footprint, Id, NetClass, Object, Part, PlacedSymbol, Point,
-    Project, SymbolInfo, Text, Whole, nets_of, snap, whole,
+    Area, Board, Bundle, Caption, Command, Footprint, Id, NetClass, Object, Part, PlacedSymbol,
+    Point, Project, SymbolInfo, Text, Whole, nets_of, snap, whole,
 };
 
 use crate::{Place, Step, area_of, footprint_marks};
@@ -158,6 +158,10 @@ pub fn update_board(project: &Project, options: UpdateOptions) -> BoardUpdate {
             Some(_) => {}
         }
     }
+    let gone: BTreeSet<Id> = commands.iter().filter_map(removed).collect();
+    let board = &project.board;
+    let groups = Bundle::left_by(&board.groups, &gone, |id| board.has(id), Object::BoardGroup);
+    commands.extend(groups);
     commands.extend(rename(&project.board, &renamed, &mut update.changes));
     update.added = new.iter().map(|(id, _)| *id).collect();
     let added = new.into_iter();
@@ -167,6 +171,14 @@ pub fn update_board(project: &Project, options: UpdateOptions) -> BoardUpdate {
         commands,
     });
     update
+}
+
+/// What a command takes away.
+fn removed(command: &Command) -> Option<Id> {
+    match command {
+        Command::Remove(id) => Some(*id),
+        _ => None,
+    }
 }
 
 /// Gives a part what its symbol says, but for its nets. Returns what changes.
