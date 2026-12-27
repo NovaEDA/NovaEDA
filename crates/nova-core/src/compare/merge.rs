@@ -72,6 +72,7 @@ pub fn merge_schematics(
         ),
         blocks: merge_maps(&base.blocks, &ours.blocks, &theirs.blocks, found),
         sketches: merge_maps(&base.sketches, &ours.sketches, &theirs.sketches, found),
+        groups: merge_maps(&base.groups, &ours.groups, &theirs.groups, found),
         exceptions: merge_maps(
             &base.exceptions,
             &ours.exceptions,
@@ -111,6 +112,7 @@ pub fn merge_boards(base: &Board, ours: &Board, theirs: &Board) -> Merged<Board>
             &theirs.dimensions,
             found,
         ),
+        groups: merge_maps(&base.groups, &ours.groups, &theirs.groups, found),
         exceptions: merge_maps(
             &base.exceptions,
             &ours.exceptions,

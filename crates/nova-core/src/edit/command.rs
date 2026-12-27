@@ -3,9 +3,9 @@
 use std::mem;
 
 use crate::{
-    Block, BomLayout, Contour, Dimension, Drawing, Exception, Hole, Id, Keepout, Label, Levels,
-    NoConnect, Part, PlacedSymbol, PlacedUnit, Project, Rules, Sheet, Simulation, Sketch, Track,
-    Variant, Via, Wire, Zone,
+    Block, BomLayout, Bundle, Contour, Dimension, Drawing, Exception, Hole, Id, Keepout, Label,
+    Levels, NoConnect, Part, PlacedSymbol, PlacedUnit, Project, Rules, Sheet, Simulation, Sketch,
+    Track, Variant, Via, Wire, Zone,
 };
 
 /// Makes [`Object`] of the kinds of things a design has, and the functions that
@@ -124,6 +124,10 @@ objects! {
     Drawing(Drawing) in board.drawings;
     /// A size that is written on the board.
     Dimension(Dimension) in board.dimensions;
+    /// Things on the schematic that go together.
+    Group(Bundle) in schematic.groups;
+    /// Things on the board that go together.
+    BoardGroup(Bundle) in board.groups;
     /// What is against an electrical rule and fine as it is.
     ErcException(Exception) in schematic.exceptions;
     /// What is against a rule of the board and fine as it is.
@@ -141,6 +145,7 @@ impl Object {
             Object::Label(label) => Some(label.sheet),
             Object::NoConnect(mark) => Some(mark.sheet),
             Object::Sketch(sketch) => Some(sketch.sheet),
+            Object::Group(group) => Some(group.sheet),
             _ => None,
         }
     }
@@ -155,6 +160,7 @@ impl Object {
             Object::Label(label) => label.sheet = sheet,
             Object::NoConnect(mark) => mark.sheet = sheet,
             Object::Sketch(sketch) => sketch.sheet = sheet,
+            Object::Group(group) => group.sheet = sheet,
             _ => {}
         }
     }
@@ -367,6 +373,7 @@ fn label(object: &Object) -> String {
         Object::Cut(_) => ("cut", ""),
         Object::Drawing(_) | Object::Sketch(_) => ("drawing", ""),
         Object::Dimension(_) => ("dimension", ""),
+        Object::Group(group) | Object::BoardGroup(group) => ("group", group.name.as_str()),
         Object::ErcException(exception) | Object::DrcException(exception) => {
             ("exception to", exception.rule.as_str())
         }

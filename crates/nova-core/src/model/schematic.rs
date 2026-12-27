@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
 use super::bom::BomLayout;
+use super::bundle::Bundles;
 use super::exception::{Exception, Levels};
 use super::simulation::{Simulation, Spice};
 use super::variant::{Build, Variant};
@@ -46,6 +47,8 @@ pub struct Schematic {
     pub blocks: BTreeMap<Uuid, Block>,
     /// Texts and figures for the reader.
     pub sketches: BTreeMap<Uuid, Sketch>,
+    /// Which of these go together.
+    pub groups: Bundles,
     /// What is against the electrical rules and fine as it is. It is about the
     /// whole design and kept in the file of the first sheet.
     pub exceptions: BTreeMap<Uuid, Exception>,
@@ -73,6 +76,7 @@ impl Default for Schematic {
             no_connects: BTreeMap::new(),
             blocks: BTreeMap::new(),
             sketches: BTreeMap::new(),
+            groups: Bundles::new(),
             exceptions: BTreeMap::new(),
             levels: Levels::new(),
             bom: BomLayout::default(),
@@ -91,6 +95,7 @@ macro_rules! each_map {
         $do!($($given)*; no_connects);
         $do!($($given)*; blocks);
         $do!($($given)*; sketches);
+        $do!($($given)*; groups);
     };
 }
 
@@ -218,7 +223,23 @@ impl Schematic {
             };
         }
         each_map!(put!());
+        for group in all.groups.values_mut() {
+            let members = std::mem::take(&mut group.members);
+            group.members = members.into_iter().map(&new).collect();
+        }
         all
+    }
+
+    /// The sheet that something is on, if there is anything with this ID.
+    pub fn sheet_of(&self, id: Uuid) -> Option<Uuid> {
+        let mut found = None;
+        macro_rules! look {
+            (; $map:ident) => {
+                found = found.or_else(|| self.$map.get(&id).map(|object| object.sheet));
+            };
+        }
+        each_map!(look!());
+        found
     }
 
     /// The sheets that something is on.
@@ -256,7 +277,7 @@ impl Schematic {
         found
     }
 
-    /// The IDs of everything on its sheets.
+    /// The IDs of everything on its sheets, and of the groups there.
     pub fn ids(&self) -> impl Iterator<Item = Uuid> {
         (self.symbols.keys())
             .chain(self.units.keys())
@@ -266,6 +287,7 @@ impl Schematic {
             .chain(self.no_connects.keys())
             .chain(self.blocks.keys())
             .chain(self.sketches.keys())
+            .chain(self.groups.keys())
             .copied()
     }
 }

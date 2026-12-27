@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::units::{Point, format_deg, format_mm};
 use crate::{
-    Block, BlockPin, BomLayout, Build, Contour, Exception, Fields, Id, Ink, InkShape, Label,
-    LabelKind, Level, Levels, NoConnect, PlacedSymbol, PlacedUnit, Sheet, Side, Sketch, Spice,
-    Variation, Wire,
+    Block, BlockPin, BomLayout, Build, Bundle, Contour, Exception, Fields, Id, Ink, InkShape,
+    Label, LabelKind, Level, Levels, NoConnect, PlacedSymbol, PlacedUnit, Sheet, Side, Sketch,
+    Spice, Variation, Wire,
 };
 
 /// The name of a property and its value, if it has one.
@@ -463,6 +463,43 @@ impl Compared for Exception {
             ("says", Some(self.says.clone())),
             ("note", (!self.note.is_empty()).then(|| self.note.clone())),
         ]
+    }
+}
+
+impl Compared for Bundle {
+    const NAMED_BY: Option<&'static str> = Some("name");
+
+    fn name(&self) -> String {
+        format!("group {}", self.name).trim_end().to_string()
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        let members: Vec<String> = self.members.iter().map(Id::to_string).collect();
+        vec![
+            ("name", Some(self.name.clone())),
+            ("members", Some(members.join(" "))),
+        ]
+    }
+
+    fn merge(&self, base: Option<&Self>, theirs: &Self, messages: &mut Vec<String>) -> Self {
+        let name = merge_property(
+            "name",
+            base.map(|base| &base.name),
+            &self.name,
+            &theirs.name,
+            String::clone,
+            messages,
+        );
+        // What one side put in is in it, and what one side took out is not.
+        let is_old = |id: &Id| base.is_some_and(|base| base.members.contains(id));
+        let all = self.members.union(&theirs.members);
+        let both = |id: &Id| self.members.contains(id) && theirs.members.contains(id);
+        let is_moved = base.is_some_and(|base| base.sheet != self.sheet);
+        Bundle {
+            sheet: if is_moved { self.sheet } else { theirs.sheet },
+            name,
+            members: (all.filter(|id| both(id) || !is_old(id)).copied()).collect(),
+        }
     }
 }
 

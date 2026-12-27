@@ -1,6 +1,6 @@
 use nova_core::{
-    Analysis, Board, Caption, Change, ChangeKind, Contour, CustomRule, Dimension, Hatch, Id, Ink,
-    InkShape, Keepout, Kind, Label, LabelKind, Layer, Measure, Merged, NoConnect, Part,
+    Analysis, Board, Bundle, Caption, Change, ChangeKind, Contour, CustomRule, Dimension, Hatch,
+    Id, Ink, InkShape, Keepout, Kind, Label, LabelKind, Layer, Measure, Merged, NoConnect, Part,
     PlacedSymbol, Plane, Point, Quantity, Rules, Schematic, Side, Simulation, Sketch, Source, Span,
     Track, Variant, Via, Which, Wire, Zone, diff_boards, diff_schematics, merge_boards,
     merge_schematics,
@@ -481,4 +481,33 @@ fn dimensions_of_a_board_are_compared_and_merged() {
     let merged = merge_boards(&base, &ours, &theirs);
     assert!(merged.conflicts.is_empty());
     assert_eq!(merged.design.dimensions.len(), 2);
+}
+
+#[test]
+fn who_is_in_a_group_is_put_together() {
+    let group = |name: &str, members: &[u128]| Bundle {
+        name: name.into(),
+        members: members.iter().map(|member| id(*member)).collect(),
+        ..Bundle::default()
+    };
+    let with = |group: Bundle| {
+        let mut board = Board::default();
+        board.groups.insert(id(9), group);
+        board
+    };
+    let base = with(group("Power", &[1, 2, 3]));
+    // One side adds something and gives it a name, the other takes one out.
+    let ours = with(group("Supply", &[1, 2, 3, 4]));
+    let theirs = with(group("Power", &[1, 3, 5]));
+    let changes = lines(&diff_boards(&base, &ours));
+    assert_eq!(changes.len(), 1);
+    assert!(changes[0].starts_with("~ group Power: name Power -> Supply, members "));
+    let merged = merge_boards(&base, &ours, &theirs);
+    assert!(merged.conflicts.is_empty());
+    assert_eq!(merged.design, with(group("Supply", &[1, 3, 4, 5])));
+
+    let theirs = with(group("Rail", &[1, 2, 3]));
+    let merged = merge_boards(&base, &ours, &theirs);
+    assert_eq!(merged.conflicts.len(), 1);
+    assert_eq!(merged.design.groups[&id(9)].name, "Supply");
 }

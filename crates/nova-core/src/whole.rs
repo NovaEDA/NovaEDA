@@ -286,6 +286,7 @@ pub fn whole(schematic: &Schematic) -> Whole<'_> {
         let page = (pages.entry(place.sheet)).or_insert_with(|| schematic.page(place.sheet));
         if !place.path.is_empty() {
             page.sketches.clear();
+            page.groups.clear();
             room = room.saturating_sub(bytes_of(page));
         }
         if room == 0 {

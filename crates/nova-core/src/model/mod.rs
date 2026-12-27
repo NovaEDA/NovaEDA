@@ -2,6 +2,7 @@
 
 mod board;
 mod bom;
+mod bundle;
 mod custom;
 mod dimension;
 mod exception;
@@ -19,6 +20,7 @@ pub use bom::{
     BUILT_IN_COLUMNS, BomColumn, BomLayout, FOOTPRINT, MAKER, PART_NUMBER, QUANTITY, REFERENCES,
     SYMBOL, VALUE, is_field_name,
 };
+pub use bundle::{Bundle, BundleNames, Bundles};
 pub use custom::{CustomRule, Kind, Quantity, Span, Thing, Which};
 pub use dimension::{Dimension, Measure};
 pub use exception::{Exception, Level, Levels};

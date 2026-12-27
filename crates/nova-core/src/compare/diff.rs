@@ -101,6 +101,7 @@ pub fn diff_schematics(old: &Schematic, new: &Schematic) -> Vec<Change> {
     diff_maps(&old.no_connects, &new.no_connects, &mut changes);
     diff_maps(&old.blocks, &new.blocks, &mut changes);
     diff_maps(&old.sketches, &new.sketches, &mut changes);
+    diff_maps(&old.groups, &new.groups, &mut changes);
     diff_named(&old.variants, &new.variants, &mut changes);
     diff_named(&old.simulations, &new.simulations, &mut changes);
     changes.extend(change(None, Some(&old.bom), Some(&new.bom)));
@@ -127,6 +128,7 @@ pub fn diff_boards(old: &Board, new: &Board) -> Vec<Change> {
     diff_maps(&old.holes, &new.holes, &mut changes);
     diff_maps(&old.drawings, &new.drawings, &mut changes);
     diff_maps(&old.dimensions, &new.dimensions, &mut changes);
+    diff_maps(&old.groups, &new.groups, &mut changes);
     diff_maps(&old.exceptions, &new.exceptions, &mut changes);
     changes
 }

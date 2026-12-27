@@ -5,7 +5,7 @@ use std::fmt;
 
 use super::Rules;
 use crate::units::Point;
-use crate::{Contour, Dimension, Exception, Hole, Id, Ink};
+use crate::{Bundles, Contour, Dimension, Exception, Hole, Id, Ink};
 
 /// A side of the board, written like `:side top`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -99,6 +99,8 @@ pub struct Board {
     pub drawings: BTreeMap<Id, Drawing>,
     /// Sizes that are written on it.
     pub dimensions: BTreeMap<Id, Dimension>,
+    /// Which of these go together.
+    pub groups: Bundles,
     /// What is against its rules and fine as it is.
     pub exceptions: BTreeMap<Id, Exception>,
 }
@@ -118,12 +120,26 @@ impl Default for Board {
             holes: BTreeMap::new(),
             drawings: BTreeMap::new(),
             dimensions: BTreeMap::new(),
+            groups: Bundles::new(),
             exceptions: BTreeMap::new(),
         }
     }
 }
 
 impl Board {
+    /// Whether something that can be in a [group](crate::Bundle) has this ID.
+    pub fn has(&self, id: Id) -> bool {
+        self.parts.contains_key(&id)
+            || self.tracks.contains_key(&id)
+            || self.vias.contains_key(&id)
+            || self.zones.contains_key(&id)
+            || self.keepouts.contains_key(&id)
+            || self.holes.contains_key(&id)
+            || self.cuts.contains_key(&id)
+            || self.drawings.contains_key(&id)
+            || self.dimensions.contains_key(&id)
+    }
+
     /// How many layers of copper a board has if nothing is said about it.
     pub const LEAST_LAYERS: u8 = 2;
     /// How many it can have.
