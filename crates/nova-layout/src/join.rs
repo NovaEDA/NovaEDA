@@ -66,14 +66,10 @@ pub fn join_board(
     if objects.is_empty() {
         return Ok(Vec::new());
     }
+    check_layers(project, other)?;
     let board = &project.board;
     let mut commands = Vec::new();
-    let needed = coming.layers_in_use();
-    if needed > board.layers {
-        if !is_empty(board) {
-            let there = board.layers;
-            return Err(JoinError::Layers { needed, there });
-        }
+    if coming.layers_in_use() > board.layers {
         commands.push(Command::SetLayers(coming.layers));
     }
 
@@ -110,6 +106,30 @@ pub fn join_board(
         commands.push(Command::Add(Id::new_v4(), Object::BoardGroup(group)));
     }
     Ok(commands)
+}
+
+/// Checks that the board of another design can be put beside this one, before
+/// anything is done for it.
+///
+/// # Errors
+///
+/// Returns [`JoinError::Layers`] if it needs more layers of copper than this
+/// board has, unless nothing is drawn on that.
+///
+/// # Examples
+///
+/// ```
+/// use nova_core::Project;
+///
+/// let (project, other) = (Project::default(), Project::default());
+/// assert!(nova_layout::check_layers(&project, &other).is_ok());
+/// ```
+pub fn check_layers(project: &Project, other: &Project) -> Result<(), JoinError> {
+    let (needed, there) = (other.board.layers_in_use(), project.board.layers);
+    match needed > there && !is_empty(&project.board) {
+        true => Err(JoinError::Layers { needed, there }),
+        false => Ok(()),
+    }
 }
 
 /// What of the board of another design is taken.
