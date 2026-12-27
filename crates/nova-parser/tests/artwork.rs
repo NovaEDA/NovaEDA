@@ -382,6 +382,15 @@ fn files_that_would_never_end_are_refused() {
     let message = read("corners.dxf", &dxf(&text)).unwrap_err();
     assert!(message.contains("too often"), "{message}");
 
+    // The same with numbers that are long instead of many.
+    let digits = "0".repeat(100_000);
+    let text = format!(
+        "0 SECTION\n2 BLOCKS\n0 BLOCK\n2 A\n0 CIRCLE\n60 1\n40 1.{digits}\n0 ENDBLK\n0 ENDSEC
+        0 SECTION\n2 ENTITIES\n0 INSERT\n2 A\n70 9999\n71 9999\n0 ENDSEC\n0 EOF"
+    );
+    let message = read("digits.dxf", &dxf(&text)).unwrap_err();
+    assert!(message.contains("too often"), "{message}");
+
     // A long line that is hidden, and many remarks, both used often.
     let uses = r##"<use href="#a"/>"##.repeat(5_000);
     let long = format!(
@@ -389,7 +398,13 @@ fn files_that_would_never_end_are_refused() {
         "h1".repeat(20_000)
     );
     let remarks = format!(r#"<g id="a">{}</g>"#, "<!-- -->".repeat(2_000));
-    for (name, inner) in [("long.svg", long), ("remarks.svg", remarks)] {
+    let named = format!(r#"<style>g{{}}</style><{} id="a"/>"#, "x".repeat(40_000));
+    let files = [
+        ("long.svg", long),
+        ("remarks.svg", remarks),
+        ("named.svg", named),
+    ];
+    for (name, inner) in files {
         let message = read(name, &svg("", &(inner + &uses))).unwrap_err();
         assert!(message.contains("too often"), "{message}");
     }

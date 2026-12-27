@@ -303,10 +303,12 @@ impl<'a> Reader<'a> {
         if depth > DEEPEST {
             return Err("its groups are too deep in each other".into());
         }
-        let rules = self.sheet.for_node(node);
         let texts = node.attributes().map(|one| one.value());
-        let texts = texts.chain(rules.iter().copied());
+        let texts = texts.chain([node.tag_name().name()]);
         self.drawing.visit(texts.map(effort).sum())?;
+        let rules = self.sheet.for_node(node);
+        self.drawing
+            .visit(rules.iter().copied().map(effort).sum())?;
         let mut look = look.clone();
         let mut is_shown = true;
         let attributes = node.attributes().filter(|one| one.namespace().is_none());

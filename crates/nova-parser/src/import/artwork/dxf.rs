@@ -22,6 +22,12 @@ struct Entity<'t> {
 }
 
 impl<'t> Entity<'t> {
+    /// How much it is to read it, next to looking at one thing.
+    fn effort(&self) -> usize {
+        let sizes = self.pairs.iter().map(|(_, text)| 1 + text.len());
+        1 + sizes.sum::<usize>() / 16
+    }
+
     fn text(&self, code: i32) -> Option<&'t str> {
         let mut pairs = self.pairs.iter();
         pairs.find(|(other, _)| *other == code).map(|pair| pair.1)
@@ -223,15 +229,15 @@ impl<'t> Reader<'_, 't> {
     ) -> Result<(), String> {
         let mut entities = entities.iter();
         while let Some(entity) = entities.next() {
-            self.drawing.visit(1 + entity.pairs.len() / 16)?;
+            self.drawing.visit(entity.effort())?;
             // The corners of these follow as things of their own.
             let mut corners = Vec::new();
             if entity.kind == "POLYLINE" {
                 let rest = entities.as_slice();
                 let own = rest.iter().take_while(|next| next.kind == "VERTEX");
                 corners.extend(own);
-                let sizes = corners.iter().map(|corner| 1 + corner.pairs.len() / 16);
-                self.drawing.visit(sizes.sum())?;
+                let efforts = corners.iter().map(|corner| corner.effort());
+                self.drawing.visit(efforts.sum())?;
                 entities = rest[corners.len()..].iter();
             }
             let own = entity.text(8).unwrap_or("0");
