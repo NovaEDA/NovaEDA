@@ -866,6 +866,51 @@ fn the_value_of_all_that_was_found_is_changed_at_once() {
 }
 
 #[test]
+fn a_group_on_the_sheet_is_made_named_and_found() {
+    let dir = TempDir::new();
+    let mut window = project(&dir);
+    let parts = [g(0, 0), g(10, 0), g(20, 0)].map(|at| place(&mut window, at));
+    let editor = window.state_mut().editor_mut().unwrap();
+    editor.select([parts[0], parts[1]]);
+    window.run();
+    let at = screen(&window, g(0, 0));
+    right_click_at(&mut window, at);
+    let entries = window.get_all_by_role(Role::Button);
+    let mut entries = entries.filter(|entry| {
+        let label = entry.accesskit_node().label();
+        label.is_some_and(|label| label.starts_with("Group"))
+    });
+    entries.next().expect("it is in the menu").click();
+    drop(entries);
+    window.run();
+    retype(&mut window, "Group", "Divider");
+    press(&mut window, Key::Enter);
+    let selected = |window: &Window| {
+        let editor = window.state().editor().unwrap();
+        editor.selection().clone()
+    };
+    let at = screen(&window, g(20, 0));
+    click_at(&mut window, at);
+    assert_eq!(selected(&window), [parts[2]].into());
+    look_for(&mut window, "divid");
+    assert_eq!(found(&window), ["Divider"]);
+    press(&mut window, Key::Enter);
+    assert_eq!(selected(&window), [parts[0], parts[1]].into());
+    press(&mut window, Key::Escape);
+
+    // Labels and symbols can be passed over.
+    window.get_by_label("What can be picked").click();
+    window.run();
+    window
+        .get_by_role_and_label(Role::CheckBox, "Symbols")
+        .click();
+    window.run();
+    let at = screen(&window, g(20, 0));
+    click_at(&mut window, at);
+    assert!(selected(&window).is_empty());
+}
+
+#[test]
 fn closing_with_unsaved_changes_asks_first() {
     let dir = TempDir::new();
     let mut window = project(&dir);

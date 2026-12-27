@@ -197,6 +197,10 @@ pub(crate) enum Action {
     Complete,
     /// Leads the pads of the selected parts out to vias.
     FanOut(FanOut),
+    /// Makes what is selected a group.
+    Group,
+    /// Takes what is selected out of its groups.
+    Ungroup,
     /// Makes a step of this name.
     Step(&'static str, Vec<Command>),
     /// Shows or hides what is on a film of the board.
@@ -362,6 +366,7 @@ impl NovaApp {
             Action::Rotate => self.edit(Editor::rotate),
             Action::Flip => self.edit(Editor::flip),
             Action::Arrange(how) => self.edit(|editor| editor.arrange_selection(how)),
+            Action::Group | Action::Ungroup => self.group_on_sheet(action == Action::Group),
             Action::SelectAll => {
                 if let Some(editor) = self.editor_mut() {
                     editor.select_all();

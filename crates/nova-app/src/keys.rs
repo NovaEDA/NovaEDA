@@ -150,6 +150,8 @@ deeds! {
     Repeat: Edit, DRAWN, ["Ctrl+T"];
     Delete: Edit, EVERYWHERE, ["Delete", "Backspace"];
     SelectAll: Edit, EVERYWHERE, ["Ctrl+A"];
+    Group: Edit, DESIGN, ["Ctrl+G"];
+    Ungroup: Edit, DESIGN, ["Ctrl+Shift+G"];
     Rotate: Edit, EVERYWHERE, ["R"];
     Flip: Edit, EVERYWHERE, ["F"];
     Cancel: Edit, EVERYWHERE, ["Escape"];
@@ -251,6 +253,8 @@ impl Deed {
             Action::Repeat => Deed::Repeat,
             Action::Delete => Deed::Delete,
             Action::SelectAll => Deed::SelectAll,
+            Action::Group => Deed::Group,
+            Action::Ungroup => Deed::Ungroup,
             Action::Rotate => Deed::Rotate,
             Action::Flip => Deed::Flip,
             Action::Cancel => Deed::Cancel,
@@ -306,6 +310,8 @@ impl Deed {
             Deed::Repeat => &texts.repeat.title,
             Deed::Delete => &menu.delete,
             Deed::SelectAll => &menu.select_all,
+            Deed::Group => &texts.group.make,
+            Deed::Ungroup => &texts.group.undo,
             Deed::Rotate => &menu.rotate,
             Deed::Flip => &menu.flip,
             Deed::Cancel => &tools.select,
@@ -637,6 +643,8 @@ impl NovaApp {
             Deed::Repeat => Action::Repeat,
             Deed::Delete => Action::Delete,
             Deed::SelectAll => Action::SelectAll,
+            Deed::Group => Action::Group,
+            Deed::Ungroup => Action::Ungroup,
             Deed::Rotate => Action::Rotate,
             Deed::Flip => Action::Flip,
             Deed::Cancel => Action::Cancel,

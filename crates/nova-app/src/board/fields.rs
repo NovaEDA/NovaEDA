@@ -89,7 +89,7 @@ pub(super) fn title(project: &Project, item: BoardItem, texts: &Texts) -> String
         Some(Object::Cut(_)) => words.cut.clone(),
         Some(Object::Drawing(drawing)) => shape_name(&drawing.ink.shape, texts).to_string(),
         Some(Object::Dimension(_)) => words.dimension.clone(),
-        _ => String::new(),
+        _ => texts.group.title.clone(),
     }
 }
 
@@ -113,7 +113,13 @@ pub(super) fn rows_of(project: &Project, item: BoardItem, texts: &Texts) -> Rows
             }
             return rows;
         }
-        BoardItem::Object(id) => nova_layout::object_of(board, id),
+        BoardItem::Object(id) => {
+            if let Some(group) = board.groups.get(&id) {
+                rows.text(&texts.group.name, &group.name);
+                return rows;
+            }
+            nova_layout::object_of(board, id)
+        }
     };
     match object {
         Some(Object::Part(part)) => {
@@ -269,6 +275,9 @@ pub(super) fn commit(
         return Ok(None);
     };
     let mut form = rows.read(texts);
+    if let Some(id) = item.id().filter(|id| project.board.groups.contains_key(id)) {
+        return Ok(editor.rename_group(project, id, form.text()));
+    }
     let Some(command) = read(&mut form, project, item, texts)? else {
         return Ok(None);
     };

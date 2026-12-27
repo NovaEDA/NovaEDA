@@ -34,6 +34,7 @@ impl NovaApp {
             self.properties(ui, actions);
             ui.separator();
             self.net_list(ui, actions);
+            self.pick_boxes(ui);
             self.findings_list(ui, actions);
             self.history_list(ui, actions);
         });
@@ -146,16 +147,38 @@ impl NovaApp {
         if self.fields.typed || typed.is_some_and(|(ids, _)| is_other(editor, ids)) {
             self.commit_fields();
         }
-        self.commit_drawn();
+        let group = self.selected_group();
+        if group.is_none() || !self.fields.drawn.is_of(group) {
+            self.commit_drawn();
+        }
         let count = self.editor().map_or(0, |e| e.selection().len());
         let texts = &self.texts.properties;
         ui.weak(match count {
             0 => texts.nothing.clone(),
             count => texts.many.replace("{count}", &count.to_string()),
         });
+        self.group_name(ui, group);
         self.value_of_many(ui);
         self.fitted_box(ui, actions);
         self.footprint_button(ui, actions);
+    }
+
+    /// The name of the group that is selected, if one is.
+    fn group_name(&mut self, ui: &mut egui::Ui, group: Option<Id>) {
+        let (Some(document), Some(id)) = (&self.document, group) else {
+            return;
+        };
+        let editor = &document.editor;
+        let read = || {
+            let mut rows = Rows::default();
+            let group = editor.page().groups.get(&id);
+            let name = group.map_or("", |group| &group.name);
+            rows.text(&self.texts.group.title, name);
+            rows
+        };
+        if (self.fields.drawn).show(ui, editor.revision(), Some(id), read) {
+            self.commit_drawn();
+        }
     }
 
     /// The values of a text, a figure or a block. Returns `false` if this is
@@ -198,6 +221,13 @@ impl NovaApp {
             return;
         };
         let schematic = &editor.project().schematic;
+        if schematic.groups.contains_key(&id) {
+            let name = rows.read(&self.texts).text().to_string();
+            if let Err(error) = editor.rename_group(id, &name) {
+                self.here.message = error.to_string();
+            }
+            return;
+        }
         if schematic.blocks.contains_key(&id) {
             let typed = read_block(&mut rows.read(&self.texts));
             let done = typed.and_then(|(name, size)| {

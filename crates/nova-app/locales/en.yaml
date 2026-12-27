@@ -314,6 +314,37 @@ arrange:
   down: Spread vertically
 
 # Selecting all that is like what is selected.
+# Things that go together.
+group:
+  title: Group
+  name: Name
+  make: Group
+  undo: Ungroup
+  too_few: Select two things or more to make a group of them
+  none: Nothing that is selected is in a group
+
+# What a click or a box selects.
+pick:
+  title: What can be picked
+  title_off: "What can be picked ({count} off)"
+  about: Clicks and boxes pass over the others
+  all: Pick everything
+  parts: Parts
+  locked_parts: Locked parts
+  references: References
+  tracks: Tracks
+  vias: Vias
+  zones: Zones
+  keepouts: Keepouts and areas
+  holes: Holes
+  drawings: Drawings and texts
+  dimensions: Dimensions
+  edges: Board edges
+  symbols: Symbols
+  wires: Wires and buses
+  labels: Labels and marks
+  blocks: Blocks
+
 alike:
   title: Select alike
   value: Same value
@@ -325,10 +356,11 @@ find:
   ask: Find…
   title: Find
   what: Look for
-  hint: reference, value or net
+  hint: reference, value, net or group
   found: "{count} found"
   select_all: Select all
   net: net
+  group: group
 
 # Changes that were not saved when the program ended the last time.
 lost:

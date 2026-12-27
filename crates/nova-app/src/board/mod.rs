@@ -75,7 +75,7 @@ impl NovaApp {
         self.board_page().map(|page| &page.editor)
     }
 
-    pub(crate) fn board_editor_mut(&mut self) -> Option<&mut BoardEditor> {
+    pub fn board_editor_mut(&mut self) -> Option<&mut BoardEditor> {
         self.board_page()?;
         self.board.as_mut().map(BoardPage::editor_mut)
     }
@@ -175,6 +175,18 @@ impl NovaApp {
         }
     }
 
+    /// Makes what is selected a group, or takes it out of its groups.
+    fn group_on_board(&mut self, is_making: bool) {
+        let none = NovaApp::no_group(&self.texts, is_making);
+        self.act_on_board(|board, project| {
+            let step = match is_making {
+                true => board.make_group(project),
+                false => board.ungroup(project),
+            };
+            step.map(Some).ok_or(none)
+        });
+    }
+
     /// Puts what was typed in the panel on the board. Returns whether that was
     /// possible, and says why if it was not.
     pub(crate) fn commit_board(&mut self) -> bool {
@@ -266,6 +278,7 @@ impl NovaApp {
                 self.change_board(|board, project| board.arrange(project, *how));
             }
             Action::Lock => self.change_board(|board, project| board.toggle_lock(project)),
+            Action::Group | Action::Ungroup => self.group_on_board(*action == Action::Group),
             Action::CopyLayout(twins) => self.change_board(|board, project| {
                 let part = board.selection().iter().next()?.id()?;
                 copy_layout(project, part, twins)

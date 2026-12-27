@@ -5,6 +5,7 @@ mod bom;
 mod context;
 mod dialogs;
 mod form;
+mod groups;
 mod inspector;
 mod leads;
 mod menu;

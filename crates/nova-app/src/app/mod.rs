@@ -334,6 +334,23 @@ impl NovaApp {
         }
     }
 
+    /// Makes what is selected on the sheet a group, or takes it out of its
+    /// groups.
+    pub(super) fn group_on_sheet(&mut self, is_making: bool) {
+        self.commit_fields();
+        let mut is_done = true;
+        self.edit(|editor| {
+            is_done = match is_making {
+                true => editor.make_group()?,
+                false => editor.ungroup()?,
+            };
+            Ok(())
+        });
+        if !is_done {
+            self.here.message = NovaApp::no_group(&self.texts, is_making);
+        }
+    }
+
     /// Puts what was typed in the properties panel into the design.
     pub(crate) fn commit_fields(&mut self) {
         self.commit_board();

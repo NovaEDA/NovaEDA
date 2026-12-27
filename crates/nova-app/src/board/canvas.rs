@@ -148,6 +148,14 @@ impl Drawn for Laid<'_> {
         self.page.editor.select(selection);
     }
 
+    fn pick(&mut self, item: BoardItem, add: bool) {
+        self.page.editor.pick(item, add);
+    }
+
+    fn pick_box(&mut self, from: Point, to: Point, add: bool) {
+        self.page.editor.pick_box(from, to, add);
+    }
+
     fn move_selection(&mut self, by: Point) -> Result<(), String> {
         if self.page.editor.is_all_held() && by != Point::default() {
             return Err(self.page.held(self.texts));

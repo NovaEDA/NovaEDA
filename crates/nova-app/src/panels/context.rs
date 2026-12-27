@@ -83,6 +83,7 @@ impl NovaApp {
             self.entry(ui, actions, &menu.rotate, Action::Rotate);
             self.entry(ui, actions, &menu.flip, Action::Flip);
             self.arrange_menu(ui, actions);
+            self.group_entries(ui, actions);
             let has_lines = selection.iter().any(|id| !is_part(id));
             self.alike_menu(ui, actions, has_symbols, has_lines);
             let is_block = |id: &Id| editor.page().blocks.contains_key(id);
@@ -134,6 +135,7 @@ impl NovaApp {
             self.entry(ui, actions, &menu.flip, Action::Flip);
             self.arrange_menu(ui, actions);
             self.repeat_entry(ui, actions);
+            self.group_entries(ui, actions);
             if has_parts {
                 self.fan_entries(ui, actions);
                 self.entry(ui, actions, &texts.board.lock, Action::Lock);

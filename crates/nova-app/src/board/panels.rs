@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Button, Role, ScrollArea, Sense, Vec2, WidgetInfo};
 use nova_core::Side;
-use nova_layout::Film;
+use nova_layout::{BoardItem, Film};
 
 use super::fields::{layer_name, rows_of, title};
 use crate::app::{Action, NovaApp};
@@ -32,6 +32,7 @@ impl NovaApp {
                     ui.heading(&self.texts.board.layers);
                     self.layer_list(ui, actions);
                     ui.separator();
+                    self.pick_boxes(ui);
                     self.history_list(ui, actions);
                 });
             });
@@ -46,7 +47,8 @@ impl NovaApp {
         };
         let mut selected = page.editor.selection().iter().copied();
         let (item, more) = (selected.next(), selected.next().is_some());
-        let item = item.filter(|_| !more);
+        let group = || Some(BoardItem::Object(page.editor.group()?.0));
+        let item = item.filter(|_| !more).or_else(group);
         if !page.values.is_of(item) {
             self.commit_board();
         }

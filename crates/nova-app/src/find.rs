@@ -23,6 +23,8 @@ enum Place {
     Part(Id),
     /// A net by its name.
     Net(String),
+    /// All that is in a group.
+    Group(Vec<Id>),
 }
 
 /// One line of the list.
@@ -87,6 +89,14 @@ impl Finder {
             };
             found.push(((rank, is_part), hit));
         };
+        let groups = match board {
+            Some(_) => &project.board.groups,
+            None => &project.schematic.groups,
+        };
+        for group in groups.values() {
+            let members = group.members.iter().copied().collect();
+            look(Place::Group(members), &group.name, String::new());
+        }
         let whole = whole(&project.schematic);
         let symbols = &whole.schematic.symbols;
         let written = |value: &str, more: Option<&str>| {
@@ -217,6 +227,7 @@ impl Finder {
                         let about = match &hit.place {
                             Place::Part(_) => &hit.about,
                             Place::Net(_) => &words.net,
+                            Place::Group(_) => &words.group,
                         };
                         let about = RichText::new(format!("  {about}")).weak();
                         about.append_to(&mut text, style, font, align);
@@ -280,7 +291,7 @@ impl NovaApp {
             Asked::SelectAll => {
                 let parts = finder.hits.iter().filter_map(|hit| match hit.place {
                     Place::Part(id) => Some(id),
-                    Place::Net(_) => None,
+                    Place::Net(_) | Place::Group(_) => None,
                 });
                 self.pick_parts(parts.collect());
             }
@@ -313,7 +324,11 @@ impl NovaApp {
         let area = match place {
             Place::Part(id) => {
                 self.pick_parts(vec![*id]);
-                self.area_of(*id)
+                self.selected_area()
+            }
+            Place::Group(ids) => {
+                self.pick_parts(ids.clone());
+                self.selected_area()
             }
             Place::Net(name) if is_on_board => self.board.as_mut().and_then(|page| {
                 page.editor_mut().set_highlight(Some(name.clone()));
@@ -348,17 +363,22 @@ impl NovaApp {
         view.bring(Some(area));
     }
 
-    /// The rectangle around a part on the side that is worked on.
-    fn area_of(&self, id: Id) -> Option<Area> {
-        match self.board_page() {
-            Some(page) => page.editor().scene().area_of(BoardItem::Object(id)),
-            None => {
-                // On the shown sheet it has another ID than in the design.
-                let editor = self.editor()?;
-                let shown = editor.selection().first().copied().unwrap_or(id);
-                let (from, to) = editor.drawing().bounds_of(shown)?;
-                Some(Area { from, to })
+    /// The rectangle around what is selected on the side that is worked on.
+    fn selected_area(&self) -> Option<Area> {
+        let corners: Vec<Point> = match self.board_page() {
+            Some(page) => {
+                let editor = page.editor();
+                let items = editor.selection().iter();
+                let areas = items.filter_map(|item| editor.scene().area_of(*item));
+                areas.flat_map(|area| [area.from, area.to]).collect()
             }
-        }
+            None => {
+                let editor = self.editor()?;
+                let ids = editor.selection().iter();
+                let areas = ids.filter_map(|id| editor.drawing().bounds_of(*id));
+                areas.flat_map(|(from, to)| [from, to]).collect()
+            }
+        };
+        Area::around(corners)
     }
 }

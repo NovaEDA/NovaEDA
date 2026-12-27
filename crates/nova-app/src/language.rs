@@ -95,7 +95,12 @@ texts! {
     ruler: RulerTexts { measure, result }
     arrange: ArrangeTexts { title, left, center, right, top, middle, bottom, across, down }
     alike: AlikeTexts { title, value, footprint, net }
-    find: FindTexts { ask, title, what, hint, found, select_all, net }
+    group: GroupTexts { title, name, make, undo, too_few, none }
+    pick: PickTexts {
+        title, title_off, about, all, parts, locked_parts, references, tracks, vias, zones, keepouts,
+        holes, drawings, dimensions, edges, symbols, wires, labels, blocks,
+    }
+    find: FindTexts { ask, title, what, hint, found, select_all, net, group }
     lost: LostTexts {
         title, closed, one_change, changes, kept, moment, minutes, hours, days, recover,
     }

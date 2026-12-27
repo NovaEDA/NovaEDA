@@ -365,6 +365,14 @@ impl Drawn for Editor {
         self.select(selection);
     }
 
+    fn pick(&mut self, id: Id, add: bool) {
+        self.pick(id, add);
+    }
+
+    fn pick_box(&mut self, from: Point, to: Point, add: bool) {
+        self.pick_box(from, to, add);
+    }
+
     fn move_selection(&mut self, by: Point) -> Result<(), String> {
         (self.move_selection(snap(by, GRID))).map_err(|error| error.to_string())
     }

@@ -134,6 +134,12 @@ fn part(window: &Window, number: u128) -> &Part {
     &window.state().editor().unwrap().project().board.parts[&id(number)]
 }
 
+fn select(window: &mut Window, numbers: &[u128]) {
+    let page = window.state_mut().board_editor_mut().unwrap();
+    page.select(numbers.iter().map(|number| item(*number)));
+    window.run();
+}
+
 fn selected(window: &Window) -> Vec<BoardItem> {
     editor(window).selection().iter().copied().collect()
 }
@@ -531,6 +537,71 @@ fn a_track_is_completed_and_pads_are_led_out() {
     assert!(shows(&window, "No pad of what is selected needs a via"));
     command(&mut window, Key::Z);
     assert_eq!((open(&window), count(&window).1), (1, 0));
+}
+
+#[test]
+fn a_group_is_made_named_and_taken_apart() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    press(&mut window, Key::Escape);
+    command(&mut window, Key::G);
+    assert!(shows(&window, "Select two things or more"));
+    select(&mut window, &[TRACK, ONE]);
+    command(&mut window, Key::G);
+    assert_eq!(project(&window).board.groups.len(), 1);
+    retype(&mut window, "Name", "Supply");
+    press(&mut window, Key::Enter);
+    let names = |window: &Window| -> Vec<String> {
+        let groups = project(window).board.groups.values();
+        groups.map(|group| group.name.clone()).collect()
+    };
+    assert_eq!(names(&window), ["Supply"]);
+    // A click takes the whole group, and one more only what is there.
+    select(&mut window, &[TWO]);
+    click(&mut window, mm(20, 30));
+    assert_eq!(selected(&window), [item(ONE), item(TRACK)]);
+    if let Ok(folder) = std::env::var("NOVA_PICTURES") {
+        let picture = window.render().unwrap();
+        picture.save(format!("{folder}/group.png")).unwrap();
+    }
+    click(&mut window, mm(20, 30));
+    assert_eq!(selected(&window), [item(TRACK)]);
+
+    select(&mut window, &[ONE, TRACK]);
+    let at = screen(&window, mm(20, 30));
+    right_click_at(&mut window, at);
+    window.get_by_label_contains("Ungroup").click();
+    window.run();
+    assert!(names(&window).is_empty());
+    let modifiers = Modifiers::COMMAND | Modifiers::SHIFT;
+    window.key_press_modifiers(modifiers, Key::G);
+    window.run();
+    assert!(shows(&window, "Nothing that is selected is in a group"));
+}
+
+#[test]
+fn what_is_not_to_be_picked_is_passed_over() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    window.get_by_label("What can be picked").click();
+    window.run();
+    window
+        .get_by_role_and_label(Role::CheckBox, "Zones")
+        .click();
+    window.run();
+    assert!(shows(&window, "What can be picked (1 off)"));
+    // There is nothing but the edge of the zone.
+    click(&mut window, mm(2, 20));
+    assert_eq!(selected(&window), []);
+    click(&mut window, mm(20, 30));
+    assert_eq!(selected(&window), [item(TRACK)]);
+    // Further down than the window goes.
+    window.get_by_label("Pick everything").scroll_to_me();
+    window.run();
+    button(&mut window, "Pick everything");
+    assert!(!shows(&window, "off)"));
+    click(&mut window, mm(2, 20));
+    assert_eq!(selected(&window), [item(ZONE)]);
 }
 
 #[test]
