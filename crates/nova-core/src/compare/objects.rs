@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::units::{Point, format_deg, format_mm};
 use crate::{
-    Block, BlockPin, BomLayout, Build, Bundle, Contour, Exception, Fields, Id, Ink, InkShape,
-    Label, LabelKind, Level, Levels, NoConnect, PlacedSymbol, PlacedUnit, Sheet, Side, Sketch,
-    Spice, Swaps, Variation, Wire,
+    Block, BlockPin, BomLayout, Build, Bundle, Contour, Exception, Fields, Frame, Heading, Id, Ink,
+    InkShape, Label, LabelKind, Level, Levels, NoConnect, PlacedSymbol, PlacedUnit, Sheet, Side,
+    Sketch, Spice, Swaps, Variation, Wire,
 };
 
 /// The name of a property and its value, if it has one.
@@ -229,7 +229,16 @@ impl Compared for Sheet {
 
     fn properties(&self) -> Vec<Property> {
         let given = |text: &str| Some(text.to_string()).filter(|text| !text.is_empty());
-        vec![("name", given(&self.name)), ("file", given(&self.file))]
+        let paper = |frame: Frame| {
+            let is_upright = frame.size.height > frame.size.width;
+            let way = if is_upright { " upright" } else { "" };
+            format!("{}{way} at {}", frame.paper_name(), point_text(frame.at))
+        };
+        vec![
+            ("name", given(&self.name)),
+            ("file", given(&self.file)),
+            ("paper", self.frame.map(paper)),
+        ]
     }
 }
 
@@ -437,6 +446,24 @@ impl Compared for BomLayout {
         vec![
             ("columns", given(&columns)),
             ("grouped by", given(&self.group_by)),
+        ]
+    }
+}
+
+/// What is written in the title block of the sheets.
+impl Compared for Heading {
+    fn name(&self) -> String {
+        "title block".to_string()
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        let given = |text: &str| Some(text.to_string()).filter(|text| !text.is_empty());
+        vec![
+            ("title", given(&self.title)),
+            ("company", given(&self.company)),
+            ("revision", given(&self.revision)),
+            ("date", given(&self.date)),
+            ("notes", given(&self.notes.join(" / "))),
         ]
     }
 }

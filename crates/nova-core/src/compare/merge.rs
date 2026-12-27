@@ -40,9 +40,10 @@ pub struct Conflict {
 ///
 /// It is one too if a side placed a unit of a symbol that the other deleted.
 ///
-/// The names and the order of the sheets are one property, and so are the list
-/// of the variants, that of the simulations, the layout of the bill of materials
-/// and how bad it is to be against the electrical rules.
+/// The names, the paper and the order of the sheets are one property, and so are
+/// the list of the variants, that of the simulations, the layout of the bill of
+/// materials, the title block and how bad it is to be against the electrical
+/// rules.
 pub fn merge_schematics(
     base: &Schematic,
     ours: &Schematic,
@@ -55,6 +56,7 @@ pub fn merge_schematics(
     let simulations = [&base.simulations, &ours.simulations, &theirs.simulations];
     let levels = [&base.levels, &ours.levels, &theirs.levels];
     let boms = [&base.bom, &ours.bom, &theirs.bom];
+    let headings = [&base.heading, &ours.heading, &theirs.heading];
     let design = Schematic {
         sheets: whole(sheets, "sheets: they are", found),
         variants: whole(variants, "variants: they are", found),
@@ -81,6 +83,7 @@ pub fn merge_schematics(
         ),
         levels: whole(levels, "severities: they are", found),
         bom: whole(boms, "bill of materials: it is", found),
+        heading: whole(headings, "title block: it is", found),
     };
     shared_references(ours, theirs, &design, &mut conflicts);
     shared_units(ours, theirs, &design, &mut conflicts);

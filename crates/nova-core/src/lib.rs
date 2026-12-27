@@ -75,8 +75,8 @@ pub use measure::{distance, distance_to_line, is_inside, snap};
 pub use model::{
     Analysis, BUILT_IN_COLUMNS, Barred, Block, BlockPin, Board, BomColumn, BomLayout, Build,
     Bundle, BundleNames, Bundles, Caption, CustomRule, Dimension, Drawing, Exception, FIRST_SHEET,
-    FOOTPRINT, Fields, Hatch, Joint, Keepout, Kind, Label, LabelKind, Layer, Level, Levels,
-    Libraries, Limits, MAKER, Making, Measure, NetClass, NoConnect, PART_NUMBER, Part,
+    FOOTPRINT, Fields, Frame, Hatch, Heading, Joint, Keepout, Kind, Label, LabelKind, Layer, Level,
+    Levels, Libraries, Limits, MAKER, Making, Measure, NetClass, NoConnect, PART_NUMBER, Part,
     PlacedSymbol, PlacedUnit, Plain, Plane, Project, QUANTITY, Quantity, REFERENCES, Role, Rules,
     SYMBOL, Schematic, Sheet, Side, Simulation, Sizes, Sketch, Source, Span, Spice, Swaps,
     Teardrops, Thing, Track, VALUE, Variant, Variation, Via, Which, Wire, Zone, is_field_name,

@@ -74,8 +74,8 @@ impl fmt::Display for Change {
 
 /// Finds what differs between two schematics: sheets first, then symbols and
 /// their further units, wires, buses, labels, no-connect marks, blocks, drawings, variants,
-/// simulations, the bill of materials and what is said about the electrical
-/// rules, each by name.
+/// simulations, the bill of materials, the title block and what is said about
+/// the electrical rules, each by name.
 pub fn diff_schematics(old: &Schematic, new: &Schematic) -> Vec<Change> {
     let sheets = |schematic: &Schematic| -> BTreeMap<Id, Sheet> {
         let sheets = schematic.sheets.iter();
@@ -105,6 +105,7 @@ pub fn diff_schematics(old: &Schematic, new: &Schematic) -> Vec<Change> {
     diff_named(&old.variants, &new.variants, &mut changes);
     diff_named(&old.simulations, &new.simulations, &mut changes);
     changes.extend(change(None, Some(&old.bom), Some(&new.bom)));
+    changes.extend(change(None, Some(&old.heading), Some(&new.heading)));
     let levels = [&old.levels, &new.levels].map(|levels| ErcLevels(levels.clone()));
     changes.extend(change(None, Some(&levels[0]), Some(&levels[1])));
     diff_maps(&old.exceptions, &new.exceptions, &mut changes);

@@ -302,6 +302,7 @@ pub fn whole(schematic: &Schematic) -> Whole<'_> {
                 false => sheet.name.clone(),
             },
             file: sheet.file.clone(),
+            frame: sheet.frame,
         });
         let mut page = page.clone();
         if is_in_block {

@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::bom::BomLayout;
 use super::bundle::Bundles;
 use super::exception::{Exception, Levels};
+use super::heading::{Frame, Heading};
 use super::simulation::{Simulation, Spice};
 use super::swaps::Swaps;
 use super::variant::{Build, Variant};
@@ -57,6 +58,8 @@ pub struct Schematic {
     pub levels: Levels,
     /// How the bill of materials is laid out.
     pub bom: BomLayout,
+    /// What is written in the title block of its sheets.
+    pub heading: Heading,
 }
 
 impl Default for Schematic {
@@ -66,6 +69,7 @@ impl Default for Schematic {
                 id: FIRST_SHEET,
                 name: String::new(),
                 file: String::new(),
+                frame: None,
             }],
             variants: Vec::new(),
             simulations: Vec::new(),
@@ -81,6 +85,7 @@ impl Default for Schematic {
             exceptions: BTreeMap::new(),
             levels: Levels::new(),
             bom: BomLayout::default(),
+            heading: Heading::default(),
         }
     }
 }
@@ -119,6 +124,8 @@ pub struct Sheet {
     pub name: String,
     /// The file it is kept in, relative to the folder of the project.
     pub file: String,
+    /// The paper that it is drawn on, if it is on one.
+    pub frame: Option<Frame>,
 }
 
 impl Sheet {
@@ -138,6 +145,7 @@ impl Sheet {
             id: hashed_id(file.bytes()),
             name: name.into(),
             file,
+            frame: None,
         }
     }
 
