@@ -155,6 +155,7 @@ fn zone(net: &str, joint: Joint) -> Object {
         width: MM / 5,
         joint,
         rank: 0,
+        hatch: None,
     })
 }
 

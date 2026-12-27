@@ -5,6 +5,7 @@ mod coast;
 mod demand;
 mod drops;
 mod fill;
+mod hatch;
 mod lengths;
 mod links;
 

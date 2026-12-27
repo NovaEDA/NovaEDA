@@ -12,10 +12,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use nova_core::{
-    Area, Barred, Board, Contour, Id, Joint, LandShape, Layer, Point, Project, Quantity, Side,
-    Zone, distance, parallel,
+    Area, Barred, Board, Contour, Hatch, Id, Joint, LandShape, Layer, Point, Project, Quantity,
+    Side, Zone, distance, parallel,
 };
 
+use super::hatch::hatched;
 use super::{Case, Coast, Copper, Layers, Metal, Owner, edge_lines, is_same_net, joint_of};
 use crate::Blob;
 use crate::shape::{Clip, Island, grow, grown, touches};
@@ -256,6 +257,10 @@ struct Plan {
     spokes: Vec<Blob>,
     /// The copper of its net, or `None` if it has no net.
     own: Option<Vec<Blob>>,
+    /// The lines that it is filled with, if it is not filled all over.
+    hatch: Option<Hatch>,
+    /// The lands and vias that it is connected to, with the gap around them.
+    solid: Vec<Blob>,
 }
 
 /// What zones are filled around.
@@ -301,7 +306,11 @@ impl Ground<'_> {
         };
         let clearance = |number: usize| between(self.metal.copper_case(number));
         let most = self.metal.most_clearance().max(zone.clearance);
-        let (mut spokes, mut own) = (Vec::new(), Vec::new());
+        let hatch = zone.hatch.map(|hatch| Hatch {
+            width: hatch.width.max(zone.width),
+            ..hatch
+        });
+        let (mut spokes, mut own, mut solid) = (Vec::new(), Vec::new(), Vec::new());
         for number in self.metal.copper_near(area, most + half) {
             let copper = &self.metal.copper[number];
             if !copper.layers.has(task.number) {
@@ -312,8 +321,12 @@ impl Ground<'_> {
                 continue;
             }
             own.push(copper.blob.clone());
+            let is_met = matches!(copper.owner, Owner::Land(..) | Owner::Via(_));
             let away = match joint_of(zone.joint, copper.owner) {
-                Joint::Solid => continue,
+                Joint::Solid => {
+                    solid.extend((is_met && hatch.is_some()).then(|| copper.blob.clone()));
+                    continue;
+                }
                 Joint::Apart => clearance(number),
                 Joint::Thermal { gap, spoke } => {
                     let all = self.spokes(copper, gap + half, spoke);
@@ -332,6 +345,7 @@ impl Ground<'_> {
                                 || spoke.gap(&drop.blob).width >= away as f64
                         })
                     }));
+                    solid.extend(hatch.map(|_| copper.blob.inflated(gap)));
                     gap
                 }
             };
@@ -364,6 +378,8 @@ impl Ground<'_> {
                 .collect(),
             spokes,
             own: net.map(|_| own),
+            hatch,
+            solid,
         }
     }
 
@@ -468,6 +484,9 @@ impl Plan {
             }
         }
         let mut islands = clip.islands(|counts| counts[ZONE] > 0 || counts[CUT] > 0);
+        if let Some(hatch) = &self.hatch {
+            islands = hatched(islands, hatch, &self.solid, ERROR);
+        }
         let coast = Coast::new(&islands);
         let Some(own) = &self.own else {
             return (islands, coast);
