@@ -102,6 +102,8 @@ pub(crate) struct NewLabel {
     pub(crate) kind: LabelKind,
     pub(crate) at: Point,
     pub(crate) reach: Reach,
+    /// The ID that the file gives it.
+    pub(crate) id: Option<Id>,
 }
 
 /// What is on one sheet.

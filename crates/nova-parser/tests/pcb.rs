@@ -122,6 +122,12 @@ fn full() -> String {
             id(15)
         ),
         format!(
+            "(group \"{}\" \"Power\" :of \"{}\" \"{}\")",
+            id(29),
+            id(1),
+            id(2)
+        ),
+        format!(
             "(exception \"{}\" :rule \"clearance\" :about \"{}\" \"{}\" \
              :says \"{{1}} is \\\"near\\\"\" :note \"Net tie\")",
             id(30),

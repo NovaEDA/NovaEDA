@@ -4,12 +4,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::RangeInclusive;
 
 use nova_core::{
-    Barred, Board, Drawing, Hatch, Id, Ink, InkShape, Joint, Keepout, Layer, Part, Plane, Side,
-    Teardrops, Track, Via, Zone,
+    Barred, Board, Drawing, FIRST_SHEET, Hatch, Id, Ink, InkShape, Joint, Keepout, Layer, Part,
+    Plane, Side, Teardrops, Track, Via, Zone,
 };
 
 use super::dimensions::{self, Measured};
 use super::footprints::{Seen, angle, footprint, layer, pen, short_name};
+use super::groups::Found;
 use super::names::board_net_name;
 use super::texts::{self, effects, text_box};
 use super::{children, curve, find, is_filled, is_yes, list, number, pair, rules, word};
@@ -48,12 +49,22 @@ pub(super) fn read(
     };
     reader.set_up(items)?;
     reader.take_teardrops(items);
+    let mut groups = Found::default();
     for node in items {
         if let Some((name, items)) = list(node) {
+            if name == "group" {
+                groups.read(items);
+                continue;
+            }
+            let before = reader.ids.given().len();
             reader.add(node, name, items)?;
+            groups.note(items, &reader.ids.given()[before..]);
         }
     }
     cut(reader.board, &mut reader.ids, &reader.edges, reader.notes);
+    let board = reader.board;
+    let sheet = |id| board.has(id).then_some(FIRST_SHEET);
+    board.groups = groups.finish(&mut reader.ids, sheet);
     Ok(reader.paths)
 }
 

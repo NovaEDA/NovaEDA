@@ -30,6 +30,7 @@
 //! | `hole` | A hole without copper |
 //! | `drawing` | A figure or text in ink (`:side`), in copper (`:layer`) or only for people |
 //! | `dimension` | A size, in ink or only for people, `:away` from what it measures |
+//! | `group` | A name and what goes together: the IDs of things on the board after `:of` |
 //! | `exception` | What is against a `:rule` and fine as it is, with a `:note` that says why |
 //!
 //! Everything from `cut` on has a UUID. A file is saved in the order of the
@@ -48,10 +49,10 @@ use nova_core::{
 use uuid::Uuid;
 
 use crate::parser::custom_rules;
-use crate::parser::exceptions;
 use crate::parser::figures::{
     contour, contour_parts, drill, drill_parts, ink, ink_parts, positive, turn, turn_parts,
 };
+use crate::parser::remarks;
 use crate::parser::sexpr::{
     self, FileError, Form, Keyword, Node, ParseError, check_written, keywords, set_once,
 };
@@ -147,7 +148,7 @@ pub fn parse_pcb_str(text: &str) -> Result<Board, FileError> {
             "teardrops" => set_once(&mut teardrops, read_teardrops(form)?, node)?,
             "class" => board.rules.classes.push(class(form)?),
             "rule" => board.rules.custom.push(custom_rules::read(form)?),
-            "level" => exceptions::read_level(form, &mut board.rules.levels)?,
+            "level" => remarks::read_level(form, &mut board.rules.levels)?,
             "outline" => set_once(&mut board.outline, contour(form)?, node)?,
             "cut" => {
                 board.cuts.insert(ids.take(form)?, contour(form)?);
@@ -176,8 +177,13 @@ pub fn parse_pcb_str(text: &str) -> Result<Board, FileError> {
             "dimension" => {
                 board.dimensions.insert(ids.take(form)?, dimension(form)?);
             }
+            "group" => {
+                board
+                    .groups
+                    .insert(ids.take(form)?, remarks::read_group(form)?);
+            }
             "exception" => {
-                let exception = exceptions::read_exception;
+                let exception = remarks::read_exception;
                 board.exceptions.insert(ids.take(form)?, exception(form)?);
             }
             other => return Err(node.error(format!("unknown entry `{other}`")).into()),
@@ -835,7 +841,7 @@ pub fn serialize_pcb(board: &Board) -> Result<String, FileError> {
     if *teardrops != Teardrops::default() {
         sexpr::write_line(&teardrops_node(teardrops), &mut text);
     }
-    for level in exceptions::level_nodes(levels) {
+    for level in remarks::level_nodes(levels) {
         sexpr::write_line(&level, &mut text);
     }
     if let Some(outline) = &board.outline {
@@ -852,7 +858,8 @@ pub fn serialize_pcb(board: &Board) -> Result<String, FileError> {
     write_all("drawing", &board.drawings, drawing_parts, &mut text);
     let sizes = &board.dimensions;
     write_all("dimension", sizes, dimension_parts, &mut text);
-    let parts = exceptions::exception_parts;
+    write_all("group", &board.groups, remarks::group_parts, &mut text);
+    let parts = remarks::exception_parts;
     write_all("exception", &board.exceptions, parts, &mut text);
     text.push_str(")\n");
     check_written(text, board, parse_pcb_str)

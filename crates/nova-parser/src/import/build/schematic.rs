@@ -106,7 +106,7 @@ pub(crate) fn finish_schematic(
                 },
                 at: label.at,
             };
-            schematic.labels.insert(ids.take(None), new);
+            schematic.labels.insert(ids.take_id(label.id), new);
         }
     }
     for (name, reach) in same_nets.iter_mut().flatten() {

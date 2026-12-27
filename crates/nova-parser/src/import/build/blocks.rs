@@ -84,7 +84,7 @@ fn add_label(
     kind: LabelKind,
     ids: &mut Ids,
 ) -> Id {
-    let id = ids.take(None);
+    let id = ids.take_id(label.id);
     let label = Label {
         sheet: schematic.sheets[page].id,
         name: label.name,

@@ -137,6 +137,7 @@ pub(super) fn join_pins(
                 kind: LabelKind::Signal,
                 at,
                 reach: Reach::Link,
+                id: None,
             };
             labels.push((page, label));
         }
@@ -151,6 +152,7 @@ pub(super) fn join_pins(
             kind: supply_kind(name),
             at,
             reach: Reach::Global,
+            id: None,
         };
         labels.push((page, label));
     }

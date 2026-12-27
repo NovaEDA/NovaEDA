@@ -509,6 +509,7 @@ fn label(name: &str, kind: LabelKind, at: Point, reach: Reach) -> NewLabel {
         kind,
         at,
         reach,
+        id: None,
     }
 }
 

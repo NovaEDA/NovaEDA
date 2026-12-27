@@ -2185,3 +2185,72 @@ fn takes_over_what_is_not_fitted() {
         design.notes
     );
 }
+
+/// An ID that ends in this number.
+fn numbered(number: u32) -> Uuid {
+    Uuid::from_u128(number.into())
+}
+
+#[test]
+fn groups_come_along_with_all_that_is_in_them() {
+    let dir = TempDir::new();
+    let id = |number| format!("(uuid \"{}\")", numbered(number));
+    let group = |name: &str, own: u32, members: &[u32]| {
+        let members: Vec<String> = (members.iter())
+            .map(|member| format!("\"{}\"", numbered(*member)))
+            .collect();
+        let members = members.join(" ");
+        format!("(group \"{name}\" {} (members {members}))", id(own))
+    };
+    // The group 21 is in the group 20, and they are in each other in 23 and 24.
+    let groups = [
+        group("Power", 20, &[1, 21, 99]),
+        group("Inner", 21, &[2, 3]),
+        group("Gone", 22, &[98]),
+        group("Round", 23, &[24]),
+        group("Trip", 24, &[23, 4]),
+    ];
+    let groups = groups.concat();
+    let board = format!(
+        "(kicad_pcb (version 20240108)
+          (segment (start 0 0) (end 5 0) (width 0.2) (layer \"F.Cu\") {})
+          (via (at 5 0) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") {})
+          (arc (start 5 0) (mid 8 3) (end 5 6) (width 0.2) (layer \"F.Cu\") {})
+          (gr_line (start 0 9) (end 5 9) (layer \"F.SilkS\") (width 0.1) {})
+          {groups})",
+        id(1),
+        id(2),
+        id(3),
+        id(4),
+    );
+    let design = import_design(dir.write("a.kicad_pcb", &board)).unwrap();
+    let board = &design.project.board;
+    // Those in each other are in no other one, so there is no group for them.
+    assert_eq!(board.groups.len(), 1);
+    let power = &board.groups[&numbered(20)];
+    assert_eq!(power.name, "Power");
+    // The arc is many tracks.
+    assert!(board.tracks.len() > 4);
+    let copper: Vec<_> = board.tracks.keys().chain(board.vias.keys()).collect();
+    assert_eq!(power.members.iter().collect::<Vec<_>>().len(), copper.len());
+    assert!(copper.iter().all(|id| power.members.contains(id)));
+
+    let sheet = format!(
+        "(kicad_sch (version 20231120) {} {SYMBOLS}
+          (wire (pts (xy 0 0) (xy 10 0)) {})
+          (label \"OUT\" (at 10 0 0) {})
+          (no_connect (at 30 0) {})
+          {})",
+        id(40),
+        id(1),
+        id(2),
+        id(3),
+        group("Power", 20, &[1, 2]),
+    );
+    let design = import_design(dir.write("b.kicad_sch", &sheet)).unwrap();
+    let schematic = &design.project.schematic;
+    assert_eq!(schematic.labels[&numbered(2)].name, "OUT");
+    let known = &schematic.groups[&numbered(20)];
+    assert_eq!((known.name.as_str(), known.sheet), ("Power", FIRST_SHEET));
+    assert_eq!(known.members, [1, 2].map(numbered).into());
+}

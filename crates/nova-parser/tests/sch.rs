@@ -308,3 +308,19 @@ fn units_of_a_part_come_back_as_they_were() {
     assert_eq!((second.turn, second.flip), (270_000, true));
     assert_eq!(serialize_sch(&read).unwrap(), text);
 }
+
+#[test]
+fn groups_are_read_and_written() {
+    let group = format!("(group \"{ID2}\" \"Power \\\"5 V\\\"\" :of \"{ID1}\" \"{ID3}\")");
+    let empty = format!("(group \"{ID3}\" \"\")");
+    let text = schematic(&format!("{}\n  {group}\n  {empty}", wire(ID1)));
+    let read = parse_sch_str(&text).unwrap();
+    let known = &read.groups[&id(ID2)];
+    assert_eq!(known.name, "Power \"5 V\"");
+    assert_eq!(known.members, [id(ID1), id(ID3)].into());
+    assert!(read.groups[&id(ID3)].members.is_empty());
+    assert_eq!(serialize_sch(&read).unwrap(), text);
+
+    let wrong = schematic(&format!("(group \"{ID2}\" :of \"{ID1}\")"));
+    assert!(parse_sch_str(&wrong).is_err());
+}

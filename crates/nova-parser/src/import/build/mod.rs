@@ -32,20 +32,30 @@ pub(super) fn millidegrees(degrees: f64) -> u32 {
 
 /// Hands out IDs, each once.
 #[derive(Debug, Default)]
-pub(super) struct Ids(HashSet<Id>);
+pub(super) struct Ids {
+    used: HashSet<Id>,
+    /// All of them as they were handed out.
+    given: Vec<Id>,
+}
 
 impl Ids {
     /// The ID the file gives, or a new one if it gives none or it is taken.
     pub(super) fn take(&mut self, wanted: Option<&str>) -> Id {
-        let wanted = wanted.and_then(|text| Id::parse_str(text).ok());
-        match wanted.filter(|id| self.0.insert(*id)) {
-            Some(id) => id,
-            None => {
-                let id = Id::new_v4();
-                self.0.insert(id);
-                id
-            }
-        }
+        self.take_id(wanted.and_then(|text| Id::parse_str(text).ok()))
+    }
+
+    /// The same for an ID that was read before.
+    pub(super) fn take_id(&mut self, wanted: Option<Id>) -> Id {
+        let id = wanted.filter(|id| !self.used.contains(id));
+        let id = id.unwrap_or_else(Id::new_v4);
+        self.used.insert(id);
+        self.given.push(id);
+        id
+    }
+
+    /// All that were handed out so far.
+    pub(super) fn given(&self) -> &[Id] {
+        &self.given
     }
 }
 

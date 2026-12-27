@@ -15,6 +15,7 @@ use self::symbols::{KnownPart, Placed};
 use super::board::id_of;
 use super::buses::Buses;
 use super::footprints::{angle, pen};
+use super::groups::Found;
 use super::names::net_name;
 use super::texts::{text, text_box};
 use super::{children, find, is_filled, list, pair, points, sheet_curve, word};
@@ -84,10 +85,12 @@ pub(super) fn read(
     if reader.way == Way::Blocks {
         reader.finish_notes();
         let mut ids = reader.ids;
-        let (parts, pages) = (reader.parts, reader.pages);
+        let (parts, pages, groups) = (reader.parts, reader.pages, reader.groups);
         let (room, notes) = (&mut reader.room, reader.notes);
         finish_blocks(project, LIBRARY, parts, pages, &mut ids, room, notes).map_err(fail)?;
-        project.schematic.variants = named(reader.variants);
+        let schematic = &mut project.schematic;
+        schematic.groups = groups.finish(&mut ids, |id| schematic.sheet_of(id));
+        schematic.variants = named(reader.variants);
         return Ok(reader.symbols);
     }
 
@@ -106,7 +109,9 @@ pub(super) fn read(
         same_nets: reader.same_nets,
     };
     finish_schematic(project, LIBRARY, drawn, &mut ids, &mut reader.room).map_err(fail)?;
-    project.schematic.variants = named(reader.variants);
+    let (schematic, groups) = (&mut project.schematic, reader.groups);
+    schematic.groups = groups.finish(&mut ids, |id| schematic.sheet_of(id));
+    schematic.variants = named(reader.variants);
     Ok(reader.symbols)
 }
 
@@ -173,6 +178,7 @@ struct Reader<'r> {
     footprints: &'r mut Footprints,
     notes: &'r mut Notes,
     ids: Ids,
+    groups: Found,
     /// The ID of the first sheet, with which newer files begin every path.
     root: Option<String>,
     placed: HashMap<String, Placed>,
@@ -209,6 +215,7 @@ impl<'r> Reader<'r> {
             footprints,
             notes,
             ids: Ids::default(),
+            groups: Found::default(),
             root: None,
             placed: HashMap::new(),
             parts: Vec::new(),
@@ -275,7 +282,9 @@ impl<'r> Reader<'r> {
             let Some((name, items)) = list(node) else {
                 continue;
             };
+            let (before, labels) = (self.ids.given().len(), page.labels.len());
             match name {
+                "group" => self.groups.read(items),
                 "symbol" => self.symbol(node, items, &library, uses, scope, &mut page)?,
                 "wire" | "bus" => {
                     let ends: Vec<Point> = (points(node, items)?.into_iter()).map(point).collect();
@@ -356,6 +365,11 @@ impl<'r> Reader<'r> {
                     (self.room.take_inks(&inks, size_of::<Id>())).map_err(|why| node.error(why))?;
                     page.draw(inks, id_of(items), &mut self.ids);
                 }
+            }
+            self.groups.note(items, &self.ids.given()[before..]);
+            // A power symbol becomes a label too. The pins of a sheet have none.
+            if let Some(label) = page.labels.get_mut(labels).filter(|_| name != "sheet") {
+                label.id = id_of(items).and_then(|id| Id::parse_str(id).ok());
             }
         }
         self.add_entries(&mut page, entries);

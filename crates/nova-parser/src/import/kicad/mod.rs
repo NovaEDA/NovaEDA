@@ -9,6 +9,7 @@ mod conditions;
 mod custom_rules;
 mod dimensions;
 mod footprints;
+mod groups;
 mod names;
 mod rules;
 mod schematic;

@@ -390,6 +390,7 @@ impl Reader<'_> {
                 kind,
                 at: symbol.place.point(pin.at),
                 reach,
+                id: None,
             });
         }
         Ok(())

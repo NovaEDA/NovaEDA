@@ -46,6 +46,9 @@
 //! A drawing is a text or a figure for the reader. It is written as on a board,
 //! but its `:width` can be left out, for a line like the others.
 //!
+//! A `group` has a name and says what on the sheet goes together, as in
+//! `(group "…" "Power" :of "…" "…")`.
+//!
 //! The first sheet also says how bad it is in the design to be against an
 //! electrical rule, `(level "net-name-conflict" off)`, and what is fine as it is:
 //! an `exception` with its `:rule`, the objects it is `:about`, what the check
@@ -54,8 +57,8 @@
 //!
 //! Every object has a UUID, which stays the same when the object is moved or
 //! renamed. A file is saved with the symbols first, then the further units, the
-//! wires, the buses, the labels, the no-connect marks, the blocks, the drawings
-//! and the exceptions, each in ID order, so that editing one object changes one
+//! wires, the buses, the labels, the no-connect marks, the blocks, the drawings,
+//! the groups and the exceptions, each in ID order, so that editing one object changes one
 //! line.
 //!
 //! [`parse_sch`] reads a file and [`save_sch`] writes one. Which files belong
@@ -67,11 +70,11 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use nova_core::{Exception, Point, is_field_name};
+use nova_core::{Bundle, Exception, Point, is_field_name};
 use uuid::Uuid;
 
-use crate::parser::exceptions;
 use crate::parser::figures::{plain_ink, plain_ink_parts};
+use crate::parser::remarks;
 use crate::parser::sexpr::{self, FileError, Form, Node, ParseError, check_written, set_once};
 use crate::parser::spice::{read_spice, spice_node};
 use crate::utils::fs::write_replacing;
@@ -144,13 +147,22 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
             continue;
         }
         if name == "level" {
-            exceptions::read_level(&mut item, &mut schematic.levels)?;
+            remarks::read_level(&mut item, &mut schematic.levels)?;
             item.end()?;
             continue;
         }
         let is_known = matches!(
             name,
-            "symbol" | "unit" | "wire" | "bus" | "label" | "nc" | "block" | "drawing" | "exception"
+            "symbol"
+                | "unit"
+                | "wire"
+                | "bus"
+                | "label"
+                | "nc"
+                | "block"
+                | "drawing"
+                | "group"
+                | "exception"
         );
         if !is_known {
             return Err(node.error(format!("unknown entry `{name}`")).into());
@@ -180,8 +192,13 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
             "label" => {
                 schematic.labels.insert(id, read_label(item)?);
             }
+            "group" => {
+                let group = remarks::read_group(&mut item)?;
+                item.end()?;
+                schematic.groups.insert(id, group);
+            }
             "exception" => {
-                let exception = exceptions::read_exception(&mut item)?;
+                let exception = remarks::read_exception(&mut item)?;
                 item.end()?;
                 schematic.exceptions.insert(id, exception);
             }
@@ -487,13 +504,14 @@ pub fn serialize_sch(schematic: &Schematic) -> Result<String, FileError> {
     let blocks: Vec<_> = schematic.blocks.iter().collect();
     let marks: Vec<_> = schematic.no_connects.iter().collect();
     let sketches: Vec<_> = schematic.sketches.iter().collect();
+    let groups: Vec<_> = schematic.groups.iter().collect();
     let exceptions: Vec<_> = schematic.exceptions.iter().collect();
     let mut text = sexpr::document_start("schematic");
     if !sheet.name.is_empty() {
         let name = Node::list("name", vec![Node::string(&sheet.name)]);
         sexpr::write_line(&name, &mut text);
     }
-    for level in exceptions::level_nodes(&schematic.levels) {
+    for level in remarks::level_nodes(&schematic.levels) {
         sexpr::write_line(&level, &mut text);
     }
     sexpr::write_lines(&symbols, |&(id, symbol)| symbol_node(id, symbol), &mut text);
@@ -508,6 +526,7 @@ pub fn serialize_sch(schematic: &Schematic) -> Result<String, FileError> {
         |&(id, sketch)| sketch_node(id, sketch),
         &mut text,
     );
+    sexpr::write_lines(&groups, |&(id, group)| group_node(id, group), &mut text);
     sexpr::write_lines(
         &exceptions,
         |&(id, exception)| exception_node(id, exception),
@@ -619,9 +638,15 @@ fn sketch_node<'a>(id: &Uuid, sketch: &'a Sketch) -> Node<'a> {
     Node::list("drawing", parts)
 }
 
+fn group_node<'a>(id: &Uuid, group: &'a Bundle) -> Node<'a> {
+    let id = Node::string(id.to_string());
+    let parts = remarks::group_parts(group);
+    Node::list("group", [id].into_iter().chain(parts))
+}
+
 fn exception_node<'a>(id: &Uuid, exception: &'a Exception) -> Node<'a> {
     let id = Node::string(id.to_string());
-    let parts = exceptions::exception_parts(exception);
+    let parts = remarks::exception_parts(exception);
     Node::list("exception", [id].into_iter().chain(parts))
 }
 
