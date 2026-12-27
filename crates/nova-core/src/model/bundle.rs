@@ -111,7 +111,7 @@ impl Bundle {
 pub struct BundleNames {
     used: HashSet<String>,
     /// The last number that was given to each beginning of a name.
-    last: HashMap<String, usize>,
+    last: HashMap<String, u64>,
 }
 
 impl BundleNames {
@@ -143,11 +143,15 @@ impl BundleNames {
             return name.to_string();
         }
         let start = name.trim_end_matches(|letter: char| letter.is_ascii_digit());
-        let number = name[start.len()..].parse().unwrap_or(1);
+        // A number too large to count on from is a part of the name.
+        let (start, number) = match name[start.len()..].parse::<u32>() {
+            Ok(number) => (start, u64::from(number)),
+            Err(_) => (name, 1),
+        };
         let start = start.trim_end().to_string();
         let last = self.last.entry(start.clone()).or_insert(number);
         loop {
-            *last = last.saturating_add(1);
+            *last += 1;
             let name = format!("{start} {last}");
             if self.used.insert(name.clone()) {
                 return name;

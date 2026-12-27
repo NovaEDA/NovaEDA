@@ -1,6 +1,8 @@
 //! Groups of things that go together.
 
-use nova_core::{Bundle, Bundles, Command, Id, Object, Point, Project, Schematic, Wire};
+use nova_core::{
+    Bundle, BundleNames, Bundles, Command, Id, Object, Point, Project, Schematic, Wire,
+};
 
 fn id(number: u128) -> Id {
     Id::from_u128(number)
@@ -60,4 +62,18 @@ fn groups_are_objects_of_a_design() {
 
     back.apply(&mut project).unwrap();
     assert!(project.schematic.groups.is_empty());
+}
+
+#[test]
+fn names_go_on_after_the_largest_numbers() {
+    let mut names = BundleNames::default();
+    let largest = [u64::from(u32::MAX), u64::MAX].map(|number| format!("Group {number}"));
+    for name in &largest {
+        assert_eq!(&names.take(name), name);
+    }
+    assert_eq!(names.take(&largest[0]), "Group 4294967296");
+    assert_eq!(names.take(&largest[1]), format!("{} 2", largest[1]));
+    assert_eq!(names.take(&largest[1]), format!("{} 3", largest[1]));
+    assert_eq!(names.take(""), "");
+    assert_eq!(names.take(""), "");
 }
