@@ -18,6 +18,7 @@
 //! - Power symbols become power labels.
 //! - Curves become straight pieces.
 
+pub mod artwork;
 mod build;
 mod curves;
 mod eagle;

@@ -94,7 +94,7 @@ impl Footprints {
 pub(crate) fn cut(board: &mut Board, ids: &mut Ids, edges: &[Curve], notes: &mut Notes) {
     let (closed, open) = loops(edges);
     let mut contours: Vec<Contour> = closed.into_iter().map(tidy).collect();
-    if let Some(area) = around(&open) {
+    if let Some(area) = around(&points_of(&open)) {
         notes.say("the outline of the board is not closed; the rectangle around it is taken");
         contours.push(Contour::rectangle(area.from, area.to));
     }
@@ -153,9 +153,28 @@ pub(crate) fn area_of(edges: &[Curve]) -> Option<Contour> {
     around(&points).map(|area| Contour::rectangle(area.from, area.to))
 }
 
-/// Puts lines that end where others start together, to closed ones. Also gives
-/// the points of those that do not close.
-fn loops(edges: &[Curve]) -> (Vec<Contour>, Vec<Point>) {
+/// Lines that end where others start, but do not lead back to the first one.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Chain {
+    /// Where each line starts, and what it leads over if it is an arc.
+    pub(crate) corners: Vec<Corner>,
+    /// Where the last one ends.
+    pub(crate) end: Point,
+}
+
+/// The points that chains go through.
+fn points_of(chains: &[Chain]) -> Vec<Point> {
+    let points = chains.iter().flat_map(|chain| {
+        let corners = chain.corners.iter();
+        let points = corners.flat_map(|corner| [Some(corner.at), corner.over]);
+        points.flatten().chain([chain.end])
+    });
+    points.collect()
+}
+
+/// Puts lines that end where others start together, to closed ones and to
+/// chains that do not close.
+pub(crate) fn loops(edges: &[Curve]) -> (Vec<Contour>, Vec<Chain>) {
     /// Ends that are this near to each other, in nanometers, may be one.
     const NEAR: i64 = 10_000;
     let cell = |point: Point| (point.x.div_euclid(NEAR), point.y.div_euclid(NEAR));
@@ -227,10 +246,7 @@ fn loops(edges: &[Curve]) -> (Vec<Contour>, Vec<Point>) {
         if is_near(at, start) && corners.len() >= if is_round { 2 } else { 3 } {
             closed.push(Contour { corners });
         } else {
-            let points = corners
-                .iter()
-                .flat_map(|corner| [Some(corner.at), corner.over]);
-            open.extend(points.flatten().chain([at]));
+            open.push(Chain { corners, end: at });
         }
     }
     (closed, open)
