@@ -103,6 +103,11 @@ pub(crate) fn list(path: &Path) -> Result<Outcome, String> {
                 "width": format_mm(zone.width),
                 "layers": names(&zone.layers),
                 "net": zone.net,
+                "hatch": zone.hatch.map(|hatch| json!({
+                    "width": format_mm(hatch.width),
+                    "gap": format_mm(hatch.gap),
+                    "turn": format_deg(hatch.turn),
+                })),
             })).collect::<Vec<_>>(),
         }),
         found: false,
