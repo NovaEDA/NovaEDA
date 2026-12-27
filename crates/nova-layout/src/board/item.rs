@@ -31,7 +31,7 @@ impl BoardItem {
 
 /// What is done to every point of something.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Change {
+pub(crate) enum Change {
     /// Everything goes this far.
     Move(Point),
     /// Counter-clockwise about a point, in millidegrees.
@@ -212,7 +212,7 @@ fn changed_caption(caption: Caption, place: &Place, change: Change) -> Caption {
     }
 }
 
-pub(super) fn changed_object(board: &Board, object: Object, change: Change) -> Object {
+pub(crate) fn changed_object(board: &Board, object: Object, change: Change) -> Object {
     let point = |at: Point| change.point(at);
     let layer = |layer: Layer| change.layer(layer, board);
     match object {

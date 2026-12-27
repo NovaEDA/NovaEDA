@@ -38,7 +38,7 @@ use nova_core::{
 use crate::footprint::is_in_box;
 use crate::{Filler, Film};
 
-use item::Change;
+pub(crate) use item::{Change, changed_object};
 
 pub use array::ArrayError;
 pub use drag::Dragged;
@@ -55,6 +55,7 @@ use tool::Asked;
 pub use tool::{BoardTool, DrawnAs, Preview};
 pub use trail::Trails;
 pub use tune::Tuning;
+pub(crate) use twins::copper_between;
 pub use twins::{Twin, copy_layout, twins};
 
 /// The grid that a new editor puts things on, `0.1mm`.

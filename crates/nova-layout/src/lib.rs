@@ -10,6 +10,7 @@ mod copper;
 mod draw;
 pub mod fab;
 mod footprint;
+mod join;
 mod letters;
 mod look;
 pub mod packages;
@@ -29,6 +30,7 @@ pub use copper::{
 };
 pub use draw::{Figure, Film, Mark, Place, area_of, drill, footprint_marks, land, track_mark};
 pub use footprint::{FootprintEditor, FootprintError, FootprintTool, Piece, PieceId};
+pub use join::{JoinError, board_of, join_board};
 pub use letters::{letters, letters_on};
 pub use look::{Bulk, Cover, Look, Wall};
 pub use shape::{Blob, Gap, Island};

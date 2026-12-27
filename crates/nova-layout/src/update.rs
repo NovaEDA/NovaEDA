@@ -14,13 +14,13 @@ use crate::{Place, Step, area_of, footprint_marks};
 const MM: i64 = 1_000_000;
 
 /// The space between the board and new parts.
-const BESIDE: i64 = 5 * MM;
+pub(crate) const BESIDE: i64 = 5 * MM;
 
 /// The space between new parts.
 const APART: i64 = MM;
 
 /// New parts are put on this grid.
-const GRID: i64 = 500_000;
+pub(crate) const GRID: i64 = 500_000;
 
 /// How high the letters of a new reference are.
 const LETTERS: i64 = MM;
@@ -206,16 +206,17 @@ fn refresh(part: &mut Part, id: Id, symbol: &PlacedSymbol, footprint: Option<&st
 }
 
 /// The symbols and the parts that stand for them.
-struct Pairs<'p> {
+pub(crate) struct Pairs<'p> {
     /// The symbols in the order of their references.
     symbols: Vec<(Id, &'p PlacedSymbol)>,
-    part_of: HashMap<Id, Id>,
+    /// The part of each symbol that has one.
+    pub(crate) part_of: HashMap<Id, Id>,
     /// What the libraries say about the symbols.
     known: HashMap<&'p str, Option<SymbolInfo>>,
 }
 
 impl<'p> Pairs<'p> {
-    fn new(project: &'p Project, whole: &'p Whole) -> Self {
+    pub(crate) fn new(project: &'p Project, whole: &'p Whole) -> Self {
         let schematic = &whole.schematic;
         let mut symbols: Vec<_> = (schematic.symbols.iter())
             .map(|(id, symbol)| (*id, symbol))
@@ -274,13 +275,13 @@ impl<'p> Pairs<'p> {
 }
 
 /// The nets that the schematic wants on the board.
-struct Wiring {
+pub(crate) struct Wiring {
     /// The net of each pin that is on one, by the symbol and the number.
     nets: HashMap<Id, BTreeMap<String, String>>,
 }
 
 impl Wiring {
-    fn new(project: &Project, whole: &Whole, pairs: &Pairs) -> Self {
+    pub(crate) fn new(project: &Project, whole: &Whole, pairs: &Pairs) -> Self {
         let parts = &project.board.parts;
         let before = |symbol: Id, number: &str| {
             let part = &parts[pairs.part_of.get(&symbol)?];
@@ -339,6 +340,22 @@ impl Wiring {
         Wiring { nets }
     }
 
+    /// The names of all nets that a pin is on.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.nets
+            .values()
+            .flat_map(BTreeMap::values)
+            .map(String::as_str)
+    }
+
+    /// The nets of the pins of a symbol, by their numbers. Without its pins,
+    /// nothing is known about them.
+    pub(crate) fn nets_of(&self, pairs: &Pairs, symbol: Id) -> Option<BTreeMap<String, String>> {
+        let (_, placed) = pairs.symbols.iter().find(|(id, _)| *id == symbol)?;
+        pairs.info(placed)?;
+        Some(self.nets.get(&symbol).cloned().unwrap_or_default())
+    }
+
     /// Puts the lands of the parts on their nets.
     fn connect(
         &self,
@@ -392,7 +409,7 @@ impl Wiring {
     }
 
     /// The nets of the board that have another name now, with that.
-    fn renamed(&self, project: &Project, pairs: &Pairs) -> BTreeMap<String, String> {
+    pub(crate) fn renamed(&self, project: &Project, pairs: &Pairs) -> BTreeMap<String, String> {
         let left: HashSet<&String> = self.nets.values().flat_map(BTreeMap::values).collect();
         let mut counts: BTreeMap<&String, BTreeMap<&String, usize>> = BTreeMap::new();
         for (symbol, part) in &pairs.part_of {

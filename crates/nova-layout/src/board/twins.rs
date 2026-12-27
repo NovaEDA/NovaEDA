@@ -202,6 +202,40 @@ fn area_around(project: &Project, parts: &HashSet<Id>) -> Option<Area> {
     Area::around(areas.flat_map(|area| [area.from, area.to]))
 }
 
+/// What is only between some parts.
+struct Between<'b> {
+    /// The nets that only these parts are on.
+    nets: HashSet<&'b str>,
+    area: Option<Area>,
+}
+
+impl<'b> Between<'b> {
+    fn new(project: &'b Project, parts: &HashSet<Id>) -> Self {
+        Between {
+            nets: nets_of_only(&project.board, parts),
+            area: area_around(project, parts),
+        }
+    }
+
+    /// Whether copper on a net is, with all of its points.
+    fn has(&self, net: &str, points: &[Point]) -> bool {
+        let is_in = |area: &Area, at: &Point| {
+            (area.from.x..=area.to.x).contains(&at.x) && (area.from.y..=area.to.y).contains(&at.y)
+        };
+        let is_near = |area: Area| points.iter().all(|at| is_in(&area, at));
+        self.nets.contains(net) || self.area.is_some_and(is_near)
+    }
+}
+
+/// The tracks, vias and zones between some parts of a board: those on nets that
+/// only these are on, and those of other nets that are among them.
+pub(crate) fn copper_between(project: &Project, parts: &HashSet<Id>) -> Vec<(Id, Object)> {
+    let between = Between::new(project, parts);
+    let copper = copper(&project.board).into_iter();
+    let copper = copper.filter(|(_, net, _, points)| between.has(net, points));
+    copper.map(|(id, _, object, _)| (id, object)).collect()
+}
+
 /// What lays out one block as another one.
 fn copy(project: &Project, part: Id, twin: &Twin) -> Option<Vec<Command>> {
     let board = &project.board;
@@ -248,14 +282,7 @@ fn copy(project: &Project, part: Id, twin: &Twin) -> Option<Vec<Command>> {
 
     let own: HashSet<Id> = pairs.iter().map(|(from, _)| *from).collect();
     let others: HashSet<Id> = both.iter().map(|(_, to)| *to).collect();
-    let inner = nets_of_only(board, &own);
-    let area = area_around(project, &own);
-    let is_between = |points: &[Point]| {
-        let is_in = |area: &Area, at: &Point| {
-            (area.from.x..=area.to.x).contains(&at.x) && (area.from.y..=area.to.y).contains(&at.y)
-        };
-        area.is_some_and(|area| points.iter().all(|at| is_in(&area, at)))
-    };
+    let between = Between::new(project, &own);
     let copper = copper(board);
     let mut there: HashMap<&str, Vec<(Id, &Object)>> = HashMap::new();
     for (id, net, object, _) in &copper {
@@ -266,7 +293,7 @@ fn copy(project: &Project, part: Id, twin: &Twin) -> Option<Vec<Command>> {
         let Some(other) = nets.get(net) else {
             continue;
         };
-        if !inner.contains(net) && !is_between(points) {
+        if !between.has(net, points) {
             continue;
         }
         let wanted = moved(on_net(object.clone(), other));
