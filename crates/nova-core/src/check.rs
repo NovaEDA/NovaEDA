@@ -34,6 +34,9 @@ pub enum FindingKind {
     MissingSymbol,
     /// A symbol is placed as a unit that the part does not have.
     UnknownUnit,
+    /// Pins that the library symbol does not have are said to have changed
+    /// places.
+    UnknownPin,
     /// A unit of a part is on the schematic twice.
     UnitPlacedTwice,
     /// A unit of a part is on no sheet.
@@ -115,6 +118,7 @@ impl FindingKind {
             FindingKind::MissingFootprint => "missing-footprint",
             FindingKind::MissingSymbol => "missing-symbol",
             FindingKind::UnknownUnit => "unknown-unit",
+            FindingKind::UnknownPin => "unknown-pin",
             FindingKind::UnitPlacedTwice => "unit-placed-twice",
             FindingKind::UnitNotPlaced => "unit-not-placed",
             FindingKind::PinWithoutLand => "pin-without-land",
@@ -331,6 +335,12 @@ fn check_units(schematic: &Schematic, libraries: &Libraries, findings: &mut Vec<
         let Some(info) = info else {
             continue;
         };
+        let has = |pin: &&str| info.pins().any(|known| known.number == **pin);
+        if let Some(pin) = symbol.swaps.rows().concat().iter().find(|pin| !has(pin)) {
+            let kind = FindingKind::UnknownPin;
+            let message = format!("{lib:?} has no pin {pin} to change places with another");
+            findings.push(finding(kind, *id, &symbol.reference, message));
+        }
         let own = (*id, symbol.unit.as_deref());
         let further = further.iter().map(|(id, unit)| (*id, Some(&*unit.unit)));
         let mut placed: HashMap<&str, Id> = HashMap::new();

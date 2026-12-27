@@ -7,7 +7,7 @@ use crate::units::{Point, format_deg, format_mm};
 use crate::{
     Block, BlockPin, BomLayout, Build, Bundle, Contour, Exception, Fields, Id, Ink, InkShape,
     Label, LabelKind, Level, Levels, NoConnect, PlacedSymbol, PlacedUnit, Sheet, Side, Sketch,
-    Spice, Variation, Wire,
+    Spice, Swaps, Variation, Wire,
 };
 
 /// The name of a property and its value, if it has one.
@@ -215,6 +215,11 @@ fn simulated(spice: &Spice) -> Option<String> {
     (!spice.is_empty()).then(|| spice.to_string())
 }
 
+/// Which pins of a symbol have changed places, if some have.
+fn swapped(swaps: &Swaps) -> Option<String> {
+    (!swaps.is_empty()).then(|| swaps.to_string())
+}
+
 impl Compared for Sheet {
     const NAMED_BY: Option<&'static str> = Some("name");
 
@@ -249,6 +254,7 @@ impl Compared for PlacedSymbol {
             fitted_property(&self.build),
             variants_property(&self.build),
             ("simulation", simulated(&self.spice)),
+            ("swapped pins", swapped(&self.swaps)),
         ]
     }
 
@@ -313,6 +319,14 @@ impl Compared for PlacedSymbol {
             |spice| simulated(spice).unwrap_or_else(|| "none".to_string()),
             messages,
         );
+        let swaps = merge_property(
+            "swapped pins",
+            base.map(|base| &base.swaps),
+            &self.swaps,
+            &theirs.swaps,
+            |swaps| swapped(swaps).unwrap_or_else(|| "none".to_string()),
+            messages,
+        );
         PlacedSymbol {
             sheet: self.sheet,
             lib,
@@ -326,6 +340,7 @@ impl Compared for PlacedSymbol {
             flip,
             build,
             spice,
+            swaps,
         }
     }
 }

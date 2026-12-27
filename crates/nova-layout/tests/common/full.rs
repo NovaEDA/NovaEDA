@@ -278,6 +278,7 @@ pub fn bought() -> Project {
                 ..Build::default()
             },
             spice: Default::default(),
+            swaps: Default::default(),
         };
         project.schematic.symbols.insert(id(100 + number), symbol);
         let part = part(

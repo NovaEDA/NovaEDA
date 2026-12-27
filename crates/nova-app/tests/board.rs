@@ -307,6 +307,7 @@ fn draw_symbols(window: &mut Window) {
             flip: false,
             build: Default::default(),
             spice: Default::default(),
+            swaps: Default::default(),
         })
     };
     let symbols = vec![

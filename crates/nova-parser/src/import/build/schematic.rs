@@ -235,6 +235,7 @@ fn put_part(
         flip: first.place.flip,
         build: part.build,
         spice: Default::default(),
+        swaps: Default::default(),
     };
     schematic.symbols.insert(part.id, symbol);
     for (page, unit) in units {

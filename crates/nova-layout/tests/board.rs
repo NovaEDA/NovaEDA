@@ -774,6 +774,7 @@ fn symbol() -> PlacedSymbol {
         flip: false,
         build: Default::default(),
         spice: Default::default(),
+        swaps: Default::default(),
     }
 }
 

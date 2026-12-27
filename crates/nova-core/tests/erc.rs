@@ -66,6 +66,7 @@ fn place(project: &mut Project, number: u128, lib: &str, reference: &str, (x, y)
         flip: false,
         build: Default::default(),
         spice: Default::default(),
+        swaps: Default::default(),
     };
     project
         .schematic

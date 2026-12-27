@@ -453,6 +453,7 @@ pub(crate) fn placed_pins(schematic: &Schematic, libraries: &Libraries) -> Vec<P
         let here = symbol.unit.as_deref();
         let here = info.has_unit(here).then(|| info.unit_name(here));
         let further = units.get(id).map_or(&[][..], Vec::as_slice);
+        let info = info.swapped(&symbol.swaps);
         let mut own: Vec<_> = info.pins_by_unit().collect();
         own.sort_by(|(_, a), (_, b)| natural_cmp(&a.number, &b.number));
         for (unit, pin) in own {

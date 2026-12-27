@@ -24,6 +24,7 @@ fn symbol(reference: &str) -> PlacedSymbol {
         flip: false,
         build: Default::default(),
         spice: Default::default(),
+        swaps: Default::default(),
     }
 }
 

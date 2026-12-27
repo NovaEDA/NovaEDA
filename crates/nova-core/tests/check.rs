@@ -60,6 +60,7 @@ fn add_symbol(project: &mut Project, number: u128, reference: &str, lib: Option<
         footprint: None,
         build: Default::default(),
         spice: Default::default(),
+        swaps: Default::default(),
     };
     project.schematic.symbols.insert(id(number), symbol);
 }

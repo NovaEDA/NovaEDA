@@ -43,6 +43,11 @@
 //! What a symbol is in a simulation can be said in it, as in
 //! `(spice :model "1N4148" :pins "2" "1")` or `(spice :as none)`.
 //!
+//! Pins of a symbol that have changed places are in a `swap`: with
+//! `(swap "1" "2")` each is where the library has the other. In a longer one
+//! every pin is where the one before it is in the library, and the first where
+//! the last one is.
+//!
 //! A drawing is a text or a figure for the reader. It is written as on a board,
 //! but its `:width` can be left out, for a line like the others.
 //!
@@ -70,7 +75,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use nova_core::{Bundle, Exception, Point, is_field_name};
+use nova_core::{Bundle, Exception, Point, Swaps, is_field_name};
 use uuid::Uuid;
 
 use crate::parser::figures::{plain_ink, plain_ink_parts};
@@ -264,6 +269,7 @@ fn read_symbol(mut item: Form) -> Result<PlacedSymbol, ParseError> {
     let (turn, flip) = read_turn(&mut item)?;
     let is_left_out = left_out(&mut item)?;
     let mut spice = None;
+    let mut swaps = Swaps::default();
     let mut variants = Vec::new();
     let mut fields = Fields::new();
     for node in item.finish()? {
@@ -271,6 +277,7 @@ fn read_symbol(mut item: Form) -> Result<PlacedSymbol, ParseError> {
         match item.name() {
             "field" => read_field(&mut fields, item, node)?,
             "spice" => set_once(&mut spice, read_spice(node, item)?, node)?,
+            "swap" => read_swap(&mut swaps, item, node)?,
             _ => variants.push(node),
         }
     }
@@ -287,7 +294,19 @@ fn read_symbol(mut item: Form) -> Result<PlacedSymbol, ParseError> {
         flip,
         build: read_build(is_left_out, variants, true)?,
         spice: spice.unwrap_or_default(),
+        swaps,
     })
+}
+
+/// Reads pins that have changed places among each other.
+fn read_swap(swaps: &mut Swaps, mut item: Form, node: &Node) -> Result<(), ParseError> {
+    let row: Result<Vec<String>, _> = item.rest().iter().map(Node::as_string).collect();
+    let row = row?;
+    item.end()?;
+    match swaps.add_row(row) {
+        true => Ok(()),
+        false => Err(node.error("`swap` has two pins or more, each of them once in a symbol")),
+    }
 }
 
 /// Reads something that is known about a part.
@@ -581,6 +600,11 @@ fn symbol_node<'a>(id: &Uuid, symbol: &'a PlacedSymbol) -> Node<'a> {
     parts.extend(left_out_parts(&symbol.build));
     parts.extend(field_nodes(&symbol.fields));
     parts.extend(spice_node(&symbol.spice));
+    let swaps = symbol.swaps.rows().into_iter();
+    parts.extend(swaps.map(|row| {
+        let pins = row.into_iter().map(|pin| Node::string(pin.to_string()));
+        Node::list("swap", pins.collect::<Vec<_>>())
+    }));
     parts.extend(variant_nodes(&symbol.build));
     Node::list("symbol", parts)
 }

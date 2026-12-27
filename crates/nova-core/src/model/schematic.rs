@@ -9,6 +9,7 @@ use super::bom::BomLayout;
 use super::bundle::Bundles;
 use super::exception::{Exception, Levels};
 use super::simulation::{Simulation, Spice};
+use super::swaps::Swaps;
 use super::variant::{Build, Variant};
 use crate::units::Point;
 use crate::{Ink, Size, free_file_name};
@@ -327,6 +328,8 @@ pub struct PlacedSymbol {
     /// What it is in a simulation. What it does not say is as the library
     /// symbol says.
     pub spice: Spice,
+    /// The pins that are where the library symbol has others.
+    pub swaps: Swaps,
 }
 
 impl PlacedSymbol {
@@ -350,6 +353,7 @@ impl PlacedSymbol {
     ///     flip: false,
     ///     build: Default::default(),
     ///     spice: Default::default(),
+    ///     swaps: Default::default(),
     ///     fields: Default::default(),
     /// };
     /// // A point to the right of the origin turns to above it.

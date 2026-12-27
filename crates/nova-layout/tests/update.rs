@@ -50,6 +50,7 @@ fn symbol(reference: &str, x: i64) -> PlacedSymbol {
         flip: false,
         build: Default::default(),
         spice: Default::default(),
+        swaps: Default::default(),
     }
 }
 

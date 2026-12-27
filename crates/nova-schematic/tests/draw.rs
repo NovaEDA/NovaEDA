@@ -50,6 +50,7 @@ fn place(project: &mut Project, number: u128, lib: &str, turn: u32, flip: bool) 
         flip,
         build: Default::default(),
         spice: Default::default(),
+        swaps: Default::default(),
     };
     project
         .schematic

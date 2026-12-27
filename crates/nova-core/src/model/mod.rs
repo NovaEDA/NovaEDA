@@ -10,6 +10,7 @@ mod project;
 mod rules;
 mod schematic;
 mod simulation;
+mod swaps;
 mod variant;
 
 pub use board::{
@@ -32,4 +33,5 @@ pub use schematic::{
     Schematic, Sheet, Sketch, Wire,
 };
 pub use simulation::{Analysis, Plain, Role, Simulation, Source, Spice};
+pub use swaps::Swaps;
 pub use variant::{Build, Variant, Variation, variant_commands};

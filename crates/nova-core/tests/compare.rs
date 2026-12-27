@@ -31,6 +31,7 @@ fn symbol(reference: &str, value: &str, at: Point) -> PlacedSymbol {
         flip: false,
         build: Default::default(),
         spice: Default::default(),
+        swaps: Default::default(),
     }
 }
 
@@ -283,6 +284,30 @@ fn different_changes_of_one_property_are_a_conflict_that_keeps_ours() {
     );
     assert_eq!(merged.conflicts[0].id, Some(id(1)));
     assert_eq!(merged.design.symbols[&id(1)].value, "470");
+}
+
+#[test]
+fn swapped_pins_are_compared_and_merged() {
+    let base = schematic();
+    let with_swap = |one: &str, other: &str| {
+        let mut changed = base.clone();
+        let symbol = changed.symbols.get_mut(&id(1)).unwrap();
+        symbol.swaps.swap(one, other);
+        changed
+    };
+    let ours = with_swap("1", "2");
+    assert_eq!(
+        lines(&diff_schematics(&base, &ours)),
+        ["~ symbol R1: swapped pins none -> 1 2"]
+    );
+    let merged = merge_schematics(&base, &ours, &base);
+    assert_eq!(merged.design, ours);
+    let merged = merge_schematics(&base, &ours, &with_swap("1", "3"));
+    assert_eq!(
+        messages(&merged),
+        ["symbol R1: swapped pins is 1 2 in ours and 1 3 in theirs, was none"]
+    );
+    assert_eq!(merged.design, ours);
 }
 
 #[test]

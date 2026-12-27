@@ -401,16 +401,19 @@ fn bytes_of(page: &Schematic) -> usize {
             flip: _,
             build: built,
             spice,
+            swaps,
         } = symbol;
         let texts = [lib, unit, footprint].into_iter().flatten();
         let texts = texts.chain([reference, value]).chain(&spice.value);
         let pins = spice.pins.iter().map(|pin| OBJECT + pin.len());
+        let swapped = swaps.rows().concat().into_iter();
+        let swapped = swapped.map(|pin| 2 * (OBJECT + pin.len())).sum::<usize>();
         let model = match &spice.role {
             Role::Model(name) => name.len(),
             _ => 0,
         };
         let texts = texts.map(String::len).chain(pins).sum::<usize>();
-        build(built) + named(fields) + texts + model
+        build(built) + named(fields) + texts + model + swapped
     });
     let units = page.units.values().map(|unit| unit.unit.len());
     let labels = page.labels.values().map(|label| label.name.len());

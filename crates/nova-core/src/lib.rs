@@ -45,6 +45,7 @@ pub mod reference;
 mod renumber;
 mod review;
 mod slabs;
+mod swap;
 mod text;
 pub mod units;
 mod whole;
@@ -77,15 +78,16 @@ pub use model::{
     FOOTPRINT, Fields, Hatch, Joint, Keepout, Kind, Label, LabelKind, Layer, Level, Levels,
     Libraries, Limits, MAKER, Making, Measure, NetClass, NoConnect, PART_NUMBER, Part,
     PlacedSymbol, PlacedUnit, Plain, Plane, Project, QUANTITY, Quantity, REFERENCES, Role, Rules,
-    SYMBOL, Schematic, Sheet, Side, Simulation, Sizes, Sketch, Source, Span, Spice, Teardrops,
-    Thing, Track, VALUE, Variant, Variation, Via, Which, Wire, Zone, is_field_name, is_name_like,
-    variant_commands,
+    SYMBOL, Schematic, Sheet, Side, Simulation, Sizes, Sketch, Source, Span, Spice, Swaps,
+    Teardrops, Thing, Track, VALUE, Variant, Variation, Via, Which, Wire, Zone, is_field_name,
+    is_name_like, variant_commands,
 };
 pub use nets::{Net, NetPin, nets, nets_of};
 pub use pairs::{pair_of, pairs};
 pub use renumber::{Renumbering, Sweep, change_part, rename_parts, renumber};
 pub use review::{Found, Review, erc_exception, names_on, review_design, review_erc};
 pub use slabs::{slabs, slabs_while};
+pub use swap::{Swap, SwapError, swap_pins};
 pub use text::{free_file_name, text_width};
 pub use units::Point;
 pub use whole::{Place, Renaming, ShownUnit, Whole, id_in, number_copies, places, whole};
