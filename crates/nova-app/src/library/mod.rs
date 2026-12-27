@@ -30,8 +30,7 @@ const PREFIX: &str = "parts-";
 /// Where the standard library is loaded from, and into which folder.
 #[derive(Debug, Clone)]
 pub struct Depot {
-    /// The one of
-    /// [`data_folder`](nova_parser::parser::shelf::data_folder).
+    /// The one of [`data_folder`].
     pub data: PathBuf,
     pub source: String,
 }
