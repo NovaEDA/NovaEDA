@@ -113,6 +113,9 @@ impl Details {
         let unit = info.as_ref();
         let unit = unit.and_then(|info| info.unit_name(symbol.unit.as_deref()));
         placement.extend(unit.map(|unit| row(&all.units.unit, unit.to_string())));
+        if !symbol.swaps.is_empty() {
+            placement.push(row(&texts.swapped, symbol.swaps.to_string()));
+        }
 
         let mut library = Vec::new();
         let mut links = Vec::new();
@@ -138,7 +141,7 @@ impl Details {
 
             let whole_id = editor.whole_symbol(id);
             let nets = nets_of(project, whole_id);
-            let marked = marked_pins(editor, whole_id, &info);
+            let marked = marked_pins(editor, whole_id, &info.swapped(&symbol.swaps));
             for pin in info.pins() {
                 let net = match nets.get(&pin.number) {
                     Some(net) => net.clone(),
@@ -356,7 +359,7 @@ fn fields_of(editor: &Editor, id: Id) -> Vec<(String, String)> {
 
 /// The numbers of the pins of a part that have a no-connect mark on the shown
 /// sheet.
-fn marked_pins<'i>(editor: &Editor, symbol: Id, info: &'i SymbolInfo) -> HashSet<&'i str> {
+fn marked_pins(editor: &Editor, symbol: Id, info: &SymbolInfo) -> HashSet<String> {
     let marks: HashSet<(i64, i64)> = (editor.page().no_connects.values())
         .map(|mark| (mark.at.x, mark.at.y))
         .collect();
@@ -367,7 +370,7 @@ fn marked_pins<'i>(editor: &Editor, symbol: Id, info: &'i SymbolInfo) -> HashSet
         pins.map(move |pin| (part.place(pin.at), pin))
     });
     let marked = pins.filter(|(end, _)| end.is_some_and(|end| marks.contains(&(end.x, end.y))));
-    marked.map(|(_, pin)| pin.number.as_str()).collect()
+    marked.map(|(_, pin)| pin.number.clone()).collect()
 }
 
 /// The net of each pin of a symbol that is connected to something.

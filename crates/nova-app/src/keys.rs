@@ -189,6 +189,7 @@ deeds! {
     Complete: Board, &[Place::Board], ["E"];
     Finish: Board, &[Place::Board], ["Enter"];
     FanOut: Board, &[Place::Board], ["O"];
+    Swap: Board, &[Place::Board], ["S"];
     FrontLayer: Board, &[Place::Board], ["PageUp"];
     BackLayer: Board, &[Place::Board], ["PageDown"];
     NextLayer: Board, &[Place::Board], ["Plus"];
@@ -345,6 +346,7 @@ impl Deed {
             Deed::Finish => &board.finish,
             Deed::Complete => &board.complete,
             Deed::FanOut => &board.fan_out,
+            Deed::Swap => &board.swap_pins,
             Deed::FrontLayer => &board.front_layer,
             Deed::BackLayer => &board.back_layer,
             Deed::NextLayer => &board.next_layer,

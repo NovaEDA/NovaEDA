@@ -1845,6 +1845,45 @@ fn reference_and_value_of_a_part_go_back_to_the_sheet() {
 }
 
 #[test]
+fn pins_change_places_on_the_board_and_on_the_sheet() {
+    let dir = TempDir::new();
+    let (mut window, [first, _]) = linked(&dir);
+    command(&mut window, Key::B);
+    let before = project(&window).clone();
+    press(&mut window, Key::S);
+    assert_eq!(*editor(&window).tool(), BoardTool::Swap(None));
+    click(&mut window, mm(8, 10));
+    point_at(&mut window, mm(12, 10));
+    if let Ok(folder) = std::env::var("NOVA_PICTURES") {
+        let picture = window.render().unwrap();
+        picture.save(format!("{folder}/swap.png")).unwrap();
+    }
+    click(&mut window, mm(12, 10));
+    assert_eq!(last_step(&window), Some("Swap pins 1 and 2 of R1"));
+    let nets = |window: &Window| part(window, ONE).nets.values().cloned().collect::<Vec<_>>();
+    assert_eq!(nets(&window), ["OUT", "IN"]);
+    let swaps = &project(&window).schematic.symbols[&first].swaps;
+    assert_eq!(swaps.to_string(), "1 2");
+
+    // Of a part that no symbol stands for, nothing can.
+    let alone = Part {
+        symbol: None,
+        ..part(&window, TWO).clone()
+    };
+    let link = Command::Replace(id(TWO), Object::Part(alone));
+    execute(&mut window, link);
+    click(&mut window, mm(8, 10));
+    click(&mut window, mm(28, 10));
+    assert!(shows(&window, "R2 stands for no symbol on a sheet"));
+    assert_eq!(nets(&window), ["OUT", "IN"]);
+
+    command(&mut window, Key::Z);
+    command(&mut window, Key::Z);
+    assert_eq!(project(&window).schematic, before.schematic);
+    assert_eq!(project(&window).board, before.board);
+}
+
+#[test]
 fn parts_are_numbered_by_their_place_and_symbols_with_them() {
     let dir = TempDir::new();
     let (mut window, symbols) = linked(&dir);

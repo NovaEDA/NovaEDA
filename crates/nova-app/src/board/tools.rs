@@ -11,13 +11,14 @@ use crate::language::{BoardTexts, Texts};
 use crate::panels::on_hover;
 
 /// The tools with their keys, in the order they are listed.
-const TOOLS: [(Deed, ToolKind); 14] = [
+const TOOLS: [(Deed, ToolKind); 15] = [
     (Deed::Cancel, ToolKind::Select),
     (Deed::Route, ToolKind::Route),
     (Deed::Pair, ToolKind::Pair),
     (Deed::Tune, ToolKind::Tune),
     (Deed::Via, ToolKind::Via),
     (Deed::Hole, ToolKind::Hole),
+    (Deed::Swap, ToolKind::Swap),
     (Deed::Highlight, ToolKind::Highlight),
     (Deed::Dimension, ToolKind::Dimension),
     (Deed::Line, ToolKind::Pen(PenKind::Line)),
@@ -76,6 +77,7 @@ pub(crate) enum ToolKind {
     Tune,
     Via,
     Hole,
+    Swap,
     Highlight,
     Dimension,
     Pen(PenKind),
@@ -90,6 +92,7 @@ impl ToolKind {
             BoardTool::Tune { .. } => ToolKind::Tune,
             BoardTool::Via => ToolKind::Via,
             BoardTool::Hole => ToolKind::Hole,
+            BoardTool::Swap(_) => ToolKind::Swap,
             BoardTool::Highlight => ToolKind::Highlight,
             BoardTool::Measure { .. } => ToolKind::Dimension,
             BoardTool::Draw { pen, .. } => ToolKind::Pen(pen.kind()),
@@ -108,6 +111,7 @@ impl ToolKind {
             },
             ToolKind::Via => BoardTool::Via,
             ToolKind::Hole => BoardTool::Hole,
+            ToolKind::Swap => BoardTool::Swap(None),
             ToolKind::Highlight => BoardTool::Highlight,
             ToolKind::Dimension => editor.measure_tool(last.measure, last.is_ink),
             ToolKind::Pen(kind) => editor.pen_tool(project, kind, last.drawn_as),
@@ -147,6 +151,7 @@ impl ToolKind {
             ToolKind::Tune => &words.match_length,
             ToolKind::Via => &words.add_via,
             ToolKind::Hole => &words.add_hole,
+            ToolKind::Swap => &words.swap_pins,
             ToolKind::Highlight => &texts.tools.highlight,
             ToolKind::Dimension => &words.dimension,
             ToolKind::Pen(kind) => texts.shapes.of(kind),

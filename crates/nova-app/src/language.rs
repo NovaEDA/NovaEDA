@@ -145,7 +145,7 @@ texts! {
         no_tracks, no_vias, no_pads, no_fill, no_parts, no_layer, same_layer, wide_hole, no_rank,
         lock, copy_layout, copy_layout_to, all_others, locked, held, all_held, route, route_pair, match_length, add_via, add_hole, dimension, measure_as, measures, level, upright,
         direct, radius, diameter, printed, away, letters, draw_as, print, a_note, track_width, by_rules, in_its_way, stop, go_around, push_aside, route_keys,
-        bend, finish, complete, fan_out, fan_to_zones, none_to_fan, no_room_to_fan, front_layer, back_layer, next_layer, layer_before,
+        bend, finish, complete, swap_pins, fan_out, fan_to_zones, none_to_fan, no_room_to_fan, front_layer, back_layer, next_layer, layer_before,
     }
     lengths: LengthTexts {
         title, all, none, row, free, open, parts, at_least, at_most, short, long, target, height,
@@ -202,7 +202,7 @@ texts! {
     }
     symbols: Symbols { title, search, nothing, footprint, standard, left_out }
     details: DetailTexts {
-        ask, position, rotation, mirrored, yes, no, library_symbol, no_library_symbol,
+        ask, position, rotation, mirrored, swapped, yes, no, library_symbol, no_library_symbol,
         library_footprint, description, keywords, data_sheet, note, pins, no_pins, number,
         name, kind = "type", net, not_connected, marked,
     }

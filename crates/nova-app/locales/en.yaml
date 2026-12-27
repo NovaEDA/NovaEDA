@@ -744,6 +744,7 @@ details:
   position: Position
   rotation: Rotation
   mirrored: Mirrored
+  swapped: Swapped pins
   "yes": "Yes"
   "no": "No"
   library_symbol: Library symbol
@@ -887,6 +888,7 @@ board:
   # It is led on to the next copper of its net by itself.
   complete: Complete the track
   # A short track and a via for each pad of the selected parts.
+  swap_pins: Swap pins
   fan_out: Lead pads out to vias
   fan_to_zones: Connect pads to zones with vias
   none_to_fan: No pad of what is selected needs a via
