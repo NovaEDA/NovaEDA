@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use nova_core::{Build, Command, Id, Object, PlacedSymbol, Variant, variant_commands};
+use nova_core::{Build, Command, Id, Object, Variant, variant_commands};
 
 use super::{EditError, Editor};
 
@@ -151,18 +151,6 @@ pub(super) fn change(
     let mut variation = build.variants.remove(variant).unwrap_or_default();
     change(&mut variation);
     build.set(variant, variation);
-}
-
-/// Gives a symbol a value in a variant, or with `None` in the design itself.
-pub(super) fn put_value(symbol: &mut PlacedSymbol, variant: Option<&str>, value: &str) {
-    let Some(variant) = variant else {
-        symbol.value = value.to_string();
-        return;
-    };
-    let is_other = symbol.value != value;
-    change(&mut symbol.build, variant, |variation| {
-        variation.value = is_other.then(|| value.to_string());
-    });
 }
 
 /// Says whether something is fitted in a variant, or with `None` in the design

@@ -4,7 +4,6 @@ use nova_core::{
     Command, Id, Ink, LabelKind, Object, PlacedSymbol, Renaming, Sketch, annotation_commands,
 };
 
-use super::variants::put_value;
 use super::{EditError, Editor};
 
 impl Editor {
@@ -62,24 +61,17 @@ impl Editor {
             (false, false, true) => format!("Change footprint of {}", old.reference),
             _ => format!("Change properties of {}", old.reference),
         };
+        let symbol_id = self.symbol_of(id).ok_or(EditError::Missing)?;
         let whole_id = self.whole_symbol(id);
-        let id = self.symbol_of(id).ok_or(EditError::Missing)?;
-        let schematic = &self.project.schematic;
-        let mut commands = Vec::new();
-        let mut new = schematic.symbols[&id].clone();
-        new.footprint = footprint;
-        put_value(&mut new, self.variant(), value);
+        let mut renaming = Renaming::new(&self.project.schematic);
         if reference != old.reference {
-            let mut renaming = Renaming::new(schematic);
             renaming.set(whole_id, reference);
-            for command in renaming.commands() {
-                match command {
-                    Command::Replace(_, Object::Symbol(symbol)) => new.reference = symbol.reference,
-                    command => commands.push(command),
-                }
-            }
         }
-        commands.push(Command::Replace(id, Object::Symbol(new)));
+        renaming.change(symbol_id, |symbol| {
+            symbol.footprint = footprint;
+            symbol.set_value_in(self.variant(), value);
+        });
+        let mut commands = renaming.commands();
         for (part_id, part) in &self.project.board.parts {
             if part.symbol == Some(whole_id) {
                 let mut part = part.clone();
@@ -147,7 +139,7 @@ impl Editor {
         let ids: Vec<Id> = ids.into_iter().collect();
         let variant = self.variant.clone();
         self.change_each(&ids, "value", |symbol| {
-            put_value(symbol, variant.as_deref(), value);
+            symbol.set_value_in(variant.as_deref(), value);
         })
     }
 

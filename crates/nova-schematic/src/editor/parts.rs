@@ -6,7 +6,7 @@ use nova_core::{
     BomLayout, Command, Fields, Id, Object, PartBook, PlacedSymbol, is_field_name, whole,
 };
 
-use super::variants::{change, put_value};
+use super::variants::change;
 use super::{EditError, Editor};
 
 /// What is written about a part, whether the design says it or a library.
@@ -87,7 +87,7 @@ impl Editor {
             let known = PartTexts::of(&shown, &mut book);
             let mut new = symbol.clone();
             if wanted.value != known.value {
-                put_value(&mut new, self.variant(), &wanted.value);
+                new.set_value_in(self.variant(), &wanted.value);
             }
             if wanted.footprint.trim() != known.footprint {
                 let own = PlacedSymbol {
