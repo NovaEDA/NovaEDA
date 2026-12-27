@@ -14,7 +14,8 @@
 //!
 //! [`whole()`] uses each sheet as often as blocks show it, and [`nets()`] says
 //! what the schematic connects. [`check_design`] finds mistakes in a design,
-//! [`erc()`] checks its electrical rules and [`annotate()`] numbers its parts.
+//! [`erc()`] checks its electrical rules and [`annotate()`] numbers its parts, which
+//! [`renumber()`] does by where they are on the board.
 //! A [`Review`] leaves out what the design says is fine as it is.
 //! [`bom()`] and [`positions()`] list them for those who buy and place them, and
 //! [`PartBook`] says all that is known about each.
@@ -41,6 +42,7 @@ mod pairs;
 pub mod paper;
 pub mod parallel;
 pub mod reference;
+mod renumber;
 mod review;
 mod slabs;
 mod text;
@@ -81,6 +83,7 @@ pub use model::{
 };
 pub use nets::{Net, NetPin, nets, nets_of};
 pub use pairs::{pair_of, pairs};
+pub use renumber::{Renumbering, Sweep, change_part, rename_parts, renumber};
 pub use review::{Found, Review, erc_exception, names_on, review_design, review_erc};
 pub use slabs::{slabs, slabs_while};
 pub use text::{free_file_name, text_width};

@@ -572,11 +572,7 @@ impl<'a> Renaming<'a> {
         let kept = own_reference(self.schematic, path, *origin).map(|(at, _)| at);
         let at = match kept {
             None if self.owners.contains(&id) => {
-                if let Some(symbol) = self.schematic.symbols.get(origin) {
-                    let mut symbol = symbol.clone();
-                    symbol.reference = reference.to_string();
-                    self.changed.insert(*origin, Object::Symbol(symbol));
-                }
+                self.change(id, |symbol| symbol.reference = reference.to_string());
                 return;
             }
             at => at.unwrap_or_default(),
@@ -591,6 +587,19 @@ impl<'a> Renaming<'a> {
         };
         if let Object::Block(block) = changed.or_insert_with(|| Object::Block(old.clone())) {
             (block.references).insert(key.collect(), reference.to_string());
+        }
+    }
+
+    /// Changes something else of a symbol, by its ID in the whole design or on
+    /// the schematic itself. That is the same wherever its sheet is used.
+    pub fn change(&mut self, id: Id, change: impl FnOnce(&mut PlacedSymbol)) {
+        let origin = self.places.get(&id).map_or(id, |(_, origin)| *origin);
+        let Some(old) = self.schematic.symbols.get(&origin) else {
+            return;
+        };
+        let symbol = self.changed.entry(origin);
+        if let Object::Symbol(symbol) = symbol.or_insert_with(|| Object::Symbol(old.clone())) {
+            change(symbol);
         }
     }
 
