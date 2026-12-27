@@ -2,6 +2,7 @@
 
 use eframe::egui;
 use nova_core::Arrangement;
+use nova_layout::FanOut;
 
 use crate::app::{Action, Export, NovaApp, Page, Window};
 
@@ -88,7 +89,18 @@ impl NovaApp {
             self.entry(ui, actions, save_as, Action::SaveAs);
             self.entry(ui, actions, close, Action::ClosePage);
         }
+        if seen.can_edit() && (seen.on_sheet || seen.on_board) {
+            self.entry(ui, actions, &self.texts.artwork.ask, Action::BringIn);
+        }
         if seen.can_edit() && seen.on_sheet {
+            let pieces = &self.texts.pieces;
+            self.entry(ui, actions, &pieces.ask, Action::AddProject);
+            if self
+                .editor()
+                .is_some_and(|editor| !editor.selection().is_empty())
+            {
+                self.entry(ui, actions, &pieces.save, Action::SaveSelected);
+            }
             let export = Action::Export;
             self.entry(ui, actions, &texts.export_svg, export(Export::Svg));
             self.entry(ui, actions, &texts.export_pdf, export(Export::Pdf));
@@ -96,6 +108,7 @@ impl NovaApp {
         }
         if seen.can_edit() && seen.on_board {
             self.entry(ui, actions, &self.texts.paper.ask, Action::Print);
+            self.entry(ui, actions, &self.texts.body.ask, Action::Shape);
         }
         if seen.can_edit() && self.here.page.is_none() {
             self.entry(ui, actions, &self.texts.bom.ask, Action::ListBom);
@@ -160,8 +173,18 @@ impl NovaApp {
         self.entry(ui, actions, &texts.rotate, Action::Rotate);
         self.entry(ui, actions, &texts.flip, Action::Flip);
         self.arrange_menu(ui, actions);
+        if seen.on_sheet || seen.on_board {
+            self.group_entries(ui, actions);
+        }
+        match seen.on_sheet {
+            true => self.entry(ui, actions, &self.texts.leads.title, Action::LeadOut),
+            false => self.repeat_entry(ui, actions),
+        }
         if seen.on_board {
             self.entry(ui, actions, &self.texts.board.lock, Action::Lock);
+            self.fan_entries(ui, actions);
+            let complete = &self.texts.board.complete;
+            self.entry(ui, actions, complete, Action::Complete);
         }
         ui.separator();
         self.entry(ui, actions, &self.texts.ruler.measure, Action::Measure);
@@ -192,6 +215,7 @@ impl NovaApp {
     fn board_design_menu(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         self.entry(ui, actions, &self.texts.menu.check, Action::Check);
         self.entry(ui, actions, &self.texts.lengths.title, Action::ListLengths);
+        self.entry(ui, actions, &self.texts.numbering.ask, Action::Annotate);
         self.entry(ui, actions, &self.texts.setup.ask, Action::SetUpBoard);
         self.entry(ui, actions, &self.texts.parts.ask, Action::ListParts);
         self.entry(ui, actions, &self.texts.variants.ask, Action::ListVariants);
@@ -213,6 +237,8 @@ impl NovaApp {
         self.entry(ui, actions, &sheet.new, Action::NewSheet);
         self.entry(ui, actions, &sheet.next, Action::SheetBeside(false));
         self.entry(ui, actions, &sheet.before, Action::SheetBeside(true));
+        let paper = &self.texts.heading.ask;
+        self.entry(ui, actions, paper, Action::ChoosePaper);
         ui.separator();
         let block = &self.texts.block;
         self.entry(ui, actions, &block.new, Action::NewBlock);
@@ -230,6 +256,23 @@ impl NovaApp {
         let generate = &texts.generate_footprint;
         self.entry(ui, actions, generate, Action::GenerateFootprint);
         self.entry(ui, actions, &texts.edit_footprint, Action::ChooseFootprint);
+    }
+
+    pub(crate) fn repeat_entry(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let repeat = format!("{}…", self.texts.repeat.title);
+        self.entry(ui, actions, &repeat, Action::Repeat);
+    }
+
+    /// The ways to lead the pads of the selected parts out.
+    pub(crate) fn fan_entries(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let words = &self.texts.board;
+        let ways = [
+            (&words.fan_out, FanOut::Open),
+            (&words.fan_to_zones, FanOut::ToZones),
+        ];
+        for (name, which) in ways {
+            self.entry(ui, actions, name, Action::FanOut(which));
+        }
     }
 
     /// The ways to line up what is selected.

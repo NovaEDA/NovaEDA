@@ -6,8 +6,8 @@
 use std::collections::{HashMap, HashSet};
 
 use nova_core::{
-    Build, FIRST_SHEET, Groups, Id, Ink, InkShape, LabelKind, Point, Project, Shape, Variant,
-    Variation, Wire, nets,
+    Build, FIRST_SHEET, Groups, Id, Ink, InkShape, LabelKind, Point, Project, Shape, SymbolUnit,
+    Variant, Variation, Wire, nets,
 };
 
 use super::library::{Device, Gate, Libraries, Role, about};
@@ -190,6 +190,7 @@ impl<'a> Reader<'a, '_> {
             self.order.push(name);
         }
         let used = self.used.get_mut(name).expect("it was just added");
+        let is_first = used.placed.is_empty();
         let gate = (used.device.gates.iter()).find(|gate| gate.name == gate_name);
         let gate =
             gate.ok_or_else(|| Wrong::new(node, format!("{name:?} has no gate {gate_name:?}")))?;
@@ -201,13 +202,13 @@ impl<'a> Reader<'a, '_> {
             self.pins.insert(key, (page, place.point(pin.pin.at)));
         }
         if let Some(part) = used.index {
-            let shapes = shapes(gate, &mut self.room);
-            let shapes = shapes.map_err(|why| Wrong::new(node, why))?;
-            self.pages[page].units.push(Unit {
-                part,
-                shapes,
-                place,
-            });
+            let id = match is_first {
+                true => self.parts[part].id,
+                false => self.ids.take(None),
+            };
+            let unit = unit(&used.device, gate, (part, id), place, &mut self.room);
+            let unit = unit.map_err(|why| Wrong::new(node, why))?;
+            self.pages[page].units.push(unit);
         }
         Ok(())
     }
@@ -242,10 +243,20 @@ impl<'a> Reader<'a, '_> {
                 (!name.is_empty() && !variation.is_empty()).then_some((name, variation))
             });
             let variants = variants.collect();
+            let mut info = std::mem::take(&mut device.info);
+            if device.gates.len() > 1 {
+                let units = device.gates.iter().map(|gate| {
+                    let shapes = shapes(gate, &mut self.room)?;
+                    let name = gate.unit.clone();
+                    Ok(SymbolUnit { name, shapes })
+                });
+                let units = units.collect::<Result<_, &str>>();
+                info.units = units.map_err(|why| Wrong::new(node, why))?;
+            }
             self.parts.push(Part {
                 id: self.ids.take(None),
                 group: clean(text(node, "library")?),
-                info: Some(std::mem::take(&mut device.info)),
+                info: Some(info),
                 reference: clean(name),
                 value: std::mem::take(&mut device.value),
                 footprint,
@@ -389,28 +400,19 @@ impl<'a> Reader<'a, '_> {
                     self.pages[*page].labels.extend(labels);
                     continue;
                 }
-                let Some(part) = used.index else {
+                let Some(part) = used.index.filter(|_| !labels.is_empty()) else {
                     continue;
                 };
-                if labels.is_empty() {
-                    if !gate.pins.is_empty() {
-                        self.notes.left_out(("gate", "it is on no sheet"));
-                    }
-                    continue;
-                }
                 let place = Place {
                     at: Point::default(),
                     turn: 0,
                     flip: false,
                 };
-                let shapes =
-                    shapes(gate, &mut self.room).map_err(|why| Wrong::new(used.node, why))?;
+                let id = self.ids.take(None);
+                let unit = unit(&used.device, gate, (part, id), place, &mut self.room);
+                let unit = unit.map_err(|why| Wrong::new(used.node, why))?;
                 let page = Page {
-                    units: vec![Unit {
-                        part,
-                        shapes,
-                        place,
-                    }],
+                    units: vec![unit],
                     labels,
                     ..Page::default()
                 };
@@ -457,7 +459,6 @@ impl<'a> Reader<'a, '_> {
             },
             &mut self.ids,
             &mut self.room,
-            self.notes,
         )?;
         let joined = (nets(project).iter())
             .filter(|net| {
@@ -508,7 +509,27 @@ fn label(name: &str, kind: LabelKind, at: Point, reach: Reach) -> NewLabel {
         kind,
         at,
         reach,
+        id: None,
     }
+}
+
+/// A gate where it is placed, if there is room for it, with the number of its
+/// part and the ID that it gets.
+fn unit(
+    device: &Device,
+    gate: &Gate,
+    (part, id): (usize, Id),
+    place: Place,
+    room: &mut Room,
+) -> Result<Unit, &'static str> {
+    Ok(Unit {
+        part,
+        id,
+        name: (device.gates.len() > 1).then(|| gate.unit.clone()),
+        shapes: shapes(gate, room)?,
+        place,
+        supplies: Vec::new(),
+    })
 }
 
 /// The drawing of a gate with its pins, if there is room for it.

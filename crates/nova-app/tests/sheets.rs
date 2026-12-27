@@ -285,3 +285,77 @@ fn pictures_of_several_sheets() {
     let picture = window.render().unwrap();
     picture.save(folder.join("sheets.png")).unwrap();
 }
+
+#[test]
+fn a_sheet_is_put_on_paper_with_a_title_block() {
+    let dir = TempDir::new();
+    let (mut window, _) = two_sheets(&dir);
+    let choose = |window: &mut Window, paper: &str| {
+        window
+            .get_by_role_and_label(Role::ComboBox, "Paper")
+            .click();
+        window.run();
+        button(window, paper);
+    };
+    let sizes = |window: &Window| -> Vec<Option<String>> {
+        let editor = window.state().editor().unwrap();
+        let sheets = editor.project().schematic.sheets.iter();
+        let names = sheets.map(|sheet| sheet.frame.map(|frame| frame.paper_name()));
+        names.collect()
+    };
+    button(&mut window, "Design");
+    button(&mut window, "Paper and title block…");
+    choose(&mut window, "A4");
+    retype(&mut window, "Title", "Motor driver");
+    retype(&mut window, "Revision", "B");
+    window.get_by_label("Notes").click();
+    window.run();
+    window.get_by_label("Notes").type_text("first");
+    window.run();
+    press(&mut window, Key::Enter);
+    window.get_by_label("Notes").type_text("second");
+    window.run();
+    // Only the shown sheet, as the box for all is not set.
+    window.get_by_label("For all sheets").click();
+    window.run();
+    window.get_by_label("Upright").click();
+    window.run();
+    button(&mut window, "OK");
+    assert_eq!(sizes(&window), [None, Some("A4".into())]);
+    let schematic = &window.state().editor().unwrap().project().schematic;
+    let size = schematic.sheets[1].frame.unwrap().size;
+    assert!(size.height > size.width);
+    assert_eq!(schematic.heading.title, "Motor driver");
+    assert_eq!(schematic.heading.revision, "B");
+    assert_eq!(schematic.heading.notes, ["first", "second"]);
+    if let Some(folder) = std::env::var_os("NOVA_PICTURES") {
+        press(&mut window, Key::Home);
+        let picture = window.render().unwrap();
+        picture
+            .save(std::path::Path::new(&folder).join("paper.png"))
+            .unwrap();
+    }
+
+    // What was chosen is there again, and both sheets can get another size.
+    button(&mut window, "Design");
+    button(&mut window, "Paper and title block…");
+    choose(&mut window, "Own size");
+    retype(&mut window, "Width", "30");
+    retype(&mut window, "Height", "250");
+    window.get_by_label("For all sheets").click();
+    window.run();
+    button(&mut window, "OK");
+    assert!(shows(
+        &window,
+        "the sides of the paper must be between 50 mm and 5 m"
+    ));
+    retype(&mut window, "Width", "300");
+    button(&mut window, "OK");
+    assert_eq!(
+        sizes(&window),
+        [Some("300mm x 250mm".into()), Some("300mm x 250mm".into())]
+    );
+    let undone = window.state_mut().editor_mut().unwrap().undo();
+    assert!(undone);
+    assert_eq!(sizes(&window), [None, Some("A4".into())]);
+}

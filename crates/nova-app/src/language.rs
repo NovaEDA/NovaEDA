@@ -58,6 +58,19 @@ texts! {
     sheet: Sheet {
         name, new, rename, delete, move_left, move_right, next, before, move_to, deleted,
     }
+    heading: HeadingTexts {
+        ask, paper, no_paper, own_size, width, height, upright, for_all, title, company, revision, date, notes,
+        each_line,
+    }
+    artwork: ArtworkTexts {
+        ask, files, placing, becomes, front_print, back_print, front_copper, back_copper, note,
+        outline, takes_place, width, size, pen, spot, in_sight, as_in_file, top_left_at, fill,
+        layers, no_size, place,
+    }
+    pieces: PieceTexts {
+        ask, adding, amount, name, sheets, as_block, on_sheet, block_hint, sheet_hint, with_board,
+        others, add, added, added_with_board, save, part,
+    }
     block: BlockTexts {
         new, rename, sheet, new_sheet, draw, go_in, go_out, update, pins, up, down, across, no_sheet,
     }
@@ -78,11 +91,15 @@ texts! {
         ask, about, variant, none, shown, add, copy, copied, remove, up, down, fitted, leave_out,
         fit, change_symbol,
     }
+    units: UnitTexts { title, unit, place, change, all, add, copy, delete, move_to }
     parts: PartTexts {
         ask, about, references, filter, together, alike, new_column, add, bad_name, none,
     }
     bom: BomTexts { ask, column, title, common, quantity, usual, count, save }
-    net: NetTexts { title, no_pins, highlight }
+    net: NetTexts {
+        title, no_pins, highlight, class, ask_class, class_of, no_class, new_class, no_net,
+        still_in,
+    }
     history: History { title, opened }
     files: Files {
         new_project, untitled, open_project, project, import, importable, export, opened, saved,
@@ -91,7 +108,12 @@ texts! {
     ruler: RulerTexts { measure, result }
     arrange: ArrangeTexts { title, left, center, right, top, middle, bottom, across, down }
     alike: AlikeTexts { title, value, footprint, net }
-    find: FindTexts { ask, title, what, hint, found, select_all, net }
+    group: GroupTexts { title, name, make, undo, too_few, none }
+    pick: PickTexts {
+        title, title_off, about, all, parts, locked_parts, references, tracks, vias, zones, keepouts,
+        holes, drawings, dimensions, edges, symbols, wires, labels, blocks,
+    }
+    find: FindTexts { ask, title, what, hint, found, select_all, net, group }
     lost: LostTexts {
         title, closed, one_change, changes, kept, moment, minutes, hours, days, recover,
     }
@@ -100,7 +122,17 @@ texts! {
         text, size, align, left, middle, right, turn, radius, filled, no_length, no_size, no_gap,
         no_angle, no_text, new_line,
     }
-    repeat: RepeatTexts { title, columns, rows, column_pitch, row_pitch, no_count }
+    repeat: RepeatTexts {
+        title, arrange, put, copy, grid, circle, count, center_x, center_y, angle, all_around, turns,
+        columns, rows, column_pitch, row_pitch, no_count,
+    }
+    numbering: NumberingTexts {
+        ask, title, symbols_too, rows, columns, only, front, back, goes_on, together, number, nothing,
+        one, many, becomes,
+    }
+    leads: LeadTexts {
+        title, pins, end, open, with_part, length, as_needed, none, left,
+    }
     symbol: SymbolTexts {
         canvas, pin, properties, many, shared, no_pins, prefix, maker, order_code, direction,
         right, left, up, down, length, edit_pins, all_pins, paste, side, top, bottom, new_pin,
@@ -121,11 +153,12 @@ texts! {
         canvas, show_board, show_schematic, show_both, layers, shown, top, inner, bottom, thru, drill,
         ink_top, ink_bottom, courtyard_top, courtyard_bottom, note, edge, air, outline, reference,
         part, track, via, zone, keepout, area, bars_nothing, cut, many, side, layer, on_layer, from_layer, to_layer,
-        print_reference, clearance, least_width, pads, solid, thermal, apart, gap, spoke, rank,
+        print_reference, no_reference, clearance, least_width, pads, solid, thermal, apart, gap, spoke, rank,
+        hatched, line_width, line_gap, line_turn,
         no_tracks, no_vias, no_pads, no_fill, no_parts, no_layer, same_layer, wide_hole, no_rank,
         lock, copy_layout, copy_layout_to, all_others, locked, held, all_held, route, route_pair, match_length, add_via, add_hole, dimension, measure_as, measures, level, upright,
         direct, radius, diameter, printed, away, letters, draw_as, print, a_note, track_width, by_rules, in_its_way, stop, go_around, push_aside, route_keys,
-        bend, finish, front_layer, back_layer, next_layer, layer_before,
+        bend, finish, complete, swap_pins, fan_out, fan_to_zones, none_to_fan, no_room_to_fan, front_layer, back_layer, next_layer, layer_before,
     }
     lengths: LengthTexts {
         title, all, none, row, free, open, parts, at_least, at_most, short, long, target, height,
@@ -161,6 +194,7 @@ texts! {
         ask, title, pdf, svg, apart, together, scale, true_size, fit, seen, from_front,
         back_from_back, from_back, black,
     }
+    body: BodyTexts { ask, title, about, centered, boxes, left_out }
     plots: PlotTexts {
         open, open_folder, close, title, all, none, only, plated, unplated, holes, other, nothing,
         too_much,
@@ -181,7 +215,7 @@ texts! {
     }
     symbols: Symbols { title, search, nothing, footprint, standard, left_out }
     details: DetailTexts {
-        ask, position, rotation, mirrored, yes, no, library_symbol, no_library_symbol,
+        ask, position, rotation, mirrored, swapped, yes, no, library_symbol, no_library_symbol,
         library_footprint, description, keywords, data_sheet, note, pins, no_pins, number,
         name, kind = "type", net, not_connected, marked,
     }

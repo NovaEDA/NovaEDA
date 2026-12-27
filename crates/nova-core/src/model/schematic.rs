@@ -6,8 +6,11 @@ use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
 use super::bom::BomLayout;
+use super::bundle::Bundles;
 use super::exception::{Exception, Levels};
+use super::heading::{Frame, Heading};
 use super::simulation::{Simulation, Spice};
+use super::swaps::Swaps;
 use super::variant::{Build, Variant};
 use crate::units::Point;
 use crate::{Ink, Size, free_file_name};
@@ -31,6 +34,8 @@ pub struct Schematic {
     pub simulations: Vec<Simulation>,
     /// The parts on the sheet.
     pub symbols: BTreeMap<Uuid, PlacedSymbol>,
+    /// The further units of parts that are drawn in pieces.
+    pub units: BTreeMap<Uuid, PlacedUnit>,
     /// The connections between them.
     pub wires: BTreeMap<Uuid, Wire>,
     /// Lines that stand for several nets at once. Wires end on them, and a
@@ -44,6 +49,8 @@ pub struct Schematic {
     pub blocks: BTreeMap<Uuid, Block>,
     /// Texts and figures for the reader.
     pub sketches: BTreeMap<Uuid, Sketch>,
+    /// Which of these go together.
+    pub groups: Bundles,
     /// What is against the electrical rules and fine as it is. It is about the
     /// whole design and kept in the file of the first sheet.
     pub exceptions: BTreeMap<Uuid, Exception>,
@@ -51,6 +58,8 @@ pub struct Schematic {
     pub levels: Levels,
     /// How the bill of materials is laid out.
     pub bom: BomLayout,
+    /// What is written in the title block of its sheets.
+    pub heading: Heading,
 }
 
 impl Default for Schematic {
@@ -60,19 +69,23 @@ impl Default for Schematic {
                 id: FIRST_SHEET,
                 name: String::new(),
                 file: String::new(),
+                frame: None,
             }],
             variants: Vec::new(),
             simulations: Vec::new(),
             symbols: BTreeMap::new(),
+            units: BTreeMap::new(),
             wires: BTreeMap::new(),
             buses: BTreeMap::new(),
             labels: BTreeMap::new(),
             no_connects: BTreeMap::new(),
             blocks: BTreeMap::new(),
             sketches: BTreeMap::new(),
+            groups: Bundles::new(),
             exceptions: BTreeMap::new(),
             levels: Levels::new(),
             bom: BomLayout::default(),
+            heading: Heading::default(),
         }
     }
 }
@@ -81,12 +94,14 @@ impl Default for Schematic {
 macro_rules! each_map {
     ($do:ident!($($given:tt)*)) => {
         $do!($($given)*; symbols);
+        $do!($($given)*; units);
         $do!($($given)*; wires);
         $do!($($given)*; buses);
         $do!($($given)*; labels);
         $do!($($given)*; no_connects);
         $do!($($given)*; blocks);
         $do!($($given)*; sketches);
+        $do!($($given)*; groups);
     };
 }
 
@@ -109,6 +124,8 @@ pub struct Sheet {
     pub name: String,
     /// The file it is kept in, relative to the folder of the project.
     pub file: String,
+    /// The paper that it is drawn on, if it is on one.
+    pub frame: Option<Frame>,
 }
 
 impl Sheet {
@@ -128,6 +145,7 @@ impl Sheet {
             id: hashed_id(file.bytes()),
             name: name.into(),
             file,
+            frame: None,
         }
     }
 
@@ -214,7 +232,23 @@ impl Schematic {
             };
         }
         each_map!(put!());
+        for group in all.groups.values_mut() {
+            let members = std::mem::take(&mut group.members);
+            group.members = members.into_iter().map(&new).collect();
+        }
         all
+    }
+
+    /// The sheet that something is on, if there is anything with this ID.
+    pub fn sheet_of(&self, id: Uuid) -> Option<Uuid> {
+        let mut found = None;
+        macro_rules! look {
+            (; $map:ident) => {
+                found = found.or_else(|| self.$map.get(&id).map(|object| object.sheet));
+            };
+        }
+        each_map!(look!());
+        found
     }
 
     /// The sheets that something is on.
@@ -252,15 +286,17 @@ impl Schematic {
         found
     }
 
-    /// The IDs of everything on its sheets.
+    /// The IDs of everything on its sheets, and of the groups there.
     pub fn ids(&self) -> impl Iterator<Item = Uuid> {
         (self.symbols.keys())
+            .chain(self.units.keys())
             .chain(self.wires.keys())
             .chain(self.buses.keys())
             .chain(self.labels.keys())
             .chain(self.no_connects.keys())
             .chain(self.blocks.keys())
             .chain(self.sketches.keys())
+            .chain(self.groups.keys())
             .copied()
     }
 }
@@ -269,12 +305,15 @@ impl Schematic {
 pub type Fields = BTreeMap<String, String>;
 
 /// A symbol placed on a schematic.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlacedSymbol {
     /// The sheet it is on.
     pub sheet: Uuid,
     /// Which library symbol it is, such as `R_0603/Resistor/0603`.
     pub lib: Option<String>,
+    /// Which unit of a part in several pieces is here. `None` is the first
+    /// one, or all of a part in one piece. The others are [`PlacedUnit`]s.
+    pub unit: Option<String>,
     /// Reference designator, such as `R1`.
     pub reference: String,
     /// Value shown beside the part, such as `330`.
@@ -297,6 +336,8 @@ pub struct PlacedSymbol {
     /// What it is in a simulation. What it does not say is as the library
     /// symbol says.
     pub spice: Spice,
+    /// The pins that are where the library symbol has others.
+    pub swaps: Swaps,
 }
 
 impl PlacedSymbol {
@@ -311,6 +352,7 @@ impl PlacedSymbol {
     /// let symbol = PlacedSymbol {
     ///     sheet: FIRST_SHEET,
     ///     lib: None,
+    ///     unit: None,
     ///     reference: "R1".into(),
     ///     value: String::new(),
     ///     footprint: None,
@@ -319,25 +361,89 @@ impl PlacedSymbol {
     ///     flip: false,
     ///     build: Default::default(),
     ///     spice: Default::default(),
+    ///     swaps: Default::default(),
     ///     fields: Default::default(),
     /// };
     /// // A point to the right of the origin turns to above it.
     /// assert_eq!(symbol.place(Point { x: 2, y: 0 }), Some(Point { x: 10, y: 8 }));
     /// ```
     pub fn place(&self, point: Point) -> Option<Point> {
-        let Point { x, y } = point;
-        let x = if self.flip { x.saturating_neg() } else { x };
-        let (x, y) = match self.turn {
-            0 => (x, y),
-            90_000 => (y, x.saturating_neg()),
-            180_000 => (x.saturating_neg(), y.saturating_neg()),
-            270_000 => (y.saturating_neg(), x),
-            _ => return None,
-        };
-        Some(Point {
-            x: self.at.x.saturating_add(x),
-            y: self.at.y.saturating_add(y),
-        })
+        place(point, self.at, self.turn, self.flip)
+    }
+
+    /// The same part with another unit of it in its place, where that one is.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nova_core::{FIRST_SHEET, Id, PlacedSymbol, PlacedUnit, Point};
+    ///
+    /// let symbol = PlacedSymbol { reference: "U1".into(), ..Default::default() };
+    /// let unit = PlacedUnit {
+    ///     sheet: FIRST_SHEET,
+    ///     symbol: Id::from_u128(1),
+    ///     unit: "B".into(),
+    ///     at: Point { x: 50, y: 0 },
+    ///     turn: 0,
+    ///     flip: false,
+    /// };
+    /// let shown = symbol.as_unit(&unit);
+    /// assert_eq!((shown.unit.as_deref(), shown.at.x), (Some("B"), 50));
+    /// assert_eq!(shown.reference, "U1");
+    /// ```
+    #[must_use]
+    pub fn as_unit(&self, unit: &PlacedUnit) -> PlacedSymbol {
+        PlacedSymbol {
+            sheet: unit.sheet,
+            unit: Some(unit.unit.clone()),
+            at: unit.at,
+            turn: unit.turn,
+            flip: unit.flip,
+            ..self.clone()
+        }
+    }
+}
+
+/// Where a point of a drawing lies on the sheet that it is placed on.
+fn place(point: Point, at: Point, turn: u32, flip: bool) -> Option<Point> {
+    let Point { x, y } = point;
+    let x = if flip { x.saturating_neg() } else { x };
+    let (x, y) = match turn {
+        0 => (x, y),
+        90_000 => (y, x.saturating_neg()),
+        180_000 => (x.saturating_neg(), y.saturating_neg()),
+        270_000 => (y.saturating_neg(), x),
+        _ => return None,
+    };
+    Some(Point {
+        x: at.x.saturating_add(x),
+        y: at.y.saturating_add(y),
+    })
+}
+
+/// A further unit of a part that is placed apart from its symbol. All that is
+/// said about the part is in the symbol, which can be on another sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedUnit {
+    /// The sheet it is on.
+    pub sheet: Uuid,
+    /// The symbol of the part.
+    pub symbol: Uuid,
+    /// The name of the unit in the library symbol, such as `B`.
+    pub unit: String,
+    /// Position of the unit's origin.
+    pub at: Point,
+    /// Rotation, as of a [`PlacedSymbol`].
+    pub turn: u32,
+    /// Whether the drawing is mirrored left to right, before it is turned.
+    pub flip: bool,
+}
+
+impl PlacedUnit {
+    /// Where a point of the unit's drawing lies on the sheet, as
+    /// [`PlacedSymbol::place`].
+    pub fn place(&self, point: Point) -> Option<Point> {
+        place(point, self.at, self.turn, self.flip)
     }
 }
 

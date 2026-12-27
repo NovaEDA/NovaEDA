@@ -67,7 +67,7 @@ impl BoardEditor {
 }
 
 /// A part and the lands of its footprint.
-fn lands(project: &Project, part: Id) -> Option<(&Part, &[Land])> {
+pub(super) fn lands(project: &Project, part: Id) -> Option<(&Part, &[Land])> {
     let part = project.board.parts.get(&part)?;
     let footprint = project.libraries.footprint(part.footprint.as_deref()?)?;
     Some((part, &footprint.lands))

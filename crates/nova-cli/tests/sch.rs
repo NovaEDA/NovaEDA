@@ -55,3 +55,30 @@ fn a_folder_without_a_project_is_an_error() {
     assert_eq!(run.code, 2, "{}", run.stdout);
     assert!(run.stderr.contains(".nva_prj"), "{}", run.stderr);
 }
+
+#[test]
+fn units_are_listed_with_their_part() {
+    let dir = project();
+    let unit = concat!(
+        r#"  (unit "44444444-4444-4444-8444-444444444444" :symbol "11111111-1111-4111-8111-111111111111" :unit "B" :at 1mm 2mm :turn 0deg)"#,
+        "\n  (wire "
+    );
+    let text = SCHEMATIC.replace(":ref \"R10\"", ":unit \"A\" :ref \"R10\"");
+    dir.write("blink/blink.nva_sch", &text.replace("  (wire ", unit));
+    let run = dir.nova(&["sch", "list", "blink"]);
+    assert_eq!(
+        run.stdout,
+        "R2    330  -                     0mm 0mm         0deg\n\
+         R10A  1k   R_0603/Resistor/0603  25.4mm 40.64mm  90deg\n\
+         R10B  1k   R_0603/Resistor/0603  1mm 2mm         0deg\n\
+         2 symbols, 1 wire\n"
+    );
+    let run = dir.nova(&["-C", "blink", "sch", "list", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(json["symbols"][1]["unit"], "A");
+    let unit = &json["units"][0];
+    assert_eq!(
+        (&unit["unit"], &unit["symbol"]),
+        (&"B".into(), &json["symbols"][1]["id"])
+    );
+}

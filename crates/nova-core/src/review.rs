@@ -215,10 +215,12 @@ fn without_names<'a>(
     text
 }
 
-/// What symbols and blocks are called.
+/// What symbols and blocks are called. A unit is called as its symbol.
 fn names_in<'a>(whole: &'a Whole) -> impl Fn(Id) -> Option<&'a str> {
     move |id| {
-        let symbol = whole.schematic.symbols.get(&id);
+        let unit = whole.schematic.units.get(&id);
+        let symbol = unit.map_or(id, |unit| unit.symbol);
+        let symbol = whole.schematic.symbols.get(&symbol);
         let block = || whole.schematic.blocks.get(&id);
         let name = symbol.map(|symbol| &symbol.reference);
         name.or_else(|| Some(&block()?.name)).map(String::as_str)

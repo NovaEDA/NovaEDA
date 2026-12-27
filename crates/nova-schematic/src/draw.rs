@@ -1,19 +1,21 @@
 //! A schematic as lines, circles and texts.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use nova_core::reference::natural_cmp;
+use nova_core::reference::{natural_cmp, unit_reference};
 use nova_core::{
     Align, Area, Block, Direction, Id, Ink, InkShape, Label, LabelKind, Libraries, Place,
-    PlacedSymbol, Point, PointIndex, Project, Schematic, Shape, Sheet, SymbolInfo, Text, Wire,
-    arc_points, beside, text_width,
+    PlacedSymbol, Point, PointIndex, Project, Schematic, Shape, Sheet, ShownUnit, SymbolInfo, Text,
+    Wire, arc_points, beside, places, text_width,
 };
+
+use crate::frame::add_frame;
 
 /// One millimeter in nanometers.
 const MM: i64 = 1_000_000;
 
 /// The height of references, values and labels.
-const TEXT: i64 = 1_270_000;
+pub(crate) const TEXT: i64 = 1_270_000;
 
 /// The height of the names and numbers of pins.
 pub(crate) const PIN_TEXT: i64 = 900_000;
@@ -55,6 +57,8 @@ pub enum Layer {
     Sketch,
     /// The cross over what is not put on the board.
     LeftOut,
+    /// The frame of the paper and the title block.
+    Frame,
 }
 
 impl Layer {
@@ -71,6 +75,7 @@ impl Layer {
             Layer::NoConnect => [0x1d, 0x4e, 0xd8],
             Layer::Sketch => [0x5b, 0x4b, 0x8a],
             Layer::LeftOut => [0xd0, 0x3a, 0x3a],
+            Layer::Frame => [0x4a, 0x50, 0x5a],
         }
     }
 }
@@ -198,12 +203,18 @@ pub struct Item {
 pub struct Drawing {
     /// The figures.
     pub items: Vec<Item>,
+    /// The paper that it is on, if it is on one. Its frame is among the
+    /// figures.
+    pub paper: Option<Area>,
 }
 
 impl Drawing {
-    /// The corners around everything, or `None` if nothing is drawn.
+    /// The corners around everything and the paper it is on, or `None` if
+    /// there is neither.
     pub fn bounds(&self) -> Option<(Point, Point)> {
-        around(self.items.iter())
+        let paper = self.paper.map(|paper| (paper.from, paper.to));
+        let drawn = self.items.iter().map(|item| item.figure.bounds());
+        joined(drawn.chain(paper))
     }
 
     /// The corners around what shows one object.
@@ -213,19 +224,22 @@ impl Drawing {
 }
 
 pub(crate) fn around<'a>(items: impl Iterator<Item = &'a Item>) -> Option<(Point, Point)> {
-    items
-        .map(|item| item.figure.bounds())
-        .reduce(|(low, high), (a, b)| {
-            let low = Point {
-                x: low.x.min(a.x),
-                y: low.y.min(a.y),
-            };
-            let high = Point {
-                x: high.x.max(b.x),
-                y: high.y.max(b.y),
-            };
-            (low, high)
-        })
+    joined(items.map(|item| item.figure.bounds()))
+}
+
+/// The corners around several areas.
+fn joined(areas: impl Iterator<Item = (Point, Point)>) -> Option<(Point, Point)> {
+    areas.reduce(|(low, high), (a, b)| {
+        let low = Point {
+            x: low.x.min(a.x),
+            y: low.y.min(a.y),
+        };
+        let high = Point {
+            x: high.x.max(b.x),
+            y: high.y.max(b.y),
+        };
+        (low, high)
+    })
 }
 
 fn offset(point: Point, x: i64, y: i64) -> Point {
@@ -237,7 +251,10 @@ fn offset(point: Point, x: i64, y: i64) -> Point {
 
 /// Draws a sheet of the schematic with the references that its symbols have at
 /// this place: texts and figures, wires, symbols, blocks, dots, labels and
-/// marks.
+/// marks. If it is on paper, the frame of that and the title block are under
+/// them.
+///
+/// To draw all sheets, [`draw_sheets`] is quicker.
 ///
 /// # Examples
 ///
@@ -248,13 +265,59 @@ fn offset(point: Point, x: i64, y: i64) -> Point {
 /// assert!(draw(&Project::default(), &Place::default()).items.is_empty());
 /// ```
 pub fn draw(project: &Project, place: &Place) -> Drawing {
-    let schematic = &project.schematic;
-    let page = schematic.page_at(place);
-    draw_page(&project.libraries, &page, &schematic.sheets)
+    draw_at(project, &places(&project.schematic), place)
 }
 
-/// Draws a schematic of one sheet. `sheets` are all of the design.
-pub(crate) fn draw_page(libraries: &Libraries, schematic: &Schematic, sheets: &[Sheet]) -> Drawing {
+/// Draws every sheet of the schematic at each place where it is, with its title
+/// there, in their order. Each is drawn when it is asked for.
+///
+/// # Examples
+///
+/// ```
+/// use nova_core::Project;
+/// use nova_schematic::draw_sheets;
+///
+/// let project = Project::default();
+/// let titles: Vec<String> = draw_sheets(&project).map(|(title, _)| title).collect();
+/// assert_eq!(titles, ["Main"]);
+/// ```
+pub fn draw_sheets(project: &Project) -> impl Iterator<Item = (String, Drawing)> {
+    let places = places(&project.schematic);
+    (0..places.len()).map(move |number| {
+        let (place, title) = &places[number];
+        (title.clone(), draw_at(project, &places, place))
+    })
+}
+
+fn draw_at(project: &Project, places: &[(Place, String)], place: &Place) -> Drawing {
+    let schematic = &project.schematic;
+    let (page, units) = (schematic.page_at(place), schematic.units_at(place));
+    draw_page(project, &page, &units, places, place)
+}
+
+/// Draws a page of the schematic, with what its units are drawn as. It is at
+/// `place`, which is one of `places`.
+pub(crate) fn draw_page(
+    project: &Project,
+    page: &Schematic,
+    units: &BTreeMap<Id, ShownUnit>,
+    places: &[(Place, String)],
+    place: &Place,
+) -> Drawing {
+    let items = draw_objects(&project.libraries, page, units, &project.schematic.sheets);
+    let mut drawing = Drawing { items, paper: None };
+    add_frame(&mut drawing, project, places, place);
+    drawing
+}
+
+/// Draws what is on a schematic of one sheet, without its frame. `sheets` are
+/// all of the design.
+pub(crate) fn draw_objects(
+    libraries: &Libraries,
+    schematic: &Schematic,
+    units: &BTreeMap<Id, ShownUnit>,
+    sheets: &[Sheet],
+) -> Vec<Item> {
     let mut items = Vec::new();
 
     // What is connected is drawn over what is filled.
@@ -274,23 +337,24 @@ pub(crate) fn draw_page(libraries: &Libraries, schematic: &Schematic, sheets: &[
 
     // Many parts share a symbol, which is then resolved once.
     let mut known: HashMap<&str, Option<SymbolInfo>> = HashMap::new();
-    let mut symbols: Vec<_> = schematic.symbols.iter().collect();
-    symbols.sort_by(|(_, a), (_, b)| natural_cmp(&a.reference, &b.reference));
+    let mut parts: Vec<_> = parts_of(schematic, units).collect();
+    parts.sort_by(|(_, a), (_, b)| {
+        natural_cmp(&a.reference, &b.reference).then_with(|| a.unit.cmp(&b.unit))
+    });
     let mut pin_ends = Vec::new();
-    for (id, symbol) in symbols {
+    for (id, symbol) in parts {
         let info = symbol.lib.as_deref().and_then(|lib| {
             known
                 .entry(lib)
                 .or_insert_with(|| libraries.symbol(lib))
                 .as_ref()
         });
-        if let Some(info) = info {
-            pin_ends.extend(info.shapes.iter().filter_map(|shape| match shape {
-                Shape::Pin(pin) => symbol.place(pin.at),
-                _ => None,
-            }));
+        let info = info.map(|info| info.swapped(&symbol.swaps));
+        if let Some(info) = &info {
+            let pins = info.pins_of(symbol.unit.as_deref());
+            pin_ends.extend(pins.filter_map(|pin| symbol.place(pin.at)));
         }
-        symbol_items(info, symbol, Some(*id), &mut items);
+        symbol_items(info.as_deref(), symbol, Some(id), &mut items);
     }
     for (id, block) in &schematic.blocks {
         let sheet = sheets.iter().find(|sheet| sheet.file == block.file);
@@ -322,7 +386,16 @@ pub(crate) fn draw_page(libraries: &Libraries, schematic: &Schematic, sheets: &[
     for (id, mark) in &schematic.no_connects {
         mark_items(Some(*id), mark.at, &mut items);
     }
-    Drawing { items }
+    items
+}
+
+/// Everything of parts that is on a page: its symbols and its further units.
+pub(crate) fn parts_of<'a>(
+    page: &'a Schematic,
+    units: &'a BTreeMap<Id, ShownUnit>,
+) -> impl Iterator<Item = (Id, &'a PlacedSymbol)> {
+    let symbols = page.symbols.iter().map(|(id, symbol)| (*id, symbol));
+    symbols.chain(units.iter().map(|(id, unit)| (*id, &unit.part)))
 }
 
 /// A line of a bus.
@@ -541,9 +614,10 @@ fn shown(symbol: &PlacedSymbol, point: Point) -> Point {
     })
 }
 
-/// Adds the figures of one symbol: its drawing, pins, reference and value.
-/// Without `info`, as for a symbol no library has, a box with its name is
-/// drawn.
+/// Adds the figures of one symbol: its drawing, pins, reference and value. Of
+/// a part in units it is the one that the symbol says. Without `info`, as for
+/// a symbol no library has, and for a unit that is not in it, a box with its
+/// name is drawn.
 pub fn symbol_items(
     info: Option<&SymbolInfo>,
     symbol: &PlacedSymbol,
@@ -552,10 +626,12 @@ pub fn symbol_items(
 ) {
     let first = items.len();
     let mut texts = Vec::new();
+    let unit = symbol.unit.as_deref();
+    let info = info.filter(|info| info.has_unit(unit));
     match info {
         Some(info) => {
             let mut pins = 0;
-            for shape in &info.shapes {
+            for shape in info.shapes_of(unit) {
                 shape_items(shape, pins, symbol, id, items, &mut texts);
                 pins += usize::from(matches!(shape, Shape::Pin(_)));
             }
@@ -580,7 +656,8 @@ pub fn symbol_items(
     // The reference and value are put clear of the lines.
     let body = around(items[first..].iter());
     items.append(&mut texts);
-    title_items(symbol, id, body, items);
+    let unit = info.map_or(unit, |info| info.unit_name(unit));
+    title_items(symbol, unit, id, body, items);
 }
 
 /// Adds the lines of one shape of a symbol to `items`, and what is written at
@@ -694,9 +771,11 @@ fn cross(from: Point, to: Point, id: Option<Id>, items: &mut Vec<Item>) {
     }
 }
 
-/// Adds the reference and value of a symbol, clear of what is within `body`.
+/// Adds the reference and value of a symbol, or of a `unit` of a part, clear of
+/// what is within `body`.
 pub(crate) fn title_items(
     symbol: &PlacedSymbol,
+    unit: Option<&str>,
     id: Option<Id>,
     body: Option<(Point, Point)>,
     items: &mut Vec<Item>,
@@ -728,17 +807,15 @@ pub(crate) fn title_items(
         };
         (upper, lower, Anchor::Start)
     };
+    // Without a reference the unit alone would be taken for one.
+    let unit = unit.filter(|_| !symbol.reference.is_empty());
+    let called = unit_reference(&symbol.reference, unit);
     for (at, text, layer) in [
-        (reference, &symbol.reference, Layer::Reference),
-        (value, &symbol.value, Layer::Value),
+        (reference, called, Layer::Reference),
+        (value, symbol.value.clone(), Layer::Value),
     ] {
         if !text.is_empty() {
-            push(
-                items,
-                id,
-                layer,
-                text_figure(at, text.clone(), TEXT, anchor),
-            );
+            push(items, id, layer, text_figure(at, text, TEXT, anchor));
         }
     }
 }

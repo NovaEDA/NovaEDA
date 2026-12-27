@@ -1,6 +1,6 @@
 use nova_core::{
-    Analysis, Board, Caption, Change, ChangeKind, Contour, CustomRule, Dimension, Id, Ink,
-    InkShape, Keepout, Kind, Label, LabelKind, Layer, Measure, Merged, NoConnect, Part,
+    Analysis, Board, Bundle, Caption, Change, ChangeKind, Contour, CustomRule, Dimension, Hatch,
+    Id, Ink, InkShape, Keepout, Kind, Label, LabelKind, Layer, Measure, Merged, NoConnect, Part,
     PlacedSymbol, Plane, Point, Quantity, Rules, Schematic, Side, Simulation, Sketch, Source, Span,
     Track, Variant, Via, Which, Wire, Zone, diff_boards, diff_schematics, merge_boards,
     merge_schematics,
@@ -21,6 +21,7 @@ fn symbol(reference: &str, value: &str, at: Point) -> PlacedSymbol {
     PlacedSymbol {
         sheet: Id::nil(),
         lib: Some("std/Passive/R".into()),
+        unit: None,
         reference: reference.into(),
         value: value.into(),
         footprint: None,
@@ -30,6 +31,7 @@ fn symbol(reference: &str, value: &str, at: Point) -> PlacedSymbol {
         flip: false,
         build: Default::default(),
         spice: Default::default(),
+        swaps: Default::default(),
     }
 }
 
@@ -210,6 +212,11 @@ fn board_changes_include_the_outline() {
         contour: Contour::rectangle(mm(0, 0), mm(5, 5)),
         clearance: 200_000,
         width: 250_000,
+        hatch: Some(Hatch {
+            width: 300_000,
+            gap: 600_000,
+            turn: 45_000,
+        }),
         ..Zone::default()
     };
     new.zones.insert(id(4), zone);
@@ -226,7 +233,7 @@ fn board_changes_include_the_outline() {
             "+ track: from 0mm 0mm, to 1mm 0mm, width 0.25mm, layer top",
             "+ track of GND: from 0mm 0mm, to 1mm 0mm, width 0.25mm, layer top",
             "+ zone of GND: layers top inner1, from 0mm 0mm, to 5mm 5mm, clearance 0.2mm, \
-             width 0.25mm, joint solid, rank 0",
+             width 0.25mm, joint solid, hatch 0.3mm 0.6mm 45deg, rank 0",
         ]
     );
 }
@@ -277,6 +284,30 @@ fn different_changes_of_one_property_are_a_conflict_that_keeps_ours() {
     );
     assert_eq!(merged.conflicts[0].id, Some(id(1)));
     assert_eq!(merged.design.symbols[&id(1)].value, "470");
+}
+
+#[test]
+fn swapped_pins_are_compared_and_merged() {
+    let base = schematic();
+    let with_swap = |one: &str, other: &str| {
+        let mut changed = base.clone();
+        let symbol = changed.symbols.get_mut(&id(1)).unwrap();
+        symbol.swaps.swap(one, other);
+        changed
+    };
+    let ours = with_swap("1", "2");
+    assert_eq!(
+        lines(&diff_schematics(&base, &ours)),
+        ["~ symbol R1: swapped pins none -> 1 2"]
+    );
+    let merged = merge_schematics(&base, &ours, &base);
+    assert_eq!(merged.design, ours);
+    let merged = merge_schematics(&base, &ours, &with_swap("1", "3"));
+    assert_eq!(
+        messages(&merged),
+        ["symbol R1: swapped pins is 1 2 in ours and 1 3 in theirs, was none"]
+    );
+    assert_eq!(merged.design, ours);
 }
 
 #[test]
@@ -475,4 +506,33 @@ fn dimensions_of_a_board_are_compared_and_merged() {
     let merged = merge_boards(&base, &ours, &theirs);
     assert!(merged.conflicts.is_empty());
     assert_eq!(merged.design.dimensions.len(), 2);
+}
+
+#[test]
+fn who_is_in_a_group_is_put_together() {
+    let group = |name: &str, members: &[u128]| Bundle {
+        name: name.into(),
+        members: members.iter().map(|member| id(*member)).collect(),
+        ..Bundle::default()
+    };
+    let with = |group: Bundle| {
+        let mut board = Board::default();
+        board.groups.insert(id(9), group);
+        board
+    };
+    let base = with(group("Power", &[1, 2, 3]));
+    // One side adds something and gives it a name, the other takes one out.
+    let ours = with(group("Supply", &[1, 2, 3, 4]));
+    let theirs = with(group("Power", &[1, 3, 5]));
+    let changes = lines(&diff_boards(&base, &ours));
+    assert_eq!(changes.len(), 1);
+    assert!(changes[0].starts_with("~ group Power: name Power -> Supply, members "));
+    let merged = merge_boards(&base, &ours, &theirs);
+    assert!(merged.conflicts.is_empty());
+    assert_eq!(merged.design, with(group("Supply", &[1, 3, 4, 5])));
+
+    let theirs = with(group("Rail", &[1, 2, 3]));
+    let merged = merge_boards(&base, &ours, &theirs);
+    assert_eq!(merged.conflicts.len(), 1);
+    assert_eq!(merged.design.groups[&id(9)].name, "Supply");
 }

@@ -78,6 +78,28 @@ fn steps_on_the_board_are_in_the_same_history() {
 }
 
 #[test]
+fn a_net_gets_a_class_of_the_board_in_one_step() {
+    let mut editor = editor();
+    editor.set_net_class("VCC", Some(" power ")).unwrap();
+    assert_eq!(last_step(&editor), "Put the net VCC into the class power");
+    let class = |editor: &Editor| {
+        let rules = &editor.project().board.rules;
+        rules.class_of("VCC").map(|class| class.name.clone())
+    };
+    assert_eq!(class(&editor).as_deref(), Some("power"));
+    // The same once more is no step.
+    editor.set_net_class("VCC", Some("power")).unwrap();
+    assert_eq!(editor.history().undo_names().count(), 1);
+    assert!(editor.set_net_class("VCC", Some(" ")).is_err());
+    editor.set_net_class("VCC", None).unwrap();
+    assert_eq!(last_step(&editor), "Take the net VCC out of its class");
+    assert_eq!(class(&editor), None);
+    editor.undo();
+    editor.undo();
+    assert!(editor.project().board.rules.classes.is_empty());
+}
+
+#[test]
 fn all_that_is_alike_is_selected() {
     let mut editor = editor();
     let ids = [g(0, 0), g(0, 20), g(0, 40)].map(|at| place(&mut editor, at));

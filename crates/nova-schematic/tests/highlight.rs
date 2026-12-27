@@ -180,6 +180,36 @@ fn a_net_is_highlighted_by_its_name() {
 }
 
 #[test]
+fn pins_that_have_changed_places_are_shown_where_they_are() {
+    let (editor, [first, ..]) = editor();
+    let mut project = editor.project().clone();
+    let symbol = project.schematic.symbols.get_mut(&first).unwrap();
+    symbol.swaps.swap("1", "2");
+    let mut editor = Editor::new(project);
+    let pin = editor.pin_at(g(0, 3), NEAR).unwrap();
+    assert_eq!((pin.symbol, pin.number.as_str()), (first, "1"));
+    assert_eq!(editor.pin_end(&pin), Some(g(0, 3)));
+    // Its place in the drawing is that of the pin that the library has there.
+    editor.highlight_at(g(0, 5), NEAR);
+    let shown = highlighted(&editor);
+    assert!(shown.contains(&"R1.2".to_string()), "{shown:?}");
+    assert!(!shown.contains(&"R1.1".to_string()), "{shown:?}");
+    let net = editor.highlight().unwrap().net();
+    assert!(net.pins.contains(&pin));
+
+    // It stays so for another symbol that has these pins, but no longer.
+    let swaps = |editor: &Editor| editor.project().schematic.symbols[&first].swaps.clone();
+    editor.set_symbol([first], "std/Passive/C").unwrap();
+    assert_eq!(swaps(&editor).to_string(), "1 2");
+    let mut project = editor.project().clone();
+    let symbol = project.schematic.symbols.get_mut(&first).unwrap();
+    symbol.swaps.swap("3", "4");
+    let mut editor = Editor::new(project);
+    editor.set_symbol([first], R).unwrap();
+    assert_eq!(swaps(&editor).to_string(), "1 2");
+}
+
+#[test]
 fn pins_are_found_by_place_and_places_by_pin() {
     let (editor, [first, ..]) = editor();
     let pin = editor.pin_at(g(0, 3), NEAR).unwrap();

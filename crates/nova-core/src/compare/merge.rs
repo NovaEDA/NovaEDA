@@ -35,11 +35,15 @@ pub struct Conflict {
 ///
 /// - changed one property in different ways. The design has that of `ours`,
 /// - deleted and changed an object. The design still has it, changed,
-/// - gave a reference such as `R5` to different symbols. The design has both.
+/// - gave a reference such as `R5` to different symbols. The design has both,
+/// - placed the same unit of a part. The design has both.
 ///
-/// The names and the order of the sheets are one property, and so are the list
-/// of the variants, that of the simulations, the layout of the bill of materials
-/// and how bad it is to be against the electrical rules.
+/// It is one too if a side placed a unit of a symbol that the other deleted.
+///
+/// The names, the paper and the order of the sheets are one property, and so are
+/// the list of the variants, that of the simulations, the layout of the bill of
+/// materials, the title block and how bad it is to be against the electrical
+/// rules.
 pub fn merge_schematics(
     base: &Schematic,
     ours: &Schematic,
@@ -52,11 +56,13 @@ pub fn merge_schematics(
     let simulations = [&base.simulations, &ours.simulations, &theirs.simulations];
     let levels = [&base.levels, &ours.levels, &theirs.levels];
     let boms = [&base.bom, &ours.bom, &theirs.bom];
+    let headings = [&base.heading, &ours.heading, &theirs.heading];
     let design = Schematic {
         sheets: whole(sheets, "sheets: they are", found),
         variants: whole(variants, "variants: they are", found),
         simulations: whole(simulations, "simulations: they are", found),
         symbols: merge_maps(&base.symbols, &ours.symbols, &theirs.symbols, found),
+        units: merge_maps(&base.units, &ours.units, &theirs.units, found),
         wires: merge_maps(&base.wires, &ours.wires, &theirs.wires, found),
         buses: merge_maps(&base.buses, &ours.buses, &theirs.buses, found),
         labels: merge_maps(&base.labels, &ours.labels, &theirs.labels, found),
@@ -68,6 +74,7 @@ pub fn merge_schematics(
         ),
         blocks: merge_maps(&base.blocks, &ours.blocks, &theirs.blocks, found),
         sketches: merge_maps(&base.sketches, &ours.sketches, &theirs.sketches, found),
+        groups: merge_maps(&base.groups, &ours.groups, &theirs.groups, found),
         exceptions: merge_maps(
             &base.exceptions,
             &ours.exceptions,
@@ -76,8 +83,10 @@ pub fn merge_schematics(
         ),
         levels: whole(levels, "severities: they are", found),
         bom: whole(boms, "bill of materials: it is", found),
+        heading: whole(headings, "title block: it is", found),
     };
     shared_references(ours, theirs, &design, &mut conflicts);
+    shared_units(ours, theirs, &design, &mut conflicts);
     Merged { design, conflicts }
 }
 
@@ -106,6 +115,7 @@ pub fn merge_boards(base: &Board, ours: &Board, theirs: &Board) -> Merged<Board>
             &theirs.dimensions,
             found,
         ),
+        groups: merge_maps(&base.groups, &ours.groups, &theirs.groups, found),
         exceptions: merge_maps(
             &base.exceptions,
             &ours.exceptions,
@@ -167,6 +177,43 @@ fn merge_maps<T: Compared>(
         merged.insert(id, object);
     }
     merged
+}
+
+/// Finds the units that are placed twice or have no symbol only as both sides
+/// are put together.
+fn shared_units(
+    ours: &Schematic,
+    theirs: &Schematic,
+    merged: &Schematic,
+    conflicts: &mut Vec<Conflict>,
+) {
+    let has_symbol = |all: &Schematic, id: &Id| {
+        let unit = all.units.get(id);
+        unit.is_some_and(|unit| all.symbols.contains_key(&unit.symbol))
+    };
+    let mut placed: BTreeMap<(Id, &str), Id> = BTreeMap::new();
+    for (id, unit) in &merged.units {
+        let mut report = |message: String| {
+            let id = Some(*id);
+            conflicts.push(Conflict { id, message });
+        };
+        let Some(symbol) = merged.symbols.get(&unit.symbol) else {
+            if has_symbol(ours, id) || has_symbol(theirs, id) {
+                let message = "its symbol was deleted on the other side";
+                report(format!("unit {}: {message}", unit.unit));
+            }
+            continue;
+        };
+        let known = placed.insert((unit.symbol, &unit.unit), *id);
+        let has_both =
+            |all: &Schematic, a: &Id| [a, id].iter().all(|id| all.units.contains_key(id));
+        if known.is_some_and(|known| !has_both(ours, &known) && !has_both(theirs, &known)) {
+            report(format!(
+                "unit {} of {}: ours and theirs both placed it",
+                unit.unit, symbol.reference
+            ));
+        }
+    }
 }
 
 /// Finds the references that neither side used twice, but both together do.

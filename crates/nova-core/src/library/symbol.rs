@@ -103,7 +103,20 @@ pub struct SymbolInfo {
     pub spice: Spice,
     /// Properties the user defines, with unique names.
     pub fields: Vec<Field>,
-    /// The drawing and the pins, in drawing order.
+    /// The drawing and the pins, in drawing order. Of a part with units it is
+    /// what all of them show, and the pins here belong to the first one.
+    pub shapes: Vec<Shape>,
+    /// The units of a part that is drawn in pieces, such as the gates of a
+    /// logic chip. Each can be placed by itself. A part in one piece has none.
+    pub units: Vec<SymbolUnit>,
+}
+
+/// A piece of a part that is placed by itself.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SymbolUnit {
+    /// The name, such as `A`. It is not empty and no other unit has it.
+    pub name: String,
+    /// The drawing and the pins of this unit alone.
     pub shapes: Vec<Shape>,
 }
 
@@ -200,6 +213,14 @@ pub enum Shape {
 }
 
 impl Shape {
+    /// The pin, if it is one.
+    pub fn pin(&self) -> Option<&Pin> {
+        match self {
+            Shape::Pin(pin) => Some(pin),
+            _ => None,
+        }
+    }
+
     /// The shape with every point moved. A pin keeps its direction, and a text
     /// its turn.
     pub fn map(&self, point: impl Fn(Point) -> Point) -> Self {
@@ -245,7 +266,7 @@ impl Shape {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pin {
     /// Matches the number of a footprint land, such as `1` or `A1`. It is
-    /// unique among the pins of one symbol or group.
+    /// unique among the pins of one symbol or group, over all of its units.
     pub number: String,
     /// Electrical type.
     pub kind: PinKind,
@@ -269,7 +290,7 @@ impl SymbolLibrary {
     ///
     /// | Part | Rule |
     /// |---|---|
-    /// | `shapes` | The symbol's own. If it has none, those of the nearest group that has some |
+    /// | `shapes`, `units` | The symbol's own. If it has neither, both of the nearest group that has some |
     /// | `prefix`, `footprint` | The nearest one |
     /// | `tags` | All of them, outermost group first, each word once |
     /// | `links` | All of them, the symbol's own first, then outwards, each link once |
@@ -439,6 +460,71 @@ impl SymbolInfo {
     pub fn taking_over(&self, group: &SymbolInfo) -> SymbolInfo {
         inherit(&[group], self)
     }
+
+    /// Whether it has a drawing of its own, in one piece or in units.
+    pub fn is_drawn(&self) -> bool {
+        !(self.shapes.is_empty() && self.units.is_empty())
+    }
+
+    /// All pins of the part.
+    pub fn pins(&self) -> impl Iterator<Item = &Pin> {
+        self.pins_by_unit().map(|(_, pin)| pin)
+    }
+
+    /// All pins of the part, each with the name of the unit that shows it, if
+    /// it has units.
+    pub fn pins_by_unit(&self) -> impl Iterator<Item = (Option<&str>, &Pin)> {
+        let first = self.unit_name(None);
+        let shared = self.shapes.iter().map(move |shape| (first, shape));
+        let own = self.units.iter().flat_map(|unit| {
+            let name = Some(unit.name.as_str());
+            unit.shapes.iter().map(move |shape| (name, shape))
+        });
+        (shared.chain(own)).filter_map(|(unit, shape)| Some((unit, shape.pin()?)))
+    }
+
+    /// The name of the unit that is called so, or with `None` that of the first
+    /// one. Returns `None` if there is no such unit, and for a part in one
+    /// piece.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nova_core::{SymbolInfo, SymbolUnit};
+    ///
+    /// let unit = |name: &str| SymbolUnit { name: name.into(), shapes: Vec::new() };
+    /// let gates = SymbolInfo { units: vec![unit("A"), unit("B")], ..SymbolInfo::default() };
+    /// assert_eq!(gates.unit_name(None), Some("A"));
+    /// assert_eq!(gates.unit_name(Some("B")), Some("B"));
+    /// assert_eq!(gates.unit_name(Some("C")), None);
+    /// ```
+    pub fn unit_name(&self, unit: Option<&str>) -> Option<&str> {
+        let mut units = self.units.iter().map(|unit| unit.name.as_str());
+        units.find(|name| unit.is_none_or(|unit| unit == *name))
+    }
+
+    /// Whether something that is placed as this unit shows a piece of the part.
+    /// `None` is the first one, or the whole of a part in one piece.
+    pub fn has_unit(&self, unit: Option<&str>) -> bool {
+        unit.is_none() || self.unit_name(unit).is_some()
+    }
+
+    /// What is drawn of a unit, or with `None` of the first one or of a part in
+    /// one piece. Nothing if there is no such unit.
+    pub fn shapes_of(&self, unit: Option<&str>) -> impl Iterator<Item = &Shape> {
+        let name = self.unit_name(unit);
+        let is_first = name == self.unit_name(None);
+        let shared = self.has_unit(unit).then_some(&self.shapes);
+        let shared = shared.into_iter().flatten();
+        let own = self.units.iter().find(|unit| Some(&*unit.name) == name);
+        let own = own.into_iter().flat_map(|unit| &unit.shapes);
+        (shared.filter(move |shape| is_first || shape.pin().is_none())).chain(own)
+    }
+
+    /// The pins of a unit in drawing order, as [`SymbolInfo::shapes_of`].
+    pub fn pins_of(&self, unit: Option<&str>) -> impl Iterator<Item = &Pin> {
+        self.shapes_of(unit).filter_map(Shape::pin)
+    }
 }
 
 impl Entry {
@@ -518,6 +604,7 @@ fn inherit(groups: &[&SymbolInfo], symbol: &SymbolInfo) -> SymbolInfo {
         }
     }
 
+    let drawn = nearest_first().find(|info| info.is_drawn());
     SymbolInfo {
         name: symbol.name.clone(),
         prefix: nearest_first().find_map(|info| info.prefix.clone()),
@@ -528,8 +615,7 @@ fn inherit(groups: &[&SymbolInfo], symbol: &SymbolInfo) -> SymbolInfo {
         order: symbol.order.clone(),
         spice: nearest_first().fold(Spice::default(), |spice, info| spice.or(&info.spice)),
         fields,
-        shapes: nearest_first()
-            .find(|info| !info.shapes.is_empty())
-            .map_or_default(|info| info.shapes.clone()),
+        shapes: drawn.map_or_default(|info| info.shapes.clone()),
+        units: drawn.map_or_default(|info| info.units.clone()),
     }
 }

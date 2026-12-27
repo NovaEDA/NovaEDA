@@ -69,6 +69,21 @@ pub(crate) trait Drawn {
 
     fn select(&mut self, selection: BTreeSet<Self::Id>);
 
+    /// Selects something with all that goes together with it. With `add`, what
+    /// was selected stays so.
+    fn pick(&mut self, id: Self::Id, add: bool) {
+        let mut selection = kept(self, add);
+        selection.insert(id);
+        self.select(selection);
+    }
+
+    /// The same for what is in a box.
+    fn pick_box(&mut self, from: Point, to: Point, add: bool) {
+        let mut selection = kept(self, add);
+        selection.extend(self.hit_box(from, to));
+        self.select(selection);
+    }
+
     fn move_selection(&mut self, by: Point) -> Result<(), String>;
 
     fn cancel(&mut self);
@@ -92,7 +107,8 @@ pub(crate) fn follow_pointer<D: Drawn>(
             // What is there is what the menu is about.
             match editor.hit(at, reach) {
                 Some(id) if editor.selection().contains(&id) => {}
-                found => editor.select(found.into_iter().collect()),
+                Some(id) => editor.pick(id, false),
+                None => editor.select(BTreeSet::new()),
             }
         }
     }
@@ -120,9 +136,7 @@ pub(crate) fn follow_pointer<D: Drawn>(
     match std::mem::take(gesture) {
         Gesture::Move { from, to } => return editor.move_selection(delta(from, to)),
         Gesture::Box { from, to } => {
-            let mut selection = kept(editor, add);
-            selection.extend(editor.hit_box(from, to));
-            editor.select(selection);
+            editor.pick_box(from, to, add);
         }
         Gesture::Draw => return editor.end_figure(at, reach),
         // With another tool, a click that slid is still a click.
@@ -144,15 +158,13 @@ fn begin<D: Drawn>(editor: &mut D, from: Point, reach: i64, add: bool) -> Gestur
         return Gesture::Box { from, to: from };
     };
     if !editor.selection().contains(&id) {
-        let mut selection = kept(editor, add);
-        selection.insert(id);
-        editor.select(selection);
+        editor.pick(id, add);
     }
     Gesture::Move { from, to: from }
 }
 
 /// What stays selected when more is.
-fn kept<D: Drawn>(editor: &D, add: bool) -> BTreeSet<D::Id> {
+fn kept<D: Drawn + ?Sized>(editor: &D, add: bool) -> BTreeSet<D::Id> {
     match add {
         true => editor.selection().clone(),
         false => BTreeSet::new(),

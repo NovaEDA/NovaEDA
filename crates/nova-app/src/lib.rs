@@ -26,5 +26,5 @@ mod spice;
 mod symbol;
 
 pub use app::{Desktop, Export, NovaApp, Window};
-pub use document::{Document, Lost, Recent, config_folder};
+pub use document::{Document, Lost, Piece, Recent, config_folder};
 pub use language::Texts;

@@ -74,7 +74,10 @@ impl NovaApp {
                 }
             }
             if is_other {
-                editor.show(picked.symbols.iter().copied());
+                editor.show_parts(&picked.symbols);
+                if let Some(pin) = pin.as_ref().filter(|pin| editor.pin_end(pin).is_none()) {
+                    editor.show_pin(pin);
+                }
                 let areas = editor.selection().iter();
                 let areas = areas.filter_map(|id| editor.drawing().bounds_of(*id));
                 let end = pin.and_then(|pin| editor.pin_end(&pin));
@@ -127,8 +130,8 @@ impl NovaApp {
             },
             None => Picked {
                 symbols: (editor.selection().iter())
-                    .filter(|id| editor.page().symbols.contains_key(id))
-                    .map(|id| editor.whole_id(*id))
+                    .filter(|id| editor.part(**id).is_some())
+                    .map(|id| editor.whole_symbol(*id))
                     .collect(),
                 net: editor.highlight().map(|shown| shown.net().name.clone()),
             },

@@ -10,6 +10,7 @@
 
 mod draw;
 mod editor;
+mod frame;
 mod highlight;
 mod pdf;
 mod pick;
@@ -17,8 +18,11 @@ mod svg;
 mod symbol;
 mod tool;
 
-pub use draw::{Anchor, Drawing, Figure, Item, Layer, draw, symbol_items};
-pub use editor::{EditError, Editor, GRID, PartTexts, PinStep, SIMULATIONS_STEP};
+pub use draw::{Anchor, Drawing, Figure, Item, Layer, draw, draw_sheets, symbol_items};
+pub use editor::{
+    EditError, Editor, Excerpt, GRID, Joined, Joining, LeadEnd, Leads, Led, PartTexts, PartUnit,
+    PinStep, SIMULATIONS_STEP, SheetKind,
+};
 pub use highlight::Highlight;
 pub use nova_core::paper::TooLarge;
 pub use nova_core::snap;

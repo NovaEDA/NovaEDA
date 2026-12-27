@@ -3,9 +3,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use nova_core::{
-    Align, Barred, Caption, Contour, Direction, Ink, InkShape, Joint, LabelKind, LandKind,
-    LandShape, Layer, Limits, Measure, Net, NetClass, PinKind, Plane, Point, Shape, Side, Sizes,
-    Text, Via, Zone, check_design, nets, text_width,
+    Align, Barred, Caption, Contour, Direction, Hatch, Ink, InkShape, Joint, LabelKind, LandKind,
+    LandShape, Layer, Limits, Measure, Net, NetClass, PinKind, Plane, Point, Side, Sizes, Text,
+    Via, Zone, check_design, nets, text_width,
 };
 use nova_parser::import::{ImportedDesign, import_design, save_design};
 use nova_parser::parser::project::open_project;
@@ -210,13 +210,12 @@ fn pin_of(design: &ImportedDesign, reference: &str, number: &str) -> (Point, nov
         .libraries
         .symbol(symbol.lib.as_deref().unwrap())
         .unwrap();
-    let pin = (info.shapes.iter())
-        .find_map(|shape| match shape {
-            Shape::Pin(pin) if pin.number == number => Some(pin.clone()),
-            _ => None,
-        })
-        .unwrap();
-    (symbol.place(pin.at).unwrap(), pin)
+    let mut pins = info.pins_by_unit();
+    let (unit, pin) = pins.find(|(_, pin)| pin.number == number).unwrap();
+    let mut units = project.schematic.units.values();
+    let unit = units.find(|placed| Some(&*placed.unit) == unit);
+    let shown = unit.map_or_else(|| symbol.clone(), |unit| symbol.as_unit(unit));
+    (shown.place(pin.at).unwrap(), pin.clone())
 }
 
 #[test]
@@ -326,7 +325,7 @@ fn nets_go_over_all_sheets() {
 }
 
 #[test]
-fn gates_become_one_symbol_and_power_is_connected() {
+fn gates_become_units_and_power_is_connected() {
     let dir = TempDir::new();
     let parts = part("IC1", "DUAL", "N", "") + &part("GND1", "GND", "", "") + &resistor("R1");
     let instances = instance("IC1", "A", 20.32, 50.8, "R0")
@@ -357,11 +356,16 @@ fn gates_become_one_symbol_and_power_is_connected() {
         (LabelKind::Ground, mm(60.96, -50.8))
     );
     assert_eq!(design.project.schematic.symbols.len(), 2);
+    let units = design.project.schematic.units.values();
+    let mut units: Vec<_> = units.map(|unit| unit.unit.as_str()).collect();
+    units.sort_unstable();
+    assert_eq!(units, ["B", "P"]);
     let (_, out) = pin_of(&design, "IC1", "2");
     assert_eq!(out.name.as_deref(), Some("/OUT"));
     assert_eq!(out.kind, PinKind::OpenDrain);
     let (at, input) = pin_of(&design, "IC1", "4");
-    assert_eq!((at, input.toward), (mm(25.4, -25.4), Direction::Left));
+    // It is mirrored where it is placed, not in the library.
+    assert_eq!((at, input.toward), (mm(25.4, -25.4), Direction::Right));
     assert_eq!(check_design(&design.project), []);
 }
 
@@ -434,6 +438,7 @@ fn takes_over_a_board() {
         let place = nova_core::PlacedSymbol {
             sheet: nova_core::FIRST_SHEET,
             lib: None,
+            unit: None,
             reference: String::new(),
             value: String::new(),
             footprint: None,
@@ -443,6 +448,7 @@ fn takes_over_a_board() {
             flip: false,
             build: Default::default(),
             spice: Default::default(),
+            swaps: Default::default(),
         };
         place.place(Point { x, y: land.y }).unwrap()
     };
@@ -544,7 +550,7 @@ const COPPER: &str = r#"<plain>
     <via x="12" y="5" extent="1-15" drill="0.3"/>
     <via x="13" y="5" extent="1-16" drill="0.3" diameter="0.6"/>
     <polygon width="0.2" layer="1" isolate="0.3" rank="2"><vertex x="0" y="0"/><vertex x="1" y="0"/><vertex x="1" y="1"/></polygon>
-    <polygon width="0.3" layer="16" pour="hatch" thermals="no"><vertex x="0" y="0"/><vertex x="1" y="0"/><vertex x="1" y="1"/></polygon>
+    <polygon width="0.3" layer="16" pour="hatch" spacing="1" thermals="no"><vertex x="0" y="0"/><vertex x="1" y="0"/><vertex x="1" y="1"/></polygon>
     <polygon width="0.2" layer="2" pour="cut"><vertex x="0" y="0"/><vertex x="1" y="0"/><vertex x="1" y="1"/></polygon>
   </signal>
 </signals>"#;
@@ -632,9 +638,16 @@ fn takes_over_the_copper_of_a_board() {
             spoke: 200_000,
         },
         rank: 5,
+        hatch: None,
     };
     assert_eq!(zone(Layer::Top), &expected);
     assert_eq!(zone(Layer::Bottom).joint, Joint::Solid);
+    let hatch = Hatch {
+        width: 300_000,
+        gap: 700_000,
+        turn: 0,
+    };
+    assert_eq!(zone(Layer::Bottom).hatch, Some(hatch));
 
     let mut keepouts: Vec<_> = (board.keepouts.values())
         .map(|keepout| {
@@ -669,9 +682,7 @@ fn takes_over_the_copper_of_a_board() {
     assert_eq!((drawings[1].plane, drawings.len()), (Plane::Note, 2));
 
     let notes = design.notes.join("\n");
-    for note in ["1 drawing: on the solder mask", "hatched"] {
-        assert!(notes.contains(note), "{note}: {notes}");
-    }
+    assert!(notes.contains("1 drawing: on the solder mask"), "{notes}");
 }
 
 #[test]

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Event, Popup, ViewportCommand, ViewportId};
 use nova_core::{Alike, Arrangement, Command, Id, LabelKind, Layer, Measure, PenKind, Point};
-use nova_layout::{DrawnAs, Film, FootprintTool, PieceId, RouteMode, Twin};
+use nova_layout::{DrawnAs, FanOut, Film, FootprintTool, PieceId, RouteMode, Twin};
 use nova_schematic::{Editor, PinStep, SymbolTool, Tool};
 
 use super::{Dialog, Export, NovaApp, Window};
@@ -38,6 +38,14 @@ pub(crate) enum Action {
     Fabricate,
     /// Asks what is shown of the board on paper.
     Print,
+    /// Asks for a drawing of another program, to place it.
+    BringIn,
+    /// Asks for another project, to add it to this one.
+    AddProject,
+    /// Asks where to save what is selected as a project.
+    SaveSelected,
+    /// Asks how the board is written as a solid body.
+    Shape,
     /// Looks at Gerber files.
     OpenPlots,
     /// Looks at the Gerber files of a folder.
@@ -78,6 +86,8 @@ pub(crate) enum Action {
     SheetBeside(bool),
     /// Asks what a new sheet is called.
     NewSheet,
+    /// Asks for the paper of the sheets and what is in their title block.
+    ChoosePaper,
     RenameSheet(Id),
     /// Moves a sheet to a place in the list.
     MoveSheet(Id, usize),
@@ -106,6 +116,11 @@ pub(crate) enum Action {
     GoTo(usize),
     /// Highlights the net under the pointer.
     Highlight,
+    /// Asks how the pins of what is selected are led out.
+    LeadOut,
+    /// Asks for the class of the net under the pointer, or of the one with
+    /// this name.
+    AskClass(Option<String>),
     /// Selects and shows these.
     Show(Vec<Id>),
     /// Shows everything about a symbol.
@@ -130,6 +145,15 @@ pub(crate) enum Action {
     SymbolTool(SymbolTool),
     /// Selects a shape of the symbol.
     SelectShape(usize),
+    /// Draws this unit of the symbol, or what all of them show.
+    ShowUnit(Option<usize>),
+    /// Adds a unit to the symbol, empty or as a copy of the one that is drawn.
+    AddUnit(bool),
+    DeleteUnit(usize),
+    /// Moves the selected shapes of the symbol to another unit, or to all.
+    MoveToUnit(Option<usize>),
+    /// Lets a symbol or a unit on the sheet show another unit of its part.
+    SetUnit(Id, String),
     /// Takes a tool for drawing a footprint in hand.
     FootprintTool(FootprintTool),
     /// Selects a piece of the footprint.
@@ -177,6 +201,14 @@ pub(crate) enum Action {
     /// Selects and shows what a problem is about, which has this place among
     /// all that were found.
     ShowProblem(usize),
+    /// Leads the track that is begun to its end.
+    Complete,
+    /// Leads the pads of the selected parts out to vias.
+    FanOut(FanOut),
+    /// Makes what is selected a group.
+    Group,
+    /// Takes what is selected out of its groups.
+    Ungroup,
     /// Makes a step of this name.
     Step(&'static str, Vec<Command>),
     /// Shows or hides what is on a film of the board.
@@ -304,6 +336,7 @@ impl NovaApp {
             || self.perform_on_blocks(&action)
             || self.perform_on_variants(&action)
             || self.perform_on_parts(&action)
+            || self.perform_on_units(&action)
             || self.perform_on_board(&action, ctx)
             || self.perform_on_windows(&action, ctx)
             || self.perform_on_files(&action, ctx)
@@ -341,6 +374,7 @@ impl NovaApp {
             Action::Rotate => self.edit(Editor::rotate),
             Action::Flip => self.edit(Editor::flip),
             Action::Arrange(how) => self.edit(|editor| editor.arrange_selection(how)),
+            Action::Group | Action::Ungroup => self.group_on_sheet(action == Action::Group),
             Action::SelectAll => {
                 if let Some(editor) = self.editor_mut() {
                     editor.select_all();
@@ -388,6 +422,17 @@ impl NovaApp {
                     editor.highlight_at(at, reach);
                 }
             }
+            Action::LeadOut => self.ask_to_lead_out(),
+            Action::AskClass(net) => {
+                let reach = self.view.reach();
+                let cursor = self.here.cursor;
+                let net = net.or_else(|| {
+                    let editor = self.editor_mut()?;
+                    editor.highlight_at(cursor?, reach);
+                    Some(editor.highlight()?.net().name.clone())
+                });
+                self.ask_for_class(net);
+            }
             Action::ZoomIn => self.view.zoom(1.25),
             Action::ZoomOut => self.view.zoom(0.8),
             Action::ZoomToFit => self.view.fit_pending = true,
@@ -428,6 +473,10 @@ impl NovaApp {
             | Action::Export(_)
             | Action::Fabricate
             | Action::Print
+            | Action::BringIn
+            | Action::AddProject
+            | Action::SaveSelected
+            | Action::Shape
             | Action::OpenPlots
             | Action::OpenPlotFolder => {}
             // About a symbol, a footprint or the board, which is not open.
@@ -437,6 +486,11 @@ impl NovaApp {
             | Action::ClosePage
             | Action::SymbolTool(_)
             | Action::SelectShape(_)
+            | Action::ShowUnit(_)
+            | Action::AddUnit(_)
+            | Action::DeleteUnit(_)
+            | Action::MoveToUnit(_)
+            | Action::SetUnit(..)
             | Action::FootprintTool(_)
             | Action::SelectPiece(_)
             | Action::SetGrid(_)
@@ -451,6 +505,7 @@ impl NovaApp {
             | Action::ShowSheet(_)
             | Action::SheetBeside(_)
             | Action::NewSheet
+            | Action::ChoosePaper
             | Action::RenameSheet(_)
             | Action::MoveSheet(..)
             | Action::DeleteSheet(_)
@@ -476,6 +531,8 @@ impl NovaApp {
             | Action::SetMode(_)
             | Action::Bend
             | Action::Finish
+            | Action::Complete
+            | Action::FanOut(_)
             | Action::ShowFilm(..)
             | Action::EditPins
             | Action::Repeat
@@ -565,6 +622,30 @@ impl NovaApp {
             }
             Action::Fabricate => self.ask_to_fabricate(),
             Action::Print => self.ask_to_print(),
+            Action::BringIn => {
+                let words = &texts.artwork;
+                let title = words.ask.trim_end_matches('…');
+                let dialog = ask(title).add_filter(&words.files, &["dxf", "svg"]);
+                if let Some(file) = dialog.pick_file() {
+                    self.bring_in(&file);
+                }
+            }
+            Action::AddProject => {
+                let title = texts.pieces.ask.trim_end_matches('…');
+                let dialog = ask(title).add_filter(&files.project, &["nva_prj"]);
+                if let Some(file) = dialog.pick_file() {
+                    self.add_project(&file);
+                }
+            }
+            Action::SaveSelected => {
+                let words = &texts.pieces;
+                let title = words.save.trim_end_matches('…');
+                let dialog = ask(title).set_file_name(&words.part);
+                if let Some(folder) = dialog.save_file() {
+                    self.save_selected(&folder);
+                }
+            }
+            Action::Shape => self.ask_for_body(),
             Action::OpenPlots => {
                 if let Some(files) = ask(&texts.plots.title).pick_files() {
                     self.open_plots(&files);

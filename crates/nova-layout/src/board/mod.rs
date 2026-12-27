@@ -1,19 +1,26 @@
 //! The board of a design being laid out.
 
+mod array;
+mod artwork;
 mod clipboard;
+mod complete;
 mod drag;
 mod explain;
+mod fan;
 mod goals;
+mod group;
 mod item;
 mod lanes;
 mod line;
 mod meander;
 mod net;
+mod number;
 mod pair;
 mod push;
 mod room;
 mod route;
 pub(crate) mod scene;
+mod swap;
 mod tool;
 mod trail;
 mod tune;
@@ -24,26 +31,31 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use nova_core::{
-    Alike, Area, Arrangement, Board, Command, Footprint, Id, Layer, Object, Part, Point, Project,
-    arrange, distance, snap, whole,
+    Alike, Area, Arrangement, Board, Bundle, Command, Footprint, Id, Layer, Object, Part, Point,
+    Project, arrange, distance, snap, whole,
 };
 
 use crate::footprint::is_in_box;
 use crate::{Filler, Film};
 
-use item::Change;
+pub(crate) use item::{Change, changed_object};
 
+pub use array::ArrayError;
 pub use drag::Dragged;
 pub use explain::Explained;
+pub use fan::{FanOut, Fanned};
 pub use goals::{LengthGoal, NetRow, Standing};
+pub use group::BoardKind;
 pub use item::{BoardItem, object_of};
 pub use pair::PairRoute;
 pub use route::{Route, RouteMode};
 pub use scene::{BoardMark, Scene, films_of};
+pub use swap::PadId;
 use tool::Asked;
 pub use tool::{BoardTool, DrawnAs, Preview};
 pub use trail::Trails;
 pub use tune::Tuning;
+pub(crate) use twins::copper_between;
 pub use twins::{Twin, copy_layout, twins};
 
 /// The grid that a new editor puts things on, `0.1mm`.
@@ -90,6 +102,8 @@ pub struct BoardEditor {
     layers: Vec<Layer>,
     grid: i64,
     hidden: BTreeSet<Film>,
+    /// The kinds of things that are not picked.
+    passed_over: BTreeSet<BoardKind>,
     /// What the selection turns about, kept while it is turned again.
     pivot: Option<Point>,
     /// The net that is shown apart from the others.
@@ -160,6 +174,7 @@ impl BoardEditor {
             layers: project.board.copper().collect(),
             grid: GRID,
             hidden: BTreeSet::new(),
+            passed_over: BTreeSet::new(),
             pivot: None,
             highlight: None,
             shown: RefCell::default(),
@@ -271,9 +286,10 @@ impl BoardEditor {
         self.pivot = None;
     }
 
-    /// Selects everything that is shown.
+    /// Selects everything that is shown and can be picked.
     pub fn select_all(&mut self) {
-        let items = self.scene.items().filter(|item| self.is_seen(*item));
+        let items = self.scene.items();
+        let items = items.filter(|item| self.is_seen(*item) && self.is_picked(*item));
         self.selection = items.collect();
         self.pivot = None;
     }
@@ -286,17 +302,21 @@ impl BoardEditor {
 
     /// Selects what is at a point and nothing else, or with `add` puts it to
     /// the selection or takes it from there.
-    fn pick(&mut self, at: Point, reach: i64, add: bool) {
-        let mut selection = match add {
-            true => self.selection.clone(),
-            false => BTreeSet::new(),
-        };
-        if let Some(item) = self.hit(at, reach)
-            && !selection.remove(&item)
-        {
-            selection.insert(item);
+    fn pick_at(&mut self, at: Point, reach: i64, add: bool) {
+        match self.hit(at, reach) {
+            Some(item) if add && self.selection.contains(&item) => {
+                let groups = &self.seen.board.groups;
+                let gone = Bundle::whole(groups, item.id().into_iter().collect());
+                let kept = self.selection.iter().copied();
+                let kept = kept.filter(|other| {
+                    *other != item && other.id().is_none_or(|id| !gone.contains(&id))
+                });
+                self.select(kept.collect::<Vec<_>>());
+            }
+            Some(item) => self.pick(item, add),
+            None if add => {}
+            None => self.select([]),
         }
-        self.select(selection);
     }
 
     /// The item within `reach` of a point that is most likely meant: something
@@ -305,7 +325,8 @@ impl BoardEditor {
     pub fn hit(&self, point: Point, reach: i64) -> Option<BoardItem> {
         let near = self.scene.near(point, reach).filter_map(|mark| {
             let film = mark.mark.film;
-            if matches!(film, Film::Number(_)) || !self.is_shown(film) {
+            let is_off = !self.is_shown(film) || !self.is_picked(mark.item);
+            if matches!(film, Film::Number(_)) || is_off {
                 return None;
             }
             let away = mark.mark.distance(point);
@@ -325,20 +346,27 @@ impl BoardEditor {
             (away <= reach as f64).then_some(((away > 0.0, rank, size), mark.item))
         });
         let bodies = self.scene.bodies_at(point).filter_map(|(item, body)| {
-            let is_seen = self.is_seen(*item);
+            let is_seen = self.is_seen(*item) && self.is_picked(*item);
             is_seen.then_some(((false, 5, size_of(body.area())), *item))
         });
         near.chain(bodies).min().map(|(_, item)| item)
     }
 
     /// The items in the rectangle from `a` to `b`: those wholly inside, or,
-    /// if `b` is left of `a`, those the rectangle touches.
+    /// if `b` is left of `a`, those the rectangle touches. A group that is not
+    /// wholly inside is not either.
     pub fn hit_box(&self, a: Point, b: Point) -> Vec<BoardItem> {
-        let items = self.scene.items().filter(|item| {
+        let is_in = |item: &BoardItem| {
             let area = self.scene.area_of(*item);
-            self.is_seen(*item) && area.is_some_and(|area| is_in_box(area, a, b))
-        });
-        items.collect()
+            area.is_some_and(|area| is_in_box(area, a, b))
+        };
+        let inside: BTreeSet<BoardItem> = self.scene.items().filter(is_in).collect();
+        let is_whole = |item: &BoardItem| b.x < a.x || !self.is_of_more(*item, &inside);
+        let can_pick = |item: &BoardItem| self.is_seen(*item) && self.is_picked(*item);
+        let items = inside.iter().copied();
+        items
+            .filter(|item| can_pick(item) && is_whole(item))
+            .collect()
     }
 
     /// Moves what is selected, by whole steps of the grid.
@@ -484,6 +512,8 @@ impl BoardEditor {
         let commands = self
             .changing()
             .filter_map(|item| item::removed(board, item));
+        let ids = self.changing().filter_map(BoardItem::id).collect();
+        let commands = commands.chain(self.leaving(project, &ids));
         self.step("Delete", project, commands.collect())
     }
 

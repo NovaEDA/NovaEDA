@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use nova_core::{Build, Command, Id, Object, PlacedSymbol, Variant, variant_commands};
+use nova_core::{Build, Command, Id, Object, Variant, variant_commands};
 
 use super::{EditError, Editor};
 
@@ -67,10 +67,16 @@ impl Editor {
     ) -> Result<(), EditError> {
         let mut names = Vec::new();
         let mut commands = Vec::new();
+        let mut known = HashSet::new();
         for id in ids {
-            let (name, object) = match self.object(id) {
+            // The units of a part are fitted or left out together.
+            let symbol = self.symbol_of(id).unwrap_or(id);
+            if !known.insert(symbol) {
+                continue;
+            }
+            let (name, object) = match self.object(symbol) {
                 Some(Object::Symbol(mut symbol)) => {
-                    let shown = self.page.symbols.get(&id).unwrap_or(&symbol);
+                    let shown = self.part(id).unwrap_or(&symbol);
                     let name = shown.reference.clone();
                     if !put_fitted(&mut symbol.build, self.variant(), is_fitted) {
                         continue;
@@ -87,7 +93,7 @@ impl Editor {
                 _ => continue,
             };
             names.push(name);
-            commands.push(Command::Replace(id, object));
+            commands.push(Command::Replace(symbol, object));
         }
         let verb = if is_fitted { "Fit" } else { "Leave out" };
         let step = match &names[..] {
@@ -109,14 +115,16 @@ impl Editor {
         ids: impl IntoIterator<Item = Id>,
         lib: &str,
     ) -> Result<(), EditError> {
-        if self.project.libraries.symbol(lib).is_none() {
-            return Err(EditError::UnknownSymbol(lib.to_string()));
-        }
+        let info = (self.project.libraries.symbol(lib))
+            .ok_or_else(|| EditError::UnknownSymbol(lib.to_string()))?;
         let ids: Vec<Id> = ids.into_iter().collect();
         let variant = self.variant.clone();
         self.change_each(&ids, "symbol", |symbol| {
             let Some(variant) = &variant else {
                 symbol.lib = Some(lib.to_string());
+                // Another part can have other units, or none.
+                symbol.unit = symbol.unit.take().filter(|unit| info.has_unit(Some(unit)));
+                symbol.swaps.fit(&info);
                 return;
             };
             let is_other = symbol.lib.as_deref() != Some(lib);
@@ -144,18 +152,6 @@ pub(super) fn change(
     let mut variation = build.variants.remove(variant).unwrap_or_default();
     change(&mut variation);
     build.set(variant, variation);
-}
-
-/// Gives a symbol a value in a variant, or with `None` in the design itself.
-pub(super) fn put_value(symbol: &mut PlacedSymbol, variant: Option<&str>, value: &str) {
-    let Some(variant) = variant else {
-        symbol.value = value.to_string();
-        return;
-    };
-    let is_other = symbol.value != value;
-    change(&mut symbol.build, variant, |variation| {
-        variation.value = is_other.then(|| value.to_string());
-    });
 }
 
 /// Says whether something is fitted in a variant, or with `None` in the design

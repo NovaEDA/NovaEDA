@@ -1,12 +1,15 @@
 //! The board of the design, which has a window of its own.
 
+mod body;
 mod canvas;
 mod check;
 mod fabricate;
 mod fields;
 mod lengths;
+mod numbering;
 mod panels;
 mod paper;
+mod repeat;
 mod rules;
 mod setup;
 mod tools;
@@ -15,8 +18,8 @@ mod update;
 use std::collections::BTreeSet;
 
 use eframe::egui;
-use nova_core::{Id, Layer, Point, Project, left_out_parts};
-use nova_layout::{BoardEditor, BoardItem, DrawnAs, Fault, Step, copy_layout};
+use nova_core::{Area, Id, Layer, Point, Project, left_out_parts};
+use nova_layout::{BoardEditor, BoardItem, DrawnAs, FanOut, Fault, Step, copy_layout};
 
 use crate::app::{Action, NovaApp, Window};
 use crate::canvas::{Gesture, View};
@@ -28,14 +31,19 @@ use canvas::Pictures;
 use lengths::Lengths;
 use tools::Last;
 
+pub(crate) use body::{Shaped, ask as ask_for_body};
 pub(crate) use fabricate::{Fabricated, Fabricating, sheet_name};
 pub(crate) use lengths::Typed;
+pub(crate) use numbering::Numbering;
 pub(crate) use panels::film_name;
 pub(crate) use paper::{Printed, Printing};
 use rules::Counting;
 pub(crate) use setup::{SetUp, Setup};
 pub(crate) use tools::{ToolKind, modes};
 pub(crate) use update::{Updated, Updating};
+
+/// How many pads are named that something could not be done with.
+const NAMED: usize = 5;
 
 /// The board as it is shown. It stays as it is while its window is closed.
 #[derive(Debug)]
@@ -69,7 +77,7 @@ impl NovaApp {
         self.board_page().map(|page| &page.editor)
     }
 
-    pub(crate) fn board_editor_mut(&mut self) -> Option<&mut BoardEditor> {
+    pub fn board_editor_mut(&mut self) -> Option<&mut BoardEditor> {
         self.board_page()?;
         self.board.as_mut().map(BoardPage::editor_mut)
     }
@@ -120,6 +128,34 @@ impl NovaApp {
         }
     }
 
+    /// The middle of what is in sight of the board.
+    pub(crate) fn board_middle(&self) -> Point {
+        (self.board.as_ref()).map_or(Point::default(), |page| page.view.middle())
+    }
+
+    /// Makes a step on the board, and shows what is selected after it.
+    ///
+    /// # Errors
+    ///
+    /// The error says why the design cannot be changed like this.
+    pub(crate) fn place_on_board(
+        &mut self,
+        place: impl FnOnce(&mut BoardEditor, &Project) -> Option<Step>,
+    ) -> Result<(), String> {
+        let (Some(document), Some(page)) = (&mut self.document, &mut self.board) else {
+            return Ok(());
+        };
+        page.act(&mut document.editor, |board, project| {
+            Ok(place(board, project))
+        })?;
+        let scene = page.editor.scene();
+        let areas = page.editor.selection().iter();
+        let areas = areas.filter_map(|item| scene.area_of(*item));
+        let around = Area::around(areas.flat_map(|area| [area.from, area.to]));
+        page.view.bring(around);
+        Ok(())
+    }
+
     /// Works on another layer of the board. A route that is begun goes on
     /// there from where the pointer is.
     fn work_on(&mut self, layer: Layer) {
@@ -132,6 +168,52 @@ impl NovaApp {
         self.act_on_board(|board, project| {
             board.go_to_layer(project, at, reach, layer)?;
             Ok(None)
+        });
+    }
+
+    /// Leads the track that is begun to its end, or one from what the pointer
+    /// is on.
+    fn complete_track(&mut self) {
+        let Some(page) = &self.board else {
+            return;
+        };
+        let Some(at) = page.editor.led_to().or(self.here.cursor) else {
+            return;
+        };
+        let reach = page.view.reach();
+        self.act_on_board(|board, project| board.complete(project, at, reach));
+    }
+
+    /// Leads the pads of the selected parts out to vias, and says which of them
+    /// have no room for one.
+    fn fan_out(&mut self, which: FanOut) {
+        let (mut left, mut is_done) = (Vec::new(), false);
+        self.change_board(|board, project| {
+            let fanned = board.fan_out(project, which);
+            (left, is_done) = (fanned.left, fanned.step.is_some());
+            fanned.step
+        });
+        let words = &self.texts.board;
+        if !left.is_empty() {
+            let pads = match left.len() {
+                ..=NAMED => left.join(", "),
+                count => format!("{}, … ({count})", left[..NAMED].join(", ")),
+            };
+            self.here.message = words.no_room_to_fan.replace("{pads}", &pads);
+        } else if !is_done {
+            self.here.message = words.none_to_fan.clone();
+        }
+    }
+
+    /// Makes what is selected a group, or takes it out of its groups.
+    fn group_on_board(&mut self, is_making: bool) {
+        let none = NovaApp::no_group(&self.texts, is_making);
+        self.act_on_board(|board, project| {
+            let step = match is_making {
+                true => board.make_group(project),
+                false => board.ungroup(project),
+            };
+            step.map(Some).ok_or(none)
         });
     }
 
@@ -201,6 +283,8 @@ impl NovaApp {
             }),
             Action::Bend => page.editor.bend_otherwise(),
             Action::Finish => self.change_board(BoardEditor::finish),
+            Action::Complete => self.complete_track(),
+            Action::FanOut(which) => self.fan_out(*which),
             Action::Rotate | Action::Flip | Action::Delete | Action::Cut
                 if page.editor.is_all_held() =>
             {
@@ -219,10 +303,12 @@ impl NovaApp {
                 self.change_board(|board, project| board.paste(project, at));
             }
             Action::Duplicate => self.change_board(BoardEditor::duplicate),
+            Action::Repeat => self.ask_to_repeat(),
             Action::Arrange(how) => {
                 self.change_board(|board, project| board.arrange(project, *how));
             }
             Action::Lock => self.change_board(|board, project| board.toggle_lock(project)),
+            Action::Group | Action::Ungroup => self.group_on_board(*action == Action::Group),
             Action::CopyLayout(twins) => self.change_board(|board, project| {
                 let part = board.selection().iter().next()?.id()?;
                 copy_layout(project, part, twins)
@@ -253,14 +339,23 @@ impl NovaApp {
                     page.editor.set_highlight(net);
                 }
             }
+            Action::AskClass(net) => {
+                let (at, reach) = (self.here.cursor, page.view.reach());
+                let under = || {
+                    let project = self.document.as_ref()?.editor.project();
+                    page.editor.net_at(project, at?, reach)
+                };
+                let net = net.clone().or_else(under);
+                self.ask_for_class(net);
+            }
             Action::Check => self.check_the_board(),
             Action::SetUpBoard => self.ask_to_set_up(),
+            Action::Annotate => self.ask_to_number(),
             Action::ShowProblem(number) => page.go_to_fault(*number),
             // These are about the sheet, which is out of sight.
             Action::Tool(_)
             | Action::Draw(_)
             | Action::ChooseSymbol
-            | Action::Annotate
             | Action::Details(_)
             | Action::Show(_) => {}
             _ => return false,
@@ -303,7 +398,8 @@ impl BoardPage {
 
     /// Puts what was typed in the panel on the board.
     fn commit(&mut self, editor: &mut nova_schematic::Editor, texts: &Texts) -> Result<(), String> {
-        let step = fields::commit(&mut self.values, &self.editor, editor.project(), texts)?;
+        let (project, variant) = (editor.project(), editor.variant());
+        let step = fields::commit(&mut self.values, &self.editor, project, variant, texts)?;
         self.change(editor, |_, _| step)
     }
 

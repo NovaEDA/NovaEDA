@@ -1,14 +1,15 @@
-//! What a design says about its checks: how bad it is to be against a rule, and
-//! what is fine as it is.
+//! What a design says about its checks and about the things on it: how bad it is
+//! to be against a rule, what is fine as it is, and what goes together.
 //!
 //! ```text
 //! (level "loose-end" off)
+//! (group "8888…" "Power" :of "6666…" "7777…")
 //! (exception "9999…" :rule "clearance" :about "6666…" "7777…" :says "…" :note "Net tie")
 //! ```
 
 use std::collections::BTreeSet;
 
-use nova_core::{Exception, Level, Levels};
+use nova_core::{Bundle, Exception, Level, Levels};
 
 use crate::parser::sexpr::{Form, Node, ParseError};
 
@@ -41,6 +42,27 @@ pub(super) fn level_nodes(levels: &Levels) -> impl Iterator<Item = Node<'_>> {
         let word = word.map_or("off", |(_, word)| word);
         Node::list("level", [Node::string(rule), Node::atom(word)])
     })
+}
+
+/// Reads a group after its ID. It is on the first sheet.
+pub(super) fn read_group(form: &mut Form) -> Result<Bundle, ParseError> {
+    let name = form.value("the name of the group")?.as_string()?;
+    let members = form.values(":of").map_or(&[][..], |(_, nodes)| nodes);
+    Ok(Bundle {
+        name,
+        members: (members.iter().map(Node::as_id)).collect::<Result<BTreeSet<_>, _>>()?,
+        ..Bundle::default()
+    })
+}
+
+/// Writes what [`read_group`] reads.
+pub(super) fn group_parts(group: &Bundle) -> Vec<Node<'_>> {
+    let mut parts = vec![Node::string(&group.name)];
+    if !group.members.is_empty() {
+        parts.push(Node::atom(":of"));
+        parts.extend(group.members.iter().map(|id| Node::string(id.to_string())));
+    }
+    parts
 }
 
 /// Reads an exception after its ID.

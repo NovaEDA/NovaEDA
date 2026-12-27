@@ -257,7 +257,7 @@ impl NovaApp {
             && is_double_click(&response)
             && let Some(id) = pointer.and_then(|at| editor.hit(at, view.reach()))
         {
-            if editor.page().symbols.contains_key(&id) {
+            if editor.part(id).is_some() {
                 actions.push(Action::Details(id));
             } else if editor.page().blocks.contains_key(&id) {
                 actions.push(Action::GoIn);
@@ -283,6 +283,11 @@ impl NovaApp {
         let colors = &self.settings.colors;
         painter.rect_filled(rect, 0.0, colors.sheet());
         paint_grid(&painter, view, GRID, colors.dot(0x3b));
+        if let Some(Area { from, to }) = editor.drawing().paper {
+            let paper = Rect::from_two_pos(view.to_screen(from), view.to_screen(to));
+            let stroke = Stroke::new(1.0, colors.dot(0x60));
+            painter.rect_stroke(paper, 0.0, stroke, StrokeKind::Middle);
+        }
 
         let shift = shift_of(self.here.gesture, GRID);
         for (number, item) in editor.drawing().items.iter().enumerate() {
@@ -363,6 +368,14 @@ impl Drawn for Editor {
 
     fn select(&mut self, selection: BTreeSet<Id>) {
         self.select(selection);
+    }
+
+    fn pick(&mut self, id: Id, add: bool) {
+        self.pick(id, add);
+    }
+
+    fn pick_box(&mut self, from: Point, to: Point, add: bool) {
+        self.pick_box(from, to, add);
     }
 
     fn move_selection(&mut self, by: Point) -> Result<(), String> {

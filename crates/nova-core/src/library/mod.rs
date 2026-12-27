@@ -10,5 +10,5 @@ pub use module::{Module, ModuleLibrary};
 pub use number::{is_pin_number, next_pin_number};
 pub use symbol::{
     Direction, Entry, Field, Group, Link, LinkKind, Order, Pin, PinKind, PlaceError, Shape,
-    SymbolInfo, SymbolLibrary,
+    SymbolInfo, SymbolLibrary, SymbolUnit,
 };

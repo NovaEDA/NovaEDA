@@ -1,4 +1,4 @@
-use nova_core::{Analysis, Plain, Role, Spice};
+use nova_core::{Analysis, Entry, Id, PlacedUnit, Plain, Role, Spice, SymbolUnit};
 
 mod common;
 
@@ -145,6 +145,41 @@ fn parts_are_what_they_say() {
             "V1 A GND DC 5e0",
         ]
     );
+}
+
+#[test]
+fn a_part_in_units_is_one_part() {
+    let mut design = Design::new();
+    design
+        .models
+        .add("amp.lib", ".subckt Amp in out\nR1 in out 1k\n.ends");
+    design.part("V1", "5", "1=A 2=GND");
+    let id = design.part("U1", "Amp", "1:IN=A 2:OUT=GND");
+    let library = &mut design.project.libraries.symbols[0];
+    let Some(Entry::Symbol(info)) = library.entries.last_mut() else {
+        panic!("the symbol of the last part");
+    };
+    let names = ["A", "B"].into_iter();
+    let units = std::mem::take(&mut info.shapes).into_iter().zip(names);
+    let units = units.map(|(pin, name)| SymbolUnit {
+        name: name.into(),
+        shapes: vec![pin],
+    });
+    info.units = units.collect();
+    // Without its second unit nothing is known of that pin.
+    assert_eq!(design.lines()[0], "XU1 A N_U1_2 Amp");
+    let schematic = &mut design.project.schematic;
+    let part = &schematic.symbols[&id];
+    let unit = PlacedUnit {
+        sheet: part.sheet,
+        symbol: id,
+        unit: "B".into(),
+        at: part.at,
+        turn: 0,
+        flip: false,
+    };
+    schematic.units.insert(Id::from_u128(77), unit);
+    assert_eq!(design.lines()[0], "XU1 A GND Amp");
 }
 
 #[test]

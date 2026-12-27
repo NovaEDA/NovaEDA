@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 
 use nova_core::{
-    Area, Block, Direction, FIRST_SHEET, Id, Ink, InkShape, LabelKind, NoConnect, PlacedSymbol,
-    Point, PointIndex, Shape, Sketch, Wire,
+    Area, Block, Direction, FIRST_SHEET, Frame, Id, Ink, InkShape, LabelKind, NoConnect,
+    PlacedSymbol, Point, PointIndex, Shape, Sketch, Wire,
 };
 
 use super::Ids;
@@ -28,30 +28,12 @@ impl Place {
     /// Where a point of the drawing is.
     pub(crate) fn point(&self, point: Point) -> Point {
         let symbol = PlacedSymbol {
-            sheet: FIRST_SHEET,
-            lib: None,
-            reference: String::new(),
-            value: String::new(),
-            footprint: None,
-            fields: Default::default(),
             at: self.at,
             turn: self.turn,
             flip: self.flip,
-            build: Default::default(),
-            spice: Default::default(),
+            ..PlacedSymbol::default()
         };
         symbol.place(point).unwrap_or(self.at)
-    }
-
-    /// The drawing as it is on the sheet, measured from `origin`.
-    pub(super) fn shape(&self, shape: &Shape, origin: Point) -> Shape {
-        let mut shape = shape.map(|point| minus(self.point(point), origin));
-        match &mut shape {
-            Shape::Pin(pin) => pin.toward = self.direction(pin.toward),
-            Shape::Text(text) => *text = text.turned(self.turn, self.flip),
-            _ => {}
-        }
-        shape
     }
 
     /// Where a direction of the drawing leads.
@@ -76,13 +58,6 @@ impl Place {
     }
 }
 
-fn minus(a: Point, b: Point) -> Point {
-    Point {
-        x: a.x.saturating_sub(b.x),
-        y: a.y.saturating_sub(b.y),
-    }
-}
-
 fn plus(a: Point, b: Point) -> Point {
     Point {
         x: a.x.saturating_add(b.x),
@@ -90,13 +65,21 @@ fn plus(a: Point, b: Point) -> Point {
     }
 }
 
-/// One unit of a part, drawn on a page.
+/// One unit of a part, or a part in one piece, drawn on a page.
 #[derive(Debug)]
 pub(crate) struct Unit {
     /// The index of the part.
     pub(crate) part: usize,
+    /// That of the first unit is the ID of the part.
+    pub(crate) id: Id,
+    /// What the symbol of the part calls it. `None` if that is in one piece.
+    pub(crate) name: Option<String>,
+    /// All that is drawn of it, with the pins that other units have too.
     pub(crate) shapes: Vec<Shape>,
     pub(crate) place: Place,
+    /// Where it has hidden pins for a supply, each with the name of the net
+    /// that such a pin is on.
+    pub(crate) supplies: Vec<(Point, String)>,
 }
 
 /// How far the name of a label reaches.
@@ -119,6 +102,8 @@ pub(crate) struct NewLabel {
     pub(crate) kind: LabelKind,
     pub(crate) at: Point,
     pub(crate) reach: Reach,
+    /// The ID that the file gives it.
+    pub(crate) id: Option<Id>,
 }
 
 /// What is on one sheet.
@@ -126,6 +111,8 @@ pub(crate) struct NewLabel {
 pub(crate) struct Page {
     /// The name of the sheet. That of the first one can be empty.
     pub(crate) name: String,
+    /// The paper that it is on.
+    pub(crate) frame: Option<Frame>,
     pub(crate) units: Vec<Unit>,
     pub(crate) wires: Vec<(Id, Wire)>,
     pub(crate) buses: Vec<(Id, Wire)>,

@@ -8,9 +8,7 @@ use std::sync::Arc;
 use eframe::egui::collapsing_header::paint_default_icon;
 use eframe::egui::{self, Align, Button, Key, Label, Layout, RichText, ScrollArea, Sense, Vec2};
 use nova_core::reference::natural_cmp;
-use nova_core::{
-    FIRST_SHEET, Footprint, Libraries, PlacedSymbol, Point, SymbolInfo, SymbolLibrary,
-};
+use nova_core::{Footprint, Libraries, PlacedSymbol, SymbolInfo, SymbolLibrary};
 use nova_layout::{Place, area_of, footprint_marks, packages};
 use nova_parser::parser::project::Library;
 use nova_parser::parser::shelf::Shelf;
@@ -653,22 +651,27 @@ fn rank(name: &str, words: &[&str]) -> u8 {
         .unwrap_or(3)
 }
 
-/// The symbol as it would be placed.
+/// The symbol as it would be placed, with its units side by side.
 fn drawing_of(lib: &str, info: &SymbolInfo) -> Drawing {
-    let symbol = PlacedSymbol {
-        sheet: FIRST_SHEET,
+    let mut symbol = PlacedSymbol {
         lib: Some(lib.to_string()),
         reference: format!("{}?", info.prefix.as_deref().unwrap_or("U")),
         value: info.name.clone(),
-        footprint: None,
-        fields: Default::default(),
-        at: Point::default(),
-        turn: 0,
-        flip: false,
-        build: Default::default(),
-        spice: Default::default(),
+        ..PlacedSymbol::default()
     };
-    let mut items = Vec::new();
-    symbol_items(Some(info), &symbol, None, &mut items);
-    Drawing { items }
+    let mut all = Drawing::default();
+    symbol_items(Some(info), &symbol, None, &mut all.items);
+    for unit in info.units.iter().skip(1) {
+        symbol.unit = Some(unit.name.clone());
+        let mut own = Drawing::default();
+        symbol_items(Some(info), &symbol, None, &mut own.items);
+        let (Some((_, before)), Some((low, _))) = (all.bounds(), own.bounds()) else {
+            continue;
+        };
+        // Drawn again, right of those before it.
+        symbol.at.x = before.x.saturating_sub(low.x).saturating_add(2 * GRID);
+        symbol_items(Some(info), &symbol, None, &mut all.items);
+        symbol.at.x = 0;
+    }
+    all
 }

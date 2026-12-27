@@ -17,18 +17,19 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use nova_core::{FIRST_SHEET, Finding, Id, LabelKind, LinkKind, NetPin, Point};
+use nova_layout::StepOptions;
 use nova_parser::utils::open::{link_location, open_document};
 use nova_parser::utils::path::is_url;
 use nova_schematic::{EditError, Editor};
 
-use crate::board::{BoardPage, Fabricating, Printing, Setup, Updating};
+use crate::board::{BoardPage, Fabricating, Numbering, Printing, Setup, Updating};
 use crate::canvas::View;
 use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
 use crate::footprint::Making;
 use crate::panels::{
-    Billing, Changing, Listing, Naming, NetPins, NewBlock, Part, PartTable, Problems, Repeat,
-    Target, Values,
+    Adding, Billing, Bringing, Changing, Classing, Leading, Listing, Naming, NetPins, NewBlock,
+    Papering, Part, PartTable, Problems, Repeat, Target, Values,
 };
 use crate::scene::Graphics;
 use crate::settings::Settings;
@@ -64,14 +65,26 @@ pub(crate) enum Dialog {
     Target(Target),
     /// What a sheet is called.
     Sheet(Naming),
+    /// The paper of the sheets, and what is in their title block.
+    Heading(Box<Papering>),
+    /// A drawing of another program that is to be placed.
+    Artwork(Box<Bringing>),
+    /// Another project that is to be added to this one.
+    Piece(Box<Adding>),
     /// What a new block shows.
     Block(NewBlock),
     /// The pins of a symbol.
     Pins(PinTable),
-    /// How often to repeat a part of a symbol or a footprint.
+    /// How often to repeat what is selected.
     Repeat(Repeat),
+    /// How the pins of what is selected are led out.
+    Leads(Leading),
+    /// The class that a net gets.
+    NetClass(Classing),
     /// What the board lacks of the schematic.
     Update(Box<Updating>),
+    /// How the parts are numbered by where they are.
+    Numbering(Box<Numbering>),
     /// The layers and the rules of the board.
     Setup(Box<Setup>),
     /// The numbers a new footprint is made from.
@@ -80,6 +93,10 @@ pub(crate) enum Dialog {
     Fabrication(Box<Fabricating>),
     /// What is shown of the board on paper.
     Paper(Box<Printing>),
+    /// How the board is written as a solid body.
+    Body(StepOptions),
+    /// What is not in the file with it.
+    Left(String),
     /// Which variants there are.
     Variants(Listing),
     /// What is written about all parts.
@@ -325,6 +342,23 @@ impl NovaApp {
         }
     }
 
+    /// Makes what is selected on the sheet a group, or takes it out of its
+    /// groups.
+    pub(super) fn group_on_sheet(&mut self, is_making: bool) {
+        self.commit_fields();
+        let mut is_done = true;
+        self.edit(|editor| {
+            is_done = match is_making {
+                true => editor.make_group()?,
+                false => editor.ungroup()?,
+            };
+            Ok(())
+        });
+        if !is_done {
+            self.here.message = NovaApp::no_group(&self.texts, is_making);
+        }
+    }
+
     /// Puts what was typed in the properties panel into the design.
     pub(crate) fn commit_fields(&mut self) {
         self.commit_board();
@@ -346,7 +380,7 @@ impl NovaApp {
         };
         let editor = &mut document.editor;
         let schematic = &editor.project().schematic;
-        let result = if schematic.symbols.contains_key(&id) {
+        let result = if editor.symbol_of(id).is_some() {
             let footprint = Some(self.fields.footprint.clone());
             editor.set_properties(id, &self.fields.reference, &self.fields.value, footprint)
         } else if schematic.labels.contains_key(&id) {

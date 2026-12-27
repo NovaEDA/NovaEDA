@@ -86,6 +86,7 @@ impl NovaApp {
                 ("{via}", Deed::Via),
                 ("{bend}", Deed::Bend),
                 ("{back}", Deed::Delete),
+                ("{complete}", Deed::Complete),
                 ("{end}", Deed::Finish),
                 ("{give_up}", Deed::Cancel),
             ] {
@@ -145,6 +146,14 @@ impl Drawn for Laid<'_> {
 
     fn select(&mut self, selection: BTreeSet<BoardItem>) {
         self.page.editor.select(selection);
+    }
+
+    fn pick(&mut self, item: BoardItem, add: bool) {
+        self.page.editor.pick(item, add);
+    }
+
+    fn pick_box(&mut self, from: Point, to: Point, add: bool) {
+        self.page.editor.pick_box(from, to, add);
     }
 
     fn move_selection(&mut self, by: Point) -> Result<(), String> {

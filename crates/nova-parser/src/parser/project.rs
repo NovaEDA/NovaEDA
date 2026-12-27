@@ -146,7 +146,7 @@ pub fn open_project(path: impl AsRef<Path>) -> Result<Opened, OpenError> {
     for ((_, file), content) in files.iter().zip(read) {
         let sheet = sheets.next();
         match content {
-            Ok(Content::Schematic(content)) => pages.extend(sheet.map(|sheet| (sheet, content))),
+            Ok(Content::Schematic(content)) => pages.extend(sheet.map(|sheet| (sheet, *content))),
             Ok(Content::Board(content)) => board = *content,
             Ok(Content::Library(library)) => {
                 match keep_new(library, file, &mut names, &mut problems) {
@@ -241,8 +241,11 @@ pub fn join_sheets(
             continue;
         }
         used.extend(page.ids());
-        let name = page.sheets.first().map(|sheet| sheet.name.clone());
-        let sheet = Sheet::new(name.unwrap_or_default(), file);
+        let own = page.sheets.pop().unwrap_or_else(|| Sheet::new("", ""));
+        let sheet = Sheet {
+            frame: own.frame,
+            ..Sheet::new(own.name, file)
+        };
         // The first sheet keeps what is about the whole design.
         let mut exceptions = std::mem::take(&mut page.exceptions);
         exceptions.retain(|id, _| used.insert(*id));
@@ -543,7 +546,7 @@ pub fn project_file(path: impl AsRef<Path>) -> Result<PathBuf, OpenError> {
 
 /// The contents of one file of a project.
 enum Content {
-    Schematic(Schematic),
+    Schematic(Box<Schematic>),
     Board(Box<Board>),
     Library(Library),
 }
@@ -556,7 +559,9 @@ fn read_file(kind: FileKind, file: &Path) -> Result<Content, Vec<Problem>> {
         Content::Library(library)
     };
     match kind {
-        FileKind::Schematic => parse_sch(file).map(Content::Schematic).map_err(problems),
+        FileKind::Schematic => (parse_sch(file))
+            .map(|schematic| Content::Schematic(Box::new(schematic)))
+            .map_err(problems),
         FileKind::Board => (parse_pcb(file).map(Box::new))
             .map(Content::Board)
             .map_err(problems),

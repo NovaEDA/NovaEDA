@@ -252,7 +252,7 @@ fn covers(
 }
 
 /// The parts that are put on a board.
-fn bulks(project: &Project, left_out: &BTreeSet<Id>) -> Vec<Bulk> {
+pub(crate) fn bulks(project: &Project, left_out: &BTreeSet<Id>) -> Vec<Bulk> {
     let parts = project.board.parts.iter();
     let parts = parts.filter(|(id, _)| !left_out.contains(id));
     parts
@@ -270,9 +270,10 @@ fn bulks(project: &Project, left_out: &BTreeSet<Id>) -> Vec<Bulk> {
 }
 
 /// Where a part stands and about how high it is. What has less than two lands
-/// is a hole for a screw, a mark or a place to measure, with nothing on it.
+/// is a hole for a screw, a mark or a place to measure, with nothing on it,
+/// unless there is a model of it.
 fn bulk(footprint: &Footprint) -> Option<(Area, i64)> {
-    if footprint.lands.len() < 2 {
+    if footprint.lands.len() < 2 && footprint.solid.is_none() {
         return None;
     }
     let smaller = |area: Area| {
@@ -285,7 +286,11 @@ fn bulk(footprint: &Footprint) -> Option<(Area, i64)> {
         let areas = lands.map(|land| crate::land(land, &Place::LIBRARY).area());
         Area::around(areas.flat_map(|area| [area.from, area.to]))
     };
-    let area = kept.and_then(smaller).or_else(lands)?;
+    let area = kept.and_then(smaller).or_else(lands);
+    let area = match footprint.solid {
+        Some(_) => area.unwrap_or_default(),
+        None => area?,
+    };
     let least = (area.to.x - area.from.x).min(area.to.y - area.from.y);
     let is_thru = (footprint.lands.iter()).any(|land| land.kind == LandKind::Thru);
     let height = match is_thru {

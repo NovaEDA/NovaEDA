@@ -41,6 +41,16 @@ impl Place {
     }
 }
 
+/// A further unit of a part as it is shown at a place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShownUnit {
+    /// The ID that its symbol has in the whole design.
+    pub symbol: Id,
+    /// The part as the unit shows it: with all that is said about it, but with
+    /// the unit and where that is.
+    pub part: PlacedSymbol,
+}
+
 /// The ID that something on a sheet has in the whole design, if these blocks
 /// lead to the sheet. It is always the same for them.
 ///
@@ -262,6 +272,13 @@ pub fn whole(schematic: &Schematic) -> Whole<'_> {
     let mut pages: HashMap<Id, Schematic> = HashMap::new();
     let mut kept = Vec::with_capacity(places.len());
     let mut room = MOST_BYTES;
+    let mut places_of: HashMap<Id, Vec<Place>> = HashMap::new();
+    if !schematic.units.is_empty() {
+        for (place, _) in &places {
+            let places = places_of.entry(place.sheet).or_default();
+            places.push(place.clone());
+        }
+    }
     for (place, title) in places {
         let Some(sheet) = schematic.sheet(place.sheet) else {
             continue;
@@ -269,6 +286,7 @@ pub fn whole(schematic: &Schematic) -> Whole<'_> {
         let page = (pages.entry(place.sheet)).or_insert_with(|| schematic.page(place.sheet));
         if !place.path.is_empty() {
             page.sketches.clear();
+            page.groups.clear();
             room = room.saturating_sub(bytes_of(page));
         }
         if room == 0 {
@@ -284,6 +302,7 @@ pub fn whole(schematic: &Schematic) -> Whole<'_> {
                 false => sheet.name.clone(),
             },
             file: sheet.file.clone(),
+            frame: sheet.frame,
         });
         let mut page = page.clone();
         if is_in_block {
@@ -299,6 +318,7 @@ pub fn whole(schematic: &Schematic) -> Whole<'_> {
             }
             page = page.with_ids(|id| id_in(&place.path, id));
         }
+        name_symbols(&mut page, schematic, &place, &places_of);
         all.add_page(id, page);
         kept.push(place);
     }
@@ -310,6 +330,39 @@ pub fn whole(schematic: &Schematic) -> Whole<'_> {
         origins,
         shown,
     }
+}
+
+/// Lets the units on the sheet of a place name the symbols of the whole design.
+/// A symbol on another sheet that is used several times is the one that is in
+/// the most blocks with the unit.
+fn name_symbols(
+    page: &mut Schematic,
+    schematic: &Schematic,
+    place: &Place,
+    places: &HashMap<Id, Vec<Place>>,
+) {
+    let mut known: HashMap<Id, &[Id]> = HashMap::new();
+    for unit in page.units.values_mut() {
+        let Some(symbol) = schematic.symbols.get(&unit.symbol) else {
+            continue;
+        };
+        let path = *known.entry(symbol.sheet).or_insert_with(|| {
+            let places = places.get(&symbol.sheet).into_iter().flatten();
+            nearest(place, places)
+        });
+        unit.symbol = id_in(path, unit.symbol);
+    }
+}
+
+/// The blocks that lead to the one of some places that is in the most blocks
+/// with `place`. The first one of those that are as near counts.
+fn nearest<'a>(place: &Place, places: impl DoubleEndedIterator<Item = &'a Place>) -> &'a [Id] {
+    let shared = |other: &&Place| {
+        let both = place.path.iter().zip(&other.path);
+        both.take_while(|(a, b)| a == b).count()
+    };
+    let nearest = places.rev().max_by_key(shared);
+    nearest.map_or(&[], |place| place.path.as_slice())
 }
 
 /// About how much a copy of a sheet takes.
@@ -339,6 +392,7 @@ fn bytes_of(page: &Schematic) -> usize {
         let PlacedSymbol {
             sheet: _,
             lib,
+            unit,
             reference,
             value,
             footprint,
@@ -348,18 +402,23 @@ fn bytes_of(page: &Schematic) -> usize {
             flip: _,
             build: built,
             spice,
+            swaps,
         } = symbol;
-        let texts = [lib, footprint].into_iter().flatten();
+        let texts = [lib, unit, footprint].into_iter().flatten();
         let texts = texts.chain([reference, value]).chain(&spice.value);
         let pins = spice.pins.iter().map(|pin| OBJECT + pin.len());
+        let swapped = swaps.rows().concat().into_iter();
+        let swapped = swapped.map(|pin| 2 * (OBJECT + pin.len())).sum::<usize>();
         let model = match &spice.role {
             Role::Model(name) => name.len(),
             _ => 0,
         };
         let texts = texts.map(String::len).chain(pins).sum::<usize>();
-        build(built) + named(fields) + texts + model
+        build(built) + named(fields) + texts + model + swapped
     });
+    let units = page.units.values().map(|unit| unit.unit.len());
     let labels = page.labels.values().map(|label| label.name.len());
+    let texts = symbols.chain(units).chain(labels);
     let blocks = page.blocks.values().map(|block| {
         let pins = block.pins.iter().map(|pin| OBJECT + pin.name.len());
         let references = block.references.iter();
@@ -367,7 +426,7 @@ fn bytes_of(page: &Schematic) -> usize {
         let texts = block.name.len() + block.file.len();
         build(&block.build) + texts + pins.chain(references).sum::<usize>()
     });
-    page.ids().count() * OBJECT + symbols.chain(labels).chain(blocks).sum::<usize>()
+    page.ids().count() * OBJECT + texts.chain(blocks).sum::<usize>()
 }
 
 impl Schematic {
@@ -383,6 +442,45 @@ impl Schematic {
             }
         }
         page
+    }
+
+    /// What the further units on the sheet of a place are drawn as, by their
+    /// IDs on it. One whose symbol is gone is of a part that nothing is said
+    /// about.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nova_core::{Place, Schematic};
+    ///
+    /// assert!(Schematic::default().units_at(&Place::default()).is_empty());
+    /// ```
+    pub fn units_at(&self, place: &Place) -> BTreeMap<Id, ShownUnit> {
+        let units = self.units.iter();
+        let units: Vec<_> = (units.filter(|(_, unit)| unit.sheet == place.sheet)).collect();
+        // Only blocks can lead to a sheet on another way than none.
+        let has_ways = !units.is_empty() && !self.blocks.is_empty();
+        let places = match has_ways {
+            true => places(self),
+            false => Vec::new(),
+        };
+        let shown = units.into_iter().map(|(id, unit)| {
+            let Some(symbol) = self.symbols.get(&unit.symbol) else {
+                let part = PlacedSymbol::default().as_unit(unit);
+                let symbol = unit.symbol;
+                return (*id, ShownUnit { symbol, part });
+            };
+            let known = places.iter().map(|(place, _)| place);
+            let path = nearest(place, known.filter(|place| place.sheet == symbol.sheet));
+            let mut part = symbol.as_unit(unit);
+            part.build.is_left_out |= self.is_way_left_out(path);
+            if let Some((_, reference)) = own_reference(self, path, unit.symbol) {
+                part.reference.clone_from(reference);
+            }
+            let symbol = id_in(path, unit.symbol);
+            (*id, ShownUnit { symbol, part })
+        });
+        shown.collect()
     }
 
     /// Whether one of these blocks is left out.
@@ -478,11 +576,7 @@ impl<'a> Renaming<'a> {
         let kept = own_reference(self.schematic, path, *origin).map(|(at, _)| at);
         let at = match kept {
             None if self.owners.contains(&id) => {
-                if let Some(symbol) = self.schematic.symbols.get(origin) {
-                    let mut symbol = symbol.clone();
-                    symbol.reference = reference.to_string();
-                    self.changed.insert(*origin, Object::Symbol(symbol));
-                }
+                self.change(id, |symbol| symbol.reference = reference.to_string());
                 return;
             }
             at => at.unwrap_or_default(),
@@ -497,6 +591,19 @@ impl<'a> Renaming<'a> {
         };
         if let Object::Block(block) = changed.or_insert_with(|| Object::Block(old.clone())) {
             (block.references).insert(key.collect(), reference.to_string());
+        }
+    }
+
+    /// Changes something else of a symbol, by its ID in the whole design or on
+    /// the schematic itself. That is the same wherever its sheet is used.
+    pub fn change(&mut self, id: Id, change: impl FnOnce(&mut PlacedSymbol)) {
+        let origin = self.places.get(&id).map_or(id, |(_, origin)| *origin);
+        let Some(old) = self.schematic.symbols.get(&origin) else {
+            return;
+        };
+        let symbol = self.changed.entry(origin);
+        if let Object::Symbol(symbol) = symbol.or_insert_with(|| Object::Symbol(old.clone())) {
+            change(symbol);
         }
     }
 

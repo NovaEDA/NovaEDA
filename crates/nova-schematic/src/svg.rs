@@ -8,7 +8,7 @@ use nova_core::units::format_mm;
 
 use crate::{Anchor, Drawing, Figure};
 
-/// The empty border around the drawing.
+/// The empty border around a drawing that is on no paper.
 const MARGIN: i64 = 5_000_000;
 
 fn mm(length: i64) -> String {
@@ -28,10 +28,11 @@ fn mm(length: i64) -> String {
 /// ```
 pub fn to_svg(drawing: &Drawing) -> String {
     let (low, high) = drawing.bounds().unwrap_or_default();
-    let left = low.x.saturating_sub(MARGIN);
-    let top = low.y.saturating_sub(MARGIN);
-    let width = mm(high.x.saturating_add(MARGIN).saturating_sub(left));
-    let height = mm(high.y.saturating_add(MARGIN).saturating_sub(top));
+    let margin = drawing.paper.map_or(MARGIN, |_| 0);
+    let left = low.x.saturating_sub(margin);
+    let top = low.y.saturating_sub(margin);
+    let width = mm(high.x.saturating_add(margin).saturating_sub(left));
+    let height = mm(high.y.saturating_add(margin).saturating_sub(top));
     let (left, top) = (mm(left), mm(top));
 
     let mut svg = format!(

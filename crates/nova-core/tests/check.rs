@@ -50,6 +50,7 @@ fn add_symbol(project: &mut Project, number: u128, reference: &str, lib: Option<
     let symbol = PlacedSymbol {
         sheet: Id::nil(),
         lib: lib.map(Into::into),
+        unit: None,
         reference: reference.into(),
         value: String::new(),
         fields: Default::default(),
@@ -59,6 +60,7 @@ fn add_symbol(project: &mut Project, number: u128, reference: &str, lib: Option<
         footprint: None,
         build: Default::default(),
         spice: Default::default(),
+        swaps: Default::default(),
     };
     project.schematic.symbols.insert(id(number), symbol);
 }

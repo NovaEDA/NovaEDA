@@ -19,6 +19,7 @@ use nova_app::{Desktop, NovaApp, Window};
 use nova_core::{Command, Footprint, Id, Land, Object, Part, Point, Size};
 use nova_layout::BoardItem;
 use nova_parser::parser::fp_parser::save_fp;
+use nova_schematic::Editor;
 
 const R: &str = "std/Passive/R";
 
@@ -362,6 +363,57 @@ fn what_is_picked_in_one_window_is_seen_in_the_other() {
     desk.click_at(Board, at);
     assert_eq!(desk.on_board(), [part(1)]);
     assert_eq!(desk.on_sheet(), [first]);
+}
+
+/// An amplifier in two units, each with one pin.
+const DUAL: &str = "(symbols \"mine\" (format 1)
+  (symbol \"DUAL\" :prefix \"U\" :footprint \"CHIP\"
+    (unit \"A\" (box :from -2.54mm -2.54mm :to 2.54mm 2.54mm))
+    (unit \"B\" (box :from -2.54mm -2.54mm :to 2.54mm 2.54mm))))
+";
+
+#[test]
+fn every_unit_leads_to_its_part_on_the_board() {
+    let dir = TempDir::new();
+    let (mut app, _) = design(&dir);
+    std::fs::write(dir.path("blink/lib/mine.nva_sym"), DUAL).unwrap();
+    app.open(&dir.path("blink"));
+    let editor = app.editor_mut().unwrap();
+    let place = |editor: &mut Editor| editor.place_symbol("mine/DUAL", g(0, 20), 0, false);
+    let symbol = place(editor).unwrap();
+    let unit = editor.place_unit(symbol, "B", g(20, 20), 0, false).unwrap();
+    let part = Part {
+        symbol: Some(symbol),
+        footprint: Some("CHIP".into()),
+        reference: "U1".into(),
+        at: Point {
+            x: 50 * MM,
+            y: 10 * MM,
+        },
+        ..Part::default()
+    };
+    let add = Command::Add(Id::from_u128(3), Object::Part(part));
+    editor.execute("Put part", vec![add]).unwrap();
+    let mut desk = Desk::new(app);
+    desk.click(Start, "Show schematic");
+    desk.click(Start, "Show board");
+    let at = desk.place(Schematic, g(20, 20));
+    desk.click_at(Schematic, at);
+    assert_eq!(desk.on_sheet(), [unit]);
+    assert_eq!(desk.on_board(), [self::part(3)]);
+    // All units of a part belong to what is picked on the board.
+    let at = desk.place(Board, FIRST);
+    desk.click_at(Board, at);
+    let at = desk.place(
+        Board,
+        Point {
+            x: 50 * MM,
+            y: 10 * MM,
+        },
+    );
+    desk.click_at(Board, at);
+    let both: BTreeSet<Id> = desk.on_sheet().into_iter().collect();
+    assert_eq!(both, BTreeSet::from([symbol, unit]));
 }
 
 #[test]

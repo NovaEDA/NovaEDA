@@ -235,6 +235,27 @@ fn choose(ui: &mut egui::Ui, title: &str, names: &[String], chosen: &mut usize) 
     Edited::at_once(*chosen != before)
 }
 
+/// A list to choose one of. `title` is the label that says what it is.
+pub(crate) fn pick<'t, T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    title: egui::Id,
+    width: f32,
+    value: &mut T,
+    choices: &[T],
+    name: impl Fn(T) -> &'t str,
+) {
+    ComboBox::from_id_salt(title)
+        .width(width)
+        .selected_text(name(*value))
+        .show_ui(ui, |ui| {
+            for choice in choices {
+                ui.selectable_value(value, *choice, name(*choice));
+            }
+        })
+        .response
+        .labelled_by(title);
+}
+
 /// A list of grids. Returns the one that was chosen.
 pub(crate) fn choose_grid(ui: &mut egui::Ui, title: &str, present: i64) -> Option<i64> {
     // With a space before the unit, for reading.
@@ -325,6 +346,11 @@ pub(crate) fn read_length(text: &str, texts: &Texts) -> Result<i64, String> {
     found.ok_or_else(|| texts.values.no_length.replace("{text}", text))
 }
 
+fn read_angle(text: &str, texts: &Texts) -> Result<u32, String> {
+    let found = parse_deg(text).or_else(|| parse_deg(&format!("{text}deg")));
+    found.ok_or_else(|| texts.values.no_angle.replace("{text}", text))
+}
+
 /// Reads [`Rows`] in the order in which they were put there.
 #[derive(Debug)]
 pub(crate) struct Reader<'r> {
@@ -394,6 +420,17 @@ impl Reader<'_> {
         }
     }
 
+    /// The same, or none if nothing is typed.
+    pub(crate) fn gap_if_given(&mut self) -> Result<Option<i64>, String> {
+        let Some(text) = self.given() else {
+            return Ok(None);
+        };
+        match read_length(&text, self.texts)? {
+            length if length >= 0 => Ok(Some(length)),
+            _ => Err(self.texts.values.no_gap.clone()),
+        }
+    }
+
     pub(crate) fn point(&mut self) -> Result<Point, String> {
         Ok(Point {
             x: self.length()?,
@@ -404,8 +441,13 @@ impl Reader<'_> {
     /// An angle, which is in degrees if it has no unit.
     pub(crate) fn angle(&mut self) -> Result<u32, String> {
         let text = self.text().to_string();
-        let found = parse_deg(&text).or_else(|| parse_deg(&format!("{text}deg")));
-        found.ok_or_else(|| self.texts.values.no_angle.replace("{text}", &text))
+        read_angle(&text, self.texts)
+    }
+
+    /// The same, or none if nothing is typed.
+    pub(crate) fn angle_if_given(&mut self) -> Result<Option<u32>, String> {
+        let text = self.given();
+        text.map(|text| read_angle(&text, self.texts)).transpose()
     }
 
     pub(crate) fn choice<T: Clone>(&mut self, choices: &[T]) -> T {

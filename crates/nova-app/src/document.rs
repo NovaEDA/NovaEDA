@@ -1,6 +1,7 @@
 //! A project on disk that is being edited, and the list of recent ones.
 
 mod copies;
+mod pieces;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ use nova_parser::utils::path::is_valid_file_name;
 use nova_schematic::{DEFAULT_SYMBOLS, EditError, Editor};
 
 pub use copies::Lost;
+pub use pieces::Piece;
 
 /// How many projects the recent list keeps.
 const MOST_RECENT: usize = 10;

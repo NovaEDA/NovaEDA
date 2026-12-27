@@ -1,7 +1,7 @@
 //! What a click on the sheet does.
 
 use nova_core::{
-    Block, Ink, InkShape, Label, LabelKind, Pen, PenKind, PlacedSymbol, Point, Sheet, snap,
+    Block, Id, Ink, InkShape, Label, LabelKind, Pen, PenKind, PlacedSymbol, Point, Sheet, snap,
 };
 
 use crate::draw::{block_items, bus_item, ink_items, label_items, mark_items};
@@ -41,7 +41,8 @@ pub enum Tool {
         /// The corner where it was begun.
         from: Option<Point>,
     },
-    /// Places a library symbol, over and over.
+    /// Places a library symbol, over and over. Of a part in units it places the
+    /// first one, and then the others with [`Tool::Unit`].
     Place {
         /// Which symbol.
         lib: String,
@@ -49,6 +50,21 @@ pub enum Tool {
         turn: u32,
         /// Whether it is mirrored.
         flip: bool,
+    },
+    /// Places the units of a part that are on no sheet, one after the other.
+    /// See [`Editor::unit_tool`].
+    Unit {
+        /// The symbol of the part.
+        symbol: Id,
+        /// The unit that is placed next.
+        unit: String,
+        /// How it is turned, in millidegrees.
+        turn: u32,
+        /// Whether it is mirrored.
+        flip: bool,
+        /// The library symbol that is placed again after the last unit. Without
+        /// one the tool is then put away.
+        then: Option<String>,
     },
     /// Places labels of one name.
     Label {
@@ -113,18 +129,7 @@ impl Editor {
         }
         match self.tool.clone() {
             Tool::Select => {
-                let hit = self.hit(at, tolerance);
-                let mut selection = if add {
-                    self.selection().clone()
-                } else {
-                    Default::default()
-                };
-                if let Some(id) = hit
-                    && !selection.remove(&id)
-                {
-                    selection.insert(id);
-                }
-                self.select(selection);
+                self.pick_at(at, tolerance, add);
             }
             Tool::Wire { from } => {
                 let to = self.connect_point(at, tolerance);
@@ -183,7 +188,26 @@ impl Editor {
                 self.select([id]);
             }
             Tool::Place { lib, turn, flip } => {
-                self.place_symbol(&lib, snap(at, GRID), turn, flip)?;
+                let symbol = self.place_symbol(&lib, snap(at, GRID), turn, flip)?;
+                if let Some(next) = self.units_of(symbol).get(1) {
+                    self.tool = Tool::Unit {
+                        symbol,
+                        unit: next.name.clone(),
+                        turn,
+                        flip,
+                        then: Some(lib),
+                    };
+                }
+            }
+            Tool::Unit {
+                symbol,
+                unit,
+                turn,
+                flip,
+                ..
+            } => {
+                // It goes on with the next one by itself.
+                self.place_unit(symbol, &unit, snap(at, GRID), turn, flip)?;
             }
             Tool::Label { name, kind } => {
                 let at = self.connect_point(at, tolerance);
@@ -270,19 +294,35 @@ impl Editor {
                 let info = self.project().libraries.symbol(lib);
                 let prefix = info.as_ref().and_then(|info| info.prefix.clone());
                 let symbol = PlacedSymbol {
-                    sheet: self.sheet(),
                     lib: Some(lib.clone()),
                     reference: format!("{}?", prefix.as_deref().unwrap_or("U")),
-                    value: String::new(),
-                    footprint: None,
-                    fields: Default::default(),
                     at: snap(cursor, GRID),
                     turn: *turn,
                     flip: *flip,
-                    build: Default::default(),
-                    spice: Default::default(),
+                    ..PlacedSymbol::default()
                 };
                 symbol_items(info.as_ref(), &symbol, None, &mut items);
+            }
+            Tool::Unit {
+                symbol,
+                unit,
+                turn,
+                flip,
+                ..
+            } => {
+                let schematic = &self.project().schematic;
+                if let Some(symbol) = schematic.symbols.get(symbol) {
+                    let part = PlacedSymbol {
+                        unit: Some(unit.clone()),
+                        at: snap(cursor, GRID),
+                        turn: *turn,
+                        flip: *flip,
+                        ..symbol.in_variant(self.variant())
+                    };
+                    let lib = part.lib.as_deref();
+                    let info = lib.and_then(|lib| self.project().libraries.symbol(lib));
+                    symbol_items(info.as_ref(), &part, None, &mut items);
+                }
             }
             Tool::Label { name, kind } => {
                 let label = Label {
@@ -333,7 +373,7 @@ impl Editor {
     /// Returns [`EditError`] if the selection cannot be turned.
     pub fn rotate(&mut self) -> Result<(), EditError> {
         match &mut self.tool {
-            Tool::Place { turn, .. } => {
+            Tool::Place { turn, .. } | Tool::Unit { turn, .. } => {
                 *turn = (*turn + 90_000) % 360_000;
                 Ok(())
             }
@@ -348,7 +388,7 @@ impl Editor {
     /// Returns [`EditError`] if the selection cannot be mirrored.
     pub fn flip(&mut self) -> Result<(), EditError> {
         match &mut self.tool {
-            Tool::Place { turn, flip, .. } => {
+            Tool::Place { turn, flip, .. } | Tool::Unit { turn, flip, .. } => {
                 *turn = (360_000 - *turn % 360_000) % 360_000;
                 *flip = !*flip;
                 Ok(())

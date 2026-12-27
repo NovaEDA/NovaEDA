@@ -401,6 +401,14 @@ pub(crate) enum ExportCommand {
     /// A picture has them all, each in a group with its name.
     Board(BoardExport),
 
+    /// The board with its parts as a solid body, for programs that design
+    /// housings, as a STEP file.
+    ///
+    /// The back of the board is at `z` 0. Parts have the models that their
+    /// footprints are linked to, if those are STEP files too. Vias have no hole
+    /// in it.
+    Step(StepExport),
+
     /// The layers of the board as Gerber files.
     ///
     /// The exit code is 1 if the board has errors against its rules. The files
@@ -504,6 +512,26 @@ pub(crate) struct BoardExport {
     /// out.
     #[arg(long, value_name = "NUMBER", value_parser = read_scale)]
     pub(crate) scale: Option<Scale>,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct StepExport {
+    /// A project folder or project file.
+    #[arg(default_value = ".")]
+    pub(crate) path: PathBuf,
+    /// The variant that is built. It is the design itself if left out.
+    #[arg(long, value_name = "NAME")]
+    pub(crate) variant: Option<String>,
+    /// Put the middle of the board at the origin. Else it is where the design
+    /// has it, and stays there if its outline changes.
+    #[arg(long)]
+    pub(crate) centered: bool,
+    /// Put boxes where parts have no model. How high they are is a guess.
+    #[arg(long)]
+    pub(crate) boxes: bool,
+    /// The file to write, such as `board.step`.
+    #[arg(short, long, value_name = "FILE")]
+    pub(crate) output: PathBuf,
 }
 
 /// Which layers are seen from the back.

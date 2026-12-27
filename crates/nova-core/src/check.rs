@@ -5,12 +5,13 @@
 //! their footprints go together. Electrical and manufacturing rules are not
 //! checked here; they belong to the schematic and layout editors.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use crate::nets::units_by_symbol;
 use crate::reference::natural_cmp;
 use crate::units::format_deg;
 use crate::whole::{Whole, whole};
-use crate::{Footprint, Id, Level, Libraries, PlacedSymbol, Project, Schematic, Shape, SymbolInfo};
+use crate::{Footprint, Id, Level, Libraries, PlacedSymbol, Project, Schematic, SymbolInfo};
 
 /// The kinds of mistakes [`check_design`] and [`check_libraries`] find.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,8 +29,18 @@ pub enum FindingKind {
     /// A part, or a symbol of a library, names a footprint that no library
     /// has.
     MissingFootprint,
-    /// A part belongs to a symbol that is not on the schematic.
+    /// A part, or a further unit, belongs to a symbol that is not on the
+    /// schematic.
     MissingSymbol,
+    /// A symbol is placed as a unit that the part does not have.
+    UnknownUnit,
+    /// Pins that the library symbol does not have are said to have changed
+    /// places.
+    UnknownPin,
+    /// A unit of a part is on the schematic twice.
+    UnitPlacedTwice,
+    /// A unit of a part is on no sheet.
+    UnitNotPlaced,
     /// A symbol has a pin that its footprint has no land for.
     PinWithoutLand,
     /// A footprint has a land that the symbol using it has no pin for.
@@ -84,6 +95,7 @@ impl FindingKind {
     pub fn level(self) -> Level {
         match self {
             FindingKind::LandWithoutPin
+            | FindingKind::UnitNotPlaced
             | FindingKind::NoConnectConnected
             | FindingKind::StrayNoConnect
             | FindingKind::LabelConnectsNothing
@@ -105,6 +117,10 @@ impl FindingKind {
             FindingKind::MissingLibrarySymbol => "missing-library-symbol",
             FindingKind::MissingFootprint => "missing-footprint",
             FindingKind::MissingSymbol => "missing-symbol",
+            FindingKind::UnknownUnit => "unknown-unit",
+            FindingKind::UnknownPin => "unknown-pin",
+            FindingKind::UnitPlacedTwice => "unit-placed-twice",
+            FindingKind::UnitNotPlaced => "unit-not-placed",
             FindingKind::PinWithoutLand => "pin-without-land",
             FindingKind::LandWithoutPin => "land-without-pin",
             FindingKind::UnsupportedTurn => "unsupported-turn",
@@ -222,12 +238,7 @@ fn check_part(
         return report(FindingKind::MissingFootprint, message);
     };
 
-    let pins: Vec<&str> = (symbol.shapes.iter())
-        .filter_map(|shape| match shape {
-            Shape::Pin(pin) => Some(pin.number.as_str()),
-            _ => None,
-        })
-        .collect();
+    let pins: Vec<&str> = symbol.pins().map(|pin| pin.number.as_str()).collect();
     // Several lands may share a number, which is then looked at once.
     let mut lands: Vec<&str> = Vec::new();
     for land in &footprint.lands {
@@ -280,14 +291,10 @@ pub(crate) fn check_schematic(whole: &Whole, libraries: &Libraries, findings: &m
             let kind = FindingKind::MissingLibrarySymbol;
             findings.push(finding(kind, *id, &symbol.reference, message));
         }
-        if symbol.turn % 90_000 != 0 {
-            let turn = format_deg(symbol.turn);
-            let message = format!("turned by {turn}, but pins are placed at quarter turns only");
-            let kind = FindingKind::UnsupportedTurn;
-            findings.push(finding(kind, *id, &symbol.reference, message));
-        }
+        findings.extend(odd_turn(*id, &symbol.reference, symbol.turn));
         check_variants(schematic, *id, symbol, libraries, findings);
     }
+    check_units(schematic, libraries, findings);
     for (id, wire) in &schematic.wires {
         if wire.from == wire.to {
             let message = "a wire has no length";
@@ -295,6 +302,78 @@ pub(crate) fn check_schematic(whole: &Whole, libraries: &Libraries, findings: &m
         }
     }
     check_blocks(whole, findings);
+}
+
+/// Finds out whether something is turned so that its pins have no place.
+fn odd_turn(id: Id, reference: &str, turn: u32) -> Option<Finding> {
+    let is_odd = !turn.is_multiple_of(90_000);
+    is_odd.then(|| {
+        let turn = format_deg(turn);
+        let message = format!("turned by {turn}, but pins are placed at quarter turns only");
+        finding(FindingKind::UnsupportedTurn, id, reference, message)
+    })
+}
+
+/// Finds units of parts that are not there, there twice, or unknown.
+fn check_units(schematic: &Schematic, libraries: &Libraries, findings: &mut Vec<Finding>) {
+    for (id, unit) in &schematic.units {
+        let Some(symbol) = schematic.symbols.get(&unit.symbol) else {
+            let message = format!("unit {}: its symbol is not on the schematic", unit.unit);
+            findings.push(finding(FindingKind::MissingSymbol, *id, "", message));
+            continue;
+        };
+        findings.extend(odd_turn(*id, &symbol.reference, unit.turn));
+    }
+    let further = units_by_symbol(schematic);
+    let mut known: HashMap<&str, Option<SymbolInfo>> = HashMap::new();
+    for (id, symbol) in &schematic.symbols {
+        let further = further.get(id).map_or(&[][..], Vec::as_slice);
+        let Some(lib) = symbol.lib.as_deref() else {
+            continue;
+        };
+        let info = known.entry(lib).or_insert_with(|| libraries.symbol(lib));
+        let Some(info) = info else {
+            continue;
+        };
+        let has = |pin: &&str| info.pins().any(|known| known.number == **pin);
+        if let Some(pin) = symbol.swaps.rows().concat().iter().find(|pin| !has(pin)) {
+            let kind = FindingKind::UnknownPin;
+            let message = format!("{lib:?} has no pin {pin} to change places with another");
+            findings.push(finding(kind, *id, &symbol.reference, message));
+        }
+        let own = (*id, symbol.unit.as_deref());
+        let further = further.iter().map(|(id, unit)| (*id, Some(&*unit.unit)));
+        let mut placed: HashMap<&str, Id> = HashMap::new();
+        for (id, unit) in [own].into_iter().chain(further) {
+            let mut report = |kind, ids, message: String| {
+                let message = format!("{}: {message}", symbol.reference);
+                findings.push(Finding { kind, ids, message });
+            };
+            let name = info.unit_name(unit);
+            match (name, unit) {
+                (Some(name), _) => {
+                    if let Some(first) = placed.insert(name, id) {
+                        let message = format!("unit {name} is placed twice");
+                        report(FindingKind::UnitPlacedTwice, vec![first, id], message);
+                    }
+                }
+                (None, Some(unit)) => {
+                    let message = format!("{lib:?} has no unit {unit}");
+                    report(FindingKind::UnknownUnit, vec![id], message);
+                }
+                (None, None) => {}
+            }
+        }
+        let names = info.units.iter().map(|unit| unit.name.as_str());
+        let missing: Vec<&str> = names.filter(|name| !placed.contains_key(name)).collect();
+        let message = match &missing[..] {
+            [] => continue,
+            [unit] => format!("unit {unit} is on no sheet"),
+            units => format!("units {} are on no sheet", units.join(", ")),
+        };
+        let kind = FindingKind::UnitNotPlaced;
+        findings.push(finding(kind, *id, &symbol.reference, message));
+    }
 }
 
 /// Finds what cannot be built of a symbol in the variants of the design.
@@ -315,9 +394,9 @@ fn check_variants(
     let own = symbol.lib.as_deref();
     let own = own.and_then(|lib| Some((lib, libraries.symbol(lib)?)));
     let pins = |symbol: &SymbolInfo| {
-        let pins = symbol.shapes.iter().filter_map(|shape| match shape {
-            Shape::Pin(pin) => Some((pin.number.clone(), pin.at.x, pin.at.y)),
-            _ => None,
+        let pins = symbol.pins_by_unit().map(|(unit, pin)| {
+            let unit = unit.map(str::to_string);
+            (unit, pin.number.clone(), pin.at.x, pin.at.y)
         });
         pins.collect::<BTreeSet<_>>()
     };

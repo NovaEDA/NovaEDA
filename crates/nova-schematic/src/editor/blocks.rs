@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 
 use nova_core::{
-    Block, BlockPin, Command, FIRST_SHEET, Id, LabelKind, Object, Place, Point, Sheet, Size, snap,
-    text_width,
+    Block, BlockPin, Command, FIRST_SHEET, Id, LabelKind, Object, Place, Point, Schematic, Sheet,
+    Size, snap, text_width,
 };
 
-use super::{EditError, Editor, GRID, points_of};
+use super::{EditError, Editor, GRID, object_of, points_of};
 use crate::Tool;
 use crate::draw::PIN_TEXT;
 
@@ -163,7 +163,7 @@ impl Editor {
             references: BTreeMap::new(),
             build: Default::default(),
         };
-        self.fit_pins(&mut block, sheet.id);
+        fit_pins(&self.project.schematic, &mut block, sheet.id);
         let title = match block.name.as_str() {
             "" => sheet.title(),
             name => name,
@@ -179,79 +179,6 @@ impl Editor {
         commands.push(Command::Add(id, Object::Block(block)));
         self.execute_numbered(step, commands)?;
         Ok(id)
-    }
-
-    /// The names of the ports on a sheet from top to bottom, each with whether
-    /// it is on the right half of what is there.
-    fn ports(&self, sheet: Id) -> Vec<(String, bool)> {
-        let page = self.project.schematic.page(sheet);
-        let objects = page.ids().filter_map(|id| self.object(id));
-        let across = objects.flat_map(|object| points_of(&object)).map(|at| at.x);
-        let ends = across.fold(None, |ends: Option<(i64, i64)>, x| {
-            let (low, high) = ends.unwrap_or((x, x));
-            Some((low.min(x), high.max(x)))
-        });
-        let (low, high) = ends.unwrap_or_default();
-        let middle = low / 2 + high / 2;
-        // Each name once, where it is furthest to the left.
-        let mut places: BTreeMap<&str, Point> = BTreeMap::new();
-        for label in page
-            .labels
-            .values()
-            .filter(|label| label.kind == LabelKind::Port)
-        {
-            let known = places.entry(&label.name).or_insert(label.at);
-            if (label.at.x, label.at.y) < (known.x, known.y) {
-                *known = label.at;
-            }
-        }
-        let mut ports: Vec<_> = places.into_iter().collect();
-        ports.sort_by_key(|(_, at)| (at.y, at.x));
-        (ports.into_iter())
-            .map(|(name, at)| (name.to_string(), at.x > middle))
-            .collect()
-    }
-
-    /// Gives a block a pin for each port of the sheet, and no others. Those
-    /// that are there stay where they are.
-    fn fit_pins(&self, block: &mut Block, sheet: Id) {
-        let ports = self.ports(sheet);
-        block
-            .pins
-            .retain(|pin| ports.iter().any(|(name, _)| *name == pin.name));
-        for (name, is_right) in ports {
-            if block.pins.iter().any(|pin| pin.name == name) {
-                continue;
-            }
-            let x = if is_right { block.end().x } else { block.at.x };
-            let mut at = snap(
-                Point {
-                    x: 0,
-                    y: block.at.y.saturating_add(PITCH),
-                },
-                GRID,
-            );
-            at.x = x;
-            let is_taken = |at: Point| {
-                let mut pins = block.pins.iter();
-                pins.any(|pin| pin.at.x == x && pin.at.y.abs_diff(at.y) < PITCH.unsigned_abs())
-            };
-            while is_taken(at) {
-                at.y += GRID;
-            }
-            let room = (at.y + PITCH).saturating_sub(block.at.y);
-            let height = block.size.height.max(room);
-            resize(
-                block,
-                Size {
-                    height,
-                    ..block.size
-                },
-            );
-            at.x = if is_right { block.end().x } else { block.at.x };
-            block.pins.push(BlockPin { name, at });
-        }
-        resize(block, block.size);
     }
 
     fn block(&self, id: Id) -> Result<Block, EditError> {
@@ -294,7 +221,7 @@ impl Editor {
     pub fn update_pins(&mut self, id: Id) -> Result<(), EditError> {
         let mut block = self.block(id)?;
         let sheet = self.sheet_in(&block).ok_or(EditError::Missing)?.id;
-        self.fit_pins(&mut block, sheet);
+        fit_pins(&self.project.schematic, &mut block, sheet);
         let step = format!("Update pins of {}", self.block_title(&block));
         self.change_block(id, block, step)
     }
@@ -351,6 +278,79 @@ impl Editor {
         let step = format!("Move pin {name} of {}", self.block_title(&block));
         self.change_block(id, block, step)
     }
+}
+
+/// The names of the ports on a sheet from top to bottom, each with whether
+/// it is on the right half of what is there.
+fn ports(schematic: &Schematic, sheet: Id) -> Vec<(String, bool)> {
+    let page = schematic.page(sheet);
+    let objects = page.ids().filter_map(|id| object_of(&page, id));
+    let across = objects.flat_map(|object| points_of(&object)).map(|at| at.x);
+    let ends = across.fold(None, |ends: Option<(i64, i64)>, x| {
+        let (low, high) = ends.unwrap_or((x, x));
+        Some((low.min(x), high.max(x)))
+    });
+    let (low, high) = ends.unwrap_or_default();
+    let middle = low / 2 + high / 2;
+    // Each name once, where it is furthest to the left.
+    let mut places: BTreeMap<&str, Point> = BTreeMap::new();
+    for label in page
+        .labels
+        .values()
+        .filter(|label| label.kind == LabelKind::Port)
+    {
+        let known = places.entry(&label.name).or_insert(label.at);
+        if (label.at.x, label.at.y) < (known.x, known.y) {
+            *known = label.at;
+        }
+    }
+    let mut ports: Vec<_> = places.into_iter().collect();
+    ports.sort_by_key(|(_, at)| (at.y, at.x));
+    (ports.into_iter())
+        .map(|(name, at)| (name.to_string(), at.x > middle))
+        .collect()
+}
+
+/// Gives a block a pin for each port of a sheet, and no others. Those
+/// that are there stay where they are.
+pub(super) fn fit_pins(schematic: &Schematic, block: &mut Block, sheet: Id) {
+    let ports = ports(schematic, sheet);
+    block
+        .pins
+        .retain(|pin| ports.iter().any(|(name, _)| *name == pin.name));
+    for (name, is_right) in ports {
+        if block.pins.iter().any(|pin| pin.name == name) {
+            continue;
+        }
+        let x = if is_right { block.end().x } else { block.at.x };
+        let mut at = snap(
+            Point {
+                x: 0,
+                y: block.at.y.saturating_add(PITCH),
+            },
+            GRID,
+        );
+        at.x = x;
+        let is_taken = |at: Point| {
+            let mut pins = block.pins.iter();
+            pins.any(|pin| pin.at.x == x && pin.at.y.abs_diff(at.y) < PITCH.unsigned_abs())
+        };
+        while is_taken(at) {
+            at.y += GRID;
+        }
+        let room = (at.y + PITCH).saturating_sub(block.at.y);
+        let height = block.size.height.max(room);
+        resize(
+            block,
+            Size {
+                height,
+                ..block.size
+            },
+        );
+        at.x = if is_right { block.end().x } else { block.at.x };
+        block.pins.push(BlockPin { name, at });
+    }
+    resize(block, block.size);
 }
 
 /// Gives a block another size, or if its pins and their names need more, that.

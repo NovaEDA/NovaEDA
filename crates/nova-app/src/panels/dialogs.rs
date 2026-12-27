@@ -6,7 +6,7 @@ use eframe::egui::{self, ScrollArea};
 use nova_schematic::Tool;
 
 use crate::app::{Action, Dialog, NovaApp};
-use crate::board::{Fabricated, Printed, SetUp, Updated};
+use crate::board::{Fabricated, Printed, SetUp, Shaped, Updated, ask_for_body};
 use crate::chooser::{Chooser, Chosen, Purpose, Stock};
 use crate::details::{Answer, Details};
 use crate::footprint::Made;
@@ -67,6 +67,15 @@ impl NovaApp {
                 Printed::Open => self.here.dialog = Some(Dialog::Paper(printing)),
                 answer => self.print_board(printing, answer),
             },
+            Dialog::Body(mut options) => match ask_for_body(ctx, &texts, &mut options) {
+                Shaped::Open => self.here.dialog = Some(Dialog::Body(options)),
+                answer => self.write_body(options, answer),
+            },
+            Dialog::Left(notes) => {
+                if !is_read(ctx, &texts, Some(&texts.body.left_out), &notes) {
+                    self.here.dialog = Some(Dialog::Left(notes));
+                }
+            }
             Dialog::Sheet(mut naming) => match naming.show(ctx, &texts) {
                 Named::Open => self.here.dialog = Some(Dialog::Sheet(naming)),
                 Named::Nothing => {}
@@ -124,6 +133,12 @@ impl NovaApp {
                 Changed::Nothing => {}
                 Changed::So => self.change_settings(changing.settings),
             },
+            Dialog::Leads(leading) => self.leads_dialog(ctx, leading),
+            Dialog::Heading(papering) => self.heading_dialog(ctx, papering),
+            Dialog::Artwork(bringing) => self.artwork_dialog(ctx, bringing),
+            Dialog::Piece(adding) => self.piece_dialog(ctx, adding),
+            Dialog::NetClass(asking) => self.class_dialog(ctx, asking),
+            Dialog::Numbering(asking) => self.numbering_dialog(ctx, asking),
             Dialog::Repeat(mut repeat) => match repeat.show(ctx, &texts) {
                 Repeated::Open => self.here.dialog = Some(Dialog::Repeat(repeat)),
                 Repeated::Nothing => {}

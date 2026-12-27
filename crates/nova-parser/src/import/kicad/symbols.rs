@@ -4,8 +4,8 @@
 //!
 //! - `y` grows upward in KiCad and downward here.
 //! - Curves with control points become straight pieces.
-//! - The units of a part with several are put side by side in one symbol, and
-//!   the second drawing style is left out.
+//! - A pin that several units have is in the first of them only, and the second
+//!   drawing style is left out.
 //! - A footprint name is kept as the field `kicad-footprint`, and a data sheet
 //!   only if it is a web address.
 //! - Power symbols are left out: Nova draws them as power labels.
@@ -14,25 +14,21 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use nova_core::reference::unit_letters;
 use nova_core::{
-    Area, Direction, Entry, Field, Link, LinkKind, Pin, PinKind, Point, Shape, SymbolInfo,
-    SymbolLibrary,
+    Direction, Entry, Field, Link, LinkKind, Pin, PinKind, Point, Shape, SymbolInfo, SymbolLibrary,
+    SymbolUnit,
 };
 
 use super::texts::effects;
 use super::{children, find, is_filled, is_yes, list, number, pair, sheet_curve, word};
 use crate::import::build::schematic::upward_point as point;
+use crate::import::build::units::share_out_pins;
 use crate::import::build::{Room, clean, clean_number, millidegrees, unused};
 use crate::import::curves;
 use crate::parser::sexpr::{self, FileError, Node, ParseError};
 use crate::parser::sym_parser::serialize_sym;
 use crate::utils::path::is_url;
-
-/// The space between the units of one part.
-const UNIT_GAP: i64 = 5_080_000;
-
-/// The pins of a symbol are on this grid, so units are moved by multiples.
-const UNIT_GRID: i64 = 2_540_000;
 
 /// How many symbols a symbol may be derived through.
 const MAX_PARENTS: usize = 16;
@@ -133,7 +129,8 @@ pub fn import_kicad_sym_str(text: &str, name: &str) -> Result<Imported, FileErro
         let mut info = info_of(&properties);
         info.name = unused(&mut names, &name.replace('/', "_"));
         if let Some((base, rest)) = drawn {
-            info.shapes = shapes(base, rest, &mut room)?;
+            drawing(base, rest, 1, &mut room)?.put_into(&mut info);
+            share_out_pins(&mut info, |_| false);
         }
         entries.push(Entry::Symbol(info));
     }
@@ -208,49 +205,8 @@ pub(super) fn info_of(properties: &[(&str, &str)]) -> SymbolInfo {
     info
 }
 
-/// The drawing of a symbol, its units side by side.
-fn shapes(base: &str, items: &[Node], room: &mut Room) -> Result<Vec<Shape>, ParseError> {
-    let Drawing { common, mut units } = drawing(base, items, 1, room)?;
-    if units.is_empty() {
-        units.push((1, UnitDrawing::default()));
-    }
-    let mut all = Vec::new();
-    let mut pins = HashSet::new();
-    let mut right: Option<i64> = None;
-    for (index, (_, own)) in units.into_iter().enumerate() {
-        // Shared pins are there once; the shared drawing is in every unit.
-        if let Some(node) = items.first() {
-            room.take_shapes(&common.shapes)
-                .map_err(|why| node.error(why))?;
-        }
-        let shared = (common.shapes.iter())
-            .filter(|shape| index == 0 || !matches!(shape, Shape::Pin(_)))
-            .cloned();
-        let mut unit: Vec<Shape> = shared.chain(own.shapes).collect();
-        let Some((low, high)) = span(&unit) else {
-            continue;
-        };
-        let shift = right.map_or(0, |right| {
-            let needed = right.saturating_add(UNIT_GAP).saturating_sub(low);
-            needed.div_euclid(UNIT_GRID).saturating_add(1) * UNIT_GRID
-        });
-        for shape in &mut unit {
-            *shape = shape.map(|point| Point {
-                x: point.x.saturating_add(shift),
-                ..point
-            });
-        }
-        right = Some(high.saturating_add(shift));
-        unit.retain(|shape| match shape {
-            Shape::Pin(pin) => pins.insert(pin.number.clone()),
-            _ => true,
-        });
-        all.extend(unit);
-    }
-    Ok(all)
-}
-
 /// What a symbol draws, by unit.
+#[derive(Default)]
 pub(super) struct Drawing {
     /// What belongs to every unit.
     pub(super) common: UnitDrawing,
@@ -258,8 +214,53 @@ pub(super) struct Drawing {
     pub(super) units: Vec<(u32, UnitDrawing)>,
 }
 
+impl Drawing {
+    /// Whether it is that of a part whose units can be placed apart.
+    pub(super) fn is_in_units(&self) -> bool {
+        self.units.len() > 1
+    }
+
+    /// The unit with this number, counted from 1. One without anything of its
+    /// own is not in the file, and is added.
+    pub(super) fn unit(&mut self, number: u32) -> &UnitDrawing {
+        let known = self.units.iter().position(|(known, _)| *known == number);
+        let index = known.unwrap_or_else(|| {
+            let mut names = self
+                .units
+                .iter()
+                .map(|(_, unit)| unit.name.clone())
+                .collect();
+            let unit = UnitDrawing {
+                name: unused(&mut names, &unit_letters(number as usize - 1)),
+                ..UnitDrawing::default()
+            };
+            self.units.push((number, unit));
+            self.units.len() - 1
+        });
+        &self.units[index].1
+    }
+
+    /// Makes it the drawing of a symbol.
+    pub(super) fn put_into(self, info: &mut SymbolInfo) {
+        let is_in_units = self.is_in_units();
+        info.shapes = self.common.shapes;
+        if !is_in_units {
+            let own = self.units.into_iter().flat_map(|(_, unit)| unit.shapes);
+            info.shapes.extend(own);
+            return;
+        }
+        let units = self.units.into_iter().map(|(_, unit)| SymbolUnit {
+            name: unit.name,
+            shapes: unit.shapes,
+        });
+        info.units = units.collect();
+    }
+}
+
 #[derive(Default)]
 pub(super) struct UnitDrawing {
+    /// No other unit has this name. What belongs to every unit has none.
+    pub(super) name: String,
     pub(super) shapes: Vec<Shape>,
     /// Where hidden supply pins are, and their names. In KiCad such a pin is
     /// on the global net of its name, whatever the sheet shows.
@@ -276,6 +277,7 @@ pub(super) fn drawing(
     room: &mut Room,
 ) -> Result<Drawing, ParseError> {
     let mut units: Vec<(u32, UnitDrawing)> = Vec::new();
+    let mut places: HashMap<u32, usize> = HashMap::new();
     for (node, rest) in children(items, "symbol") {
         let name = rest.first().and_then(word).unwrap_or_default();
         let numbers = (name.strip_prefix(base))
@@ -285,18 +287,24 @@ pub(super) fn drawing(
         let Some((unit, own_style)) = numbers else {
             return Err(node.error(format!("cannot tell which part of {base:?} {name:?} is")));
         };
+        let index = *places.entry(unit).or_insert(units.len());
+        if index == units.len() {
+            // Each use of the symbol has all of its units, even empty ones.
+            room.take(1, size_of::<(u32, UnitDrawing)>())
+                .map_err(|why| node.error(why))?;
+            units.push((unit, UnitDrawing::default()));
+        }
+        // A unit is there even if it has nothing in this style.
         if own_style != 0 && own_style != style {
             continue;
         }
-        let index = match units.iter().position(|(known, _)| *known == unit) {
-            Some(index) => index,
-            None => {
-                units.push((unit, UnitDrawing::default()));
-                units.len() - 1
-            }
-        };
+        let own = &mut units[index].1;
+        if let Some(name) = find(rest, "unit_name").and_then(|rest| word(rest.first()?)) {
+            room.take_texts([name]).map_err(|why| node.error(why))?;
+            own.name = clean(name);
+        }
         for item in &rest[1..] {
-            add_shapes(item, &mut units[index].1, room)?;
+            add_shapes(item, own, room)?;
         }
     }
     units.sort_by_key(|(unit, _)| *unit);
@@ -304,13 +312,15 @@ pub(super) fn drawing(
         Some((0, _)) => units.remove(0).1,
         _ => UnitDrawing::default(),
     };
+    let mut names = HashSet::new();
+    for (number, unit) in &mut units {
+        let name = match unit.name.trim() {
+            "" => &unit_letters(*number as usize - 1),
+            name => name,
+        };
+        unit.name = unused(&mut names, name);
+    }
     Ok(Drawing { common, units })
-}
-
-/// The least and greatest `x` of a drawing.
-fn span(shapes: &[Shape]) -> Option<(i64, i64)> {
-    let area = Area::around(shapes.iter().flat_map(Shape::reach))?;
-    Some((area.from.x, area.to.x))
 }
 
 /// Adds what one item of a symbol's part draws. Unknown items draw nothing.

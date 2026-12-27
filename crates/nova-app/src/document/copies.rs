@@ -187,6 +187,7 @@ impl Document {
             manifest.variants = copy.variants;
             manifest.simulations = copy.simulations;
             manifest.bom = copy.bom;
+            manifest.heading = copy.heading;
             copies.insert(list);
         }
 

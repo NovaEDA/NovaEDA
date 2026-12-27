@@ -3,9 +3,9 @@
 use std::mem;
 
 use crate::{
-    Block, BomLayout, Contour, Dimension, Drawing, Exception, Hole, Id, Keepout, Label, Levels,
-    NoConnect, Part, PlacedSymbol, Project, Rules, Sheet, Simulation, Sketch, Track, Variant, Via,
-    Wire, Zone,
+    Block, BomLayout, Bundle, Contour, Dimension, Drawing, Exception, Heading, Hole, Id, Keepout,
+    Label, Levels, NoConnect, Part, PlacedSymbol, PlacedUnit, Project, Rules, Sheet, Simulation,
+    Sketch, Track, Variant, Via, Wire, Zone,
 };
 
 /// Makes [`Object`] of the kinds of things a design has, and the functions that
@@ -92,6 +92,8 @@ macro_rules! objects {
 objects! {
     /// A symbol on the schematic.
     Symbol(PlacedSymbol) in schematic.symbols;
+    /// A further unit of a symbol.
+    Unit(PlacedUnit) in schematic.units;
     /// A wire on the schematic.
     Wire(Wire) in schematic.wires;
     /// A line that stands for several nets.
@@ -122,6 +124,10 @@ objects! {
     Drawing(Drawing) in board.drawings;
     /// A size that is written on the board.
     Dimension(Dimension) in board.dimensions;
+    /// Things on the schematic that go together.
+    Group(Bundle) in schematic.groups;
+    /// Things on the board that go together.
+    BoardGroup(Bundle) in board.groups;
     /// What is against an electrical rule and fine as it is.
     ErcException(Exception) in schematic.exceptions;
     /// What is against a rule of the board and fine as it is.
@@ -133,11 +139,13 @@ impl Object {
     pub fn sheet(&self) -> Option<Id> {
         match self {
             Object::Symbol(symbol) => Some(symbol.sheet),
+            Object::Unit(unit) => Some(unit.sheet),
             Object::Wire(wire) | Object::Bus(wire) => Some(wire.sheet),
             Object::Block(block) => Some(block.sheet),
             Object::Label(label) => Some(label.sheet),
             Object::NoConnect(mark) => Some(mark.sheet),
             Object::Sketch(sketch) => Some(sketch.sheet),
+            Object::Group(group) => Some(group.sheet),
             _ => None,
         }
     }
@@ -146,11 +154,13 @@ impl Object {
     pub fn set_sheet(&mut self, sheet: Id) {
         match self {
             Object::Symbol(symbol) => symbol.sheet = sheet,
+            Object::Unit(unit) => unit.sheet = sheet,
             Object::Wire(wire) | Object::Bus(wire) => wire.sheet = sheet,
             Object::Block(block) => block.sheet = sheet,
             Object::Label(label) => label.sheet = sheet,
             Object::NoConnect(mark) => mark.sheet = sheet,
             Object::Sketch(sketch) => sketch.sheet = sheet,
+            Object::Group(group) => group.sheet = sheet,
             _ => {}
         }
     }
@@ -182,6 +192,8 @@ pub enum Command {
     SetLevels(Levels),
     /// Sets how the bill of materials is laid out.
     SetBom(BomLayout),
+    /// Sets what is written in the title block of the sheets.
+    SetHeading(Heading),
     /// Sets or removes the outline of the board.
     SetOutline(Option<Contour>),
     /// Sets how many layers of copper the board has.
@@ -225,6 +237,7 @@ impl Command {
             Command::SetSimulations(to.schematic.simulations.clone()),
             Command::SetLevels(to.schematic.levels.clone()),
             Command::SetBom(to.schematic.bom.clone()),
+            Command::SetHeading(to.schematic.heading.clone()),
             Command::SetOutline(to.board.outline.clone()),
             Command::SetLayers(to.board.layers),
             Command::SetRules(to.board.rules.clone()),
@@ -280,6 +293,10 @@ impl Command {
                 let old = mem::replace(&mut project.schematic.bom, bom.clone());
                 Ok(Command::SetBom(old))
             }
+            Command::SetHeading(heading) => {
+                let old = mem::replace(&mut project.schematic.heading, heading.clone());
+                Ok(Command::SetHeading(old))
+            }
             Command::SetOutline(outline) => {
                 let old = mem::replace(&mut project.board.outline, outline.clone());
                 Ok(Command::SetOutline(old))
@@ -305,6 +322,7 @@ impl Command {
             Command::SetSimulations(simulations) => project.schematic.simulations != *simulations,
             Command::SetLevels(levels) => project.schematic.levels != *levels,
             Command::SetBom(bom) => project.schematic.bom != *bom,
+            Command::SetHeading(heading) => project.schematic.heading != *heading,
             Command::SetOutline(outline) => project.board.outline != *outline,
             Command::SetLayers(layers) => project.board.layers != *layers,
             Command::SetRules(rules) => project.board.rules != *rules,
@@ -332,6 +350,7 @@ impl Command {
             Command::SetSimulations(_) => "Change the simulations".into(),
             Command::SetLevels(_) => "Change the electrical rules".into(),
             Command::SetBom(_) => "Change the bill of materials".into(),
+            Command::SetHeading(_) => "Change the title block".into(),
             Command::SetOutline(new) => match (&project.board.outline, new) {
                 (None, _) => "Add outline".into(),
                 (Some(_), None) => "Delete outline".into(),
@@ -348,6 +367,7 @@ impl Command {
 fn label(object: &Object) -> String {
     let (kind, reference) = match object {
         Object::Symbol(symbol) => ("symbol", symbol.reference.as_str()),
+        Object::Unit(unit) => ("unit", unit.unit.as_str()),
         Object::Wire(_) => ("wire", ""),
         Object::Bus(_) => ("bus", ""),
         Object::Block(block) => ("block", block.name.as_str()),
@@ -362,6 +382,7 @@ fn label(object: &Object) -> String {
         Object::Cut(_) => ("cut", ""),
         Object::Drawing(_) | Object::Sketch(_) => ("drawing", ""),
         Object::Dimension(_) => ("dimension", ""),
+        Object::Group(group) | Object::BoardGroup(group) => ("group", group.name.as_str()),
         Object::ErcException(exception) | Object::DrcException(exception) => {
             ("exception to", exception.rule.as_str())
         }
@@ -386,6 +407,7 @@ fn change_name(old: &Object, new: &Object) -> String {
     let name = match (old, new) {
         (Object::Symbol(a), Object::Symbol(b)) => symbol_change(a, b, &label(old)),
         (Object::Part(a), Object::Part(b)) => part_change(a, b, &label(old)),
+        (Object::Unit(a), Object::Unit(b)) => unit_change(a, b, &label(old)),
         (Object::Wire(_), Object::Wire(_)) => Some("Move wire".into()),
         (Object::Bus(_), Object::Bus(_)) => Some("Move bus".into()),
         (Object::Block(a), Object::Block(b)) => {
@@ -442,6 +464,20 @@ fn symbol_change(old: &PlacedSymbol, new: &PlacedSymbol, label: &str) -> Option<
         Some(format!("Change value of {reference}"))
     } else if is_in(|old, new| old.reference.clone_from(&new.reference)) {
         Some(format!("Rename {reference} to {}", new.reference))
+    } else {
+        None
+    }
+}
+
+/// The name of a change of where a unit that is called `label` is.
+fn unit_change(old: &PlacedUnit, new: &PlacedUnit, label: &str) -> Option<String> {
+    let is_in = |take: fn(&mut PlacedUnit, &PlacedUnit)| differs_in(old, new, take);
+    if is_in(|old, new| old.at = new.at) {
+        Some(format!("Move {label}"))
+    } else if is_in(|old, new| (old.at, old.turn) = (new.at, new.turn)) {
+        Some(format!("Rotate {label}"))
+    } else if is_in(|old, new| (old.at, old.turn, old.flip) = (new.at, new.turn, new.flip)) {
+        Some(format!("Flip {label}"))
     } else {
         None
     }

@@ -99,6 +99,67 @@ sheet:
   move_to: Move to sheet
   deleted: "{name} is deleted. Undo brings it back; its file is not touched."
 
+# The paper of the sheets and what is written in its corner.
+heading:
+  ask: Paper and title block…
+  paper: Paper
+  no_paper: None
+  own_size: Own size
+  width: Width
+  height: Height
+  upright: Upright
+  for_all: For all sheets
+  title: Title
+  company: Company
+  revision: Revision
+  date: Date
+  notes: Notes
+  each_line: One in each line
+
+# A drawing of a CAD or a drawing program that is put on a board or a sheet.
+artwork:
+  ask: Place a drawing (DXF, SVG)…
+  files: Drawings
+  placing: "Place {name}"
+  becomes: As
+  front_print: Print on the front
+  back_print: Print on the back
+  front_copper: Copper on the front
+  back_copper: Copper on the back
+  note: Note
+  outline: Outline of the board
+  takes_place: It takes the place of the outline and of what is cut out of the board.
+  width: Width
+  size: "{width} mm x {height} mm"
+  pen: Width of lines
+  spot: Where
+  in_sight: In the middle of the view
+  as_in_file: Where it is in its file
+  top_left_at: Top left at
+  fill: Fill what lines go around
+  layers: Layers
+  no_size: the width has to be more than zero
+  place: Place
+
+# Another project that is put into this one, and a part that is made one.
+pieces:
+  ask: Add another project…
+  adding: "Add {name}"
+  amount: "Parts: {parts}, sheets: {sheets}"
+  name: Name
+  sheets: Its first sheet
+  as_block: Becomes a sheet that a block shows
+  on_sheet: Goes on the shown sheet
+  block_hint: Its ports are the pins of the block. Supplies and global labels are joined by their names.
+  sheet_hint: Labels are joined with those of the same name that are on the sheet.
+  with_board: Put what is on its board beside this one
+  others: "These are something else in this project, which is used:"
+  add: Add
+  added: "Added {name}"
+  added_with_board: "Added {name}. What is on its board is beside this one"
+  save: Save the selection as a project…
+  part: Part
+
 # A block shows a sheet inside of another one.
 block:
   new: New block…
@@ -216,6 +277,21 @@ variants:
   fit: Fit on the board
   change_symbol: Change symbol…
 
+# A part that is drawn in pieces, such as the gates of a logic chip.
+units:
+  title: Units
+  unit: Unit
+  # Of one that is on no sheet yet.
+  place: "Place unit {name}"
+  # Shows another one in the place of what is selected.
+  change: Change unit
+  # Drawing them: what every one of them shows.
+  all: All units
+  add: Add unit
+  copy: Copy unit
+  delete: Delete unit
+  move_to: Move to unit
+
 # What is written about all parts of the design.
 parts:
   ask: Table of parts…
@@ -246,6 +322,14 @@ net:
   title: "Net {name}"
   no_pins: It joins no pins
   highlight: Highlight net
+  # How the net is drawn on the board.
+  class: "Net class: {class}"
+  ask_class: Net class…
+  class_of: "Net class of {name}"
+  no_class: Usual sizes
+  new_class: New class
+  no_net: There is no net here
+  still_in: "{name} is still in the class {class}, which has a pattern for its name"
 
 history:
   title: History
@@ -291,6 +375,37 @@ arrange:
   down: Spread vertically
 
 # Selecting all that is like what is selected.
+# Things that go together.
+group:
+  title: Group
+  name: Name
+  make: Group
+  undo: Ungroup
+  too_few: Select two things or more to make a group of them
+  none: Nothing that is selected is in a group
+
+# What a click or a box selects.
+pick:
+  title: What can be picked
+  title_off: "What can be picked ({count} off)"
+  about: Clicks and boxes pass over the others
+  all: Pick everything
+  parts: Parts
+  locked_parts: Locked parts
+  references: References
+  tracks: Tracks
+  vias: Vias
+  zones: Zones
+  keepouts: Keepouts and areas
+  holes: Holes
+  drawings: Drawings and texts
+  dimensions: Dimensions
+  edges: Board edges
+  symbols: Symbols
+  wires: Wires and buses
+  labels: Labels and marks
+  blocks: Blocks
+
 alike:
   title: Select alike
   value: Same value
@@ -302,10 +417,11 @@ find:
   ask: Find…
   title: Find
   what: Look for
-  hint: reference, value or net
+  hint: reference, value, net or group
   found: "{count} found"
   select_all: Select all
   net: net
+  group: group
 
 # Changes that were not saved when the program ended the last time.
 lost:
@@ -352,11 +468,58 @@ values:
 # The popup that asks how often to repeat what is selected.
 repeat:
   title: Repeat
+  # Whether the selected parts themselves are put there, or copies of them.
+  arrange: Put the selected parts in order
+  put: Put in order
+  copy: Add copies of what is selected
+  grid: Columns and rows
+  circle: Circle
+  count: Number
+  center_x: Middle X
+  center_y: Middle Y
+  # How far each is from the one before, and what holds if nothing is typed.
+  angle: Angle between
+  all_around: evenly all around
+  turns: Turn along
   columns: Columns
   rows: Rows
   column_pitch: Column pitch
   row_pitch: Row pitch
   no_count: "{text}: not a whole number of more than zero"
+
+# The popup that asks how to number the parts by where they are on the board.
+numbering:
+  ask: Number parts by place…
+  title: Number the parts by place
+  symbols_too: The symbols on the sheets get the same references.
+  rows: Row by row, from the top
+  columns: Column by column, from the left
+  only: "Only the selected parts ({count})"
+  front: Front begins at
+  back: Back begins at
+  # What holds for the back if nothing is typed.
+  goes_on: after the front
+  # How far parts of one row can be off.
+  together: In one line within
+  number: Number
+  nothing: Every part has its number already
+  one: 1 part gets another reference
+  many: "{count} parts get another reference"
+  becomes: "{old} becomes {new}"
+
+# Leading the pins of parts out at once, each with a wire and a label.
+leads:
+  title: Lead pins out…
+  pins: "{count} free pins are selected"
+  end: At the end
+  # Wires without anything at their ends.
+  open: Nothing
+  with_part: Part name in labels
+  length: Length of the wires
+  # What holds if nothing is typed.
+  as_needed: as needed
+  none: Nothing that is selected has a free pin
+  left: "Pins left out, as something is in the way of their wires: {count}"
 
 # Drawing a symbol of a library.
 symbol:
@@ -512,6 +675,15 @@ paper:
   from_back: from the back
   black: All in black
 
+# The board as a solid body, for programs that design housings.
+body:
+  ask: Export 3D model of the board…
+  title: 3D model of the board
+  about: "A STEP file with the board and the 3D models of its parts. Models that are no STEP files cannot be in it."
+  centered: Put the middle of the board at the origin
+  boxes: Put boxes where parts have no model (their height is a guess)
+  left_out: Not everything is in the file
+
 # Looking at such files, also those of other programs.
 plots:
   open: Open Gerber files…
@@ -633,6 +805,7 @@ details:
   position: Position
   rotation: Rotation
   mirrored: Mirrored
+  swapped: Swapped pins
   "yes": "Yes"
   "no": "No"
   library_symbol: Library symbol
@@ -703,6 +876,7 @@ board:
   from_layer: From layer
   to_layer: To layer
   print_reference: Print reference
+  no_reference: A part needs a reference
   clearance: Clearance
   # How narrow the copper of a zone may get.
   least_width: Smallest width
@@ -715,6 +889,11 @@ board:
   spoke: Bridge width
   # Which of two zones comes first where they overlap.
   rank: Priority
+  # Lines that go across one another, instead of copper all over.
+  hatched: Filled with lines
+  line_width: Line width
+  line_gap: Gap between lines
+  line_turn: Angle of lines
   no_tracks: No tracks
   no_vias: No vias
   no_pads: No pads
@@ -763,10 +942,18 @@ board:
   go_around: Go around
   push_aside: Push
   # The keys while a track is led.
-  route_keys: "{via}: via to the other side   {bend}: bend   {back}: back   {end}: end   {give_up}: give up"
+  route_keys: "{via}: via to the other side   {bend}: bend   {complete}: complete   {back}: back   {end}: end   {give_up}: give up"
   # What keys do.
   bend: Bend the other way
   finish: End the track
+  # It is led on to the next copper of its net by itself.
+  complete: Complete the track
+  # A short track and a via for each pad of the selected parts.
+  swap_pins: Swap pins
+  fan_out: Lead pads out to vias
+  fan_to_zones: Connect pads to zones with vias
+  none_to_fan: No pad of what is selected needs a via
+  no_room_to_fan: "No room for a via at {pads}"
   front_layer: Work on the front
   back_layer: Work on the back
   next_layer: Work on the next layer

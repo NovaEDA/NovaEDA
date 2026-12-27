@@ -87,6 +87,29 @@ impl PlacedSymbol {
         value.unwrap_or(&self.value)
     }
 
+    /// Gives it a value in a variant, or with `None` in the design itself.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nova_core::PlacedSymbol;
+    ///
+    /// let mut symbol = PlacedSymbol::default();
+    /// symbol.set_value_in(None, "10k");
+    /// symbol.set_value_in(Some("Lite"), "4k7");
+    /// assert_eq!(symbol.value_in(None), "10k");
+    /// assert_eq!(symbol.value_in(Some("Lite")), "4k7");
+    /// ```
+    pub fn set_value_in(&mut self, variant: Option<&str>, value: &str) {
+        let Some(variant) = variant else {
+            self.value = value.to_string();
+            return;
+        };
+        let mut variation = self.build.variants.remove(variant).unwrap_or_default();
+        variation.value = (self.value != value).then(|| value.to_string());
+        self.build.set(variant, variation);
+    }
+
     /// The part as it is built in a variant, or with `None` as it is. With
     /// another value or another library symbol it is not the same part, so what
     /// the design says about this one in its [fields](Self::fields) does not

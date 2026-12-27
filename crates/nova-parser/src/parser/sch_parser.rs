@@ -6,6 +6,7 @@
 //!   (format 1)
 //!   (name "Power")
 //!   (symbol "1111…" :lib "R_0603/Resistor/0603" :ref "R1" :value "330" :at 25.4mm 25.4mm :turn 0deg)
+//!   (unit "2222…" :symbol "aaaa…" :unit "B" :at 50.8mm 25.4mm :turn 0deg)
 //!   (wire "3333…" :from 25.4mm 29.21mm :to 25.4mm 36.83mm)
 //!   (label "4444…" :name "VCC" :kind power :at 25.4mm 21.59mm)
 //!   (nc "5555…" :at 25.4mm 44.45mm)
@@ -16,9 +17,14 @@
 //!   (drawing "6666…" :text "Status light" :at 12.7mm 12.7mm :size 2mm))
 //! ```
 //!
-//! The name is that of the sheet and can be left out. A symbol may also have
+//! The name is that of the sheet and can be left out. So can the paper that it is
+//! drawn on, `(paper :at 0mm 0mm :size 297mm 210mm)`, with its top left corner. A symbol may also have
 //! `:footprint "…"` and, if it is mirrored, `:flip yes`. The kind of a label is
 //! `signal`, `global`, `port`, `power` or `ground`; `signal` is left out.
+//!
+//! Of a part that is drawn in several units, the symbol is the first one, or
+//! what it says as `:unit "…"`. Each further `unit` names its symbol by the ID,
+//! also if that is on another sheet, and says which one it is.
 //!
 //! A `bus` stands for several nets, which a label on it names. A `block` shows
 //! another sheet of the project, given by its file; the name can be left out.
@@ -38,8 +44,16 @@
 //! What a symbol is in a simulation can be said in it, as in
 //! `(spice :model "1N4148" :pins "2" "1")` or `(spice :as none)`.
 //!
+//! Pins of a symbol that have changed places are in a `swap`: with
+//! `(swap "1" "2")` each is where the library has the other. In a longer one
+//! every pin is where the one before it is in the library, and the first where
+//! the last one is.
+//!
 //! A drawing is a text or a figure for the reader. It is written as on a board,
 //! but its `:width` can be left out, for a line like the others.
+//!
+//! A `group` has a name and says what on the sheet goes together, as in
+//! `(group "…" "Power" :of "…" "…")`.
 //!
 //! The first sheet also says how bad it is in the design to be against an
 //! electrical rule, `(level "net-name-conflict" off)`, and what is fine as it is:
@@ -48,9 +62,10 @@
 //! one when the design is saved.
 //!
 //! Every object has a UUID, which stays the same when the object is moved or
-//! renamed. A file is saved with the symbols first, then the wires, the buses,
-//! the labels, the no-connect marks, the blocks, the drawings and the
-//! exceptions, each in ID order, so that editing one object changes one line.
+//! renamed. A file is saved with the symbols first, then the further units, the
+//! wires, the buses, the labels, the no-connect marks, the blocks, the drawings,
+//! the groups and the exceptions, each in ID order, so that editing one object changes one
+//! line.
 //!
 //! [`parse_sch`] reads a file and [`save_sch`] writes one. Which files belong
 //! to a design is in its project file, see [`project`]. See [`sexpr`] for the
@@ -61,18 +76,18 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use nova_core::{Exception, is_field_name};
+use nova_core::{Bundle, Exception, Frame, Point, Swaps, is_field_name};
 use uuid::Uuid;
 
-use crate::parser::exceptions;
 use crate::parser::figures::{plain_ink, plain_ink_parts};
+use crate::parser::remarks;
 use crate::parser::sexpr::{self, FileError, Form, Node, ParseError, check_written, set_once};
 use crate::parser::spice::{read_spice, spice_node};
 use crate::utils::fs::write_replacing;
 
 pub use nova_core::{
     Block, BlockPin, Build, FIRST_SHEET, Fields, Label, LabelKind, NoConnect, PlacedSymbol,
-    Schematic, Sheet, Size, Sketch, Variation, Wire,
+    PlacedUnit, Schematic, Sheet, Size, Sketch, Variation, Wire,
 };
 
 /// The words for the kinds of labels.
@@ -137,14 +152,33 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
             item.end()?;
             continue;
         }
+        if name == "paper" {
+            let frame = read_paper(&mut item)?;
+            item.end()?;
+            for sheet in &mut schematic.sheets {
+                if sheet.frame.replace(frame).is_some() {
+                    return Err(node.error("`paper` is there twice").into());
+                }
+            }
+            continue;
+        }
         if name == "level" {
-            exceptions::read_level(&mut item, &mut schematic.levels)?;
+            remarks::read_level(&mut item, &mut schematic.levels)?;
             item.end()?;
             continue;
         }
         let is_known = matches!(
             name,
-            "symbol" | "wire" | "bus" | "label" | "nc" | "block" | "drawing" | "exception"
+            "symbol"
+                | "unit"
+                | "wire"
+                | "bus"
+                | "label"
+                | "nc"
+                | "block"
+                | "drawing"
+                | "group"
+                | "exception"
         );
         if !is_known {
             return Err(node.error(format!("unknown entry `{name}`")).into());
@@ -159,6 +193,9 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
             "symbol" => {
                 schematic.symbols.insert(id, read_symbol(item)?);
             }
+            "unit" => {
+                schematic.units.insert(id, read_unit(item)?);
+            }
             "block" => {
                 schematic.blocks.insert(id, read_block(item)?);
             }
@@ -171,8 +208,13 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
             "label" => {
                 schematic.labels.insert(id, read_label(item)?);
             }
+            "group" => {
+                let group = remarks::read_group(&mut item)?;
+                item.end()?;
+                schematic.groups.insert(id, group);
+            }
             "exception" => {
-                let exception = exceptions::read_exception(&mut item)?;
+                let exception = remarks::read_exception(&mut item)?;
                 item.end()?;
                 schematic.exceptions.insert(id, exception);
             }
@@ -191,21 +233,73 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
     Ok(schematic)
 }
 
-fn read_symbol(mut item: Form) -> Result<PlacedSymbol, ParseError> {
-    let lib = item.optional_string(":lib")?;
-    let reference = item.required_string(":ref")?;
-    let value = item.required_string(":value")?;
-    let footprint = item.optional_string(":footprint")?;
+/// Reads the paper that a sheet is drawn on.
+fn read_paper(item: &mut Form) -> Result<Frame, ParseError> {
     let at = item.point(":at")?;
+    let [width, height] = item.required(":size")?;
+    let size = Size {
+        width: width.as_length()?,
+        height: height.as_length()?,
+    };
+    // A kilometer, which is far beyond any drawing.
+    let is_near = |length: i64| length.unsigned_abs() <= 1_000_000_000_000;
+    if !Frame::is_possible(size) {
+        return Err(item.error("the sides of a paper are between 50mm and 5000mm"));
+    }
+    if !is_near(at.x) || !is_near(at.y) {
+        return Err(item.error("the paper is too far away"));
+    }
+    Ok(Frame { at, size })
+}
+
+/// Reads how something is turned and whether it is mirrored.
+fn read_turn(item: &mut Form) -> Result<(u32, bool), ParseError> {
     let [turn] = item.required(":turn")?;
     let flip = match item.optional::<1>(":flip")? {
         Some([word]) if word.as_atom()? == "yes" => true,
         Some([word]) => return Err(word.error("`:flip` is only ever `yes`")),
         None => false,
     };
-    let turn = turn.as_angle()?;
+    Ok((turn.as_angle()?, flip))
+}
+
+/// Reads the name of a unit.
+fn unit_name(node: &Node) -> Result<String, ParseError> {
+    match node.as_string()? {
+        name if name.is_empty() => Err(node.error("the name of a unit must not be empty")),
+        name => Ok(name),
+    }
+}
+
+/// Reads a further unit after its ID.
+fn read_unit(mut item: Form) -> Result<PlacedUnit, ParseError> {
+    let [symbol] = item.required(":symbol")?;
+    let [unit] = item.required(":unit")?;
+    let at = item.point(":at")?;
+    let (turn, flip) = read_turn(&mut item)?;
+    item.end()?;
+    Ok(PlacedUnit {
+        sheet: FIRST_SHEET,
+        symbol: symbol.as_id()?,
+        unit: unit_name(unit)?,
+        at,
+        turn,
+        flip,
+    })
+}
+
+fn read_symbol(mut item: Form) -> Result<PlacedSymbol, ParseError> {
+    let lib = item.optional_string(":lib")?;
+    let unit = item.optional::<1>(":unit")?;
+    let unit = unit.map(|[unit]| unit_name(unit)).transpose()?;
+    let reference = item.required_string(":ref")?;
+    let value = item.required_string(":value")?;
+    let footprint = item.optional_string(":footprint")?;
+    let at = item.point(":at")?;
+    let (turn, flip) = read_turn(&mut item)?;
     let is_left_out = left_out(&mut item)?;
     let mut spice = None;
+    let mut swaps = Swaps::default();
     let mut variants = Vec::new();
     let mut fields = Fields::new();
     for node in item.finish()? {
@@ -213,12 +307,14 @@ fn read_symbol(mut item: Form) -> Result<PlacedSymbol, ParseError> {
         match item.name() {
             "field" => read_field(&mut fields, item, node)?,
             "spice" => set_once(&mut spice, read_spice(node, item)?, node)?,
+            "swap" => read_swap(&mut swaps, item, node)?,
             _ => variants.push(node),
         }
     }
     Ok(PlacedSymbol {
         sheet: FIRST_SHEET,
         lib,
+        unit,
         reference,
         value,
         footprint,
@@ -228,7 +324,19 @@ fn read_symbol(mut item: Form) -> Result<PlacedSymbol, ParseError> {
         flip,
         build: read_build(is_left_out, variants, true)?,
         spice: spice.unwrap_or_default(),
+        swaps,
     })
+}
+
+/// Reads pins that have changed places among each other.
+fn read_swap(swaps: &mut Swaps, mut item: Form, node: &Node) -> Result<(), ParseError> {
+    let row: Result<Vec<String>, _> = item.rest().iter().map(Node::as_string).collect();
+    let row = row?;
+    item.end()?;
+    match swaps.add_row(row) {
+        true => Ok(()),
+        false => Err(node.error("`swap` has two pins or more, each of them once in a symbol")),
+    }
 }
 
 /// Reads something that is known about a part.
@@ -438,22 +546,34 @@ pub fn serialize_sch(schematic: &Schematic) -> Result<String, FileError> {
         return Err(FileError::Invalid("a file holds one sheet".into()));
     };
     let symbols: Vec<_> = schematic.symbols.iter().collect();
+    let units: Vec<_> = schematic.units.iter().collect();
     let wires: Vec<_> = schematic.wires.iter().collect();
     let buses: Vec<_> = schematic.buses.iter().collect();
     let labels: Vec<_> = schematic.labels.iter().collect();
     let blocks: Vec<_> = schematic.blocks.iter().collect();
     let marks: Vec<_> = schematic.no_connects.iter().collect();
     let sketches: Vec<_> = schematic.sketches.iter().collect();
+    let groups: Vec<_> = schematic.groups.iter().collect();
     let exceptions: Vec<_> = schematic.exceptions.iter().collect();
     let mut text = sexpr::document_start("schematic");
     if !sheet.name.is_empty() {
         let name = Node::list("name", vec![Node::string(&sheet.name)]);
         sexpr::write_line(&name, &mut text);
     }
-    for level in exceptions::level_nodes(&schematic.levels) {
+    if let Some(frame) = &sheet.frame {
+        let mut parts = Node::point(":at", frame.at).to_vec();
+        parts.extend([
+            Node::atom(":size"),
+            Node::length(frame.size.width),
+            Node::length(frame.size.height),
+        ]);
+        sexpr::write_line(&Node::list("paper", parts), &mut text);
+    }
+    for level in remarks::level_nodes(&schematic.levels) {
         sexpr::write_line(&level, &mut text);
     }
     sexpr::write_lines(&symbols, |&(id, symbol)| symbol_node(id, symbol), &mut text);
+    sexpr::write_lines(&units, |&(id, unit)| unit_node(id, unit), &mut text);
     sexpr::write_lines(&wires, |&(id, wire)| wire_node("wire", id, wire), &mut text);
     sexpr::write_lines(&buses, |&(id, bus)| wire_node("bus", id, bus), &mut text);
     sexpr::write_lines(&labels, |&(id, label)| label_node(id, label), &mut text);
@@ -464,6 +584,7 @@ pub fn serialize_sch(schematic: &Schematic) -> Result<String, FileError> {
         |&(id, sketch)| sketch_node(id, sketch),
         &mut text,
     );
+    sexpr::write_lines(&groups, |&(id, group)| group_node(id, group), &mut text);
     sexpr::write_lines(
         &exceptions,
         |&(id, exception)| exception_node(id, exception),
@@ -502,6 +623,9 @@ fn symbol_node<'a>(id: &Uuid, symbol: &'a PlacedSymbol) -> Node<'a> {
     if let Some(lib) = &symbol.lib {
         parts.extend([Node::atom(":lib"), Node::string(lib)]);
     }
+    if let Some(unit) = &symbol.unit {
+        parts.extend([Node::atom(":unit"), Node::string(unit)]);
+    }
     parts.extend([
         Node::atom(":ref"),
         Node::string(&symbol.reference),
@@ -511,16 +635,39 @@ fn symbol_node<'a>(id: &Uuid, symbol: &'a PlacedSymbol) -> Node<'a> {
     if let Some(footprint) = &symbol.footprint {
         parts.extend([Node::atom(":footprint"), Node::string(footprint)]);
     }
-    parts.extend(Node::point(":at", symbol.at));
-    parts.extend([Node::atom(":turn"), Node::angle(symbol.turn)]);
-    if symbol.flip {
-        parts.extend([Node::atom(":flip"), Node::atom("yes")]);
-    }
+    parts.extend(placed_parts(symbol.at, symbol.turn, symbol.flip));
     parts.extend(left_out_parts(&symbol.build));
     parts.extend(field_nodes(&symbol.fields));
     parts.extend(spice_node(&symbol.spice));
+    let swaps = symbol.swaps.rows().into_iter();
+    parts.extend(swaps.map(|row| {
+        let pins = row.into_iter().map(|pin| Node::string(pin.to_string()));
+        Node::list("swap", pins.collect::<Vec<_>>())
+    }));
     parts.extend(variant_nodes(&symbol.build));
     Node::list("symbol", parts)
+}
+
+/// Writes where a drawing is, as [`read_turn`] reads it.
+fn placed_parts(at: Point, turn: u32, flip: bool) -> Vec<Node<'static>> {
+    let mut parts = Node::point(":at", at).to_vec();
+    parts.extend([Node::atom(":turn"), Node::angle(turn)]);
+    if flip {
+        parts.extend([Node::atom(":flip"), Node::atom("yes")]);
+    }
+    parts
+}
+
+fn unit_node<'a>(id: &Uuid, unit: &'a PlacedUnit) -> Node<'a> {
+    let mut parts = vec![
+        Node::string(id.to_string()),
+        Node::atom(":symbol"),
+        Node::string(unit.symbol.to_string()),
+        Node::atom(":unit"),
+        Node::string(&unit.unit),
+    ];
+    parts.extend(placed_parts(unit.at, unit.turn, unit.flip));
+    Node::list("unit", parts)
 }
 
 fn label_kind(word: &Node) -> Result<LabelKind, sexpr::ParseError> {
@@ -554,9 +701,15 @@ fn sketch_node<'a>(id: &Uuid, sketch: &'a Sketch) -> Node<'a> {
     Node::list("drawing", parts)
 }
 
+fn group_node<'a>(id: &Uuid, group: &'a Bundle) -> Node<'a> {
+    let id = Node::string(id.to_string());
+    let parts = remarks::group_parts(group);
+    Node::list("group", [id].into_iter().chain(parts))
+}
+
 fn exception_node<'a>(id: &Uuid, exception: &'a Exception) -> Node<'a> {
     let id = Node::string(id.to_string());
-    let parts = exceptions::exception_parts(exception);
+    let parts = remarks::exception_parts(exception);
     Node::list("exception", [id].into_iter().chain(parts))
 }
 

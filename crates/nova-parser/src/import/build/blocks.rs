@@ -33,7 +33,7 @@ pub(crate) fn finish_blocks(
     room: &mut Room,
     notes: &mut Notes,
 ) -> Result<(), &'static str> {
-    let labels = lay_out(project, library, parts, pages, room, notes)?;
+    let labels = lay_out(project, library, parts, pages, room)?;
     let (links, labels): (Vec<_>, Vec<_>) =
         (labels.into_iter()).partition(|(_, label)| label.reach == Reach::Link);
 
@@ -84,7 +84,7 @@ fn add_label(
     kind: LabelKind,
     ids: &mut Ids,
 ) -> Id {
-    let id = ids.take(None);
+    let id = ids.take_id(label.id);
     let label = Label {
         sheet: schematic.sheets[page].id,
         name: label.name,

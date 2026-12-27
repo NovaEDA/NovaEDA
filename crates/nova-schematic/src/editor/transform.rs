@@ -3,8 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use nova_core::{
-    Area, Arrangement, Command, Id, InkShape, Object, PlacedSymbol, Point, Text, Wire, arrange,
-    snap,
+    Area, Arrangement, Command, Id, InkShape, Object, Point, Text, Wire, arrange, snap,
 };
 
 use super::{EditError, Editor, FULL_TURN, GRID, map_points, points_of};
@@ -52,14 +51,14 @@ impl Editor {
     /// its texts, all of a drawing, and of a label or a mark where it is.
     fn frame_of(&self, id: Id) -> Option<Area> {
         let at = match self.object(id)? {
-            Object::Symbol(symbol) => {
+            Object::Symbol(_) | Object::Unit(_) => {
                 let items = self.drawing.items.iter();
                 let body = items.filter(|item| {
                     item.id == Some(id) && matches!(item.layer, Layer::Symbol | Layer::Pin)
                 });
                 let ends = body.map(|item| item.figure.bounds());
                 let area = Area::around(ends.flat_map(|(low, high)| [low, high]));
-                return area.or(Area::around([symbol.at]));
+                return area.or(Area::around([self.part(id)?.at]));
             }
             Object::Block(block) => return Area::around([block.at, block.end()]),
             Object::Label(label) => label.at,
@@ -88,7 +87,7 @@ impl Editor {
                 continue;
             };
             match &object {
-                Object::Symbol(_) | Object::Block(_) => {
+                Object::Symbol(_) | Object::Unit(_) | Object::Block(_) => {
                     let ends = self.index.pins.get(id).into_iter().flatten();
                     pins.extend(ends.map(|point| ((point.x, point.y), *by)));
                 }
@@ -175,12 +174,12 @@ impl Editor {
         self.execute(name, commands)
     }
 
-    /// The point the selection turns about: the middle of a lone symbol, or
+    /// The point the selection turns about: the origin of a lone symbol, or
     /// else the grid point nearest the middle of it all.
     fn selection_pivot(&self) -> Point {
         let selected = self.selected();
-        if let [(_, Object::Symbol(symbol))] = selected.as_slice() {
-            return symbol.at;
+        if let [(_, object @ (Object::Symbol(_) | Object::Unit(_)))] = selected.as_slice() {
+            return points_of(object)[0];
         }
         let points = selected.iter().flat_map(|(_, object)| points_of(object));
         let bounds = points.fold(None, |bounds, point: Point| {
@@ -207,7 +206,7 @@ impl Editor {
         &mut self,
         verb: &str,
         point: impl Fn(Point, Point) -> Point,
-        symbol: impl Fn(&mut PlacedSymbol),
+        part: impl Fn(&mut u32, &mut bool),
         text: impl Fn(&Text) -> Text,
     ) -> Result<(), EditError> {
         let pivot = self.pivot.unwrap_or_else(|| self.selection_pivot());
@@ -215,7 +214,8 @@ impl Editor {
             .map(|(id, object)| {
                 let mut object = map_points(object, &|at| point(at, pivot));
                 match &mut object {
-                    Object::Symbol(placed) => symbol(placed),
+                    Object::Symbol(symbol) => part(&mut symbol.turn, &mut symbol.flip),
+                    Object::Unit(unit) => part(&mut unit.turn, &mut unit.flip),
                     Object::Sketch(sketch) => {
                         if let InkShape::Text(says) = &mut sketch.ink.shape {
                             *says = text(says);
@@ -244,7 +244,7 @@ impl Editor {
                 x: pivot.x.saturating_add(at.y.saturating_sub(pivot.y)),
                 y: pivot.y.saturating_sub(at.x.saturating_sub(pivot.x)),
             },
-            |symbol| symbol.turn = (symbol.turn + 90_000) % FULL_TURN,
+            |turn, _| *turn = (*turn + 90_000) % FULL_TURN,
             |text| text.turned(90_000, false),
         )
     }
@@ -262,9 +262,9 @@ impl Editor {
                 y: at.y,
             },
             // Mirroring a turned drawing is turning the mirrored one back.
-            |symbol| {
-                symbol.turn = (FULL_TURN - symbol.turn % FULL_TURN) % FULL_TURN;
-                symbol.flip = !symbol.flip;
+            |turn, flip| {
+                *turn = (FULL_TURN - *turn % FULL_TURN) % FULL_TURN;
+                *flip = !*flip;
             },
             |text| text.turned(0, true),
         )

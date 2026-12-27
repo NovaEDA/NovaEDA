@@ -98,6 +98,10 @@ pub struct ProjectManifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bom: Option<ProjectBom>,
 
+    /// What is written in the title block of the sheets.
+    #[serde(default, skip_serializing_if = "ProjectHeading::is_empty")]
+    pub heading: ProjectHeading,
+
     /// External libraries the project needs, keyed by name.
     #[serde(default)]
     pub dependencies: BTreeMap<String, Dependency>,
@@ -264,6 +268,47 @@ pub struct ProjectBom {
     /// The columns in which all parts of a line are the same. If there is none,
     /// each part has a line of its own.
     pub group_by: Vec<String>,
+}
+
+/// The `[heading]` table: what is written in the title block of the sheets.
+///
+/// ```toml
+/// [heading]
+/// title = "Motor driver"
+/// company = "Acme"
+/// revision = "B"
+/// date = "2026-12-27"
+/// notes = ["For the test only"]
+/// ```
+///
+/// # Errors
+///
+/// Deserializing returns an error if something else than `notes` is no text, or
+/// if `notes` is no list of texts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectHeading {
+    /// The title. The name of the project if omitted.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// Who made the design.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub company: String,
+    /// Which state of the design it is.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub revision: String,
+    /// When that was made.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub date: String,
+    /// More lines.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+impl ProjectHeading {
+    /// Whether nothing is said.
+    pub fn is_empty(&self) -> bool {
+        *self == ProjectHeading::default()
+    }
 }
 
 /// One of the `columns` of a [`ProjectBom`]: `References`, `Quantity`, `Value`,
@@ -782,6 +827,7 @@ pub fn create_prj(root: impl AsRef<Path>, name: &str) -> Result<Project, Project
         variants: Vec::new(),
         simulations: Vec::new(),
         bom: None,
+        heading: ProjectHeading::default(),
         dependencies: BTreeMap::new(),
         plugins: BTreeMap::new(),
         extensions: BTreeMap::new(),

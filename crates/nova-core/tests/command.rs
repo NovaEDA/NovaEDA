@@ -18,12 +18,14 @@ fn resistor(reference: &str) -> PlacedSymbol {
         footprint: None,
         fields: Default::default(),
         lib: None,
+        unit: None,
         reference: reference.into(),
         value: "1k".into(),
         at: at(0, 0),
         turn: 0,
         build: Default::default(),
         spice: Default::default(),
+        swaps: Default::default(),
     }
 }
 

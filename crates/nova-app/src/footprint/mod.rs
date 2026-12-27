@@ -110,7 +110,10 @@ impl NovaApp {
         let symbols = &editor.project().schematic.symbols;
         let mut selected = editor.selection().iter();
         let chosen = match (selected.next(), selected.next()) {
-            (Some(only), None) => symbols.get(only).and_then(|part| part.footprint.clone()),
+            (Some(only), None) => {
+                let symbol = editor.symbol_of(*only);
+                symbol.and_then(|id| symbols[&id].footprint.clone())
+            }
             _ => None,
         };
         let catalog = self.footprint_catalog();

@@ -24,6 +24,11 @@ fn symbol(id: &str) -> String {
     format!("(symbol \"{id}\" :ref \"R1\" :value \"1k\" :at 0mm 0mm :turn 90deg)")
 }
 
+/// The unit `B` of the symbol [`ID3`].
+fn unit(id: &str) -> String {
+    format!("(unit \"{id}\" :symbol \"{ID3}\" :unit \"B\" :at 5mm 0mm :turn 0deg)")
+}
+
 fn wire(id: &str) -> String {
     format!("(wire \"{id}\" :from 0mm 0mm :to 1mm 0mm)")
 }
@@ -89,6 +94,17 @@ fn rejects_mistakes() {
         (symbol(ID1).replace("90deg", "360deg"), "angle"),
         (symbol(ID1).replace("\"1k\"", "1k"), "quotes"),
         (wire(ID1).replace(":to", ":too"), "needs `:to`"),
+        (unit(ID1).replace(":unit \"B\"", ""), "needs `:unit`"),
+        (unit(ID1).replace("\"B\"", "\"\""), "must not be empty"),
+        (unit(ID1).replace(ID3, "U1"), "UUID"),
+        (
+            unit(ID1).replace("0deg", "0deg :fit no"),
+            "unexpected `:fit`",
+        ),
+        (
+            symbol(ID1).replace(":ref", ":unit \"\" :ref"),
+            "must not be empty",
+        ),
         (
             wire(ID1).replace("1mm 0mm", "1mm 0mm :width 1mm"),
             "unexpected `:width`",
@@ -229,6 +245,36 @@ fn says_what_is_known_about_parts() {
 }
 
 #[test]
+fn says_which_pins_have_changed_places() {
+    let text = format!(
+        "(schematic\n  (format 1)\n  \
+         (symbol \"{ID1}\" :ref \"U1\" :value \"\" :at 0mm 0mm :turn 0deg\n    \
+         (swap \"1\" \"2\")\n    \
+         (swap \"3\" \"10\" \"4\")))\n"
+    );
+    let schematic = parse_sch_str(&text).unwrap();
+    let swaps = &schematic.symbols[&id(ID1)].swaps;
+    assert_eq!(
+        ["1", "2", "3", "10", "4", "5"].map(|place| swaps.at(place)),
+        ["2", "1", "10", "4", "3", "5"]
+    );
+    assert_eq!(serialize_sch(&schematic).unwrap(), text);
+
+    for wrong in [
+        "(swap)",
+        "(swap \"1\")",
+        "(swap \"3\" \"3\")",
+        "(swap \"5\" \"4\")",
+    ] {
+        let text = text.replace("(swap \"1\" \"2\")", wrong);
+        let error = parse_sch_str(&text).unwrap_err().to_string();
+        assert!(error.contains("two pins or more"), "{wrong}: {error}");
+    }
+    let odd = text.replace("\"1\" \"2\"", "\"1\" 2");
+    assert!(parse_sch_str(&odd).is_err());
+}
+
+#[test]
 fn says_what_symbols_are_in_a_simulation() {
     let part = |id: &str, rest: &str| {
         format!("(symbol \"{id}\" :ref \"D1\" :value \"x\" :at 0mm 0mm :turn 0deg\n    {rest})")
@@ -274,4 +320,37 @@ fn says_what_symbols_are_in_a_simulation() {
         let error = parse_sch_str(&text).unwrap_err().to_string();
         assert!(error.contains(says), "{wrong}: {error}");
     }
+}
+
+#[test]
+fn units_of_a_part_come_back_as_they_were() {
+    let flipped = unit(ID2).replace("0deg", "270deg :flip yes");
+    let symbol = symbol(ID3).replace(":ref", ":unit \"A\" :ref");
+    let text = format!(
+        "(schematic\n  (format 1)\n  {symbol}\n  {}\n  {flipped})\n",
+        unit(ID1)
+    );
+    let read = parse_sch_str(&text).unwrap();
+    assert_eq!(read.symbols[&id(ID3)].unit.as_deref(), Some("A"));
+    let [first, second] = [ID1, ID2].map(|number| &read.units[&id(number)]);
+    assert_eq!((first.symbol, first.unit.as_str()), (id(ID3), "B"));
+    assert_eq!((first.at.x, first.turn, first.flip), (5_000_000, 0, false));
+    assert_eq!((second.turn, second.flip), (270_000, true));
+    assert_eq!(serialize_sch(&read).unwrap(), text);
+}
+
+#[test]
+fn groups_are_read_and_written() {
+    let group = format!("(group \"{ID2}\" \"Power \\\"5 V\\\"\" :of \"{ID1}\" \"{ID3}\")");
+    let empty = format!("(group \"{ID3}\" \"\")");
+    let text = schematic(&format!("{}\n  {group}\n  {empty}", wire(ID1)));
+    let read = parse_sch_str(&text).unwrap();
+    let known = &read.groups[&id(ID2)];
+    assert_eq!(known.name, "Power \"5 V\"");
+    assert_eq!(known.members, [id(ID1), id(ID3)].into());
+    assert!(read.groups[&id(ID3)].members.is_empty());
+    assert_eq!(serialize_sch(&read).unwrap(), text);
+
+    let wrong = schematic(&format!("(group \"{ID2}\" :of \"{ID1}\")"));
+    assert!(parse_sch_str(&wrong).is_err());
 }

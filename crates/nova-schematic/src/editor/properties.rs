@@ -4,18 +4,17 @@ use nova_core::{
     Command, Id, Ink, LabelKind, Object, PlacedSymbol, Renaming, Sketch, annotation_commands,
 };
 
-use super::variants::put_value;
 use super::{EditError, Editor};
 
 impl Editor {
-    /// A symbol with the reference that it has at the shown place, and the
-    /// value that it has in the shown variant.
+    /// A symbol, or that of a further unit, with the reference that it has at
+    /// the shown place and the value that it has in the shown variant.
     fn symbol(&self, id: Id) -> Result<PlacedSymbol, EditError> {
-        if let Some(shown) = self.page.symbols.get(&id) {
+        let symbol = self.symbol_of(id).ok_or(EditError::Missing)?;
+        if let Some(shown) = self.part(id) {
             return Ok(shown.clone());
         }
-        let symbol = self.project.schematic.symbols.get(&id);
-        let symbol = symbol.ok_or(EditError::Missing)?;
+        let symbol = &self.project.schematic.symbols[&symbol];
         Ok(PlacedSymbol {
             value: symbol.value_in(self.variant()).to_string(),
             ..symbol.clone()
@@ -23,7 +22,8 @@ impl Editor {
     }
 
     /// Changes the reference, value and footprint of a symbol as one step,
-    /// named after what is different. If blocks show its sheet, the reference
+    /// named after what is different. The ID can be that of a further unit too,
+    /// as in all of these. If blocks show its sheet, the reference
     /// is that of the shown place, and the rest is the same for all. The parts
     /// on the board that stand for the symbol there are renamed with it. With no
     /// footprint, or an empty one, the symbol has that of its library symbol. If
@@ -61,23 +61,17 @@ impl Editor {
             (false, false, true) => format!("Change footprint of {}", old.reference),
             _ => format!("Change properties of {}", old.reference),
         };
-        let whole_id = self.whole_id(id);
-        let schematic = &self.project.schematic;
-        let mut commands = Vec::new();
-        let mut new = schematic.symbols[&id].clone();
-        new.footprint = footprint;
-        put_value(&mut new, self.variant(), value);
+        let symbol_id = self.symbol_of(id).ok_or(EditError::Missing)?;
+        let whole_id = self.whole_symbol(id);
+        let mut renaming = Renaming::new(&self.project.schematic);
         if reference != old.reference {
-            let mut renaming = Renaming::new(schematic);
             renaming.set(whole_id, reference);
-            for command in renaming.commands() {
-                match command {
-                    Command::Replace(_, Object::Symbol(symbol)) => new.reference = symbol.reference,
-                    command => commands.push(command),
-                }
-            }
         }
-        commands.push(Command::Replace(id, Object::Symbol(new)));
+        renaming.change(symbol_id, |symbol| {
+            symbol.footprint = footprint;
+            symbol.set_value_in(self.variant(), value);
+        });
+        let mut commands = renaming.commands();
         for (part_id, part) in &self.project.board.parts {
             if part.symbol == Some(whole_id) {
                 let mut part = part.clone();
@@ -145,7 +139,7 @@ impl Editor {
         let ids: Vec<Id> = ids.into_iter().collect();
         let variant = self.variant.clone();
         self.change_each(&ids, "value", |symbol| {
-            put_value(symbol, variant.as_deref(), value);
+            symbol.set_value_in(variant.as_deref(), value);
         })
     }
 
@@ -157,11 +151,11 @@ impl Editor {
         change: impl Fn(&mut PlacedSymbol),
     ) -> Result<(), EditError> {
         let symbols = &self.project.schematic.symbols;
-        let selected = ids.iter().filter_map(|id| Some((*id, symbols.get(id)?)));
-        let selected: Vec<_> = selected.collect();
+        let selected = self.symbols_of(ids.iter().copied()).into_iter();
+        let selected: Vec<_> = selected.map(|id| (id, &symbols[&id])).collect();
         let name = match selected[..] {
-            [(id, only)] => {
-                let shown = self.page.symbols.get(&id).unwrap_or(only);
+            [(_, only)] => {
+                let shown = ids.iter().find_map(|id| self.part(*id)).unwrap_or(only);
                 format!("Change {what} of {}", shown.reference)
             }
             _ => format!("Change {what} of {} symbols", selected.len()),
@@ -196,6 +190,26 @@ impl Editor {
         label.kind = kind;
         let step = format!("Change label {name}");
         self.execute(step, vec![Command::Replace(id, Object::Label(label))])
+    }
+
+    /// Puts a net into a class of the board, which is made if it is not there
+    /// yet, or with `None` into none. A pattern of a class can still have it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::EmptyName`] if the name of the class is empty.
+    pub fn set_net_class(&mut self, net: &str, class: Option<&str>) -> Result<(), EditError> {
+        let class = class.map(str::trim);
+        if class == Some("") {
+            return Err(EditError::EmptyName);
+        }
+        let mut rules = self.project.board.rules.clone();
+        rules.set_class(net, class);
+        let step = match class {
+            Some(class) => format!("Put the net {net} into the class {class}"),
+            None => format!("Take the net {net} out of its class"),
+        };
+        self.execute(step, vec![Command::SetRules(rules)])
     }
 
     /// Changes a text or a figure that is drawn on the sheet.

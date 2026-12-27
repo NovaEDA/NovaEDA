@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 use nova_core::{LabelKind, PenKind};
-use nova_layout::DrawnAs;
+use nova_layout::{DrawnAs, FanOut};
 use nova_schematic::Tool;
 use serde::{Deserialize, Serialize};
 
@@ -139,6 +139,10 @@ deeds! {
     ListBom: Design, DESIGN, [];
     Fabricate: Design, DESIGN, [];
     Print: Design, &[Place::Board], [];
+    BringIn: Design, DESIGN, [];
+    AddProject: Design, &[Place::Sheet], [];
+    SaveSelected: Design, &[Place::Sheet], [];
+    Shape: Design, &[Place::Board], [];
 
     Undo: Edit, EVERYWHERE, ["Ctrl+Z"];
     Redo: Edit, EVERYWHERE, ["Ctrl+Shift+Z", "Ctrl+Y"];
@@ -146,8 +150,11 @@ deeds! {
     Copy: Edit, DESIGN, ["Ctrl+C"];
     Paste: Edit, DESIGN, ["Ctrl+V"];
     Duplicate: Edit, ALL_DRAWN, ["Ctrl+D"];
+    Repeat: Edit, DRAWN, ["Ctrl+T"];
     Delete: Edit, EVERYWHERE, ["Delete", "Backspace"];
     SelectAll: Edit, EVERYWHERE, ["Ctrl+A"];
+    Group: Edit, DESIGN, ["Ctrl+G"];
+    Ungroup: Edit, DESIGN, ["Ctrl+Shift+G"];
     Rotate: Edit, EVERYWHERE, ["R"];
     Flip: Edit, EVERYWHERE, ["F"];
     Cancel: Edit, EVERYWHERE, ["Escape"];
@@ -169,8 +176,10 @@ deeds! {
     Block: Sheet, &[Place::Sheet], ["S"];
     GoIn: Sheet, &[Place::Sheet], ["Alt+Down"];
     GoOut: Sheet, &[Place::Sheet], ["Alt+Up"];
-    Number: Sheet, &[Place::Sheet], [];
+    Number: Sheet, DESIGN, [];
+    LeadOut: Sheet, &[Place::Sheet], ["O"];
     NewSheet: Sheet, &[Place::Sheet], [];
+    ChoosePaper: Sheet, &[Place::Sheet], [];
     NextSheet: Sheet, &[Place::Sheet], ["PageDown"];
     SheetBefore: Sheet, &[Place::Sheet], ["PageUp"];
     SheetLine: Sheet, &[Place::Sheet], ["I"];
@@ -181,7 +190,10 @@ deeds! {
     Tune: Board, &[Place::Board], ["U"];
     Via: Board, &[Place::Board], ["V"];
     Bend: Board, &[Place::Board], ["Slash"];
+    Complete: Board, &[Place::Board], ["E"];
     Finish: Board, &[Place::Board], ["Enter"];
+    FanOut: Board, &[Place::Board], ["O"];
+    Swap: Board, &[Place::Board], ["S"];
     FrontLayer: Board, &[Place::Board], ["PageUp"];
     BackLayer: Board, &[Place::Board], ["PageDown"];
     NextLayer: Board, &[Place::Board], ["Plus"];
@@ -236,14 +248,21 @@ impl Deed {
             Action::ListBom => Deed::ListBom,
             Action::Fabricate => Deed::Fabricate,
             Action::Print => Deed::Print,
+            Action::BringIn => Deed::BringIn,
+            Action::AddProject => Deed::AddProject,
+            Action::SaveSelected => Deed::SaveSelected,
+            Action::Shape => Deed::Shape,
             Action::Undo => Deed::Undo,
             Action::Redo => Deed::Redo,
             Action::Cut => Deed::Cut,
             Action::Copy => Deed::Copy,
             Action::Paste => Deed::Paste,
             Action::Duplicate => Deed::Duplicate,
+            Action::Repeat => Deed::Repeat,
             Action::Delete => Deed::Delete,
             Action::SelectAll => Deed::SelectAll,
+            Action::Group => Deed::Group,
+            Action::Ungroup => Deed::Ungroup,
             Action::Rotate => Deed::Rotate,
             Action::Flip => Deed::Flip,
             Action::Cancel => Deed::Cancel,
@@ -253,7 +272,11 @@ impl Deed {
             Action::ZoomOut => Deed::ZoomOut,
             Action::ZoomToFit => Deed::Fit,
             Action::Annotate => Deed::Number,
+            Action::LeadOut => Deed::LeadOut,
+            Action::Complete => Deed::Complete,
+            Action::FanOut(FanOut::Open) => Deed::FanOut,
             Action::NewSheet => Deed::NewSheet,
+            Action::ChoosePaper => Deed::ChoosePaper,
             Action::NewBlock => Deed::Block,
             Action::GoIn => Deed::GoIn,
             Action::GoOut => Deed::GoOut,
@@ -286,14 +309,21 @@ impl Deed {
             Deed::ListBom => &texts.bom.ask,
             Deed::Fabricate => &texts.fab.ask,
             Deed::Print => &texts.paper.ask,
+            Deed::BringIn => &texts.artwork.ask,
+            Deed::AddProject => &texts.pieces.ask,
+            Deed::SaveSelected => &texts.pieces.save,
+            Deed::Shape => &texts.body.ask,
             Deed::Undo => &menu.undo,
             Deed::Redo => &menu.redo,
             Deed::Cut => &menu.cut,
             Deed::Copy => &menu.copy,
             Deed::Paste => &menu.paste,
             Deed::Duplicate => &menu.duplicate,
+            Deed::Repeat => &texts.repeat.title,
             Deed::Delete => &menu.delete,
             Deed::SelectAll => &menu.select_all,
+            Deed::Group => &texts.group.make,
+            Deed::Ungroup => &texts.group.undo,
             Deed::Rotate => &menu.rotate,
             Deed::Flip => &menu.flip,
             Deed::Cancel => &tools.select,
@@ -315,7 +345,9 @@ impl Deed {
             Deed::GoIn => &texts.block.go_in,
             Deed::GoOut => &texts.block.go_out,
             Deed::Number => &menu.number,
+            Deed::LeadOut => &texts.leads.title,
             Deed::NewSheet => &texts.sheet.new,
+            Deed::ChoosePaper => &texts.heading.ask,
             Deed::NextSheet => &texts.sheet.next,
             Deed::SheetBefore => &texts.sheet.before,
             Deed::Route => &board.route,
@@ -324,6 +356,9 @@ impl Deed {
             Deed::Via => &board.add_via,
             Deed::Bend => &board.bend,
             Deed::Finish => &board.finish,
+            Deed::Complete => &board.complete,
+            Deed::FanOut => &board.fan_out,
+            Deed::Swap => &board.swap_pins,
             Deed::FrontLayer => &board.front_layer,
             Deed::BackLayer => &board.back_layer,
             Deed::NextLayer => &board.next_layer,
@@ -612,14 +647,21 @@ impl NovaApp {
             Deed::ListBom => Action::ListBom,
             Deed::Fabricate => Action::Fabricate,
             Deed::Print => Action::Print,
+            Deed::BringIn => Action::BringIn,
+            Deed::AddProject => Action::AddProject,
+            Deed::SaveSelected => Action::SaveSelected,
+            Deed::Shape => Action::Shape,
             Deed::Undo => Action::Undo,
             Deed::Redo => Action::Redo,
             Deed::Cut => Action::Cut,
             Deed::Copy => Action::Copy,
             Deed::Paste => Action::Paste,
             Deed::Duplicate => Action::Duplicate,
+            Deed::Repeat => Action::Repeat,
             Deed::Delete => Action::Delete,
             Deed::SelectAll => Action::SelectAll,
+            Deed::Group => Action::Group,
+            Deed::Ungroup => Action::Ungroup,
             Deed::Rotate => Action::Rotate,
             Deed::Flip => Action::Flip,
             Deed::Cancel => Action::Cancel,
@@ -640,12 +682,16 @@ impl NovaApp {
             Deed::Block => Action::NewBlock,
             Deed::GoIn => Action::GoIn,
             Deed::GoOut => Action::GoOut,
+            Deed::LeadOut => Action::LeadOut,
             Deed::Number => Action::Annotate,
             Deed::NewSheet => Action::NewSheet,
+            Deed::ChoosePaper => Action::ChoosePaper,
             Deed::NextSheet => Action::SheetBeside(false),
             Deed::SheetBefore => Action::SheetBeside(true),
             Deed::Bend => Action::Bend,
             Deed::Finish => Action::Finish,
+            Deed::Complete => Action::Complete,
+            Deed::FanOut => Action::FanOut(FanOut::Open),
             Deed::Lock => Action::Lock,
             Deed::FrontLayer | Deed::BackLayer | Deed::NextLayer | Deed::LayerBefore => {
                 let editor = self.board_editor()?;

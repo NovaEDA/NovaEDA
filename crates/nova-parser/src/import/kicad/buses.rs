@@ -130,6 +130,7 @@ impl Buses {
                 kind: LabelKind::Signal,
                 at,
                 reach,
+                id: None,
             }));
             return Ok(());
         }
@@ -144,6 +145,7 @@ impl Buses {
                 kind: LabelKind::Signal,
                 at,
                 reach,
+                id: None,
             }),
         }
         Ok(())

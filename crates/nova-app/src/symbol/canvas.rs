@@ -55,6 +55,11 @@ impl NovaApp {
         painter.hline(rect.x_range(), origin.y, stroke);
         painter.vline(origin.x, rect.y_range(), stroke);
 
+        // Neither of these can be changed here, so they are pale.
+        for item in editor.shared().items.iter().chain(&editor.titles().items) {
+            let color = colors.item(item, 90);
+            paint_item(&painter, view, item, Point::default(), color, false);
+        }
         let shift = shift_of(self.here.gesture, editor.step());
         for (index, drawing) in editor.drawings().iter().enumerate() {
             let selected = editor.selection().contains(&index);
@@ -65,11 +70,6 @@ impl NovaApp {
                 };
                 paint_item(&painter, view, item, by, color, selected);
             }
-        }
-        // Not a part of the symbol, so they are pale.
-        for item in &editor.titles().items {
-            let color = colors.item(item, 90);
-            paint_item(&painter, view, item, Point::default(), color, false);
         }
         if let Some(cursor) = self.here.cursor {
             for item in editor.preview(cursor) {

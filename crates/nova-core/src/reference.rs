@@ -97,6 +97,8 @@ pub struct FreeReferences {
     numbers: HashMap<String, HashSet<u32>>,
     /// The number to try next for each prefix. All below it are in use.
     next: HashMap<String, u64>,
+    /// The number to try first.
+    first: u32,
 }
 
 impl FreeReferences {
@@ -127,9 +129,26 @@ impl FreeReferences {
         true
     }
 
+    /// Hands out numbers from this one on, for every prefix.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nova_core::reference::FreeReferences;
+    ///
+    /// let mut free = FreeReferences::new(["R100"]);
+    /// free.begin_at(100);
+    /// assert_eq!(free.take("R"), "R101");
+    /// ```
+    pub fn begin_at(&mut self, first: u32) {
+        self.first = first;
+        self.next.clear();
+    }
+
     /// Hands out the first free designator that starts with `prefix`.
     pub fn take(&mut self, prefix: &str) -> String {
-        let mut number = self.next.get(prefix).copied().unwrap_or(1);
+        let number = self.next.get(prefix).copied();
+        let mut number = number.unwrap_or(u64::from(self.first.max(1)));
         loop {
             let reference = format!("{prefix}{number}");
             number += 1;
@@ -142,6 +161,45 @@ impl FreeReferences {
                 return reference;
             }
         }
+    }
+}
+
+/// What to call one unit of a part: `U1A` for the unit `A`, and `U1.IO` for one
+/// with a longer name. Without a unit it is the reference.
+///
+/// # Examples
+///
+/// ```
+/// use nova_core::reference::unit_reference;
+///
+/// assert_eq!(unit_reference("U1", Some("B")), "U1B");
+/// assert_eq!(unit_reference("U1", Some("PWR")), "U1.PWR");
+/// assert_eq!(unit_reference("R1", None), "R1");
+/// ```
+pub fn unit_reference(reference: &str, unit: Option<&str>) -> String {
+    let is_letter = |unit: &str| unit.len() == 1 && unit.starts_with(char::is_alphabetic);
+    match unit {
+        None => reference.to_string(),
+        Some(unit) if is_letter(unit) => format!("{reference}{unit}"),
+        Some(unit) => format!("{reference}.{unit}"),
+    }
+}
+
+/// The usual name of a unit by its place, counted from 0: `A` to `Z`, and then
+/// `AA`, `AB` and so on.
+///
+/// # Examples
+///
+/// ```
+/// use nova_core::reference::unit_letters;
+///
+/// assert_eq!([0, 25, 26, 27].map(unit_letters), ["A", "Z", "AA", "AB"]);
+/// ```
+pub fn unit_letters(index: usize) -> String {
+    let last = char::from(b'A' + (index % 26) as u8);
+    match index / 26 {
+        0 => last.to_string(),
+        before => format!("{}{last}", unit_letters(before - 1)),
     }
 }
 

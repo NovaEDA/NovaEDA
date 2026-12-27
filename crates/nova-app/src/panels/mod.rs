@@ -1,14 +1,20 @@
 //! The menus, buttons and panels around the sheet.
 
+mod artwork;
 mod blocks;
 mod bom;
 mod context;
 mod dialogs;
 mod form;
+mod groups;
+mod heading;
 mod inspector;
+mod leads;
 mod menu;
+mod net_class;
 mod page;
 mod parts;
+mod pieces;
 mod problems;
 mod repeat;
 mod settings;
@@ -16,17 +22,23 @@ mod sheets;
 mod start;
 mod table;
 mod target;
+mod units;
 mod variants;
 
+pub(crate) use artwork::Bringing;
 pub(crate) use blocks::{BlockAsked, NewBlock};
 pub(crate) use bom::Billing;
 pub(crate) use context::menu_point;
-pub(crate) use form::{Reader, Rows, Values, choose_grid, read_length};
+pub(crate) use form::{Reader, Rows, Values, choose_grid, pick, read_length};
+pub(crate) use heading::Papering;
 pub(crate) use inspector::{Edited, NetPins, arrow_button, text_field};
+pub(crate) use leads::Leading;
+pub(crate) use net_class::Classing;
 pub(crate) use page::{ToolButton, numbered_list};
 pub(crate) use parts::PartTable;
+pub(crate) use pieces::Adding;
 pub(crate) use problems::{ERROR, Problems, WARNING, color_of};
-pub(crate) use repeat::{Repeat, Repeated};
+pub(crate) use repeat::{Offer, Repeat, Repeated, Wanted};
 pub(crate) use settings::{Changed, Changing, Part};
 pub(crate) use sheets::{Named, Naming};
 pub(crate) use target::{Target, Targeted};
@@ -107,7 +119,7 @@ impl NovaApp {
         let (Some(only), None) = (selected.next(), selected.next()) else {
             return None;
         };
-        editor.page().symbols.get(only)?.lib.clone()
+        editor.part(*only)?.lib.clone()
     }
 
     /// The names of the steps of what is being edited, in the order they were
@@ -289,6 +301,8 @@ impl NovaApp {
 fn is_same_tool(a: &Tool, b: &Tool) -> bool {
     match (a, b) {
         (Tool::Label { kind: a, .. }, Tool::Label { kind: b, .. }) => a == b,
+        // The units of a part follow its first one.
+        (Tool::Place { .. }, Tool::Unit { .. }) => true,
         _ => std::mem::discriminant(a) == std::mem::discriminant(b),
     }
 }

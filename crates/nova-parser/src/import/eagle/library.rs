@@ -42,6 +42,8 @@ pub(super) struct Device<'a> {
 
 pub(super) struct Gate<'a> {
     pub(super) name: &'a str,
+    /// What it is called in Nova. No other gate has this name.
+    pub(super) unit: String,
     /// The lines of its symbol, without the pins.
     pub(super) shapes: Vec<Shape>,
     pub(super) pins: Vec<Pin<'a>>,
@@ -172,11 +174,16 @@ impl<'a> Libraries<'a> {
         let mut taken: HashSet<String> = pads.values().flatten().cloned().collect();
 
         let mut gates = Vec::new();
+        let mut units = HashSet::new();
         for gate in members(set, "gates", "gate") {
             let (name, symbol) = (text(gate, "name")?, text(gate, "symbol")?);
             let symbol = (library.symbols.get(symbol)).ok_or_else(|| missing("symbol", symbol))?;
+            (room.take(1, size_of::<Gate>()))
+                .and_then(|()| room.take_texts([name]))
+                .map_err(|why| Wrong::new(part, why))?;
             let mut own = Gate {
                 name,
+                unit: unused(&mut units, clean(name).trim()),
                 shapes: Vec::new(),
                 pins: Vec::new(),
             };

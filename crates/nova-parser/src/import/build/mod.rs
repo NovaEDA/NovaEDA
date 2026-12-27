@@ -4,6 +4,7 @@ pub(super) mod blocks;
 pub(super) mod board;
 pub(super) mod page;
 pub(super) mod schematic;
+pub(super) mod units;
 
 use std::collections::HashSet;
 
@@ -31,20 +32,30 @@ pub(super) fn millidegrees(degrees: f64) -> u32 {
 
 /// Hands out IDs, each once.
 #[derive(Debug, Default)]
-pub(super) struct Ids(HashSet<Id>);
+pub(super) struct Ids {
+    used: HashSet<Id>,
+    /// All of them as they were handed out.
+    given: Vec<Id>,
+}
 
 impl Ids {
     /// The ID the file gives, or a new one if it gives none or it is taken.
     pub(super) fn take(&mut self, wanted: Option<&str>) -> Id {
-        let wanted = wanted.and_then(|text| Id::parse_str(text).ok());
-        match wanted.filter(|id| self.0.insert(*id)) {
-            Some(id) => id,
-            None => {
-                let id = Id::new_v4();
-                self.0.insert(id);
-                id
-            }
-        }
+        self.take_id(wanted.and_then(|text| Id::parse_str(text).ok()))
+    }
+
+    /// The same for an ID that was read before.
+    pub(super) fn take_id(&mut self, wanted: Option<Id>) -> Id {
+        let id = wanted.filter(|id| !self.used.contains(id));
+        let id = id.unwrap_or_else(Id::new_v4);
+        self.used.insert(id);
+        self.given.push(id);
+        id
+    }
+
+    /// All that were handed out so far.
+    pub(super) fn given(&self) -> &[Id] {
+        &self.given
     }
 }
 
@@ -170,14 +181,33 @@ impl Notes {
 
 /// The name, or the name with a number that makes it new.
 pub(super) fn unused(names: &mut HashSet<String>, name: &str) -> String {
+    /// Up to here every number is tried.
+    const FEW: usize = 100;
     let name = if name.is_empty() { "unnamed" } else { name };
-    let mut candidate = name.to_string();
-    let mut number = 1;
-    while !names.insert(candidate.clone()) {
-        number += 1;
-        candidate = format!("{name}_{number}");
+    if names.insert(name.to_string()) {
+        return name.to_string();
     }
-    candidate
+    let is_taken = |number: usize| names.contains(&format!("{name}_{number}"));
+    let number = (2..FEW)
+        .find(|number| !is_taken(*number))
+        .unwrap_or_else(|| {
+            // So many are most likely numbered without a gap.
+            let (mut taken, mut free) = (FEW - 1, FEW);
+            while is_taken(free) {
+                (taken, free) = (free, free * 2);
+            }
+            while free - taken > 1 {
+                let middle = taken + (free - taken) / 2;
+                match is_taken(middle) {
+                    true => taken = middle,
+                    false => free = middle,
+                }
+            }
+            free
+        });
+    let name = format!("{name}_{number}");
+    names.insert(name.clone());
+    name
 }
 
 /// Text on one line, without characters that no file holds.
@@ -215,4 +245,20 @@ pub(super) fn clean_number(text: &str) -> String {
             _ => c,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_name_is_there_once_and_numbers_go_on() {
+        let mut names = HashSet::new();
+        let given: Vec<String> = (0..500).map(|_| unused(&mut names, "IO")).collect();
+        let first = ["IO", "IO_2", "IO_3"].map(String::from);
+        assert_eq!(given[..3], first);
+        assert_eq!(given[499], "IO_500");
+        assert_eq!(names.len(), 500);
+        assert_eq!(unused(&mut names, ""), "unnamed");
+    }
 }

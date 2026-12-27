@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Barred, Board, Caption, Command, Dimension, Drawing, Hole, Joint, Keepout, Layer, Measure,
-    Object, Part, Plane, Project, Side, Size, Track, Via, Zone,
+    Barred, Board, Caption, Command, Dimension, Drawing, Hatch, Hole, Joint, Keepout, Layer,
+    Measure, Object, Part, Plane, Project, Side, Size, Track, Via, Zone, whole,
 };
 use nova_layout::{BoardEditor, BoardItem, Step, caption_of};
 use nova_parser::parser::pcb_parser::serialize_pcb;
@@ -21,6 +21,10 @@ const PRINTED: [Plane; 3] = [Plane::Ink(Side::Top), Plane::Ink(Side::Bottom), Pl
 
 /// The bridges that lead to a pad if nothing else is said.
 const SPOKE: i64 = 250_000;
+
+/// The lines that a zone is filled with are at least that wide if nothing else
+/// is said.
+const LINE: i64 = 250_000;
 
 /// What the panel calls a layer of copper.
 pub(super) fn layer_name(layer: Layer, texts: &BoardTexts) -> String {
@@ -85,12 +89,29 @@ pub(super) fn title(project: &Project, item: BoardItem, texts: &Texts) -> String
         Some(Object::Cut(_)) => words.cut.clone(),
         Some(Object::Drawing(drawing)) => shape_name(&drawing.ink.shape, texts).to_string(),
         Some(Object::Dimension(_)) => words.dimension.clone(),
-        _ => String::new(),
+        _ => texts.group.title.clone(),
     }
 }
 
-/// The values of an item.
-pub(super) fn rows_of(project: &Project, item: BoardItem, texts: &Texts) -> Rows {
+/// The value that the symbol of a part has in a variant, if it is on a sheet.
+fn value_of(project: &Project, part: &Part, variant: Option<&str>) -> Option<String> {
+    let id = part.symbol?;
+    if let Some(symbol) = project.schematic.symbols.get(&id) {
+        return Some(symbol.value_in(variant).to_string());
+    }
+    // One on a sheet that a block shows has another ID there.
+    let whole = whole(&project.schematic);
+    let symbol = whole.schematic.symbols.get(&id)?;
+    Some(symbol.value_in(variant).to_string())
+}
+
+/// The values of an item, of which that of a part is the one in a variant.
+pub(super) fn rows_of(
+    project: &Project,
+    item: BoardItem,
+    variant: Option<&str>,
+    texts: &Texts,
+) -> Rows {
     let mut rows = Rows::default();
     let board = &project.board;
     let words = &texts.board;
@@ -109,10 +130,20 @@ pub(super) fn rows_of(project: &Project, item: BoardItem, texts: &Texts) -> Rows
             }
             return rows;
         }
-        BoardItem::Object(id) => nova_layout::object_of(board, id),
+        BoardItem::Object(id) => {
+            if let Some(group) = board.groups.get(&id) {
+                rows.text(&texts.group.name, &group.name);
+                return rows;
+            }
+            nova_layout::object_of(board, id)
+        }
     };
     match object {
         Some(Object::Part(part)) => {
+            rows.text(&texts.properties.reference, &*part.reference);
+            if let Some(value) = value_of(project, &part, variant) {
+                rows.text(&texts.properties.value, value);
+            }
             rows.point("X", "Y", part.at);
             rows.angle(&texts.values.turn, part.turn);
             side_row(&mut rows, part.side, words);
@@ -245,6 +276,12 @@ fn rows_of_zone(rows: &mut Rows, zone: &Zone, board: &Board, texts: &Texts) {
         rows.length(&words.spoke, spoke);
     }
     rows.text(&words.rank, zone.rank.to_string());
+    rows.flag(&words.hatched, zone.hatch.is_some());
+    if let Some(hatch) = zone.hatch {
+        rows.length(&words.line_width, hatch.width);
+        rows.length(&words.line_gap, hatch.gap);
+        rows.angle(&words.line_turn, hatch.turn);
+    }
     rows.corners(&zone.contour);
 }
 
@@ -253,17 +290,50 @@ pub(super) fn commit(
     values: &mut Values<BoardItem>,
     editor: &BoardEditor,
     project: &Project,
+    variant: Option<&str>,
     texts: &Texts,
 ) -> Result<Option<Step>, String> {
     let Some((Some(item), rows)) = values.take(editor.revision()) else {
         return Ok(None);
     };
     let mut form = rows.read(texts);
+    if let Some(id) = item.id().filter(|id| project.board.groups.contains_key(id)) {
+        return Ok(editor.rename_group(project, id, form.text()));
+    }
+    let part = item.id().and_then(|id| project.board.parts.get(&id));
+    if let Some(part) = part.filter(|_| matches!(item, BoardItem::Object(_))) {
+        return commit_part(&mut form, editor, project, (item, part), variant, texts);
+    }
     let Some(command) = read(&mut form, project, item, texts)? else {
         return Ok(None);
     };
     check(&command, project)?;
     Ok(editor.set(project, item, command))
+}
+
+/// The same for a part, whose reference and value go to its symbol too.
+fn commit_part(
+    form: &mut Reader,
+    editor: &BoardEditor,
+    project: &Project,
+    (item, part): (BoardItem, &Part),
+    variant: Option<&str>,
+    texts: &Texts,
+) -> Result<Option<Step>, String> {
+    let reference = form.text().trim().to_string();
+    if reference.is_empty() && !part.reference.is_empty() {
+        return Err(texts.board.no_reference.clone());
+    }
+    let before = value_of(project, part, variant);
+    let value = before.as_ref().map(|_| form.text().to_string());
+    let value = value.filter(|value| Some(value) != before.as_ref());
+    let Some(Command::Replace(id, Object::Part(part))) = read(form, project, item, texts)? else {
+        return Ok(None);
+    };
+    let part = Part { reference, ..part };
+    check(&Command::Replace(id, Object::Part(part.clone())), project)?;
+    let value = value.as_deref().map(|value| (value, variant));
+    Ok(editor.set_part(project, id, part, value))
 }
 
 /// What a file cannot hold is said now, and not when the board is saved.
@@ -453,6 +523,19 @@ fn read_zone(
         other => other,
     };
     let rank = form.text().to_string();
+    let is_hatched = form.flag();
+    let hatch = match known.hatch {
+        Some(_) => Hatch {
+            width: form.size()?,
+            gap: form.size()?,
+            turn: form.angle()?,
+        },
+        None => Hatch {
+            width: width.max(LINE),
+            gap: 2 * width.max(LINE),
+            turn: 45_000,
+        },
+    };
     let no_rank = || texts.board.no_rank.replace("{text}", &rank);
     Ok(Zone {
         net,
@@ -461,6 +544,7 @@ fn read_zone(
         width,
         joint,
         rank: rank.parse().map_err(|_| no_rank())?,
+        hatch: is_hatched.then_some(hatch),
         contour: form.corners(&known.contour)?,
     })
 }

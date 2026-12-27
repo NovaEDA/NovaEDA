@@ -168,6 +168,13 @@ impl Bench {
         self.editor.follow(&self.project, self.revision);
     }
 
+    /// Looks at a design that something else has changed.
+    pub fn show(&mut self, project: Project) {
+        self.project = project;
+        self.revision += 1;
+        self.editor.follow(&self.project, self.revision);
+    }
+
     /// Changes the rules of the board.
     pub fn rule(&mut self, change: impl FnOnce(&mut Rules)) {
         let mut rules = self.project.board.rules.clone();

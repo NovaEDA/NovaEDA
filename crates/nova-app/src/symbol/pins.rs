@@ -1,6 +1,6 @@
 //! The popup with all pins of a symbol in a table.
 
-use eframe::egui::{self, ComboBox, Event, Key, Popup, ScrollArea, TextEdit, Vec2};
+use eframe::egui::{self, Event, Key, Popup, ScrollArea, TextEdit, Vec2};
 use nova_core::{Direction, PinKind, next_pin_number};
 use nova_schematic::{PinLine, SymbolEditor, read_pin_lines};
 
@@ -8,6 +8,7 @@ use super::fields::DIRECTIONS;
 use crate::app::{Dialog, NovaApp, Page};
 use crate::details::{PIN_KINDS, type_name};
 use crate::language::{SymbolTexts, Texts};
+use crate::panels::pick;
 use crate::popup::popup;
 
 /// The widths of the columns: the number, the name, the type and the side.
@@ -17,6 +18,8 @@ const WIDTHS: [f32; 4] = [64.0, 190.0, 130.0, 90.0];
 #[derive(Debug)]
 pub(crate) struct PinTable {
     lines: Vec<PinLine>,
+    /// The numbers of the pins of other units, which no line can have.
+    beside: Vec<String>,
     /// Whether the last one was just added, and is to be named.
     is_new: bool,
     /// Why the symbol cannot have them.
@@ -38,6 +41,7 @@ impl PinTable {
     fn new(editor: &SymbolEditor) -> Self {
         PinTable {
             lines: editor.pin_lines(),
+            beside: (editor.pins_beside().map(|pin| pin.number.clone())).collect(),
             is_new: false,
             error: None,
         }
@@ -125,9 +129,9 @@ impl PinTable {
                             field.request_focus();
                         }
                         let kinds = |kind: PinKind| type_name(kind, &texts.pin_types);
-                        choose(ui, kind, WIDTHS[2], &mut line.kind, &PIN_KINDS, kinds);
+                        pick(ui, kind, WIDTHS[2], &mut line.kind, &PIN_KINDS, kinds);
                         let sides = |toward| side_name(toward, words);
-                        choose(ui, side, WIDTHS[3], &mut line.toward, &DIRECTIONS, sides);
+                        pick(ui, side, WIDTHS[3], &mut line.toward, &DIRECTIONS, sides);
                         if ui.button(&words.remove).clicked() {
                             removed = Some(index);
                         }
@@ -144,6 +148,7 @@ impl PinTable {
     fn add(&mut self) {
         let last = self.lines.last();
         let numbers = self.lines.iter().map(|line| &*line.number);
+        let numbers = numbers.chain(self.beside.iter().map(String::as_str));
         self.lines.push(PinLine {
             number: next_pin_number(numbers),
             name: None,
@@ -175,26 +180,6 @@ impl PinTable {
             }
         }
     }
-}
-
-fn choose<'t, T: Copy + PartialEq>(
-    ui: &mut egui::Ui,
-    title: egui::Id,
-    width: f32,
-    value: &mut T,
-    choices: &[T],
-    name: impl Fn(T) -> &'t str,
-) {
-    ComboBox::from_id_salt(title)
-        .width(width)
-        .selected_text(name(*value))
-        .show_ui(ui, |ui| {
-            for choice in choices {
-                ui.selectable_value(value, *choice, name(*choice));
-            }
-        })
-        .response
-        .labelled_by(title);
 }
 
 /// The side of the symbol on which a pin is that goes this way.

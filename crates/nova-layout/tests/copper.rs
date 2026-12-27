@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use nova_core::{
-    Align, Area, Barred, Contour, Drawing, Footprint, Hole, Id, Ink, InkShape, Joint, Keepout,
-    Land, LandKind, LandShape, Layer, NetClass, Part, Plane, Point, Project, Side, Size, Sizes,
-    Text, Track, Via, Zone, is_inside,
+    Align, Area, Barred, Contour, Drawing, Footprint, Hatch, Hole, Id, Ink, InkShape, Joint,
+    Keepout, Land, LandKind, LandShape, Layer, NetClass, Part, Plane, Point, Project, Side, Size,
+    Sizes, Text, Track, Via, Zone, is_inside,
 };
 use nova_layout::{Air, Blob, Fill, Filler, Island, Links, Metal, Owner, fill, letters_on};
 
@@ -293,6 +293,139 @@ fn lands_are_joined_as_the_zone_says() {
     let copper = Blob::line(above.from, above.to, above.width);
     assert!(away(&islands, &copper) >= 199_000.0);
     assert!(is_on(&islands, t(43, 50)) && !is_on(&islands, t(50, 44)));
+}
+
+/// Lines of 0.4 mm that are 0.8 mm apart.
+fn hatch(turn: u32) -> Option<Hatch> {
+    let (width, gap) = (400_000, 800_000);
+    Some(Hatch { width, gap, turn })
+}
+
+#[test]
+fn a_zone_can_be_filled_with_lines() {
+    let mut project = project();
+    let board = &mut project.board;
+    board.vias.insert(id(2), via(t(18, 18), "GND"));
+    board.vias.insert(id(3), via(t(102, 102), "A"));
+    let whole = only(&project);
+    let size = |islands: &[Island]| islands.iter().map(Island::size).sum::<f64>();
+    let set = |project: &mut Project, hatch| {
+        project.board.zones.get_mut(&id(1)).unwrap().hatch = hatch;
+    };
+    for turn in [0, 30_000, 45_000] {
+        set(&mut project, hatch(turn));
+        let lines = only(&project);
+        assert_eq!(lines.len(), 1, "{turn}");
+        // Two thirds of each way are open, but not close to the edge.
+        let part = size(&lines) / size(&whole);
+        assert!((5.0 / 9.0..0.7).contains(&part), "{turn} {part}");
+        // The via is covered, and there is a line around the other one.
+        assert!(is_on(&lines, t(18, 18)));
+        for (x, y) in [(4, 0), (0, 4), (-4, 0), (0, -4)] {
+            let beside = t(102 + 2 * x, 102 + 2 * y);
+            assert!(is_on(&lines, beside), "{turn} {beside:?}");
+        }
+        let blob = Blob::dot(t(102, 102), 300_000);
+        assert!(is_about(away(&lines, &blob), 200_000));
+    }
+    set(&mut project, hatch(0));
+    let lines = only(&project);
+    // The columns begin at the origin of the board.
+    let middle = |column: i64, row: i64| t(column * 12 + 6, row * 12 + 6);
+    assert!(!is_on(&lines, middle(5, 3)) && !is_on(&lines, middle(6, 3)));
+    assert!(is_on(&lines, t(6 * 12, 3 * 12 + 6)));
+
+    // They are not narrower than the zone says, and not too many.
+    let zone = project.board.zones.get_mut(&id(1)).unwrap();
+    zone.width = 600_000;
+    let wide = only(&project);
+    assert!(size(&wide) > size(&lines) * 1.1);
+    let zone = project.board.zones.get_mut(&id(1)).unwrap();
+    zone.width = 1;
+    let (width, gap) = (1, 1_000);
+    zone.hatch = Some(Hatch {
+        width,
+        gap,
+        turn: 0,
+    });
+    assert!(size(&only(&project)) >= size(&whole));
+}
+
+#[test]
+fn vias_far_larger_than_a_zone_do_not_hold_it_up() {
+    let mut project = project();
+    let zone = project.board.zones.get_mut(&id(1)).unwrap();
+    zone.contour = Contour::rectangle(t(50, 50), t(60, 60));
+    zone.width = 1;
+    let fine = Hatch {
+        width: 5_000,
+        gap: 5_000,
+        turn: 45_000,
+    };
+    // One is over all of the openings, and many are too much to look at.
+    for count in [1, 200] {
+        for number in 0..count {
+            let large = Via {
+                size: 100_000 * MM,
+                ..via(t(55, 55), "GND")
+            };
+            project.board.vias.insert(id(10 + number), large);
+        }
+        let [whole, lines] = [None, Some(fine)].map(|hatch| {
+            project.board.zones.get_mut(&id(1)).unwrap().hatch = hatch;
+            let islands = only(&project);
+            assert_eq!(islands.len(), 1);
+            islands[0].size()
+        });
+        assert!((lines / whole - 1.0).abs() < 0.001, "{count}");
+    }
+}
+
+#[test]
+fn lines_connect_what_a_whole_zone_does() {
+    let mut seed = 7u64;
+    let mut roll = move |from: i64, to: i64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        from + (seed >> 33) as i64 % (to - from)
+    };
+    for round in 0..60 {
+        let mut project = project();
+        let board = &mut project.board;
+        for number in 0..12 {
+            let at = t(roll(10, 190), roll(10, 190));
+            let name = ["GND", "GND", "A"][number % 3];
+            let number = number as u128;
+            board.vias.insert(id(100 + number), via(at, name));
+            let to = t(roll(10, 190), roll(10, 190));
+            if number.is_multiple_of(4) {
+                let track = track(at, to, Layer::Top, "A");
+                board.tracks.insert(id(200 + number), track);
+            }
+            let turn = roll(0, 8) as u32 * 45_000;
+            let part = Part {
+                turn,
+                ..part(to, ["GND", "A"])
+            };
+            board.parts.insert(id(300 + number), part);
+        }
+        let zone = board.zones.get_mut(&id(1)).unwrap();
+        zone.joint = [
+            Joint::Solid,
+            Joint::Thermal {
+                gap: 300_000,
+                spoke: 400_000,
+            },
+        ][round % 2];
+        let whole = joined(&project).0;
+        let zone = project.board.zones.get_mut(&id(1)).unwrap();
+        // The openings are wider than a via and the lines around it.
+        zone.hatch = Some(Hatch {
+            width: 250_000,
+            gap: roll(5, 30) * 100_000,
+            turn: roll(0, 90) as u32 * 1_000,
+        });
+        assert_eq!(joined(&project).0, whole, "{round}");
+    }
 }
 
 #[test]

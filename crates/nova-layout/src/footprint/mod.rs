@@ -6,8 +6,8 @@ mod tool;
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Area, Arrangement, Contour, Footprint, InkShape, Land, LandKind, LandShape, Point, Steps,
-    arrange, distance, next_pin_number, snap,
+    Area, Arrangement, Array, Contour, Footprint, InkShape, Land, LandKind, LandShape, Point,
+    Shift, Steps, arrange, distance, next_pin_number, snap,
 };
 
 use crate::{Film, Mark, Place, area_of};
@@ -220,7 +220,7 @@ impl FootprintEditor {
             return;
         }
         let pivot = self.pivot();
-        self.change_selected("Rotate", |piece| piece.turned(pivot));
+        self.change_selected("Rotate", |piece| piece.turned(pivot, 90_000));
         self.pivot = Some(pivot);
     }
 
@@ -260,41 +260,26 @@ impl FootprintEditor {
         };
         let name = self.step_name("Duplicate");
         let mut footprint = self.footprint().clone();
-        let copies = self.copy_selected(&mut footprint, by);
+        let copies = self.copy_selected(&mut footprint, Shift::Move(by));
         self.apply(name, footprint);
         self.select(copies);
     }
 
-    /// Repeats what is selected in columns and rows, each so far from the one
-    /// before. Lands are numbered on, row by row.
+    /// Repeats what is selected in columns and rows or around a point. Lands
+    /// are numbered on in the order of the array.
     ///
     /// # Errors
     ///
     /// Returns [`FootprintError::TooMany`] if that would be a great many.
-    pub fn repeat(
-        &mut self,
-        columns: usize,
-        rows: usize,
-        pitch: Point,
-    ) -> Result<(), FootprintError> {
-        let count = columns.checked_mul(rows);
-        let count = count.and_then(|count| count.checked_mul(self.selection.len()));
-        if count.is_none_or(|count| count > MOST) {
+    pub fn repeat(&mut self, array: &Array) -> Result<(), FootprintError> {
+        if array.count().saturating_mul(self.selection.len()) > MOST {
             return Err(FootprintError::TooMany);
         }
         let name = self.step_name("Repeat");
         let mut footprint = self.footprint().clone();
         let mut all = self.selection.clone();
-        for row in 0..rows {
-            for column in 0..columns {
-                if (row, column) != (0, 0) {
-                    let by = Point {
-                        x: pitch.x.saturating_mul(column as i64),
-                        y: pitch.y.saturating_mul(row as i64),
-                    };
-                    all.extend(self.copy_selected(&mut footprint, by));
-                }
-            }
+        for shift in array.shifts(self.pivot()).skip(1) {
+            all.extend(self.copy_selected(&mut footprint, shift));
         }
         self.apply(name, footprint);
         self.select(all);
@@ -303,11 +288,14 @@ impl FootprintEditor {
 
     /// Adds copies of what is selected to a footprint. The area of the part is
     /// not copied, as there is only one.
-    fn copy_selected(&self, footprint: &mut Footprint, by: Point) -> Vec<PieceId> {
+    fn copy_selected(&self, footprint: &mut Footprint, shift: Shift) -> Vec<PieceId> {
         let selected = self.selection.iter().filter(|id| **id != PieceId::Keepout);
         let mut copies = Vec::new();
         for piece in selected.filter_map(|&id| self.piece(id)) {
-            let mut piece = piece.moved(by);
+            let mut piece = match shift {
+                Shift::Move(by) => piece.moved(by),
+                Shift::Turn(center, turn) => piece.turned(center, turn),
+            };
             if let Piece::Land(land) = &mut piece {
                 land.number = next_number(footprint);
             }

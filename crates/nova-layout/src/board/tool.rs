@@ -11,6 +11,7 @@ use super::pair::PairRoute;
 use super::push::Shoved;
 use super::route::{Route, RouteMode, via_marks};
 use super::scene::drawn_mark;
+use super::swap::PadId;
 use super::tune::Tuning;
 use super::{BoardEditor, BoardItem, Step};
 use crate::draw::{THIN, hole_mark, ink_figure};
@@ -53,6 +54,9 @@ pub enum BoardTool {
     Hole,
     /// Shows the net that is clicked apart from the others.
     Highlight,
+    /// Lets two pads that are clicked change their nets, or the gates that they
+    /// are of. See [`BoardEditor::swap_pads`]. It has the first of them.
+    Swap(Option<PadId>),
     /// Draws figures. See [`BoardEditor::pen_tool`].
     Draw {
         /// What draws them.
@@ -238,12 +242,26 @@ impl BoardEditor {
         let on_grid = snap(at, self.grid);
         match &mut self.tool {
             BoardTool::Select => {
-                self.pick(at, reach, add);
+                self.pick_at(at, reach, add);
                 Ok(None)
             }
             BoardTool::Highlight => {
                 self.highlight = self.net_at(project, at, reach);
                 Ok(None)
+            }
+            BoardTool::Swap(first) => {
+                let first = first.clone();
+                let here = self.pad_at(project, at, reach);
+                let (first, step) = match (first, here) {
+                    (Some(first), Some(here)) if first != here => {
+                        (None, Some(self.swap_pads(project, &first, &here)?))
+                    }
+                    // A second click on a pad lets it go again.
+                    (Some(_), _) => (None, None),
+                    (None, here) => (here, None),
+                };
+                self.tool = BoardTool::Swap(first);
+                Ok(step)
             }
             BoardTool::Route(None) => {
                 let route = self.begin_route(project, at, reach);
@@ -541,6 +559,9 @@ impl BoardEditor {
                 let begun = Begun::Bends(*how, *from);
                 return self.preview_of(project, begun, cursor, reach);
             }
+            BoardTool::Swap(first) => {
+                return self.swap_preview(project, first.as_ref(), cursor, reach);
+            }
             BoardTool::Via => {
                 let (at, net) = self.via_at(project, cursor, reach);
                 let planned = self.planned_via(project, at, net.as_deref());
@@ -629,6 +650,7 @@ impl BoardEditor {
             BoardTool::Route(Some(route)) => route.step_back(),
             BoardTool::Pair(Some(route)) => route.step_back(),
             BoardTool::Tune { from, .. } => return from.take().is_some(),
+            BoardTool::Swap(first) => return first.take().is_some(),
             _ => return false,
         };
         match (layer, &mut self.tool) {
@@ -646,6 +668,7 @@ impl BoardEditor {
             BoardTool::Route(route) => route.take().is_some(),
             BoardTool::Pair(route) => route.take().is_some(),
             BoardTool::Tune { from, .. } => from.take().is_some(),
+            BoardTool::Swap(first) => first.take().is_some(),
             BoardTool::Draw { pen, .. } => pen.cancel(),
             BoardTool::Measure { points, .. } => !std::mem::take(points).is_empty(),
             _ => false,

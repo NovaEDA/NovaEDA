@@ -60,6 +60,7 @@ fn project() -> Project {
         let symbol = PlacedSymbol {
             sheet: sheet.id,
             lib: Some("std/R".into()),
+            unit: None,
             reference: format!("R{number}"),
             value: String::new(),
             footprint: None,
@@ -69,6 +70,7 @@ fn project() -> Project {
             flip: false,
             build: Default::default(),
             spice: Default::default(),
+            swaps: Default::default(),
         };
         schematic.symbols.insert(id(number), symbol);
         let label = Label {

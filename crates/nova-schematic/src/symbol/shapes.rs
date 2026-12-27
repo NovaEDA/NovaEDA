@@ -11,14 +11,11 @@ pub(super) struct Names {
 }
 
 impl Names {
-    pub(super) fn of(shapes: &[Shape]) -> Self {
-        let pins = shapes.iter().filter_map(|shape| match shape {
-            Shape::Pin(pin) => Some(pin),
-            _ => None,
-        });
+    pub(super) fn of<'p>(pins: impl Iterator<Item = &'p Pin>) -> Self {
+        let pins: Vec<&Pin> = pins.collect();
         Names {
-            numbers: pins.clone().map(|pin| pin.number.clone()).collect(),
-            names: pins.filter_map(|pin| pin.name.clone()).collect(),
+            numbers: pins.iter().map(|pin| pin.number.clone()).collect(),
+            names: pins.iter().filter_map(|pin| pin.name.clone()).collect(),
         }
     }
 

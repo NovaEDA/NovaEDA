@@ -254,3 +254,55 @@ fn writes_the_board_as_a_picture_with_the_wanted_layers() {
     }
     assert!(!dir.path("a.pdf").exists() && !dir.path("a.png").exists());
 }
+
+#[test]
+fn writes_the_board_with_its_parts_as_a_solid_body() {
+    let part = |number: u32, footprint: &str| {
+        format!(
+            r#"(part "11111111-1111-4111-8111-11111111111{number}" :footprint "{footprint}" :ref "R{number}" :at {number}mm 9mm :turn 0deg :side top)"#
+        )
+    };
+    let parts = [part(1, "R"), part(2, "R"), part(3, "S"), part(4, "S")].join("\n  ");
+    let dir = project(&parts);
+    let land =
+        |number: u32| format!(r#"(land {number} :smd :rect :at {number}mm 0mm :size 0.5mm 0.5mm)"#);
+    for (name, solid) in [("R", "brick.step"), ("S", "gone.wrl")] {
+        let (one, two) = (land(1), land(2));
+        let text = format!(
+            "(footprint \"{name}\"\n  (format 1)\n  (solid \"{solid}\")\n  {one}\n  {two})\n"
+        );
+        dir.write(&format!("blink/lib/{name}.nva_fp"), &text);
+    }
+    // A board without parts is as good as any other model.
+    let run = dir.nova(&["new", "brick", "--no-git"]);
+    assert_eq!(run.code, 0);
+    dir.write(
+        "brick/brick.nva_pcb",
+        "(board\n  (format 1)\n  (outline :from 0mm 0mm :to 2mm 1mm))\n",
+    );
+    let run = dir.nova(&["export", "step", "brick", "-o", "blink/lib/brick.step"]);
+    assert_eq!(run.stdout, "wrote blink/lib/brick.step: 0 parts\n");
+
+    let run = dir.nova(&["export", "step", "blink", "-o", "blink.step"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.stdout,
+        "gone.wrl: only models in the format STEP can be written\n\
+         Parts without a STEP model are left out: R3, R4\n\
+         wrote blink.step: 2 parts\n"
+    );
+    let text = dir.read("blink.step");
+    assert_eq!(text.matches("=MANIFOLD_SOLID_BREP(").count(), 2);
+    assert!(text.contains("'R1'") && !text.contains("'R3'"));
+    assert!(text.contains("(20.,-20.,1.6)"), "{text}");
+
+    let more = ["--boxes", "--centered", "--json", "-o", "blink.step"];
+    let run = dir.nova(&[&["export", "step", "blink"], &more[..]].concat());
+    assert!(run.stdout.contains("\"parts\": 4"), "{}", run.stdout);
+    let text = dir.read("blink.step");
+    assert_eq!(text.matches("=MANIFOLD_SOLID_BREP(").count(), 3);
+    assert!(text.contains("(10.,-10.,1.6)"), "{text}");
+
+    let run = dir.nova(&["export", "step", "blink", "-o", "blink/blink.nva_pcb"]);
+    assert!(run.stderr.contains("not writing over a Nova file"));
+}

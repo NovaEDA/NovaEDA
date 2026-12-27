@@ -3,10 +3,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use nova_core::{
-    Align, Barred, Caption, Contour, Dimension, Drawing, FIRST_SHEET, Ink, InkShape, Joint,
-    Keepout, LabelKind, LandKind, LandShape, Layer, Limits, Making, Measure, Net, NetClass, Part,
-    Plane, Point, Schematic, Shape, Side, Size, Sizes, Teardrops, Text, Via, check_design, erc,
-    id_in, is_inside, nets, whole,
+    Align, Barred, Caption, Contour, Dimension, Drawing, FIRST_SHEET, Frame, Hatch, Heading, Ink,
+    InkShape, Joint, Keepout, LabelKind, LandKind, LandShape, Layer, Limits, Making, Measure, Net,
+    NetClass, Part, Plane, Point, Schematic, Shape, Side, Size, Sizes, Teardrops, Text, Via,
+    check_design, erc, id_in, is_inside, nets, whole,
 };
 use nova_parser::import::{ImportedDesign, import_design, save_design};
 use nova_parser::parser::pcb_parser::serialize_pcb;
@@ -230,6 +230,48 @@ fn takes_over_what_is_drawn_on_a_sheet() {
 }
 
 #[test]
+fn takes_over_the_paper_and_the_title_block() {
+    let dir = TempDir::new();
+    let of = |items: &str| {
+        dir.write("a.kicad_sch", &sheet(items));
+        dir.import("a.kicad_sch")
+    };
+    let paper = |text: &str| {
+        let design = of(text);
+        design.project.schematic.sheets[0].frame
+    };
+    let on = |x: f64, y: f64| {
+        let end = mm(x, y);
+        let (width, height) = (end.x, end.y);
+        Some(Frame {
+            at: Point::default(),
+            size: Size { width, height },
+        })
+    };
+    assert_eq!(paper(""), None);
+    assert_eq!(paper("(paper \"A3\")"), on(420.0, 297.0));
+    assert_eq!(paper("(paper \"A4\" portrait)"), on(210.0, 297.0));
+    assert_eq!(paper("(paper \"USLedger\")"), on(431.8, 279.4));
+    assert_eq!(paper("(paper \"C\")"), on(558.8, 431.8));
+    assert_eq!(paper("(paper \"User\" 300 200.5)"), on(300.0, 200.5));
+    for useless in ["\"User\" 3 200", "\"User\"", "\"User\" x y", "\"Napkin\""] {
+        assert_eq!(paper(&format!("(paper {useless})")), None, "{useless}");
+    }
+
+    let block = "(title_block (title \"Motor driver\") (date \"2026-12-27\") (rev \"B\")
+         (company \"Acme\") (comment 2 \"second\") (comment 1 \"first\") (comment 3 \"\"))";
+    let design = of(block);
+    let wanted = Heading {
+        title: "Motor driver".into(),
+        company: "Acme".into(),
+        revision: "B".into(),
+        date: "2026-12-27".into(),
+        notes: vec!["first".into(), "second".into()],
+    };
+    assert_eq!(design.project.schematic.heading, wanted);
+}
+
+#[test]
 fn texts_of_a_sheet_are_where_they_were() {
     let text = |at: &str, justify: &str| {
         written(&format!(
@@ -350,8 +392,23 @@ fn a_junction_joins_wires_that_cross() {
     expect(&dir.import("a.kicad_sch"), &[("N_R1_2", &["R1.2", "R2.2"])]);
 }
 
+/// The units of a part as they are placed: the name of each and where it is.
+fn units_of(design: &ImportedDesign, reference: &str) -> Vec<(String, Point)> {
+    let schematic = &design.project.schematic;
+    let symbols = &schematic.symbols;
+    let (id, symbol) = (symbols.iter())
+        .find(|(_, symbol)| symbol.reference == reference)
+        .unwrap();
+    let first = (symbol.unit.clone().unwrap(), symbol.at);
+    let others = schematic.units.values().filter(|unit| unit.symbol == *id);
+    let mut units: Vec<_> = others.map(|unit| (unit.unit.clone(), unit.at)).collect();
+    units.push(first);
+    units.sort_by(|a, b| a.0.cmp(&b.0));
+    units
+}
+
 #[test]
-fn the_units_of_a_part_become_one_symbol() {
+fn the_units_of_a_part_stay_where_they_are() {
     let dir = TempDir::new();
     let items = [
         symbol("Mine:Dual", "U1", "LM", "50.8 50.8 0", "(unit 1)"),
@@ -363,13 +420,89 @@ fn the_units_of_a_part_become_one_symbol() {
     dir.write("a.kicad_sch", &sheet(&items.concat()));
     let design = dir.import("a.kicad_sch");
     assert_eq!(design.project.schematic.symbols.len(), 1);
-    // The hidden supply pin is on the net of its name, as in KiCad.
+    assert_eq!(
+        units_of(&design, "U1"),
+        [
+            ("A".to_string(), mm(50.8, 50.8)),
+            ("B".to_string(), mm(101.6, 76.2))
+        ]
+    );
+    // The hidden supply pin is on the net of its name, as in KiCad. All units
+    // have it, but nothing leads to it at the second one.
+    let labels = design.project.schematic.labels.values();
+    let labels: Vec<_> = labels
+        .map(|label| (label.name.as_str(), label.at))
+        .collect();
+    assert_eq!(labels, [("VDD", mm(50.8, 45.72))]);
     expect(
         &design,
         &[("N_U1_2", &["U1.2", "U1.3"]), ("VDD", &["U1.8"])],
     );
     let (_, info) = design.project.libraries.symbols[0].resolve_all().remove(0);
     assert_eq!(info.prefix.as_deref(), Some("U"));
+}
+
+#[test]
+fn a_pin_of_all_units_is_joined_to_what_leads_to_it() {
+    let dir = TempDir::new();
+    let items = [
+        symbol("Mine:Dual", "U1", "LM", "50.8 50.8 0", "(unit 2)"),
+        symbol("Mine:Dual", "U1", "LM", "101.6 50.8 0", "(unit 1)"),
+        // To the supply pin at the second unit, which is hidden.
+        symbol("Device:R", "R1", "", "50.8 41.91 0", ""),
+    ];
+    let shown = |items: &str| sheet(items).replace(" hide (name \"VDD\")", " (name \"VDD\")");
+    dir.write("a.kicad_sch", &sheet(&items.concat()));
+    expect(&dir.import("a.kicad_sch"), &[("VDD", &["R1.2", "U1.8"])]);
+    dir.write("a.kicad_sch", &shown(&items.concat()));
+    expect(&dir.import("a.kicad_sch"), &[("U1.8", &["R1.2", "U1.8"])]);
+    // If only the second one is there, that one has the pin.
+    dir.write("a.kicad_sch", &shown(&(items[0].clone() + &items[2])));
+    let design = dir.import("a.kicad_sch");
+    expect(&design, &[("N_R1_2", &["R1.2", "U1.8"])]);
+    assert_eq!(units_of(&design, "U1"), [("B".into(), mm(50.8, 50.8))]);
+}
+
+#[test]
+fn the_units_of_a_part_can_be_drawn_in_different_styles() {
+    let dir = TempDir::new();
+    let other = "(symbol \"Dual_2_2\"
+      (pin input line (at -7.62 0 0) (length 2.54) (name \"INB\") (number \"3\"))
+      (pin output line (at 7.62 0 180) (length 2.54) (name \"OUTB\") (number \"4\")))
+    (symbol \"Dual_0_1\"";
+    let items = [
+        symbol("Mine:Dual", "U1", "LM", "50.8 50.8 0", "(unit 1)"),
+        symbol(
+            "Mine:Dual",
+            "U1",
+            "LM",
+            "101.6 50.8 0",
+            "(unit 2) (body_style 2)",
+        ),
+        symbol("Mine:Dual", "U2", "LM", "101.6 76.2 0", "(unit 2)"),
+        wire("55.88 50.8", "93.98 50.8"),
+        wire("55.88 50.8", "55.88 76.2"),
+        wire("55.88 76.2", "96.52 76.2"),
+    ];
+    // What both units have is of the first style, so that they share nothing.
+    let text = sheet(&items.concat()).replacen("(symbol \"Dual_0_1\"", other, 1);
+    dir.write("a.kicad_sch", &text);
+    let design = dir.import("a.kicad_sch");
+    let found = connections(&design);
+    let joined = ["U1.2", "U1.3", "U2.3"].map(String::from);
+    assert!(
+        found.values().any(|pins| {
+            let mut pins = pins.clone();
+            pins.sort();
+            pins == joined
+        }),
+        "{found:?}"
+    );
+    assert_eq!(found["VDD"], ["U1.8", "U2.8"]);
+    assert_eq!(design.project.libraries.symbols[0].resolve_all().len(), 2);
+    let wrong = check_design(&design.project).into_iter();
+    let wrong: Vec<String> = wrong.map(|finding| finding.message).collect();
+    assert_eq!(wrong, ["U2: unit A is on no sheet"]);
 }
 
 /// A sheet symbol with one pin on its left edge.
@@ -547,7 +680,7 @@ fn a_sheet_with_other_units_for_each_use_is_there_for_each() {
     for (name, pins) in [
         ("SIGNAL", ["R9.2", "U1.1"].as_slice()),
         ("Left/OUT", &["U1.2"]),
-        ("U1.3", &["U1.3"]),
+        ("Right/IN", &["U1.3"]),
         ("Right/OUT", &["U1.4"]),
         ("ALL", &["J?.1", "J?.1"]),
     ] {
@@ -608,7 +741,7 @@ fn a_flag_for_power_stays_where_its_net_is_one() {
 }
 
 #[test]
-fn the_units_of_a_part_come_together_on_one_sheet() {
+fn the_units_of_a_part_can_be_on_several_sheets() {
     let dir = TempDir::new();
     let child = [
         symbol("Mine:Dual", "U1", "LM", "101.6 76.2 180", "(unit 2)"),
@@ -631,28 +764,14 @@ fn the_units_of_a_part_come_together_on_one_sheet() {
         (symbols[0].sheet, symbols[0].at),
         (FIRST_SHEET, mm(50.8, 50.8))
     );
-    let found = connections(&design);
-    // Where the unit was, its pins are named.
-    let pins = ["U1.3".to_string()];
-    let here = found.values().filter(|net| net[..] == pins).count();
-    assert_eq!(here, 1, "{found:?}");
-    let labels: Vec<_> = schematic.labels.values().collect();
-    let named =
-        |name: &str, sheet| (labels.iter()).any(|label| label.name == name && label.sheet == sheet);
-    let sub = schematic.sheets[1].id;
-    assert!(
-        named("Sub/HERE", sub) && named("Sub/HERE", FIRST_SHEET),
-        "{labels:?}"
+    let units: Vec<_> = schematic.units.values().collect();
+    assert_eq!(units.len(), 1);
+    assert_eq!(
+        (units[0].sheet, units[0].at, &*units[0].unit),
+        (schematic.sheets[1].id, mm(101.6, 76.2), "B")
     );
-    assert!(
-        named("U1.4", sub) && named("U1.4", FIRST_SHEET),
-        "{labels:?}"
-    );
-    assert!(
-        (design.notes.iter()).any(|note| note.contains("U1") && note.contains("one sheet")),
-        "{:?}",
-        design.notes
-    );
+    expect(&design, &[("Sub/HERE", &["U1.3"]), ("VDD", &["U1.8"])]);
+    assert_eq!(design.notes, [""; 0]);
 }
 
 #[test]
@@ -911,7 +1030,7 @@ const COPPER: &str = r#"(kicad_pcb (version 20240108)
     (connect_pads (clearance 0.4)) (min_thickness 0.3) (fill yes (thermal_gap 0.5) (thermal_bridge_width 0.6))
     (polygon (pts (xy 0 0) (arc (start 10 0) (mid 15 5) (end 10 10)) (xy 0 10)))
     (filled_polygon (layer "F.Cu") (pts (xy 0 0) (xy 10 0) (xy 10 10))))
-  (zone (net 1) (net_name "GND") (layer "F.Cu") (connect_pads yes (clearance 0)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))
+  (zone (net 1) (net_name "GND") (layer "F.Cu") (connect_pads yes (clearance 0)) (fill yes (mode hatch) (hatch_thickness 0.4) (hatch_gap 0.9) (hatch_orientation 30)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1))))
   (zone (net 0) (net_name "") (layers "*.Cu") (connect_pads no (clearance 0.1)) (polygon (pts (xy 0 0) (xy 1 0) (xy 1 1)))
     (polygon (pts (xy 0.5 0.1) (xy 0.6 0.1) (xy 0.6 0.2))))
 )"#;
@@ -1052,6 +1171,12 @@ fn takes_over_the_copper_of_a_board() {
     assert!(round.contour.corners.len() > 5);
     let solid = zone(0, 0);
     assert_eq!((solid.joint, solid.width), (Joint::Solid, 250_000));
+    let hatch = Hatch {
+        width: 400_000,
+        gap: 900_000,
+        turn: 30_000,
+    };
+    assert_eq!((solid.hatch, round.hatch), (Some(hatch), None));
     let apart = zone(0, 100_000);
     assert_eq!((apart.joint, &apart.net), (Joint::Apart, &None));
     assert_eq!(apart.layers.len(), 4);
@@ -1785,6 +1910,10 @@ fn a_small_file_cannot_fill_the_memory() {
     fails(&format!("{start} {circles}))) {uses})"));
     let about = format!("(property \"Description\" \"{}\")", "a".repeat(200_000));
     fails(&format!("{start}) {about})) {uses})"));
+    // Units without anything in them take room too, for each use.
+    let units = (2..3000).map(|unit| format!("(symbol \"A_{unit}_1\")"));
+    let units: String = units.collect();
+    fails(&format!("{start}) {units})) {uses})"));
 
     let long = "a".repeat(100_000);
     let bus = |name: &str| format!("(label \"{name}\" (at 0 0 0))");
@@ -1877,7 +2006,13 @@ fn a_long_name_is_not_copied_without_end() {
     let value = format!("(property \"Value\" \"{long}\")");
     fails("a supply", &one("(power)", "power_in", &value));
     let reference = format!("(property \"Reference\" \"{long}\")");
-    fails("pins of one number", &one("", "passive", &reference));
+    // A wire leads to all of them.
+    let pins = one("", "passive", &reference);
+    let pins = pins.strip_suffix(')').unwrap();
+    fails(
+        "pins of one number",
+        &format!("{pins} {})", wire("0 0", "2000 0")),
+    );
 
     // Labels that get the name of their net.
     let links = many(&|i| format!("(hierarchical_label \"H{i}\" (at {i} 0 0))"));
@@ -2091,4 +2226,73 @@ fn takes_over_what_is_not_fitted() {
         "{:?}",
         design.notes
     );
+}
+
+/// An ID that ends in this number.
+fn numbered(number: u32) -> Uuid {
+    Uuid::from_u128(number.into())
+}
+
+#[test]
+fn groups_come_along_with_all_that_is_in_them() {
+    let dir = TempDir::new();
+    let id = |number| format!("(uuid \"{}\")", numbered(number));
+    let group = |name: &str, own: u32, members: &[u32]| {
+        let members: Vec<String> = (members.iter())
+            .map(|member| format!("\"{}\"", numbered(*member)))
+            .collect();
+        let members = members.join(" ");
+        format!("(group \"{name}\" {} (members {members}))", id(own))
+    };
+    // The group 21 is in the group 20, and they are in each other in 23 and 24.
+    let groups = [
+        group("Power", 20, &[1, 21, 99]),
+        group("Inner", 21, &[2, 3]),
+        group("Gone", 22, &[98]),
+        group("Round", 23, &[24]),
+        group("Trip", 24, &[23, 4]),
+    ];
+    let groups = groups.concat();
+    let board = format!(
+        "(kicad_pcb (version 20240108)
+          (segment (start 0 0) (end 5 0) (width 0.2) (layer \"F.Cu\") {})
+          (via (at 5 0) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") {})
+          (arc (start 5 0) (mid 8 3) (end 5 6) (width 0.2) (layer \"F.Cu\") {})
+          (gr_line (start 0 9) (end 5 9) (layer \"F.SilkS\") (width 0.1) {})
+          {groups})",
+        id(1),
+        id(2),
+        id(3),
+        id(4),
+    );
+    let design = import_design(dir.write("a.kicad_pcb", &board)).unwrap();
+    let board = &design.project.board;
+    // Those in each other are in no other one, so there is no group for them.
+    assert_eq!(board.groups.len(), 1);
+    let power = &board.groups[&numbered(20)];
+    assert_eq!(power.name, "Power");
+    // The arc is many tracks.
+    assert!(board.tracks.len() > 4);
+    let copper: Vec<_> = board.tracks.keys().chain(board.vias.keys()).collect();
+    assert_eq!(power.members.iter().collect::<Vec<_>>().len(), copper.len());
+    assert!(copper.iter().all(|id| power.members.contains(id)));
+
+    let sheet = format!(
+        "(kicad_sch (version 20231120) {} {SYMBOLS}
+          (wire (pts (xy 0 0) (xy 10 0)) {})
+          (label \"OUT\" (at 10 0 0) {})
+          (no_connect (at 30 0) {})
+          {})",
+        id(40),
+        id(1),
+        id(2),
+        id(3),
+        group("Power", 20, &[1, 2]),
+    );
+    let design = import_design(dir.write("b.kicad_sch", &sheet)).unwrap();
+    let schematic = &design.project.schematic;
+    assert_eq!(schematic.labels[&numbered(2)].name, "OUT");
+    let known = &schematic.groups[&numbered(20)];
+    assert_eq!((known.name.as_str(), known.sheet), ("Power", FIRST_SHEET));
+    assert_eq!(known.members, [1, 2].map(numbered).into());
 }

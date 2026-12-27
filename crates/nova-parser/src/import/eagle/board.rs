@@ -3,8 +3,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use nova_core::{
-    Barred, Board, Caption, Dimension, Drawing, Id, Ink, InkShape, Joint, Keepout, Layer, Measure,
-    Part, Plane, Point, Side, Text, Track, Via, Zone,
+    Barred, Board, Caption, Dimension, Drawing, Hatch, Id, Ink, InkShape, Joint, Keepout, Layer,
+    Measure, Part, Plane, Point, Side, Text, Track, Via, Zone,
 };
 
 use super::library::{Libraries, hole};
@@ -301,6 +301,8 @@ impl<'a> Reader<'a, '_> {
     }
 
     fn zone(&mut self, node: Xml, net: Option<String>) -> Result<(), Wrong> {
+        /// How far the lines of a hatched area are apart if the file does not say.
+        const HATCH_PITCH: f64 = 1.27;
         let contour = curve(node)?
             .map(Curve::downward)
             .and_then(|line| line.contour());
@@ -310,21 +312,25 @@ impl<'a> Reader<'a, '_> {
             return Ok(());
         };
         let layers = [layer].into();
-        match node.attribute("pour") {
-            Some("cut") => {
-                let keepout = Keepout {
-                    contour,
-                    layers,
-                    barred: [Barred::Fill].into(),
-                    ..Keepout::default()
-                };
-                self.board.keepouts.insert(self.ids.take(None), keepout);
-                return Ok(());
-            }
-            Some("hatch") => self.notes.say("hatched areas of copper are filled"),
-            _ => {}
+        if node.attribute("pour") == Some("cut") {
+            let keepout = Keepout {
+                contour,
+                layers,
+                barred: [Barred::Fill].into(),
+                ..Keepout::default()
+            };
+            self.board.keepouts.insert(self.ids.take(None), keepout);
+            return Ok(());
         }
         let width = length(number(node, "width")?).max(1);
+        // From the middle of one line to that of the next.
+        let pitch = optional(node, "spacing")?.unwrap_or(HATCH_PITCH);
+        let hatch = Hatch {
+            width,
+            gap: length(pitch) - width,
+            turn: 0,
+        };
+        let is_hatched = node.attribute("pour") == Some("hatch") && hatch.gap > 0;
         // The lowest number counts most, and there are six.
         let rank = optional(node, "rank")?.unwrap_or(1.0);
         let zone = Zone {
@@ -338,6 +344,7 @@ impl<'a> Reader<'a, '_> {
                 (_, gap) => Joint::Thermal { gap, spoke: width },
             },
             rank: (7.0 - rank).clamp(0.0, 6.0) as u32,
+            hatch: is_hatched.then_some(hatch),
         };
         self.board.zones.insert(self.ids.take(None), zone);
         Ok(())

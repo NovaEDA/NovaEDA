@@ -134,6 +134,12 @@ fn part(window: &Window, number: u128) -> &Part {
     &window.state().editor().unwrap().project().board.parts[&id(number)]
 }
 
+fn select(window: &mut Window, numbers: &[u128]) {
+    let page = window.state_mut().board_editor_mut().unwrap();
+    page.select(numbers.iter().map(|number| item(*number)));
+    window.run();
+}
+
 fn selected(window: &Window) -> Vec<BoardItem> {
     editor(window).selection().iter().copied().collect()
 }
@@ -291,6 +297,7 @@ fn draw_symbols(window: &mut Window) {
         Object::Symbol(PlacedSymbol {
             sheet: FIRST_SHEET,
             lib: Some("std/Passive/R".into()),
+            unit: None,
             reference: reference.into(),
             value: String::new(),
             footprint: Some("CHIP".into()),
@@ -300,6 +307,7 @@ fn draw_symbols(window: &mut Window) {
             flip: false,
             build: Default::default(),
             spice: Default::default(),
+            swaps: Default::default(),
         })
     };
     let symbols = vec![
@@ -482,10 +490,119 @@ fn the_values_of_a_zone_are_typed() {
     press(&mut window, Key::Enter);
     let joint = zone(&window).joint;
     assert!(matches!(joint, Joint::Thermal { spoke: 300_000, .. }));
+    button(&mut window, "Filled with lines");
+    assert!(zone(&window).hatch.is_some());
+    retype(&mut window, "Gap between lines", "0.8");
+    press(&mut window, Key::Enter);
+    let hatch = zone(&window).hatch.unwrap();
+    assert_eq!((hatch.gap, hatch.turn), (800_000, 45_000));
     // It has to be on a layer.
     button(&mut window, "Layer Top");
     button(&mut window, "Layer Bottom");
     assert_eq!(zone(&window).layers, BTreeSet::from([Layer::Bottom]));
+}
+
+#[test]
+fn a_track_is_completed_and_pads_are_led_out() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let open = |window: &Window| {
+        let editor = window.state().board_editor().unwrap();
+        editor.scene().air.len()
+    };
+    let count = |window: &Window| {
+        let board = &project(window).board;
+        (board.tracks.len(), board.vias.len())
+    };
+    // One of each net, as there is no copper in the zone yet.
+    assert_eq!((open(&window), count(&window)), (2, (1, 0)));
+    press(&mut window, Key::X);
+    click(&mut window, mm(8, 10));
+    click(&mut window, mm(8, 14));
+    press(&mut window, Key::E);
+    let (tracks, vias) = count(&window);
+    assert!(tracks > 2 && vias == 0);
+    assert_eq!(open(&window), 1);
+    // Nothing is left to do there.
+    point_at(&mut window, mm(8, 10));
+    press(&mut window, Key::E);
+    assert!(shows(&window, "All of IN is connected"));
+    press(&mut window, Key::Escape);
+
+    command(&mut window, Key::A);
+    let at = screen(&window, mm(10, 10));
+    right_click_at(&mut window, at);
+    button(&mut window, "Connect pads to zones with vias");
+    assert_eq!((open(&window), count(&window).1), (0, 2));
+    press(&mut window, Key::O);
+    assert!(shows(&window, "No pad of what is selected needs a via"));
+    command(&mut window, Key::Z);
+    assert_eq!((open(&window), count(&window).1), (1, 0));
+}
+
+#[test]
+fn a_group_is_made_named_and_taken_apart() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    press(&mut window, Key::Escape);
+    command(&mut window, Key::G);
+    assert!(shows(&window, "Select two things or more"));
+    select(&mut window, &[TRACK, ONE]);
+    command(&mut window, Key::G);
+    assert_eq!(project(&window).board.groups.len(), 1);
+    retype(&mut window, "Name", "Supply");
+    press(&mut window, Key::Enter);
+    let names = |window: &Window| -> Vec<String> {
+        let groups = project(window).board.groups.values();
+        groups.map(|group| group.name.clone()).collect()
+    };
+    assert_eq!(names(&window), ["Supply"]);
+    // A click takes the whole group, and one more only what is there.
+    select(&mut window, &[TWO]);
+    click(&mut window, mm(20, 30));
+    assert_eq!(selected(&window), [item(ONE), item(TRACK)]);
+    if let Ok(folder) = std::env::var("NOVA_PICTURES") {
+        let picture = window.render().unwrap();
+        picture.save(format!("{folder}/group.png")).unwrap();
+    }
+    click(&mut window, mm(20, 30));
+    assert_eq!(selected(&window), [item(TRACK)]);
+
+    select(&mut window, &[ONE, TRACK]);
+    let at = screen(&window, mm(20, 30));
+    right_click_at(&mut window, at);
+    window.get_by_label_contains("Ungroup").click();
+    window.run();
+    assert!(names(&window).is_empty());
+    let modifiers = Modifiers::COMMAND | Modifiers::SHIFT;
+    window.key_press_modifiers(modifiers, Key::G);
+    window.run();
+    assert!(shows(&window, "Nothing that is selected is in a group"));
+}
+
+#[test]
+fn what_is_not_to_be_picked_is_passed_over() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    window.get_by_label("What can be picked").click();
+    window.run();
+    window
+        .get_by_role_and_label(Role::CheckBox, "Zones")
+        .click();
+    window.run();
+    assert!(shows(&window, "What can be picked (1 off)"));
+    // There is nothing but the edge of the zone.
+    click(&mut window, mm(2, 20));
+    assert_eq!(selected(&window), []);
+    click(&mut window, mm(20, 30));
+    assert_eq!(selected(&window), [item(TRACK)]);
+    // Further down than the window goes.
+    window.get_by_label("Pick everything").scroll_to_me();
+    window.run();
+    button(&mut window, "Pick everything");
+    assert!(!shows(&window, "off)"));
+    click(&mut window, mm(2, 20));
+    assert_eq!(selected(&window), [item(ZONE)]);
 }
 
 #[test]
@@ -684,6 +801,12 @@ fn pictures_of_the_board() {
     press(&mut window, Key::Escape);
     click(&mut window, mm(8, 4));
     write(&mut window, "board-dimension-values.png");
+    press(&mut window, Key::Escape);
+    press(&mut window, Key::Escape);
+    command(&mut window, Key::A);
+    command(&mut window, Key::T);
+    radio(&mut window, "Circle");
+    write(&mut window, "board-repeat.png");
 }
 
 /// Points at a place without a click.
@@ -1684,6 +1807,120 @@ fn linked(dir: &TempDir) -> (Window, [Id; 2]) {
     (window, symbols)
 }
 
+/// What the symbols are called, and their values.
+fn symbols_say(window: &Window, symbols: [Id; 2]) -> [(String, String); 2] {
+    let known = &project(window).schematic.symbols;
+    symbols.map(|id| (known[&id].reference.clone(), known[&id].value.clone()))
+}
+
+#[test]
+fn reference_and_value_of_a_part_go_back_to_the_sheet() {
+    let dir = TempDir::new();
+    let (mut window, symbols) = linked(&dir);
+    command(&mut window, Key::B);
+    select(&mut window, &[ONE]);
+    retype(&mut window, "Reference", "R40");
+    press(&mut window, Key::Enter);
+    retype(&mut window, "Value", "4k7");
+    press(&mut window, Key::Enter);
+    assert_eq!(part(&window, ONE).reference, "R40");
+    let first = symbols_say(&window, symbols)[0].clone();
+    assert_eq!(first, ("R40".to_string(), "4k7".to_string()));
+    assert!(shows(&window, "Rename R1 to R40"));
+    assert!(shows(&window, "Change value of R40"));
+
+    // Without a reference nothing is changed.
+    retype(&mut window, "Reference", " ");
+    press(&mut window, Key::Enter);
+    assert!(shows(&window, "A part needs a reference"));
+    assert_eq!(part(&window, ONE).reference, "R40");
+    press(&mut window, Key::Escape);
+    // Moving it leaves the sheet as it is.
+    let before = project(&window).schematic.clone();
+    select(&mut window, &[TWO]);
+    retype(&mut window, "X", "25");
+    press(&mut window, Key::Enter);
+    assert_eq!(part(&window, TWO).at.x, 25 * MM);
+    assert_eq!(project(&window).schematic, before);
+}
+
+#[test]
+fn pins_change_places_on_the_board_and_on_the_sheet() {
+    let dir = TempDir::new();
+    let (mut window, [first, _]) = linked(&dir);
+    command(&mut window, Key::B);
+    let before = project(&window).clone();
+    press(&mut window, Key::S);
+    assert_eq!(*editor(&window).tool(), BoardTool::Swap(None));
+    click(&mut window, mm(8, 10));
+    point_at(&mut window, mm(12, 10));
+    if let Ok(folder) = std::env::var("NOVA_PICTURES") {
+        let picture = window.render().unwrap();
+        picture.save(format!("{folder}/swap.png")).unwrap();
+    }
+    click(&mut window, mm(12, 10));
+    assert_eq!(last_step(&window), Some("Swap pins 1 and 2 of R1"));
+    let nets = |window: &Window| part(window, ONE).nets.values().cloned().collect::<Vec<_>>();
+    assert_eq!(nets(&window), ["OUT", "IN"]);
+    let swaps = &project(&window).schematic.symbols[&first].swaps;
+    assert_eq!(swaps.to_string(), "1 2");
+
+    // Of a part that no symbol stands for, nothing can.
+    let alone = Part {
+        symbol: None,
+        ..part(&window, TWO).clone()
+    };
+    let link = Command::Replace(id(TWO), Object::Part(alone));
+    execute(&mut window, link);
+    click(&mut window, mm(8, 10));
+    click(&mut window, mm(28, 10));
+    assert!(shows(&window, "R2 stands for no symbol on a sheet"));
+    assert_eq!(nets(&window), ["OUT", "IN"]);
+
+    command(&mut window, Key::Z);
+    command(&mut window, Key::Z);
+    assert_eq!(project(&window).schematic, before.schematic);
+    assert_eq!(project(&window).board, before.board);
+}
+
+#[test]
+fn parts_are_numbered_by_their_place_and_symbols_with_them() {
+    let dir = TempDir::new();
+    let (mut window, symbols) = linked(&dir);
+    command(&mut window, Key::B);
+    let editor = window.state_mut().editor_mut().unwrap();
+    let mut swapped = editor.project().board.parts[&id(ONE)].clone();
+    swapped.at = mm(35, 10);
+    execute(
+        &mut window,
+        Command::Replace(id(ONE), Object::Part(swapped)),
+    );
+
+    let ask = |window: &mut Window| {
+        window.get_by_label("Design").click();
+        window.run();
+        button(window, "Number parts by place…");
+    };
+    ask(&mut window);
+    assert!(shows(&window, "2 parts get another reference"));
+    assert!(shows(&window, "R1 becomes R2"));
+    if let Ok(folder) = std::env::var("NOVA_PICTURES") {
+        let picture = window.render().unwrap();
+        picture.save(format!("{folder}/numbering.png")).unwrap();
+    }
+    retype(&mut window, "Front begins at", "x");
+    assert!(shows(&window, "x: not a whole number"));
+    retype(&mut window, "Front begins at", "11");
+    button(&mut window, "Number");
+    assert!(!is_dialog_open(&window));
+    let references = [ONE, TWO].map(|number| part(&window, number).reference.clone());
+    assert_eq!(references, ["R12", "R11"]);
+    let symbols = symbols_say(&window, symbols).map(|(reference, _)| reference);
+    assert_eq!(symbols, ["R12", "R11"]);
+    command(&mut window, Key::Z);
+    assert_eq!(part(&window, ONE).reference, "R1");
+}
+
 fn on_sheet(window: &Window) -> Vec<Id> {
     let editor = window.state().editor().unwrap();
     editor.selection().iter().copied().collect()
@@ -1752,6 +1989,61 @@ fn a_net_is_highlighted_on_both_sides() {
     command(&mut window, Key::B);
     let on_sheet = window.state().editor().unwrap().highlight();
     assert_eq!(on_sheet.unwrap().net().name, "OUT");
+}
+
+#[test]
+fn a_net_gets_its_class_on_the_sheet_or_on_the_board() {
+    let dir = TempDir::new();
+    let (mut window, _) = linked(&dir);
+    let class = |window: &Window, net: &str| {
+        let rules = &project(window).board.rules;
+        rules.class_of(net).map(|class| class.name.clone())
+    };
+    let sheet = window.state_mut().editor_mut().unwrap();
+    sheet.highlight_net("OUT");
+    window.run();
+    button(&mut window, "Net class: Usual sizes");
+    assert!(shows(&window, "Net class of OUT"));
+    radio(&mut window, "New class");
+    answer(&mut window, "OK");
+    assert!(shows(&window, "A class needs a name"));
+    retype(&mut window, "New class", "fast");
+    answer(&mut window, "OK");
+    assert!(!is_dialog_open(&window));
+    assert_eq!(class(&window, "OUT").as_deref(), Some("fast"));
+    assert!(shows(&window, "Net class: fast"));
+
+    // On the board it is the net under the pointer.
+    button(&mut window, "Show board");
+    let pad = screen(&window, mm(8, 10));
+    right_click_at(&mut window, pad);
+    button(&mut window, "Net class…");
+    assert!(shows(&window, "Net class of IN"));
+    radio(&mut window, "fast");
+    press(&mut window, Key::Enter);
+    assert_eq!(class(&window, "IN").as_deref(), Some("fast"));
+    assert_eq!(project(&window).board.rules.classes.len(), 1);
+    let free = screen(&window, mm(1, 1));
+    right_click_at(&mut window, free);
+    button(&mut window, "Net class…");
+    assert!(!is_dialog_open(&window));
+    assert!(shows(&window, "There is no net here"));
+}
+
+#[test]
+fn a_net_can_stay_in_a_class_that_has_a_pattern_for_it() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let mut rules = project(&window).board.rules.clone();
+    rules.set_class("I*", Some("inputs"));
+    execute(&mut window, Command::SetRules(rules));
+    let pad = screen(&window, mm(8, 10));
+    right_click_at(&mut window, pad);
+    button(&mut window, "Net class…");
+    radio(&mut window, "Usual sizes");
+    answer(&mut window, "OK");
+    let still = "IN is still in the class inputs, which has a pattern for its name";
+    assert!(shows(&window, still));
 }
 
 #[test]
@@ -1928,4 +2220,109 @@ fn a_pad_leads_to_its_pin() {
     window.state_mut().editor_mut().unwrap().select([]);
     window.run();
     assert!(window.state().picked_pin().is_none());
+}
+
+fn answer(window: &mut Window, label: &str) {
+    let dialog = window.get_by_role(Role::Dialog);
+    (dialog.get_by_role_and_label(Role::Button, label)).click();
+    window.run();
+}
+
+fn radio(window: &mut Window, label: &str) {
+    let dialog = window.get_by_role(Role::Dialog);
+    (dialog.get_by_role_and_label(Role::RadioButton, label)).click();
+    window.run();
+}
+
+#[test]
+fn vias_are_repeated_in_columns_and_rows() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let via = Via {
+        at: mm(30, 30),
+        size: MM / 2,
+        drill: MM / 4,
+        net: Some("GND".into()),
+        ..Via::default()
+    };
+    command(&mut window, Key::T);
+    assert!(!is_dialog_open(&window) && shows(&window, "Nothing is selected"));
+    add(&mut window, 60, Object::Via(via));
+    click(&mut window, mm(30, 30));
+    command(&mut window, Key::T);
+    assert!(is_dialog_open(&window));
+    // There is only one thing to do with a single one.
+    let copies = "Add copies of what is selected";
+    assert!(window.query_by_label(copies).is_none());
+    for (field, text) in [
+        ("Columns", "3"),
+        ("Rows", "none"),
+        ("Column pitch", "1"),
+        ("Row pitch", "1.5"),
+    ] {
+        retype(&mut window, field, text);
+    }
+    answer(&mut window, "Repeat");
+    assert!(shows(&window, "none: not a whole number of more than zero"));
+    retype(&mut window, "Rows", "2");
+    answer(&mut window, "Repeat");
+    assert!(!is_dialog_open(&window));
+    let vias = &project(&window).board.vias;
+    assert_eq!(vias.len(), 6);
+    let last = Point {
+        x: 32 * MM,
+        y: 31 * MM + MM / 2,
+    };
+    assert!(vias.values().any(|via| via.at == last));
+    assert!((vias.values()).all(|via| via.net.as_deref() == Some("GND")));
+    assert_eq!(last_step(&window), Some("Repeat via GND"));
+    assert_eq!(selected(&window).len(), 6);
+}
+
+#[test]
+fn parts_are_put_in_order_or_copied_around_a_point() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let (from, to) = (screen(&window, mm(4, 4)), screen(&window, mm(36, 16)));
+    drag(&mut window, from, to);
+    assert_eq!(selected(&window), [item(ONE), item(TWO)]);
+    let first = part(&window, ONE).at;
+    let at = screen(&window, first);
+    right_click_at(&mut window, at);
+    window.get_by_label_contains("Repeat…").click();
+    window.run();
+    // Parts are put there themselves to begin with, one beside the other.
+    let field = |window: &Window, name: &str| window.get_by_label(name).value().unwrap();
+    assert_eq!(field(&window, "Columns"), "2");
+    assert_eq!(field(&window, "Rows"), "1");
+    radio(&mut window, "Circle");
+    assert!(window.query_by_label("Columns").is_none());
+    assert_eq!(field(&window, "Middle X"), "20mm");
+    for (name, text) in [("Number", "1"), ("Middle Y", "20"), ("Angle between", "90")] {
+        retype(&mut window, name, text);
+    }
+    answer(&mut window, "Put in order");
+    assert!(shows(&window, "there is room for only 1 of the 2 parts"));
+    retype(&mut window, "Number", "2");
+    answer(&mut window, "Put in order");
+    assert!(!is_dialog_open(&window));
+    assert_eq!(part(&window, ONE).at, first);
+    // A quarter around 20, 20, counter-clockwise.
+    let there = Point {
+        x: 20 * MM + (first.y - 20 * MM),
+        y: 20 * MM - (first.x - 20 * MM),
+    };
+    assert_eq!(
+        (part(&window, TWO).at, part(&window, TWO).turn),
+        (there, 90_000)
+    );
+    assert_eq!(project(&window).board.parts.len(), 2);
+
+    command(&mut window, Key::T);
+    radio(&mut window, "Add copies of what is selected");
+    radio(&mut window, "Circle");
+    answer(&mut window, "Repeat");
+    // Four of each, with the two that were there.
+    assert_eq!(project(&window).board.parts.len(), 8);
+    assert_eq!(last_step(&window), Some("Repeat 2 items"));
 }

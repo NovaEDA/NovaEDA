@@ -135,20 +135,20 @@ impl Piece {
         })
     }
 
-    /// Turns it by a quarter counter-clockwise.
-    pub(super) fn turned(self, pivot: Point) -> Self {
+    /// Turns it counter-clockwise by an angle in millidegrees.
+    pub(super) fn turned(self, pivot: Point, angle: u32) -> Self {
         let mut piece = self.map(|point| {
             let (x, y) = from(pivot, point);
-            beside(pivot, 90_000, x, y)
+            beside(pivot, angle, x, y)
         });
         match &mut piece {
             Piece::Land(Land { turn, .. }) | Piece::Hole(Hole { turn, .. }) => {
-                *turn = (*turn + 90_000) % 360_000;
+                *turn = (*turn + angle) % 360_000;
             }
             Piece::Ink(Ink {
                 shape: InkShape::Text(text),
                 ..
-            }) => *text = text.turned(90_000, false),
+            }) => *text = text.turned(angle, false),
             _ => {}
         }
         piece

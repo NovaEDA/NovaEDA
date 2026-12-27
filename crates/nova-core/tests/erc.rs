@@ -56,6 +56,7 @@ fn place(project: &mut Project, number: u128, lib: &str, reference: &str, (x, y)
     let symbol = PlacedSymbol {
         sheet: Id::nil(),
         lib: Some(format!("basic/{lib}")),
+        unit: None,
         reference: reference.into(),
         value: String::new(),
         footprint: None,
@@ -65,6 +66,7 @@ fn place(project: &mut Project, number: u128, lib: &str, reference: &str, (x, y)
         flip: false,
         build: Default::default(),
         spice: Default::default(),
+        swaps: Default::default(),
     };
     project
         .schematic

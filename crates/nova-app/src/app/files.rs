@@ -6,7 +6,7 @@ use nova_core::FIRST_SHEET;
 use nova_parser::parser::netlist::serialize_netlist;
 use nova_parser::parser::project::lock_path;
 use nova_parser::utils::fs::write_replacing;
-use nova_schematic::{draw, to_pdf, to_svg};
+use nova_schematic::{draw_sheets, to_pdf, to_svg};
 
 use super::{Dialog, Fields, NovaApp};
 use crate::Document;
@@ -139,9 +139,7 @@ impl NovaApp {
             Export::Svg => to_svg(editor.drawing()),
             Export::Pdf => {
                 let project = editor.project().in_variant(editor.variant());
-                let places = editor.places().iter();
-                let drawings = places.map(|(place, title)| (title, draw(&project, place)));
-                to_pdf(drawings).map_err(|error| error.to_string())?
+                to_pdf(draw_sheets(&project)).map_err(|error| error.to_string())?
             }
             Export::Netlist => {
                 let problems = nova_core::netlist_errors(editor.project());

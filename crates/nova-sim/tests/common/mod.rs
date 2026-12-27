@@ -77,6 +77,7 @@ impl Design {
         let symbol = PlacedSymbol {
             sheet: FIRST_SHEET,
             lib: Some(format!("t/{name}")),
+            unit: None,
             reference: reference.into(),
             value: value.into(),
             footprint: None,
@@ -86,6 +87,7 @@ impl Design {
             flip: false,
             build: Default::default(),
             spice: Default::default(),
+            swaps: Default::default(),
         };
         self.project.schematic.symbols.insert(id, symbol);
         id

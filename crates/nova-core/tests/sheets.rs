@@ -1,7 +1,7 @@
 use nova_core::{
-    Command, Direction, Entry, FindingKind, History, Id, Label, LabelKind, NoConnect, Object, Pin,
-    PinKind, PlacedSymbol, Point, Project, Schematic, Shape, Sheet, SymbolInfo, SymbolLibrary,
-    Wire, annotate, diff_schematics, erc, merge_schematics, nets,
+    Command, Direction, Entry, FindingKind, Frame, Heading, History, Id, Label, LabelKind,
+    NoConnect, Object, Pin, PinKind, PlacedSymbol, Point, Project, Schematic, Shape, Sheet, Size,
+    SymbolInfo, SymbolLibrary, Wire, annotate, diff_schematics, erc, merge_schematics, nets,
 };
 
 /// A design with the sheets `Power` and `Audio` after the first one, and the
@@ -48,6 +48,7 @@ fn place(project: &mut Project, sheet: Id, reference: &str, (x, y): (i64, i64)) 
     let symbol = PlacedSymbol {
         sheet,
         lib: Some("basic/R".into()),
+        unit: None,
         reference: reference.into(),
         value: String::new(),
         footprint: None,
@@ -57,6 +58,7 @@ fn place(project: &mut Project, sheet: Id, reference: &str, (x, y): (i64, i64)) 
         flip: false,
         build: Default::default(),
         spice: Default::default(),
+        swaps: Default::default(),
     };
     let id = next(project);
     project.schematic.symbols.insert(id, symbol);
@@ -350,4 +352,56 @@ fn sheets_are_compared_and_merged() {
         "sheets: they are different in ours and theirs"
     );
     assert_eq!(merged.design.sheets, ours.sheets);
+}
+
+#[test]
+fn the_paper_and_the_title_block_can_be_undone_compared_and_merged() {
+    let mut design = project();
+    let base = design.schematic.clone();
+    let paper = |width: i64, height: i64| Frame {
+        at: Point::default(),
+        size: Size {
+            width: width * 1_000_000,
+            height: height * 1_000_000,
+        },
+    };
+    let mut sheets = base.sheets.clone();
+    sheets[0].frame = Some(paper(210, 297));
+    let heading = Heading {
+        title: "Motor driver".into(),
+        notes: vec!["one".into(), "two".into()],
+        ..Heading::default()
+    };
+    let commands = [
+        Command::SetSheets(sheets),
+        Command::SetHeading(heading.clone()),
+    ];
+    assert_eq!(commands[1].name(&design), "Change the title block");
+    let undo = commands.map(|command| command.apply(&mut design).unwrap());
+    let ours = design.schematic.clone();
+    let found: Vec<_> = (diff_schematics(&base, &ours).iter())
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "~ sheet Main: paper none -> A4 upright at 0mm 0mm",
+            "~ title block: title none -> Motor driver, notes none -> one / two",
+        ]
+    );
+
+    assert_eq!(merge_schematics(&base, &ours, &base).design, ours);
+    let mut theirs = base.clone();
+    theirs.heading.title = "Pump".into();
+    let merged = merge_schematics(&base, &ours, &theirs);
+    assert_eq!(merged.design.heading, heading);
+    assert_eq!(merged.conflicts.len(), 1);
+    assert!(merged.conflicts[0].message.contains("title block"));
+
+    let between = Command::between(&design, &Project::default());
+    assert!(between.contains(&Command::SetHeading(Heading::default())));
+    for command in undo {
+        command.apply(&mut design).unwrap();
+    }
+    assert_eq!(design.schematic, base);
 }

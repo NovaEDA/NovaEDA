@@ -176,6 +176,17 @@ impl NovaApp {
     /// Does what was asked for to the open symbol. Returns `false` if there is
     /// none, or if it is about something else.
     pub(crate) fn perform_on_symbol(&mut self, action: &Action) -> bool {
+        let is_of_unit = matches!(
+            action,
+            Action::ShowUnit(_)
+                | Action::AddUnit(_)
+                | Action::DeleteUnit(_)
+                | Action::MoveToUnit(_)
+        );
+        // What was typed is about the unit that is still drawn.
+        if is_of_unit && !self.commit_page() {
+            return true;
+        }
         let Some(Page::Symbol(SymbolPage { editor, .. })) = &mut self.here.page else {
             return false;
         };
@@ -185,6 +196,10 @@ impl NovaApp {
                 editor.set_tool(SymbolTool::Select);
                 editor.select([*index]);
             }
+            Action::ShowUnit(unit) => editor.show_unit(*unit),
+            Action::AddUnit(is_copy) => editor.add_unit(*is_copy),
+            Action::DeleteUnit(unit) => editor.delete_unit(*unit),
+            Action::MoveToUnit(unit) => editor.move_to_unit(*unit),
             Action::EditPins => self.ask_for_pins(),
             Action::PickFootprint => self.pick_footprint(),
             _ => return false,
@@ -221,8 +236,8 @@ impl NovaApp {
         let chosen = match self.symbol_editor() {
             Some(drawn) => drawn.symbol().footprint.clone(),
             None => (editor.selection().iter())
-                .filter_map(|id| editor.project().schematic.symbols.get(id))
-                .find_map(|part| part.footprint.clone()),
+                .filter_map(|id| editor.symbol_of(*id))
+                .find_map(|id| editor.project().schematic.symbols[&id].footprint.clone()),
         };
         let catalog = self.footprint_catalog();
         let chooser = Chooser::new(catalog, Purpose::TakeFootprint, chosen);

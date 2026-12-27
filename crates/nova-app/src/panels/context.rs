@@ -51,19 +51,20 @@ impl NovaApp {
             return;
         };
         let (menu, texts) = (&self.texts.menu, &self.texts);
-        let symbols = &editor.page().symbols;
         let selection = editor.selection();
-        let has_symbols = selection.iter().any(|id| symbols.contains_key(id));
+        let is_part = |id: &Id| editor.part(*id).is_some();
+        let has_symbols = selection.iter().any(is_part);
         let mut only = selection.iter();
         if let (Some(id), None) = (only.next(), only.next())
-            && let Some(symbol) = symbols.get(id)
+            && let Some(part) = editor.part(*id)
         {
             let details = &texts.details.ask;
             self.entry(ui, actions, details, Action::Details(*id));
-            if let Some(lib) = &symbol.lib {
+            if let Some(lib) = &part.lib {
                 let action = Action::EditSymbol(lib.clone());
                 self.entry(ui, actions, &menu.edit_symbol, action);
             }
+            self.unit_menu(ui, *id, actions);
         }
         if let (Some(id), 1) = (selection.first(), selection.len()) {
             self.block_menu(ui, *id, actions);
@@ -82,8 +83,13 @@ impl NovaApp {
             self.entry(ui, actions, &menu.rotate, Action::Rotate);
             self.entry(ui, actions, &menu.flip, Action::Flip);
             self.arrange_menu(ui, actions);
-            let has_lines = selection.iter().any(|id| !symbols.contains_key(id));
+            self.group_entries(ui, actions);
+            let has_lines = selection.iter().any(|id| !is_part(id));
             self.alike_menu(ui, actions, has_symbols, has_lines);
+            let is_block = |id: &Id| editor.page().blocks.contains_key(id);
+            if has_symbols || selection.iter().any(is_block) {
+                self.entry(ui, actions, &texts.leads.title, Action::LeadOut);
+            }
             let (sheets, shown) = self.sheets();
             if sheets.len() > 1 {
                 ui.menu_button(&texts.sheet.move_to, |ui| {
@@ -105,6 +111,7 @@ impl NovaApp {
         ui.separator();
         let highlight = &texts.net.highlight;
         self.entry(ui, actions, highlight, Action::Highlight);
+        self.entry(ui, actions, &texts.net.ask_class, Action::AskClass(None));
         self.general_menu(ui, actions, selection.is_empty());
     }
 
@@ -127,7 +134,10 @@ impl NovaApp {
             self.entry(ui, actions, &menu.rotate, Action::Rotate);
             self.entry(ui, actions, &menu.flip, Action::Flip);
             self.arrange_menu(ui, actions);
+            self.repeat_entry(ui, actions);
+            self.group_entries(ui, actions);
             if has_parts {
+                self.fan_entries(ui, actions);
                 self.entry(ui, actions, &texts.board.lock, Action::Lock);
             }
             let has_lines = selection.iter().any(|item| !is_part(item));
@@ -144,18 +154,19 @@ impl NovaApp {
         ui.separator();
         let highlight = &texts.net.highlight;
         self.entry(ui, actions, highlight, Action::Highlight);
+        self.entry(ui, actions, &texts.net.ask_class, Action::AskClass(None));
         self.general_menu(ui, actions, selection.is_empty());
     }
 
     fn page_menu(&self, ui: &mut egui::Ui, page: &Page, actions: &mut Vec<Action>) {
-        let (menu, texts) = (&self.texts.menu, &self.texts);
+        let menu = &self.texts.menu;
         let is_nothing = page.selected_count() == 0;
         if !is_nothing {
             self.entry(ui, actions, &menu.rotate, Action::Rotate);
             self.entry(ui, actions, &menu.flip, Action::Flip);
             self.arrange_menu(ui, actions);
-            let repeat = format!("{}…", texts.repeat.title);
-            self.entry(ui, actions, &repeat, Action::Repeat);
+            self.repeat_entry(ui, actions);
+            self.move_to_unit_menu(ui, actions);
             ui.separator();
             self.entry(ui, actions, &menu.duplicate, Action::Duplicate);
             self.entry(ui, actions, &menu.delete, Action::Delete);

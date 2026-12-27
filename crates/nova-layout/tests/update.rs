@@ -40,6 +40,7 @@ fn symbol(reference: &str, x: i64) -> PlacedSymbol {
     PlacedSymbol {
         sheet: FIRST_SHEET,
         lib: Some("std/R".into()),
+        unit: None,
         reference: reference.into(),
         value: String::new(),
         footprint: None,
@@ -49,6 +50,7 @@ fn symbol(reference: &str, x: i64) -> PlacedSymbol {
         flip: false,
         build: Default::default(),
         spice: Default::default(),
+        swaps: Default::default(),
     }
 }
 

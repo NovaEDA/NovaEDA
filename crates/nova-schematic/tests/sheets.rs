@@ -1,10 +1,12 @@
 //! Editing a design with several sheets.
 
-use nova_core::{FIRST_SHEET, Id, LabelKind, Point, Project, Schematic, nets};
+use nova_core::{
+    Area, FIRST_SHEET, Frame, Heading, Id, LabelKind, Point, Project, Schematic, Size, nets,
+};
 use nova_parser::parser::sym_parser::parse_sym_str;
 use nova_schematic::{
     DEFAULT_SYMBOLS, Drawing, EditError, Editor, Figure, GRID, Item, Layer, TooLarge, Tool, draw,
-    to_pdf,
+    draw_sheets, to_pdf, to_svg,
 };
 
 const R: &str = "std/Passive/R";
@@ -355,7 +357,10 @@ fn a_document_is_not_made_of_endless_pages() {
         width: 0,
         figure,
     };
-    let drawing = Drawing { items: vec![item] };
+    let drawing = Drawing {
+        items: vec![item],
+        paper: None,
+    };
     let mut asked = 0;
     let pages = std::iter::repeat_with(|| {
         asked += 1;
@@ -363,4 +368,175 @@ fn a_document_is_not_made_of_endless_pages() {
     });
     assert_eq!(to_pdf(pages), Err(TooLarge));
     assert!(asked < 100, "{asked}");
+}
+
+fn paper(width: i64, height: i64) -> Size {
+    Size {
+        width: width * 1_000_000,
+        height: height * 1_000_000,
+    }
+}
+
+/// The texts of the frame and the title block with their sizes.
+fn framed(drawing: &Drawing) -> Vec<(&str, i64)> {
+    let items = drawing.items.iter();
+    let texts = items.filter_map(|item| match &item.figure {
+        Figure::Text { text, size, .. } if item.layer == Layer::Frame => Some((&**text, *size)),
+        _ => None,
+    });
+    texts.collect()
+}
+
+#[test]
+fn paper_is_chosen_for_sheets_and_put_around_what_is_drawn() {
+    let (mut editor, power, _) = editor();
+    let heading = || Heading {
+        title: "Motor driver".into(),
+        ..Heading::default()
+    };
+    let frames = |editor: &Editor| -> Vec<Option<Frame>> {
+        let sheets = schematic(editor).sheets.iter();
+        sheets.map(|sheet| sheet.frame).collect()
+    };
+    let steps = editor.history().undo_names().count();
+    let a4 = paper(297, 210);
+    editor.set_paper(&[power], Some(a4), heading()).unwrap();
+    assert_eq!(last_step(&editor), "Change the paper and the title block");
+    let [None, Some(frame)] = frames(&editor)[..] else {
+        panic!("{:?}", frames(&editor));
+    };
+    // R2 is at the origin, about which the paper is then.
+    assert_eq!(frame.size, a4);
+    let middle = Point {
+        x: frame.at.x + a4.width / 2,
+        y: frame.at.y + a4.height / 2,
+    };
+    assert!(middle.x.abs() < 3 * GRID && middle.y.abs() < 3 * GRID);
+    assert_eq!((frame.at.x % GRID, frame.at.y % GRID), (0, 0));
+
+    // It stays there if it is changed or nothing is.
+    editor.set_paper(&[power], Some(a4), heading()).unwrap();
+    assert_eq!(editor.history().undo_names().count(), steps + 1);
+    let a3 = paper(420, 297);
+    (editor.set_paper(&[FIRST_SHEET, power], Some(a3), heading())).unwrap();
+    assert_eq!(last_step(&editor), "Change the paper");
+    assert_eq!(frames(&editor)[1].unwrap().at, frame.at);
+    editor.set_paper(&[], None, Heading::default()).unwrap();
+    assert_eq!(last_step(&editor), "Change the title block");
+
+    // A new sheet is on such paper too, and what is on it can go anywhere.
+    let third = editor.add_sheet("Audio", |_| false).unwrap();
+    let new = frames(&editor)[2].unwrap();
+    assert_eq!((new.at, new.size), (Point::default(), a3));
+    editor.place_symbol(R, g(100, 100), 0, false).unwrap();
+    editor.set_paper(&[third], Some(a4), heading()).unwrap();
+    assert_eq!(frames(&editor)[2].unwrap().at, Point::default());
+
+    let wrong = editor.set_paper(&[power], Some(paper(10, 10)), heading());
+    assert!(matches!(wrong, Err(EditError::PaperSize)));
+    for _ in 0..6 {
+        assert!(editor.undo());
+    }
+    assert_eq!(frames(&editor), [None, None]);
+    assert_eq!(schematic(&editor).heading, Heading::default());
+}
+
+#[test]
+fn a_sheet_on_paper_has_a_frame_with_a_title_block() {
+    let (mut editor, power, _) = editor();
+    let long = "a very long name of a company ".repeat(20);
+    let heading = Heading {
+        title: "Motor\ndriver".into(),
+        company: long.clone(),
+        revision: "B".into(),
+        date: "2026-12-27".into(),
+        notes: (1..200).map(|number| format!("note {number}")).collect(),
+    };
+    let before = editor.drawing().clone();
+    assert_eq!(before.paper, None);
+    let a5 = paper(148, 210);
+    editor
+        .set_paper(&[power], Some(a5), heading.clone())
+        .unwrap();
+    let drawing = editor.drawing();
+    let area = drawing.paper.unwrap();
+    assert_eq!(drawing.bounds(), Some((area.from, area.to)));
+    // What is drawn is over it as before.
+    assert!(drawing.items.ends_with(&before.items));
+    let count = drawing.items.len() - before.items.len();
+    let is_inside = |item: &Item| {
+        let (from, to) = item.figure.bounds();
+        Area::around([from, to, area.from, area.to]) == Some(area)
+    };
+    let mut own = drawing.items[..count].iter();
+    assert!(own.all(|item| item.layer == Layer::Frame && item.id.is_none() && is_inside(item)));
+
+    let texts = framed(drawing);
+    let size = |wanted: &str| {
+        let mut found = texts.iter().filter(|(text, _)| *text == wanted);
+        found.next().map(|(_, size)| *size)
+    };
+    for (text, high) in [
+        ("Motor driver", 4),
+        ("B", 1),
+        ("2026-12-27", 2),
+        ("A5", 2),
+        ("2 of 2", 2),
+        ("Power", 2),
+        ("sheets/Power.nva_sch", 2),
+        ("note 1", 2),
+    ] {
+        assert!(size(text) >= Some(high * 1_000_000), "{text}: {texts:?}");
+    }
+    assert!(size(long.trim()).unwrap() < 1_000_000);
+    assert_eq!(size("note 199"), None);
+
+    // The first sheet is on none, and the project gives the title if none is
+    // said.
+    assert_eq!(framed(&draw(editor.project(), &Default::default())), []);
+    let mut project = editor.project().clone();
+    project.name = "blink".into();
+    project.schematic.heading = Heading::default();
+    let drawings: Vec<_> = draw_sheets(&project).collect();
+    assert_eq!(drawings[1].0, "Power");
+    let texts = framed(&drawings[1].1);
+    assert!(texts.contains(&("blink", 4_000_000)), "{texts:?}");
+    assert!(!texts.iter().any(|(text, _)| *text == "Company"));
+}
+
+#[test]
+fn a_sheet_is_printed_on_its_paper() {
+    let (mut editor, power, _) = editor();
+    let size = Some(paper(420, 297));
+    editor
+        .set_paper(&[power], size, Heading::default())
+        .unwrap();
+    let pdf = to_pdf(draw_sheets(editor.project())).unwrap();
+    let boxes: Vec<_> = pdf.match_indices("/MediaBox [").collect();
+    let boxes = boxes
+        .iter()
+        .map(|(at, _)| pdf[*at..].split(']').next().unwrap());
+    assert_eq!(
+        boxes.collect::<Vec<_>>(),
+        [
+            "/MediaBox [0 0 841.89 595.28",
+            "/MediaBox [0 0 1190.55 841.89"
+        ]
+    );
+    // Lines keep their width, as nothing is shrunk.
+    assert_eq!(pdf.matches("0.425 w 1 J").count(), 2);
+    // Only the first one needs its title at the edge.
+    assert_eq!(pdf.matches("(Main) Tj").count(), 1);
+    assert_eq!(pdf.matches("(Power) Tj").count(), 1);
+
+    let svg = to_svg(editor.drawing());
+    assert!(svg.contains("width=\"420mm\" height=\"297mm\""), "{svg}");
+
+    // What goes over the edge is not lost.
+    editor.place_symbol(R, g(400, 0), 0, false).unwrap();
+    let pdf = to_pdf([("Power", editor.drawing().clone())]).unwrap();
+    assert!(pdf.contains("/MediaBox [0 0 1190.55 841.89"));
+    assert!(!pdf.contains("0.425 w 1 J"));
+    let svg = to_svg(editor.drawing());
+    assert!(!svg.contains("width=\"420mm\""), "{svg}");
 }

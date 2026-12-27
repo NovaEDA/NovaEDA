@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::units::{Point, format_deg, format_mm};
 use crate::{
-    Block, BlockPin, BomLayout, Build, Contour, Exception, Fields, Id, Ink, InkShape, Label,
-    LabelKind, Level, Levels, NoConnect, PlacedSymbol, Sheet, Side, Sketch, Spice, Variation, Wire,
+    Block, BlockPin, BomLayout, Build, Bundle, Contour, Exception, Fields, Frame, Heading, Id, Ink,
+    InkShape, Label, LabelKind, Level, Levels, NoConnect, PlacedSymbol, PlacedUnit, Sheet, Side,
+    Sketch, Spice, Swaps, Variation, Wire,
 };
 
 /// The name of a property and its value, if it has one.
@@ -71,15 +72,15 @@ pub(super) fn merge_property<T: Clone + PartialEq>(
 }
 
 /// Merges where an object is and how it is turned.
-pub(super) fn merge_placement<T: Copy + PartialEq>(
+pub(super) fn merge_placement<T: Clone + PartialEq>(
     base: Option<T>,
     ours: T,
     theirs: T,
     messages: &mut Vec<String>,
 ) -> T {
     let picked = match base {
-        Some(base) => pick(&base, &ours, &theirs).copied(),
-        None => (ours == theirs).then_some(ours),
+        Some(base) => pick(&base, &ours, &theirs).cloned(),
+        None => (ours == theirs).then(|| ours.clone()),
     };
     picked.unwrap_or_else(|| {
         messages.push("it is placed differently in ours and theirs".to_string());
@@ -214,6 +215,11 @@ fn simulated(spice: &Spice) -> Option<String> {
     (!spice.is_empty()).then(|| spice.to_string())
 }
 
+/// Which pins of a symbol have changed places, if some have.
+fn swapped(swaps: &Swaps) -> Option<String> {
+    (!swaps.is_empty()).then(|| swaps.to_string())
+}
+
 impl Compared for Sheet {
     const NAMED_BY: Option<&'static str> = Some("name");
 
@@ -223,7 +229,16 @@ impl Compared for Sheet {
 
     fn properties(&self) -> Vec<Property> {
         let given = |text: &str| Some(text.to_string()).filter(|text| !text.is_empty());
-        vec![("name", given(&self.name)), ("file", given(&self.file))]
+        let paper = |frame: Frame| {
+            let is_upright = frame.size.height > frame.size.width;
+            let way = if is_upright { " upright" } else { "" };
+            format!("{}{way} at {}", frame.paper_name(), point_text(frame.at))
+        };
+        vec![
+            ("name", given(&self.name)),
+            ("file", given(&self.file)),
+            ("paper", self.frame.map(paper)),
+        ]
     }
 }
 
@@ -238,6 +253,7 @@ impl Compared for PlacedSymbol {
         vec![
             ("reference", Some(self.reference.clone())),
             ("library", self.lib.clone()),
+            ("unit", self.unit.clone()),
             ("value", Some(self.value.clone())),
             ("footprint", self.footprint.clone()),
             ("fields", fields_text(&self.fields)),
@@ -247,11 +263,13 @@ impl Compared for PlacedSymbol {
             fitted_property(&self.build),
             variants_property(&self.build),
             ("simulation", simulated(&self.spice)),
+            ("swapped pins", swapped(&self.swaps)),
         ]
     }
 
     fn merge(&self, base: Option<&Self>, theirs: &Self, messages: &mut Vec<String>) -> Self {
-        let placement = |symbol: &Self| (symbol.at, symbol.turn, symbol.flip);
+        // Its pins are where they are by all of this.
+        let placement = |symbol: &Self| (symbol.unit.clone(), symbol.at, symbol.turn, symbol.flip);
         let reference = merge_property(
             "reference",
             base.map(|base| &base.reference),
@@ -290,7 +308,7 @@ impl Compared for PlacedSymbol {
             &theirs.fields,
             messages,
         );
-        let (at, turn, flip) = merge_placement(
+        let (unit, at, turn, flip) = merge_placement(
             base.map(placement),
             placement(self),
             placement(theirs),
@@ -310,9 +328,18 @@ impl Compared for PlacedSymbol {
             |spice| simulated(spice).unwrap_or_else(|| "none".to_string()),
             messages,
         );
+        let swaps = merge_property(
+            "swapped pins",
+            base.map(|base| &base.swaps),
+            &self.swaps,
+            &theirs.swaps,
+            |swaps| swapped(swaps).unwrap_or_else(|| "none".to_string()),
+            messages,
+        );
         PlacedSymbol {
             sheet: self.sheet,
             lib,
+            unit,
             reference,
             value,
             footprint,
@@ -322,7 +349,57 @@ impl Compared for PlacedSymbol {
             flip,
             build,
             spice,
+            swaps,
         }
+    }
+}
+
+impl Compared for PlacedUnit {
+    fn name(&self) -> String {
+        format!("unit {}", self.unit)
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        vec![
+            ("unit", Some(self.unit.clone())),
+            ("at", Some(point_text(self.at))),
+            ("turn", Some(format_deg(self.turn))),
+            ("flip", self.flip.then(|| "yes".to_string())),
+        ]
+    }
+
+    fn merge(&self, base: Option<&Self>, theirs: &Self, messages: &mut Vec<String>) -> Self {
+        // Its pins are where they are by all of this.
+        let placement = |unit: &Self| Self {
+            sheet: self.sheet,
+            ..unit.clone()
+        };
+        merge_placement(
+            base.map(placement),
+            placement(self),
+            placement(theirs),
+            messages,
+        )
+    }
+}
+
+/// A unit with what its part is called.
+#[derive(Clone, PartialEq)]
+pub(super) struct UnitOf {
+    pub(super) unit: PlacedUnit,
+    pub(super) reference: String,
+}
+
+impl Compared for UnitOf {
+    fn name(&self) -> String {
+        match &*self.reference {
+            "" => self.unit.name(),
+            reference => format!("unit {} of {reference}", self.unit.unit),
+        }
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        self.unit.properties()
     }
 }
 
@@ -373,6 +450,24 @@ impl Compared for BomLayout {
     }
 }
 
+/// What is written in the title block of the sheets.
+impl Compared for Heading {
+    fn name(&self) -> String {
+        "title block".to_string()
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        let given = |text: &str| Some(text.to_string()).filter(|text| !text.is_empty());
+        vec![
+            ("title", given(&self.title)),
+            ("company", given(&self.company)),
+            ("revision", given(&self.revision)),
+            ("date", given(&self.date)),
+            ("notes", given(&self.notes.join(" / "))),
+        ]
+    }
+}
+
 /// How bad it is to be against the electrical rules.
 #[derive(Clone, PartialEq)]
 pub(super) struct ErcLevels(pub(super) Levels);
@@ -410,6 +505,43 @@ impl Compared for Exception {
             ("says", Some(self.says.clone())),
             ("note", (!self.note.is_empty()).then(|| self.note.clone())),
         ]
+    }
+}
+
+impl Compared for Bundle {
+    const NAMED_BY: Option<&'static str> = Some("name");
+
+    fn name(&self) -> String {
+        format!("group {}", self.name).trim_end().to_string()
+    }
+
+    fn properties(&self) -> Vec<Property> {
+        let members: Vec<String> = self.members.iter().map(Id::to_string).collect();
+        vec![
+            ("name", Some(self.name.clone())),
+            ("members", Some(members.join(" "))),
+        ]
+    }
+
+    fn merge(&self, base: Option<&Self>, theirs: &Self, messages: &mut Vec<String>) -> Self {
+        let name = merge_property(
+            "name",
+            base.map(|base| &base.name),
+            &self.name,
+            &theirs.name,
+            String::clone,
+            messages,
+        );
+        // What one side put in is in it, and what one side took out is not.
+        let is_old = |id: &Id| base.is_some_and(|base| base.members.contains(id));
+        let all = self.members.union(&theirs.members);
+        let both = |id: &Id| self.members.contains(id) && theirs.members.contains(id);
+        let is_moved = base.is_some_and(|base| base.sheet != self.sheet);
+        Bundle {
+            sheet: if is_moved { self.sheet } else { theirs.sheet },
+            name,
+            members: (all.filter(|id| both(id) || !is_old(id)).copied()).collect(),
+        }
     }
 }
 
