@@ -1806,6 +1806,81 @@ fn linked(dir: &TempDir) -> (Window, [Id; 2]) {
     (window, symbols)
 }
 
+/// What the symbols are called, and their values.
+fn symbols_say(window: &Window, symbols: [Id; 2]) -> [(String, String); 2] {
+    let known = &project(window).schematic.symbols;
+    symbols.map(|id| (known[&id].reference.clone(), known[&id].value.clone()))
+}
+
+#[test]
+fn reference_and_value_of_a_part_go_back_to_the_sheet() {
+    let dir = TempDir::new();
+    let (mut window, symbols) = linked(&dir);
+    command(&mut window, Key::B);
+    select(&mut window, &[ONE]);
+    retype(&mut window, "Reference", "R40");
+    press(&mut window, Key::Enter);
+    retype(&mut window, "Value", "4k7");
+    press(&mut window, Key::Enter);
+    assert_eq!(part(&window, ONE).reference, "R40");
+    let first = symbols_say(&window, symbols)[0].clone();
+    assert_eq!(first, ("R40".to_string(), "4k7".to_string()));
+    assert!(shows(&window, "Rename R1 to R40"));
+    assert!(shows(&window, "Change value of R40"));
+
+    // Without a reference nothing is changed.
+    retype(&mut window, "Reference", " ");
+    press(&mut window, Key::Enter);
+    assert!(shows(&window, "A part needs a reference"));
+    assert_eq!(part(&window, ONE).reference, "R40");
+    press(&mut window, Key::Escape);
+    // Moving it leaves the sheet as it is.
+    let before = project(&window).schematic.clone();
+    select(&mut window, &[TWO]);
+    retype(&mut window, "X", "25");
+    press(&mut window, Key::Enter);
+    assert_eq!(part(&window, TWO).at.x, 25 * MM);
+    assert_eq!(project(&window).schematic, before);
+}
+
+#[test]
+fn parts_are_numbered_by_their_place_and_symbols_with_them() {
+    let dir = TempDir::new();
+    let (mut window, symbols) = linked(&dir);
+    command(&mut window, Key::B);
+    let editor = window.state_mut().editor_mut().unwrap();
+    let mut swapped = editor.project().board.parts[&id(ONE)].clone();
+    swapped.at = mm(35, 10);
+    execute(
+        &mut window,
+        Command::Replace(id(ONE), Object::Part(swapped)),
+    );
+
+    let ask = |window: &mut Window| {
+        window.get_by_label("Design").click();
+        window.run();
+        button(window, "Number parts by place…");
+    };
+    ask(&mut window);
+    assert!(shows(&window, "2 parts get another reference"));
+    assert!(shows(&window, "R1 becomes R2"));
+    if let Ok(folder) = std::env::var("NOVA_PICTURES") {
+        let picture = window.render().unwrap();
+        picture.save(format!("{folder}/numbering.png")).unwrap();
+    }
+    retype(&mut window, "Front begins at", "x");
+    assert!(shows(&window, "x: not a whole number"));
+    retype(&mut window, "Front begins at", "11");
+    button(&mut window, "Number");
+    assert!(!is_dialog_open(&window));
+    let references = [ONE, TWO].map(|number| part(&window, number).reference.clone());
+    assert_eq!(references, ["R12", "R11"]);
+    let symbols = symbols_say(&window, symbols).map(|(reference, _)| reference);
+    assert_eq!(symbols, ["R12", "R11"]);
+    command(&mut window, Key::Z);
+    assert_eq!(part(&window, ONE).reference, "R1");
+}
+
 fn on_sheet(window: &Window) -> Vec<Id> {
     let editor = window.state().editor().unwrap();
     editor.selection().iter().copied().collect()

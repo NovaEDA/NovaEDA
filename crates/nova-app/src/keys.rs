@@ -173,7 +173,7 @@ deeds! {
     Block: Sheet, &[Place::Sheet], ["S"];
     GoIn: Sheet, &[Place::Sheet], ["Alt+Down"];
     GoOut: Sheet, &[Place::Sheet], ["Alt+Up"];
-    Number: Sheet, &[Place::Sheet], [];
+    Number: Sheet, DESIGN, [];
     LeadOut: Sheet, &[Place::Sheet], ["O"];
     NewSheet: Sheet, &[Place::Sheet], [];
     NextSheet: Sheet, &[Place::Sheet], ["PageDown"];

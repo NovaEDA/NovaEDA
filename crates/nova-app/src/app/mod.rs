@@ -22,7 +22,7 @@ use nova_parser::utils::open::{link_location, open_document};
 use nova_parser::utils::path::is_url;
 use nova_schematic::{EditError, Editor};
 
-use crate::board::{BoardPage, Fabricating, Printing, Setup, Updating};
+use crate::board::{BoardPage, Fabricating, Numbering, Printing, Setup, Updating};
 use crate::canvas::View;
 use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
@@ -77,6 +77,8 @@ pub(crate) enum Dialog {
     NetClass(Classing),
     /// What the board lacks of the schematic.
     Update(Box<Updating>),
+    /// How the parts are numbered by where they are.
+    Numbering(Box<Numbering>),
     /// The layers and the rules of the board.
     Setup(Box<Setup>),
     /// The numbers a new footprint is made from.

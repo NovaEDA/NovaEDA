@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use nova_core::{
     Barred, Board, Caption, Command, Dimension, Drawing, Hatch, Hole, Joint, Keepout, Layer,
-    Measure, Object, Part, Plane, Project, Side, Size, Track, Via, Zone,
+    Measure, Object, Part, Plane, Project, Side, Size, Track, Via, Zone, whole,
 };
 use nova_layout::{BoardEditor, BoardItem, Step, caption_of};
 use nova_parser::parser::pcb_parser::serialize_pcb;
@@ -93,8 +93,25 @@ pub(super) fn title(project: &Project, item: BoardItem, texts: &Texts) -> String
     }
 }
 
-/// The values of an item.
-pub(super) fn rows_of(project: &Project, item: BoardItem, texts: &Texts) -> Rows {
+/// The value that the symbol of a part has in a variant, if it is on a sheet.
+fn value_of(project: &Project, part: &Part, variant: Option<&str>) -> Option<String> {
+    let id = part.symbol?;
+    if let Some(symbol) = project.schematic.symbols.get(&id) {
+        return Some(symbol.value_in(variant).to_string());
+    }
+    // One on a sheet that a block shows has another ID there.
+    let whole = whole(&project.schematic);
+    let symbol = whole.schematic.symbols.get(&id)?;
+    Some(symbol.value_in(variant).to_string())
+}
+
+/// The values of an item, of which that of a part is the one in a variant.
+pub(super) fn rows_of(
+    project: &Project,
+    item: BoardItem,
+    variant: Option<&str>,
+    texts: &Texts,
+) -> Rows {
     let mut rows = Rows::default();
     let board = &project.board;
     let words = &texts.board;
@@ -123,6 +140,10 @@ pub(super) fn rows_of(project: &Project, item: BoardItem, texts: &Texts) -> Rows
     };
     match object {
         Some(Object::Part(part)) => {
+            rows.text(&texts.properties.reference, &*part.reference);
+            if let Some(value) = value_of(project, &part, variant) {
+                rows.text(&texts.properties.value, value);
+            }
             rows.point("X", "Y", part.at);
             rows.angle(&texts.values.turn, part.turn);
             side_row(&mut rows, part.side, words);
@@ -269,6 +290,7 @@ pub(super) fn commit(
     values: &mut Values<BoardItem>,
     editor: &BoardEditor,
     project: &Project,
+    variant: Option<&str>,
     texts: &Texts,
 ) -> Result<Option<Step>, String> {
     let Some((Some(item), rows)) = values.take(editor.revision()) else {
@@ -278,11 +300,40 @@ pub(super) fn commit(
     if let Some(id) = item.id().filter(|id| project.board.groups.contains_key(id)) {
         return Ok(editor.rename_group(project, id, form.text()));
     }
+    let part = item.id().and_then(|id| project.board.parts.get(&id));
+    if let Some(part) = part.filter(|_| matches!(item, BoardItem::Object(_))) {
+        return commit_part(&mut form, editor, project, (item, part), variant, texts);
+    }
     let Some(command) = read(&mut form, project, item, texts)? else {
         return Ok(None);
     };
     check(&command, project)?;
     Ok(editor.set(project, item, command))
+}
+
+/// The same for a part, whose reference and value go to its symbol too.
+fn commit_part(
+    form: &mut Reader,
+    editor: &BoardEditor,
+    project: &Project,
+    (item, part): (BoardItem, &Part),
+    variant: Option<&str>,
+    texts: &Texts,
+) -> Result<Option<Step>, String> {
+    let reference = form.text().trim().to_string();
+    if reference.is_empty() && !part.reference.is_empty() {
+        return Err(texts.board.no_reference.clone());
+    }
+    let before = value_of(project, part, variant);
+    let value = before.as_ref().map(|_| form.text().to_string());
+    let value = value.filter(|value| Some(value) != before.as_ref());
+    let Some(Command::Replace(id, Object::Part(part))) = read(form, project, item, texts)? else {
+        return Ok(None);
+    };
+    let part = Part { reference, ..part };
+    check(&Command::Replace(id, Object::Part(part.clone())), project)?;
+    let value = value.as_deref().map(|value| (value, variant));
+    Ok(editor.set_part(project, id, part, value))
 }
 
 /// What a file cannot hold is said now, and not when the board is saved.

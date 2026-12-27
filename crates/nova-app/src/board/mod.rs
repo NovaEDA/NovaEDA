@@ -6,6 +6,7 @@ mod check;
 mod fabricate;
 mod fields;
 mod lengths;
+mod numbering;
 mod panels;
 mod paper;
 mod repeat;
@@ -33,6 +34,7 @@ use tools::Last;
 pub(crate) use body::{Shaped, ask as ask_for_body};
 pub(crate) use fabricate::{Fabricated, Fabricating, sheet_name};
 pub(crate) use lengths::Typed;
+pub(crate) use numbering::Numbering;
 pub(crate) use panels::film_name;
 pub(crate) use paper::{Printed, Printing};
 use rules::Counting;
@@ -320,12 +322,12 @@ impl NovaApp {
             }
             Action::Check => self.check_the_board(),
             Action::SetUpBoard => self.ask_to_set_up(),
+            Action::Annotate => self.ask_to_number(),
             Action::ShowProblem(number) => page.go_to_fault(*number),
             // These are about the sheet, which is out of sight.
             Action::Tool(_)
             | Action::Draw(_)
             | Action::ChooseSymbol
-            | Action::Annotate
             | Action::Details(_)
             | Action::Show(_) => {}
             _ => return false,
@@ -368,7 +370,8 @@ impl BoardPage {
 
     /// Puts what was typed in the panel on the board.
     fn commit(&mut self, editor: &mut nova_schematic::Editor, texts: &Texts) -> Result<(), String> {
-        let step = fields::commit(&mut self.values, &self.editor, editor.project(), texts)?;
+        let (project, variant) = (editor.project(), editor.variant());
+        let step = fields::commit(&mut self.values, &self.editor, project, variant, texts)?;
         self.change(editor, |_, _| step)
     }
 

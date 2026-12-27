@@ -426,6 +426,26 @@ repeat:
   row_pitch: Row pitch
   no_count: "{text}: not a whole number of more than zero"
 
+# The popup that asks how to number the parts by where they are on the board.
+numbering:
+  ask: Number parts by place…
+  title: Number the parts by place
+  symbols_too: The symbols on the sheets get the same references.
+  rows: Row by row, from the top
+  columns: Column by column, from the left
+  only: "Only the selected parts ({count})"
+  front: Front begins at
+  back: Back begins at
+  # What holds for the back if nothing is typed.
+  goes_on: after the front
+  # How far parts of one row can be off.
+  together: In one line within
+  number: Number
+  nothing: Every part has its number already
+  one: 1 part gets another reference
+  many: "{count} parts get another reference"
+  becomes: "{old} becomes {new}"
+
 # Leading the pins of parts out at once, each with a wire and a label.
 leads:
   title: Lead pins out…
@@ -794,6 +814,7 @@ board:
   from_layer: From layer
   to_layer: To layer
   print_reference: Print reference
+  no_reference: A part needs a reference
   clearance: Clearance
   # How narrow the copper of a zone may get.
   least_width: Smallest width

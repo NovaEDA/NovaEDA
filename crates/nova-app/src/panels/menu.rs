@@ -204,6 +204,7 @@ impl NovaApp {
     fn board_design_menu(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         self.entry(ui, actions, &self.texts.menu.check, Action::Check);
         self.entry(ui, actions, &self.texts.lengths.title, Action::ListLengths);
+        self.entry(ui, actions, &self.texts.numbering.ask, Action::Annotate);
         self.entry(ui, actions, &self.texts.setup.ask, Action::SetUpBoard);
         self.entry(ui, actions, &self.texts.parts.ask, Action::ListParts);
         self.entry(ui, actions, &self.texts.variants.ask, Action::ListVariants);

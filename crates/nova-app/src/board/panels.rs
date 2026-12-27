@@ -66,7 +66,8 @@ impl NovaApp {
             return;
         };
         ui.heading(title(project, item, &texts));
-        let read = || rows_of(project, item, &texts);
+        let variant = document.editor.variant();
+        let read = || rows_of(project, item, variant, &texts);
         if (page.values).show(ui, page.editor.revision(), Some(item), read) {
             self.commit_board();
         }

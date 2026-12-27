@@ -113,6 +113,10 @@ texts! {
         title, arrange, put, copy, grid, circle, count, center_x, center_y, angle, all_around, turns,
         columns, rows, column_pitch, row_pitch, no_count,
     }
+    numbering: NumberingTexts {
+        ask, title, symbols_too, rows, columns, only, front, back, goes_on, together, number, nothing,
+        one, many, becomes,
+    }
     leads: LeadTexts {
         title, pins, end, open, with_part, length, as_needed, none, left,
     }
@@ -136,7 +140,7 @@ texts! {
         canvas, show_board, show_schematic, show_both, layers, shown, top, inner, bottom, thru, drill,
         ink_top, ink_bottom, courtyard_top, courtyard_bottom, note, edge, air, outline, reference,
         part, track, via, zone, keepout, area, bars_nothing, cut, many, side, layer, on_layer, from_layer, to_layer,
-        print_reference, clearance, least_width, pads, solid, thermal, apart, gap, spoke, rank,
+        print_reference, no_reference, clearance, least_width, pads, solid, thermal, apart, gap, spoke, rank,
         hatched, line_width, line_gap, line_turn,
         no_tracks, no_vias, no_pads, no_fill, no_parts, no_layer, same_layer, wide_hole, no_rank,
         lock, copy_layout, copy_layout_to, all_others, locked, held, all_held, route, route_pair, match_length, add_via, add_hole, dimension, measure_as, measures, level, upright,
