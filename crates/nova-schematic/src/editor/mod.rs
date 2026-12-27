@@ -1,6 +1,7 @@
 //! A design being edited.
 
 mod add;
+mod artwork;
 mod blocks;
 mod buses;
 mod clipboard;

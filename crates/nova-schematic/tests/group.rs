@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use nova_core::{Id, LabelKind, Point, Project, SymbolLibrary};
+use nova_core::{Contour, Id, Ink, InkShape, LabelKind, Point, Project, SymbolLibrary};
 use nova_parser::parser::sym_parser::parse_sym_str;
 use nova_schematic::{DEFAULT_SYMBOLS, Editor, GRID, SheetKind};
 
@@ -186,4 +186,28 @@ fn some_kinds_can_be_passed_over() {
     editor.set_pickable(SheetKind::Label, true);
     assert_eq!(editor.hit(g(30, 30), GRID / 4), Some(other));
     assert!(!editor.is_pickable(SheetKind::Symbol));
+}
+
+#[test]
+fn a_drawing_of_several_pieces_is_placed_as_a_group() {
+    let (mut editor, _) = sheet();
+    let filled = |x: i64| Ink {
+        shape: InkShape::Polygon {
+            contour: Contour::rectangle(g(x, 0), g(x + 2, 2)),
+            filled: true,
+        },
+        width: 0,
+    };
+    editor
+        .place_artwork(vec![filled(0), filled(5)], "logo")
+        .unwrap();
+    let expected = [("Group 1", 2), ("logo", 2)].map(|(name, count)| (name.to_string(), count));
+    assert_eq!(groups(&editor), expected.into());
+    assert_eq!(editor.group().unwrap().1.name, "logo");
+    // It is not made larger by the width that other lines have.
+    let sketches = editor.project().schematic.sketches.values();
+    assert!(sketches.clone().all(|sketch| sketch.ink.width == 1_000));
+    assert_eq!(sketches.count(), 2);
+    assert!(editor.undo());
+    assert!(editor.project().schematic.sketches.is_empty());
 }
