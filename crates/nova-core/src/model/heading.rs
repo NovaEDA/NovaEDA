@@ -66,7 +66,7 @@ impl Frame {
     /// ```
     /// use nova_core::{Frame, Size};
     ///
-    /// let of = |width, height| {
+    /// let of = |width: i64, height: i64| {
     ///     let size = Size { width: width * 1_000_000, height: height * 1_000_000 };
     ///     Frame { size, ..Frame::default() }.paper_name()
     /// };
