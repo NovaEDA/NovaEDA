@@ -112,6 +112,7 @@ fn a_sheet_can_be_on_paper() {
         (paper.replace("210mm", "10mm"), "between 50mm and 5000mm"),
         (paper.replace("210mm", "-210mm"), "between 50mm and 5000mm"),
         (paper.replace(" :size 210mm 297mm", ""), "needs `:size`"),
+        (paper.replace("-10mm", "-9000000000000mm"), "too far away"),
     ] {
         let error = parse_sch_str(&text.replace(paper, &new)).unwrap_err();
         assert!(error.to_string().contains(says), "{new}: {error}");

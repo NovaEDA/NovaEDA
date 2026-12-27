@@ -6,8 +6,10 @@ use nova_core::reference::{natural_cmp, unit_reference};
 use nova_core::{
     Align, Area, Block, Direction, Id, Ink, InkShape, Label, LabelKind, Libraries, Place,
     PlacedSymbol, Point, PointIndex, Project, Schematic, Shape, Sheet, ShownUnit, SymbolInfo, Text,
-    Wire, arc_points, beside, text_width,
+    Wire, arc_points, beside, places, text_width,
 };
+
+use crate::frame::add_frame;
 
 /// One millimeter in nanometers.
 const MM: i64 = 1_000_000;
@@ -55,6 +57,8 @@ pub enum Layer {
     Sketch,
     /// The cross over what is not put on the board.
     LeftOut,
+    /// The frame of the paper and the title block.
+    Frame,
 }
 
 impl Layer {
@@ -71,6 +75,7 @@ impl Layer {
             Layer::NoConnect => [0x1d, 0x4e, 0xd8],
             Layer::Sketch => [0x5b, 0x4b, 0x8a],
             Layer::LeftOut => [0xd0, 0x3a, 0x3a],
+            Layer::Frame => [0x4a, 0x50, 0x5a],
         }
     }
 }
@@ -198,12 +203,18 @@ pub struct Item {
 pub struct Drawing {
     /// The figures.
     pub items: Vec<Item>,
+    /// The paper that it is on, if it is on one. Its frame is among the
+    /// figures.
+    pub paper: Option<Area>,
 }
 
 impl Drawing {
-    /// The corners around everything, or `None` if nothing is drawn.
+    /// The corners around everything and the paper it is on, or `None` if
+    /// there is neither.
     pub fn bounds(&self) -> Option<(Point, Point)> {
-        around(self.items.iter())
+        let paper = self.paper.map(|paper| (paper.from, paper.to));
+        let drawn = self.items.iter().map(|item| item.figure.bounds());
+        joined(drawn.chain(paper))
     }
 
     /// The corners around what shows one object.
@@ -213,19 +224,22 @@ impl Drawing {
 }
 
 pub(crate) fn around<'a>(items: impl Iterator<Item = &'a Item>) -> Option<(Point, Point)> {
-    items
-        .map(|item| item.figure.bounds())
-        .reduce(|(low, high), (a, b)| {
-            let low = Point {
-                x: low.x.min(a.x),
-                y: low.y.min(a.y),
-            };
-            let high = Point {
-                x: high.x.max(b.x),
-                y: high.y.max(b.y),
-            };
-            (low, high)
-        })
+    joined(items.map(|item| item.figure.bounds()))
+}
+
+/// The corners around several areas.
+fn joined(areas: impl Iterator<Item = (Point, Point)>) -> Option<(Point, Point)> {
+    areas.reduce(|(low, high), (a, b)| {
+        let low = Point {
+            x: low.x.min(a.x),
+            y: low.y.min(a.y),
+        };
+        let high = Point {
+            x: high.x.max(b.x),
+            y: high.y.max(b.y),
+        };
+        (low, high)
+    })
 }
 
 fn offset(point: Point, x: i64, y: i64) -> Point {
@@ -237,7 +251,10 @@ fn offset(point: Point, x: i64, y: i64) -> Point {
 
 /// Draws a sheet of the schematic with the references that its symbols have at
 /// this place: texts and figures, wires, symbols, blocks, dots, labels and
-/// marks.
+/// marks. If it is on paper, the frame of that and the title block are under
+/// them.
+///
+/// To draw all sheets, [`draw_sheets`] is quicker.
 ///
 /// # Examples
 ///
@@ -248,19 +265,59 @@ fn offset(point: Point, x: i64, y: i64) -> Point {
 /// assert!(draw(&Project::default(), &Place::default()).items.is_empty());
 /// ```
 pub fn draw(project: &Project, place: &Place) -> Drawing {
-    let schematic = &project.schematic;
-    let (page, units) = (schematic.page_at(place), schematic.units_at(place));
-    draw_page(&project.libraries, &page, &units, &schematic.sheets)
+    draw_at(project, &places(&project.schematic), place)
 }
 
-/// Draws a schematic of one sheet, with what its units are drawn as. `sheets`
-/// are all of the design.
+/// Draws every sheet of the schematic at each place where it is, with its title
+/// there, in their order. Each is drawn when it is asked for.
+///
+/// # Examples
+///
+/// ```
+/// use nova_core::Project;
+/// use nova_schematic::draw_sheets;
+///
+/// let project = Project::default();
+/// let titles: Vec<String> = draw_sheets(&project).map(|(title, _)| title).collect();
+/// assert_eq!(titles, ["Main"]);
+/// ```
+pub fn draw_sheets(project: &Project) -> impl Iterator<Item = (String, Drawing)> {
+    let places = places(&project.schematic);
+    (0..places.len()).map(move |number| {
+        let (place, title) = &places[number];
+        (title.clone(), draw_at(project, &places, place))
+    })
+}
+
+fn draw_at(project: &Project, places: &[(Place, String)], place: &Place) -> Drawing {
+    let schematic = &project.schematic;
+    let (page, units) = (schematic.page_at(place), schematic.units_at(place));
+    draw_page(project, &page, &units, places, place)
+}
+
+/// Draws a page of the schematic, with what its units are drawn as. It is at
+/// `place`, which is one of `places`.
 pub(crate) fn draw_page(
+    project: &Project,
+    page: &Schematic,
+    units: &BTreeMap<Id, ShownUnit>,
+    places: &[(Place, String)],
+    place: &Place,
+) -> Drawing {
+    let items = draw_objects(&project.libraries, page, units, &project.schematic.sheets);
+    let mut drawing = Drawing { items, paper: None };
+    add_frame(&mut drawing, project, places, place);
+    drawing
+}
+
+/// Draws what is on a schematic of one sheet, without its frame. `sheets` are
+/// all of the design.
+pub(crate) fn draw_objects(
     libraries: &Libraries,
     schematic: &Schematic,
     units: &BTreeMap<Id, ShownUnit>,
     sheets: &[Sheet],
-) -> Drawing {
+) -> Vec<Item> {
     let mut items = Vec::new();
 
     // What is connected is drawn over what is filled.
@@ -329,7 +386,7 @@ pub(crate) fn draw_page(
     for (id, mark) in &schematic.no_connects {
         mark_items(Some(*id), mark.at, &mut items);
     }
-    Drawing { items }
+    items
 }
 
 /// Everything of parts that is on a page: its symbols and its further units.

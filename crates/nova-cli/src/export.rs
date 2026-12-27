@@ -15,7 +15,7 @@ use nova_core::{
 use nova_layout::fab::{Content, Fabrication, bom_csv, pack, pack_tar, positions_csv};
 use nova_parser::parser::netlist::{listed_nets, serialize_netlist};
 use nova_parser::utils::fs::write_replacing;
-use nova_schematic::{draw, to_pdf, to_svg};
+use nova_schematic::{draw, draw_sheets, to_pdf, to_svg};
 use serde_json::{Value, json};
 
 use crate::check::finding_json;
@@ -112,10 +112,7 @@ fn count_symbols(project: &Project) -> usize {
 /// Draws the schematic, each sheet on a page for every time it is used.
 pub(crate) fn pdf(path: &Path, variant: Option<&str>, output: &Path) -> Result<Outcome, String> {
     let project = open_in(path, variant)?;
-    let places = places(&project.schematic);
-    let drawings = places.iter();
-    let drawings = drawings.map(|(place, title)| (title, draw(&project, place)));
-    let text = to_pdf(drawings).map_err(|error| error.to_string())?;
+    let text = to_pdf(draw_sheets(&project)).map_err(|error| error.to_string())?;
     picture(output, &text, count_symbols(&project))
 }
 

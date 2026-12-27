@@ -557,7 +557,7 @@ impl SymbolEditor {
             shape_items(shape, pins, &symbol, None, &mut items, &mut texts);
             pins += usize::from(matches!(shape, Shape::Pin(_)));
             items.append(&mut texts);
-            drawings.push(Drawing { items });
+            drawings.push(Drawing { items, paper: None });
         }
         self.shared = self.draw_shared(&symbol);
         let items = drawings.iter().flat_map(|drawing| &drawing.items);
@@ -566,7 +566,10 @@ impl SymbolEditor {
         let unit = self.unit.map(|unit| &*self.units()[unit].name);
         let mut titles = Vec::new();
         title_items(&symbol, unit, None, body, &mut titles);
-        self.titles = Drawing { items: titles };
+        self.titles = Drawing {
+            items: titles,
+            paper: None,
+        };
         self.drawings = drawings;
     }
 
@@ -581,7 +584,7 @@ impl SymbolEditor {
             }
         }
         items.append(&mut texts);
-        Drawing { items }
+        Drawing { items, paper: None }
     }
 
     /// The symbol as it is placed at the origin of a sheet.

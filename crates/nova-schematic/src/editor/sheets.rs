@@ -2,9 +2,14 @@
 
 use std::collections::BTreeSet;
 
-use nova_core::{Command, FIRST_SHEET, Id, Object, Place, Schematic, Sheet, id_in, whole};
+use nova_core::{
+    Command, FIRST_SHEET, Frame, Heading, Id, Object, Place, Point, Schematic, Sheet, Size, id_in,
+    snap, whole,
+};
 
-use super::{EditError, Editor, object_of};
+use super::{EditError, Editor, GRID, object_of};
+use crate::draw::{around, draw_objects};
+use crate::frame::inside;
 
 impl Editor {
     /// The sheet that is shown. What is drawn, clicked and pasted is on it.
@@ -116,8 +121,9 @@ impl Editor {
         }
     }
 
-    /// A sheet that is not in the design yet. `is_taken` says whether there is
-    /// a file already, given by its path in the project.
+    /// A sheet that is not in the design yet. It is on such paper as the shown
+    /// one. `is_taken` says whether there is a file already, given by its path
+    /// in the project.
     ///
     /// # Errors
     ///
@@ -137,7 +143,15 @@ impl Editor {
                 .any(|sheet| sheet.file.to_lowercase() == lower)
                 || is_taken(file)
         });
-        Ok(Sheet::new(name, file))
+        let shown = self.project.schematic.sheet(self.place.sheet);
+        let frame = shown.and_then(|sheet| sheet.frame);
+        Ok(Sheet {
+            frame: frame.map(|frame| Frame {
+                at: Point::default(),
+                ..frame
+            }),
+            ..Sheet::new(name, file)
+        })
     }
 
     /// Adds a sheet after the others, and shows it. `is_taken` says whether
@@ -182,6 +196,79 @@ impl Editor {
             sheet.name.clone_from(&name);
         }
         self.execute(step, vec![Command::SetSheets(sheets)])
+    }
+
+    /// Puts sheets on paper of this size, or on none, and says what is written
+    /// in the title block of all sheets. That is one step, and none if it is so
+    /// already.
+    ///
+    /// Paper stays where it is if all that is drawn is inside its frame, and
+    /// is put around the drawing otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError::PaperSize`] if paper cannot have the size.
+    pub fn set_paper(
+        &mut self,
+        ids: &[Id],
+        size: Option<Size>,
+        heading: Heading,
+    ) -> Result<(), EditError> {
+        if size.is_some_and(|size| !Frame::is_possible(size)) {
+            return Err(EditError::PaperSize);
+        }
+        let mut sheets = self.project.schematic.sheets.clone();
+        for sheet in sheets.iter_mut().filter(|sheet| ids.contains(&sheet.id)) {
+            if sheet.frame.map(|frame| frame.size) != size {
+                let old = sheet.frame.unwrap_or_default().at;
+                sheet.frame = size.map(|size| self.frame_around(sheet.id, old, size));
+            }
+        }
+        let schematic = &self.project.schematic;
+        let mut commands = Vec::new();
+        if sheets != schematic.sheets {
+            commands.push(Command::SetSheets(sheets));
+        }
+        if heading != schematic.heading {
+            commands.push(Command::SetHeading(heading));
+        }
+        let step = match &commands[..] {
+            [] => return Ok(()),
+            [Command::SetSheets(_)] => "Change the paper",
+            [_] => "Change the title block",
+            _ => "Change the paper and the title block",
+        };
+        self.execute(step, commands)
+    }
+
+    /// Paper of this size at `at`, or around what is on the sheet if that would
+    /// not be inside its frame.
+    fn frame_around(&self, sheet: Id, at: Point, size: Size) -> Frame {
+        let frame = Frame { at, size };
+        let schematic = &self.project.schematic;
+        let place = Place {
+            sheet,
+            ..Place::default()
+        };
+        let (page, units) = (schematic.page(sheet), schematic.units_at(&place));
+        let items = draw_objects(&self.project.libraries, &page, &units, &schematic.sheets);
+        let Some((low, high)) = around(items.iter()) else {
+            return frame;
+        };
+        let room = inside(frame.area());
+        let is_beyond = |a: Point, b: Point| a.x >= b.x && a.y >= b.y;
+        if is_beyond(low, room.from) && is_beyond(room.to, high) {
+            return frame;
+        }
+        let start = |low: i64, high: i64, side: i64| low.midpoint(high) - side / 2;
+        let at = Point {
+            x: start(low.x, high.x, size.width),
+            y: start(low.y, high.y, size.height),
+        };
+        Frame {
+            at: snap(at, GRID),
+            size,
+        }
     }
 
     /// Moves a sheet to another place in the list, counted from 0. The first

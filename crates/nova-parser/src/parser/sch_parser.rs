@@ -241,10 +241,15 @@ fn read_paper(item: &mut Form) -> Result<Frame, ParseError> {
         width: width.as_length()?,
         height: height.as_length()?,
     };
-    match Frame::is_possible(size) {
-        true => Ok(Frame { at, size }),
-        false => Err(item.error("the sides of a paper are between 50mm and 5000mm")),
+    // A kilometer, which is far beyond any drawing.
+    let is_near = |length: i64| length.unsigned_abs() <= 1_000_000_000_000;
+    if !Frame::is_possible(size) {
+        return Err(item.error("the sides of a paper are between 50mm and 5000mm"));
     }
+    if !is_near(at.x) || !is_near(at.y) {
+        return Err(item.error("the paper is too far away"));
+    }
+    Ok(Frame { at, size })
 }
 
 /// Reads how something is turned and whether it is mirrored.

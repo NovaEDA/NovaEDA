@@ -83,6 +83,9 @@ pub enum EditError {
     /// The unit is on a sheet already.
     #[error("unit {0} is on a sheet already")]
     UnitPlaced(String),
+    /// Paper cannot have the size.
+    #[error("the sides of the paper must be between 50 mm and 5 m")]
+    PaperSize,
     /// The object to change is not there.
     #[error("there is no such object")]
     Missing,
@@ -139,12 +142,13 @@ impl Editor {
             project.schematic.page_at(&place),
             project.schematic.units_at(&place),
         );
-        let drawing = draw_page(&project.libraries, &page, &units, &project.schematic.sheets);
+        let places = nova_core::places(&project.schematic);
+        let drawing = draw_page(&project, &page, &units, &places, &place);
         let parts = parts_of(&page, &units);
         let index = Index::new(&project.libraries, &page, parts, &drawing);
         Editor {
             place,
-            places: nova_core::places(&project.schematic),
+            places,
             project,
             history,
             variant: None,
@@ -339,10 +343,10 @@ impl Editor {
         let built = schematic.in_variant(self.variant.as_deref());
         self.page = built.page_at(&self.place);
         self.units = built.units_at(&self.place);
-        let libraries = &self.project.libraries;
-        self.drawing = draw_page(libraries, &self.page, &self.units, &schematic.sheets);
-        let parts = parts_of(&self.page, &self.units);
-        self.index = Index::new(libraries, &self.page, parts, &self.drawing);
+        let (page, units) = (&self.page, &self.units);
+        self.drawing = draw_page(&self.project, page, units, &self.places, &self.place);
+        let parts = parts_of(page, units);
+        self.index = Index::new(&self.project.libraries, page, parts, &self.drawing);
     }
 
     /// Makes one step of commands, which can be for the board of the design

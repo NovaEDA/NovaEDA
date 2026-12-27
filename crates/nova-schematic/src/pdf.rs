@@ -1,17 +1,18 @@
 //! Drawings as a PDF document, for printing.
 //!
-//! Each is on a page of its own, which is A4 landscape. A drawing keeps its
-//! true size if it fits, and is shrunk to fit otherwise. If there are several,
-//! each page has its title, which a reader also lists.
+//! Each is on a page of its own, which is the paper it is on, or else A4
+//! landscape. A drawing keeps its true size if it fits, and is shrunk to fit
+//! otherwise, also if it goes over the edge of its paper. If there are several,
+//! each page without a title block has its title, which a reader also lists.
 
 use std::fmt::Write;
 
 use nova_core::paper::{Document, POINTS_PER_MM, Page, TooLarge, pdf_text, readable};
-use nova_core::{Point, text_width};
+use nova_core::{Area, Point, text_width};
 
 use crate::{Anchor, Drawing, Figure};
 
-/// The size of the page and its margin, in millimeters.
+/// The size of a page for what is on no paper, and its margin, in millimeters.
 const PAGE: (f64, f64) = (297.0, 210.0);
 const MARGIN: f64 = 10.0;
 
@@ -42,13 +43,17 @@ pub fn to_pdf<T: AsRef<str>>(
     let mut has_titles = false;
     while let Some((title, drawing)) = drawings.next() {
         has_titles |= drawings.peek().is_some();
+        let mm = |length: i64| length as f64 / 1e6;
+        let size = drawing.paper.map_or(PAGE, |Area { from, to }| {
+            (mm(to.x - from.x), mm(to.y - from.y))
+        });
         let mut page = Page {
             title: title.as_ref().to_string(),
-            size: PAGE,
-            content: content(&drawing),
+            size,
+            content: content(&drawing, size),
             overlays: Vec::new(),
         };
-        if has_titles {
+        if has_titles && drawing.paper.is_none() {
             page.write_title(MARGIN);
         }
         document.add(page)?;
@@ -56,19 +61,20 @@ pub fn to_pdf<T: AsRef<str>>(
     Ok(document.write())
 }
 
-/// The drawing operators of the page.
-fn content(drawing: &Drawing) -> String {
+/// The drawing operators of a page of this size.
+fn content(drawing: &Drawing, page: (f64, f64)) -> String {
     let (low, high) = drawing.bounds().unwrap_or_default();
     let width = (high.x.saturating_sub(low.x)) as f64 / 1e6;
     let height = (high.y.saturating_sub(low.y)) as f64 / 1e6;
-    let room = (PAGE.0 - 2.0 * MARGIN, PAGE.1 - 2.0 * MARGIN);
+    let margin = drawing.paper.map_or(MARGIN, |_| 0.0);
+    let room = (page.0 - 2.0 * margin, page.1 - 2.0 * margin);
     let scale = (room.0 / width).min(room.1 / height).min(1.0);
-    let left = (PAGE.0 - width * scale) / 2.0;
-    let top = (PAGE.1 - height * scale) / 2.0;
+    let left = (page.0 - width * scale) / 2.0;
+    let top = (page.1 - height * scale) / 2.0;
     // Where a point of the drawing is on the page, whose `y` grows upward.
     let place = |point: Point| {
         let x = left + (point.x.saturating_sub(low.x)) as f64 / 1e6 * scale;
-        let y = PAGE.1 - (top + (point.y.saturating_sub(low.y)) as f64 / 1e6 * scale);
+        let y = page.1 - (top + (point.y.saturating_sub(low.y)) as f64 / 1e6 * scale);
         (x * POINTS_PER_MM, y * POINTS_PER_MM)
     };
     let length = |length: i64| length as f64 / 1e6 * scale * POINTS_PER_MM;

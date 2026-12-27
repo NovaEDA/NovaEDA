@@ -175,7 +175,8 @@ fn priority(item: &Item) -> u8 {
         | Layer::PinText
         | Layer::Reference
         | Layer::Value
-        | Layer::LeftOut => 2,
+        | Layer::LeftOut
+        | Layer::Frame => 2,
         // What is on something filled can still be picked.
         Layer::Sketch => match item.figure {
             Figure::Circle { filled, .. } | Figure::Path { filled, .. } if filled => 4,
