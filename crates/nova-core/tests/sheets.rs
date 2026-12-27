@@ -51,6 +51,7 @@ fn place(project: &mut Project, sheet: Id, reference: &str, (x, y): (i64, i64)) 
         reference: reference.into(),
         value: String::new(),
         footprint: None,
+        fields: Default::default(),
         at: Point { x, y },
         turn: 0,
         flip: false,

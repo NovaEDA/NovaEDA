@@ -78,6 +78,10 @@ texts! {
         ask, about, variant, none, shown, add, copy, copied, remove, up, down, fitted, leave_out,
         fit, change_symbol,
     }
+    parts: PartTexts {
+        ask, about, references, filter, together, alike, new_column, add, bad_name, none,
+    }
+    bom: BomTexts { ask, column, title, common, quantity, usual, count, save }
     net: NetTexts { title, no_pins, highlight }
     history: History { title, opened }
     files: Files {
@@ -153,6 +157,10 @@ texts! {
         no_errors, one_error, errors, preview, pack, folder, wrote, gerber, ipc2581, odb,
         whole_ipc2581, whole_odb, whole_about,
     }
+    paper: PaperTexts {
+        ask, title, pdf, svg, apart, together, scale, true_size, fit, seen, from_front,
+        back_from_back, from_back, black,
+    }
     plots: PlotTexts {
         open, open_folder, close, title, all, none, only, plated, unplated, holes, other, nothing,
         too_much,
@@ -174,7 +182,7 @@ texts! {
     symbols: Symbols { title, search, nothing, footprint, standard, left_out }
     details: DetailTexts {
         ask, position, rotation, mirrored, yes, no, library_symbol, no_library_symbol,
-        library_footprint, description, keywords, order, data_sheet, note, pins, no_pins, number,
+        library_footprint, description, keywords, data_sheet, note, pins, no_pins, number,
         name, kind = "type", net, not_connected, marked,
     }
     pin_types: PinTypes {

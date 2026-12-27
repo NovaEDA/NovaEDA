@@ -538,6 +538,7 @@ impl SymbolEditor {
             reference: format!("{}?", prefix.map_or("U", String::as_str)),
             value: own.name.clone(),
             footprint: None,
+            fields: Default::default(),
             at: Point::default(),
             turn: 0,
             flip: false,

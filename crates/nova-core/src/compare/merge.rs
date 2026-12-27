@@ -38,8 +38,8 @@ pub struct Conflict {
 /// - gave a reference such as `R5` to different symbols. The design has both.
 ///
 /// The names and the order of the sheets are one property, and so are the list
-/// of the variants, that of the simulations and how bad it is to be against the
-/// electrical rules.
+/// of the variants, that of the simulations, the layout of the bill of materials
+/// and how bad it is to be against the electrical rules.
 pub fn merge_schematics(
     base: &Schematic,
     ours: &Schematic,
@@ -51,6 +51,7 @@ pub fn merge_schematics(
     let variants = [&base.variants, &ours.variants, &theirs.variants];
     let simulations = [&base.simulations, &ours.simulations, &theirs.simulations];
     let levels = [&base.levels, &ours.levels, &theirs.levels];
+    let boms = [&base.bom, &ours.bom, &theirs.bom];
     let design = Schematic {
         sheets: whole(sheets, "sheets: they are", found),
         variants: whole(variants, "variants: they are", found),
@@ -74,6 +75,7 @@ pub fn merge_schematics(
             found,
         ),
         levels: whole(levels, "severities: they are", found),
+        bom: whole(boms, "bill of materials: it is", found),
     };
     shared_references(ours, theirs, &design, &mut conflicts);
     Merged { design, conflicts }

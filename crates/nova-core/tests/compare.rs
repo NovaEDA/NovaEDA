@@ -24,6 +24,7 @@ fn symbol(reference: &str, value: &str, at: Point) -> PlacedSymbol {
         reference: reference.into(),
         value: value.into(),
         footprint: None,
+        fields: Default::default(),
         at,
         turn: 0,
         flip: false,

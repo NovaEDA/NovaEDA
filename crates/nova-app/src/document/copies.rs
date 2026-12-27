@@ -186,6 +186,7 @@ impl Document {
             manifest.documents.schematics = copy.documents.schematics;
             manifest.variants = copy.variants;
             manifest.simulations = copy.simulations;
+            manifest.bom = copy.bom;
             copies.insert(list);
         }
 

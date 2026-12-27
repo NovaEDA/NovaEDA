@@ -31,6 +31,10 @@
 //! the project file lists: `(variant "Lite" :fit no)`, and for a symbol also
 //! `:value "…"` and `:lib "…"`.
 //!
+//! What else is known about a part is in a `field` of its symbol, with a name
+//! and a text: `(field "Manufacturer" "Acme")`. It counts more than what the
+//! library says under that name. A variant can have fields as well.
+//!
 //! What a symbol is in a simulation can be said in it, as in
 //! `(spice :model "1N4148" :pins "2" "1")` or `(spice :as none)`.
 //!
@@ -57,7 +61,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use nova_core::Exception;
+use nova_core::{Exception, is_field_name};
 use uuid::Uuid;
 
 use crate::parser::exceptions;
@@ -67,8 +71,8 @@ use crate::parser::spice::{read_spice, spice_node};
 use crate::utils::fs::write_replacing;
 
 pub use nova_core::{
-    Block, BlockPin, Build, FIRST_SHEET, Label, LabelKind, NoConnect, PlacedSymbol, Schematic,
-    Sheet, Size, Sketch, Variation, Wire,
+    Block, BlockPin, Build, FIRST_SHEET, Fields, Label, LabelKind, NoConnect, PlacedSymbol,
+    Schematic, Sheet, Size, Sketch, Variation, Wire,
 };
 
 /// The words for the kinds of labels.
@@ -203,9 +207,11 @@ fn read_symbol(mut item: Form) -> Result<PlacedSymbol, ParseError> {
     let is_left_out = left_out(&mut item)?;
     let mut spice = None;
     let mut variants = Vec::new();
+    let mut fields = Fields::new();
     for node in item.finish()? {
         let item = Form::new(node)?;
         match item.name() {
+            "field" => read_field(&mut fields, item, node)?,
             "spice" => set_once(&mut spice, read_spice(node, item)?, node)?,
             _ => variants.push(node),
         }
@@ -216,12 +222,28 @@ fn read_symbol(mut item: Form) -> Result<PlacedSymbol, ParseError> {
         reference,
         value,
         footprint,
+        fields,
         at,
         turn,
         flip,
         build: read_build(is_left_out, variants, true)?,
         spice: spice.unwrap_or_default(),
     })
+}
+
+/// Reads something that is known about a part.
+fn read_field(fields: &mut Fields, mut item: Form, node: &Node) -> Result<(), ParseError> {
+    let name_node = item.value("the name of the field")?;
+    let name = name_node.as_string()?;
+    let text = item.value("the text of the field")?.as_string()?;
+    item.end()?;
+    if !is_field_name(&name) {
+        return Err(name_node.error(format!("a field cannot be called {name:?}")));
+    }
+    match fields.insert(name, text) {
+        Some(_) => Err(node.error("this field is there twice")),
+        None => Ok(()),
+    }
 }
 
 /// Reads a wire or a bus.
@@ -301,7 +323,13 @@ fn read_build<'a>(
             variation.value = item.optional_string(":value")?;
             variation.lib = item.optional_string(":lib")?;
         }
-        item.end()?;
+        for node in item.finish()? {
+            let item = Form::new(node)?;
+            match item.name() {
+                "field" if is_part => read_field(&mut variation.fields, item, node)?,
+                name => return Err(node.error(format!("unknown entry `{name}`"))),
+            }
+        }
         if variation.is_empty() {
             return Err(node.error("nothing is different in the variant"));
         }
@@ -333,8 +361,15 @@ fn variant_nodes(build: &Build) -> impl Iterator<Item = Node<'_>> {
                 parts.extend([Node::atom(label), Node::string(text)]);
             }
         }
+        parts.extend(field_nodes(&variation.fields));
         Node::list("variant", parts)
     })
+}
+
+/// Writes what [`read_field`] reads.
+fn field_nodes(fields: &Fields) -> impl Iterator<Item = Node<'_>> {
+    let fields = fields.iter();
+    fields.map(|(name, text)| Node::list("field", [Node::string(name), Node::string(text)]))
 }
 
 /// Reads a block after its ID.
@@ -482,6 +517,7 @@ fn symbol_node<'a>(id: &Uuid, symbol: &'a PlacedSymbol) -> Node<'a> {
         parts.extend([Node::atom(":flip"), Node::atom("yes")]);
     }
     parts.extend(left_out_parts(&symbol.build));
+    parts.extend(field_nodes(&symbol.fields));
     parts.extend(spice_node(&symbol.spice));
     parts.extend(variant_nodes(&symbol.build));
     Node::list("symbol", parts)

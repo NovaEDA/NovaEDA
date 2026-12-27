@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use uuid::Uuid;
 
+use super::bom::BomLayout;
 use super::exception::{Exception, Levels};
 use super::simulation::{Simulation, Spice};
 use super::variant::{Build, Variant};
@@ -48,6 +49,8 @@ pub struct Schematic {
     pub exceptions: BTreeMap<Uuid, Exception>,
     /// How bad it is to be against some of these rules. It is kept there too.
     pub levels: Levels,
+    /// How the bill of materials is laid out.
+    pub bom: BomLayout,
 }
 
 impl Default for Schematic {
@@ -69,6 +72,7 @@ impl Default for Schematic {
             sketches: BTreeMap::new(),
             exceptions: BTreeMap::new(),
             levels: Levels::new(),
+            bom: BomLayout::default(),
         }
     }
 }
@@ -261,6 +265,9 @@ impl Schematic {
     }
 }
 
+/// Texts about a part, by their names.
+pub type Fields = BTreeMap<String, String>;
+
 /// A symbol placed on a schematic.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedSymbol {
@@ -274,6 +281,9 @@ pub struct PlacedSymbol {
     pub value: String,
     /// Footprint to use instead of the one of the library symbol.
     pub footprint: Option<String>,
+    /// What else is said about the part, such as its [maker](super::MAKER),
+    /// each by a name. It counts more than what the library symbol says.
+    pub fields: Fields,
     /// Position of the symbol's origin.
     pub at: Point,
     /// Rotation in millidegrees, below `360_000`, counter-clockwise on the
@@ -309,6 +319,7 @@ impl PlacedSymbol {
     ///     flip: false,
     ///     build: Default::default(),
     ///     spice: Default::default(),
+    ///     fields: Default::default(),
     /// };
     /// // A point to the right of the origin turns to above it.
     /// assert_eq!(symbol.place(Point { x: 2, y: 0 }), Some(Point { x: 10, y: 8 }));

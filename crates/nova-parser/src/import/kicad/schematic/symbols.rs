@@ -2,12 +2,12 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use nova_core::{Build, Id, PinKind, Shape, Variation, id_in};
+use nova_core::{Build, Fields, Id, PinKind, Shape, Variation, id_in};
 
 use super::{Reader, Use, Way};
 use crate::import::build::page::{NewLabel, Page, Place, Reach, Unit};
 use crate::import::build::schematic::{Part, supply_kind};
-use crate::import::build::{VARIANT_FOOTPRINT, clean, millidegrees, point};
+use crate::import::build::{VARIANT_FOOTPRINT, clean, field_name, millidegrees, point};
 use crate::import::kicad::board::id_of;
 use crate::import::kicad::footprints::{read_footprint, short_name};
 use crate::import::kicad::names::{plain_name, scoped};
@@ -48,6 +48,8 @@ struct Read<'n> {
     known: Option<&'n [Node<'n>]>,
     /// The properties of the library, and what the symbol says instead.
     properties: Vec<(&'n str, &'n str)>,
+    /// Those of the library alone.
+    of_library: Vec<(&'n str, &'n str)>,
     /// What references begin with, such as `R`, by the library.
     prefix: Option<&'n str>,
     place: Place,
@@ -70,6 +72,7 @@ impl<'n> Read<'n> {
         // The start of a reference is that of the library, not `R12`.
         let prefix = properties.iter().find(|(name, _)| *name == "Reference");
         let prefix = prefix.map(|(_, prefix)| *prefix);
+        let of_library = properties.clone();
         add_properties(&mut properties, items);
         Ok(Read {
             id: id_of(items).unwrap_or_default(),
@@ -77,6 +80,7 @@ impl<'n> Read<'n> {
             key,
             known,
             properties,
+            of_library,
             prefix,
             place,
         })
@@ -85,6 +89,23 @@ impl<'n> Read<'n> {
     fn property(&self, wanted: &str) -> Option<String> {
         let found = self.properties.iter().find(|(name, _)| *name == wanted);
         found.map(|(_, value)| clean(value))
+    }
+
+    /// What is said only about this symbol, or not as in the library.
+    fn own_fields(&self) -> Fields {
+        let plain = |text: &str| match clean(text) {
+            text if text == "~" => String::new(),
+            text => text,
+        };
+        let of_library: HashMap<_, _> = self.of_library.iter().copied().collect();
+        let own = self.properties.iter().filter_map(|(name, text)| {
+            let text = plain(text);
+            let of_library = of_library.get(name).map_or_default(|text| plain(text));
+            let has_place = matches!(*name, "Reference" | "Value" | "Footprint");
+            let is_own = text != of_library && !has_place && !name.starts_with("ki_");
+            Some((field_name(name).filter(|_| is_own)?, text))
+        });
+        own.collect()
     }
 
     /// Its name without that of the library.
@@ -150,9 +171,16 @@ impl Reader<'_> {
                 ..Variation::default()
             };
             for (_, field) in children(rest, "field") {
-                match text(field, "name").as_deref() {
-                    Some("Value") => variation.value = text(field, "value"),
-                    Some("Footprint") => self.notes.left_out(VARIANT_FOOTPRINT),
+                match (text(field, "name"), text(field, "value")) {
+                    (Some(name), value) if name == "Value" => variation.value = value,
+                    (Some(name), _) if name == "Footprint" => {
+                        self.notes.left_out(VARIANT_FOOTPRINT);
+                    }
+                    (Some(name), Some(value)) => {
+                        self.room.take_texts([name.as_str(), &value])?;
+                        let name = field_name(&name);
+                        variation.fields.extend(name.map(|name| (name, value)));
+                    }
                     _ => {}
                 }
             }
@@ -432,7 +460,7 @@ impl Reader<'_> {
             .map(|(own, name)| (own.blocks.clone(), name));
         let copies = copies.collect();
         let info = symbol.known.map(|_| {
-            let mut info = info_of(&symbol.properties);
+            let mut info = info_of(&symbol.of_library);
             info.fields.retain(|field| field.name != "kicad-footprint");
             info.name = clean(symbol.short_key());
             let prefix = symbol.prefix.map(|prefix| prefix.trim_end_matches('?'));
@@ -456,6 +484,7 @@ impl Reader<'_> {
             reference,
             value: found.value,
             footprint,
+            fields: symbol.own_fields(),
             copies,
             build: found.build,
         });

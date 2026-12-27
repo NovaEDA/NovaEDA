@@ -101,13 +101,21 @@ fn execute(cli: &Cli) -> Result<Outcome, String> {
         Command::Export(ExportCommand::Bom {
             path,
             variant,
+            columns,
+            group_by,
             output,
-        }) => export::bom(path, variant.as_deref(), output.as_deref()),
+        }) => export::bom(
+            path,
+            variant.as_deref(),
+            (columns.as_deref(), group_by.as_deref()),
+            output.as_deref(),
+        ),
         Command::Export(ExportCommand::Pos {
             path,
             variant,
             output,
         }) => export::pos(path, variant.as_deref(), output.as_deref()),
+        Command::Export(ExportCommand::Board(asked)) => export::board(asked),
         Command::Export(ExportCommand::Gerber { path, output }) => export::gerber(path, output),
         Command::Export(ExportCommand::Drill { path, output }) => export::drill(path, output),
         Command::Export(ExportCommand::Fab {

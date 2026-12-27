@@ -119,3 +119,46 @@ fn no_piece_of_a_value_starts_a_formula() {
         ]
     );
 }
+
+#[test]
+fn has_the_columns_and_lines_that_are_asked_for() {
+    let resistor = " :lib \"R_0603/Resistor/0603\"";
+    let own = symbol(2, resistor, "R2", "330");
+    let own = own.replace(")\n", " (field \"Stock\" \"7\"))\n");
+    let dir = project(&[
+        symbol(1, resistor, "R1", "330"),
+        own,
+        symbol(3, "", "R3", "1k"),
+    ]);
+    let bom = |more: &[&str]| {
+        let run = dir.nova(&[&["export", "bom", "blink"], more].concat());
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        (run.stdout, run.stderr)
+    };
+    let (table, warnings) = bom(&["--columns", "quantity,Part number=MPN,STOCK"]);
+    assert_eq!(table, "Quantity,MPN,Stock\n2,EX-R0603-330,7\n1,,\n");
+    assert_eq!(warnings, "");
+    let (table, _) = bom(&["--columns", "References,Stock", "--group-by", "Stock"]);
+    assert_eq!(table, "References,Stock\nR1 R3,\nR2,7\n");
+    let (table, _) = bom(&["--columns", "References", "--group-by", ""]);
+    assert_eq!(table, "References\nR1\nR2\nR3\n");
+    let (table, warnings) = bom(&["--columns", "References,Stok"]);
+    assert_eq!(table, "References,Stok\nR1 R2,\nR3,\n");
+    assert!(warnings.contains("no part has \"Stok\""), "{warnings}");
+    assert!(warnings.contains("Stock"), "{warnings}");
+
+    let (text, _) = bom(&["--json"]);
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(json["lines"][0]["properties"]["Stock"], "7");
+}
+
+#[test]
+fn has_the_columns_that_the_project_file_says() {
+    let dir = resistors_and_a_capacitor();
+    let layout = "\n[bom]\ncolumns = [\"Value\", { name = \"Quantity\", title = \"Count\" }]\n\
+                  group_by = [\"Symbol\"]\n";
+    let text = dir.read("blink/blink.nva_prj") + layout;
+    dir.write("blink/blink.nva_prj", &text);
+    let run = dir.nova(&["export", "bom", "blink"]);
+    assert_eq!(run.stdout, "Value,Count\n\"10u, X7R\",1\n330,3\n");
+}

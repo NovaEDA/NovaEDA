@@ -3,6 +3,7 @@
 use std::fmt::Write;
 
 use nova_core::Point;
+use nova_core::paper::svg_text;
 use nova_core::units::format_mm;
 
 use crate::{Anchor, Drawing, Figure};
@@ -14,22 +15,6 @@ fn mm(length: i64) -> String {
     let mut text = format_mm(length);
     text.truncate(text.len() - "mm".len());
     text
-}
-
-fn escape(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for character in text.chars() {
-        match character {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            // XML has no way to hold most control characters.
-            _ if character.is_control() => escaped.push('?'),
-            _ => escaped.push(character),
-        }
-    }
-    escaped
 }
 
 /// Writes the drawing as an SVG document.
@@ -132,7 +117,7 @@ pub fn to_svg(drawing: &Drawing) -> String {
                     Anchor::Middle => "middle",
                     Anchor::End => "end",
                 };
-                let text = escape(text);
+                let text = svg_text(text);
                 writeln!(
                     svg,
                     "<text x=\"{x}\" y=\"{y}\" font-size=\"{size}\" fill=\"{color}\" \

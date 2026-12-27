@@ -661,6 +661,7 @@ fn drawing_of(lib: &str, info: &SymbolInfo) -> Drawing {
         reference: format!("{}?", info.prefix.as_deref().unwrap_or("U")),
         value: info.name.clone(),
         footprint: None,
+        fields: Default::default(),
         at: Point::default(),
         turn: 0,
         flip: false,

@@ -80,6 +80,7 @@ impl Design {
             reference: reference.into(),
             value: value.into(),
             footprint: None,
+            fields: Default::default(),
             at,
             turn: 0,
             flip: false,

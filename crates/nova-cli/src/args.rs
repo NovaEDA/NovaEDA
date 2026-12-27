@@ -2,7 +2,8 @@
 
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use nova_layout::fab::Scale;
 
 use crate::library;
 
@@ -355,6 +356,10 @@ pub(crate) enum ExportCommand {
     },
 
     /// The bill of materials, as CSV.
+    ///
+    /// Its columns and lines are those that the design has for it. A column
+    /// shows References, Quantity, Value, Footprint, Symbol or a property of the
+    /// parts, such as Manufacturer. With `--json` all that is known is told.
     Bom {
         /// A project folder or project file.
         #[arg(default_value = ".")]
@@ -362,6 +367,14 @@ pub(crate) enum ExportCommand {
         /// The variant that is built. It is the design itself if left out.
         #[arg(long, value_name = "NAME")]
         variant: Option<String>,
+        /// The columns, as in `Quantity,Value,"Part number=MPN"`: what each shows,
+        /// and after `=` what is written above it.
+        #[arg(long, value_name = "NAMES", value_delimiter = ',')]
+        columns: Option<Vec<String>>,
+        /// What the parts in a line have in common, as in `Value,Footprint`. With
+        /// `""` each part has a line of its own.
+        #[arg(long, value_name = "NAMES", value_delimiter = ',')]
+        group_by: Option<Vec<String>>,
         /// The file to write. It is printed if left out.
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
@@ -381,6 +394,12 @@ pub(crate) enum ExportCommand {
         #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
     },
+
+    /// The board as a drawing for people, as an SVG picture or a PDF document.
+    ///
+    /// A document has a page for each layer, with the outline on all of them.
+    /// A picture has them all, each in a group with its name.
+    Board(BoardExport),
 
     /// The layers of the board as Gerber files.
     ///
@@ -457,6 +476,55 @@ pub(crate) enum ExportCommand {
         #[arg(short, long, value_name = "FILE")]
         output: PathBuf,
     },
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct BoardExport {
+    /// A project folder or project file.
+    #[arg(default_value = ".")]
+    pub(crate) path: PathBuf,
+    /// The file to write, whose name ends with `.svg` or `.pdf`.
+    #[arg(short, long, value_name = "FILE")]
+    pub(crate) output: PathBuf,
+    /// What is shown, such as `copper-top,print-top,outline`. It is all that
+    /// has something in it if left out.
+    #[arg(long, value_name = "NAMES", value_delimiter = ',')]
+    pub(crate) layers: Option<Vec<String>>,
+    /// All layers on one page, like films on each other.
+    #[arg(long)]
+    pub(crate) together: bool,
+    /// What is seen from the back, so that the print there can be read.
+    #[arg(long, value_enum, value_name = "WHICH", default_value = "none")]
+    pub(crate) mirror: Mirrored,
+    /// All in black.
+    #[arg(long)]
+    pub(crate) black: bool,
+    /// How many times as large as it is the board is in a document, or `fit`
+    /// for as large as an A4 page has room for. It has its true size if left
+    /// out.
+    #[arg(long, value_name = "NUMBER", value_parser = read_scale)]
+    pub(crate) scale: Option<Scale>,
+}
+
+/// Which layers are seen from the back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum Mirrored {
+    /// None of them.
+    None,
+    /// Those of the back.
+    Back,
+    /// All of them.
+    All,
+}
+
+fn read_scale(text: &str) -> Result<Scale, String> {
+    if text.eq_ignore_ascii_case("fit") {
+        return Ok(Scale::Fit);
+    }
+    let times = text.parse().ok();
+    let times = times.filter(|times| (0.01..=100.0).contains(times));
+    let times = times.ok_or("it has to be a number from 0.01 to 100, or `fit`")?;
+    Ok(Scale::Times(times))
 }
 
 #[derive(Debug, Subcommand)]

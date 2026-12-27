@@ -1,10 +1,16 @@
 //! `nova export`: files made from a design.
 
+mod board;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::SystemTime;
 
 use nova_core::units::{format_deg, format_mm};
-use nova_core::{Place, Project, Schematic, places, whole};
+use nova_core::{
+    BUILT_IN_COLUMNS, BomColumn, FOOTPRINT, MAKER, PART_NUMBER, PartBook, Place, Project, SYMBOL,
+    Schematic, VALUE, places, whole,
+};
 use nova_layout::fab::{Content, Fabrication, bom_csv, pack, pack_tar, positions_csv};
 use nova_parser::parser::netlist::{listed_nets, serialize_netlist};
 use nova_parser::utils::fs::write_replacing;
@@ -12,8 +18,11 @@ use nova_schematic::{draw, to_pdf, to_svg};
 use serde_json::{Value, json};
 
 use crate::check::finding_json;
+use crate::output::warn;
 use crate::pcb::side_name;
 use crate::{Outcome, count, open};
+
+pub(crate) use board::board;
 
 /// Opens a design as it is built in a variant, whatever the case of its name,
 /// or without one as it is.
@@ -170,13 +179,25 @@ pub(crate) fn write_new_output(output: &Path, text: impl AsRef<[u8]>) -> Result<
 }
 
 /// The bill of materials: one line for each part to buy, with the references of
-/// the symbols that need it.
+/// the symbols that need it. The columns and what the parts in a line have in
+/// common can be others than those of the design.
 pub(crate) fn bom(
     path: &Path,
     variant: Option<&str>,
+    (columns, group_by): (Option<&[String]>, Option<&[String]>),
     output: Option<&Path>,
 ) -> Result<Outcome, String> {
-    let project = open_in(path, variant)?;
+    let mut project = open_in(path, variant)?;
+    let known = field_names(&project);
+    let layout = &mut project.schematic.bom;
+    if let Some(columns) = columns {
+        let columns = columns.iter().filter(|column| !column.trim().is_empty());
+        layout.columns = columns.map(|column| column_of(column, &known)).collect();
+    }
+    if let Some(names) = group_by {
+        let names = names.iter().filter(|name| !name.trim().is_empty());
+        layout.group_by = names.map(|name| known_name(name, &known)).collect();
+    }
     let lines = nova_core::bom(&project);
     let parts = lines.iter().map(|line| line.references.len()).sum();
     let wrote = format!("{} in {}", count(parts, "part"), count(lines.len(), "line"));
@@ -184,14 +205,56 @@ pub(crate) fn bom(
         "lines": lines.iter().map(|line| json!({
             "references": line.references,
             "quantity": line.references.len(),
-            "value": line.value,
-            "footprint": optional(&line.footprint),
-            "symbol": optional(&line.symbol),
-            "manufacturer": optional(&line.maker),
-            "part_number": optional(&line.code),
+            "value": line.cell(VALUE),
+            "footprint": line.about.get(FOOTPRINT),
+            "symbol": line.about.get(SYMBOL),
+            "manufacturer": line.about.get(MAKER),
+            "part_number": line.about.get(PART_NUMBER),
+            "properties": (line.about.iter())
+                .filter(|(name, _)| ![VALUE, FOOTPRINT, SYMBOL].contains(&name.as_str()))
+                .collect::<BTreeMap<_, _>>(),
         })).collect::<Vec<_>>(),
     });
     emit(&bom_csv(&project), output, &wrote, json)
+}
+
+/// The names of all that is known about some part.
+fn field_names(project: &Project) -> BTreeSet<String> {
+    let mut book = PartBook::new(&project.libraries);
+    let symbols = project.schematic.symbols.values();
+    let names = symbols.flat_map(|symbol| book.fields(symbol).into_keys());
+    names.collect()
+}
+
+/// A column from what was typed, such as `Part number=MPN`.
+fn column_of(text: &str, known: &BTreeSet<String>) -> BomColumn {
+    // A name can have the sign in it too.
+    let whole = known.contains(text.trim());
+    let (name, title) = match text.split_once('=').filter(|_| !whole) {
+        Some((name, title)) => (name, title.trim()),
+        None => (text, ""),
+    };
+    BomColumn {
+        name: known_name(name, known),
+        title: title.to_string(),
+    }
+}
+
+/// The name that was meant, whatever its case. If nothing is called so, that is
+/// told, as a list without it may be what is wanted.
+fn known_name(name: &str, known: &BTreeSet<String>) -> String {
+    let name = name.trim();
+    let wanted = name.to_lowercase();
+    let usual = BUILT_IN_COLUMNS.into_iter().chain([MAKER, PART_NUMBER]);
+    let all: Vec<&str> = usual.chain(known.iter().map(String::as_str)).collect();
+    let same = all.iter().find(|own| **own == name);
+    let found = same.or_else(|| all.iter().find(|own| own.to_lowercase() == wanted));
+    if found.is_none() {
+        let all: BTreeSet<&str> = all.iter().copied().collect();
+        let all = Vec::from_iter(all).join(", ");
+        warn(&format!("no part has {name:?}; there are {all}"));
+    }
+    found.map_or_else(|| name.to_string(), |own| own.to_string())
 }
 
 /// Where each part of the board is, for placing them. The positions fit the

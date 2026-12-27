@@ -9,6 +9,7 @@ mod levels;
 mod numbers;
 mod odb;
 mod pack;
+mod paper;
 mod picture;
 mod read;
 mod stamp;
@@ -27,6 +28,7 @@ use crate::{Bore, Island, Owner, fill};
 use picture::Parts;
 
 pub use pack::{PackError, pack, unpack};
+pub use paper::{Mirror, Overlay, Paper, Scale, on_pages};
 pub use picture::{Form, Picture, Piece, Role, Sheet};
 pub use read::{Allowance, Plot, PlotKind, Plotted, ReadError, read_plot, read_plot_within};
 pub use tables::{bom_csv, positions_csv};
@@ -103,7 +105,7 @@ impl<'p> Fabrication<'p> {
             notes.push("The board has no outline".to_string());
         }
         notes.extend(missing.iter().map(|(name, references)| {
-            let references = references.join(", ");
+            let references = few(references);
             format!("No library has the footprint {name} of {references}")
         }));
         let captions = board.parts.values().filter(|part| part.caption.is_some());
@@ -223,6 +225,15 @@ impl<'p> Fabrication<'p> {
             }
         }
         files
+    }
+}
+
+/// The names, or only the first ones and how many more there are.
+fn few(names: &[&str]) -> String {
+    const MOST: usize = 10;
+    match names.len().checked_sub(MOST).filter(|more| *more > 1) {
+        Some(more) => format!("{} and {more} more", names[..MOST].join(", ")),
+        None => names.join(", "),
     }
 }
 
@@ -405,6 +416,15 @@ mod tests {
                 assert_eq!(is_inside(at(x, y), &far), wanted, "{x} {y}");
             }
         }
+    }
+
+    #[test]
+    fn many_names_are_counted() {
+        let names: Vec<String> = (1..=12).map(|number| format!("R{number}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        assert_eq!(few(&names[..2]), "R1, R2");
+        assert!(few(&names[..11]).ends_with("R10, R11"));
+        assert!(few(&names).ends_with("R9, R10 and 2 more"));
     }
 
     #[test]

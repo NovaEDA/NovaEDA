@@ -43,6 +43,7 @@ fn symbol(reference: &str, x: i64) -> PlacedSymbol {
         reference: reference.into(),
         value: String::new(),
         footprint: None,
+        fields: Default::default(),
         at: mm(x, 0),
         turn: 0,
         flip: false,

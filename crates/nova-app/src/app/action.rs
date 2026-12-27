@@ -36,6 +36,8 @@ pub(crate) enum Action {
     Export(Export),
     /// Asks which files to make for the factory.
     Fabricate,
+    /// Asks what is shown of the board on paper.
+    Print,
     /// Looks at Gerber files.
     OpenPlots,
     /// Looks at the Gerber files of a folder.
@@ -194,6 +196,10 @@ pub(crate) enum Action {
     SetVariant(Option<String>),
     /// Asks which variants there are.
     ListVariants,
+    /// Shows what is written about all parts in a table.
+    ListParts,
+    /// Asks how the bill of materials is laid out, and writes it.
+    ListBom,
     /// Shows the simulations of the design, or goes back from there.
     ToggleSimulation,
     /// Works out the simulation that is looked at.
@@ -297,6 +303,7 @@ impl NovaApp {
             || self.perform_on_sheets(&action)
             || self.perform_on_blocks(&action)
             || self.perform_on_variants(&action)
+            || self.perform_on_parts(&action)
             || self.perform_on_board(&action, ctx)
             || self.perform_on_windows(&action, ctx)
             || self.perform_on_files(&action, ctx)
@@ -420,6 +427,7 @@ impl NovaApp {
             | Action::ListKeys
             | Action::Export(_)
             | Action::Fabricate
+            | Action::Print
             | Action::OpenPlots
             | Action::OpenPlotFolder => {}
             // About a symbol, a footprint or the board, which is not open.
@@ -458,6 +466,8 @@ impl NovaApp {
             | Action::SetFitted(_)
             | Action::SetVariant(_)
             | Action::ListVariants
+            | Action::ListParts
+            | Action::ListBom
             | Action::ToggleSimulation
             | Action::Simulate
             | Action::StopSimulation
@@ -554,6 +564,7 @@ impl NovaApp {
                 }
             }
             Action::Fabricate => self.ask_to_fabricate(),
+            Action::Print => self.ask_to_print(),
             Action::OpenPlots => {
                 if let Some(files) = ask(&texts.plots.title).pick_files() {
                     self.open_plots(&files);

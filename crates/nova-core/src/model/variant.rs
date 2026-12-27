@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use super::{PlacedSymbol, Project, Schematic};
+use super::{Fields, PlacedSymbol, Project, Schematic};
 use crate::{Command, Object};
 
 /// A version of the design in which some parts have another value, are others
@@ -27,6 +27,8 @@ pub struct Variation {
     /// The library symbol that is used instead. Its pins have to be where
     /// those of the other one are.
     pub lib: Option<String>,
+    /// What else is said about it, by name.
+    pub fields: Fields,
 }
 
 impl Variation {
@@ -84,26 +86,41 @@ impl PlacedSymbol {
         let value = variation.and_then(|variation| variation.value.as_ref());
         value.unwrap_or(&self.value)
     }
+
+    /// The part as it is built in a variant, or with `None` as it is. With
+    /// another value or another library symbol it is not the same part, so what
+    /// the design says about this one in its [fields](Self::fields) does not
+    /// hold for it: only what the variant says does.
+    pub fn in_variant(&self, variant: Option<&str>) -> PlacedSymbol {
+        let mut built = self.clone();
+        let Some(name) = variant else {
+            return built;
+        };
+        built.build.is_left_out = self.build.is_left_out_in(variant);
+        let variation = std::mem::take(&mut built.build.variants).remove(name);
+        let variation = variation.unwrap_or_default();
+        built.value = variation.value.unwrap_or(built.value);
+        built.lib = variation.lib.or(built.lib);
+        if built.value != self.value || built.lib != self.lib {
+            built.fields.clear();
+        }
+        built.fields.extend(variation.fields);
+        built
+    }
 }
 
 impl Schematic {
     /// The schematic as it is built in a variant, or with `None` as it is. Its
-    /// symbols then have the values and library symbols of the variant, and
-    /// what is left out there is left out.
+    /// symbols are then [as they are there](PlacedSymbol::in_variant), and what
+    /// is left out there is left out.
     pub fn in_variant(&self, variant: Option<&str>) -> Cow<'_, Schematic> {
-        let Some(name) = variant else {
+        if variant.is_none() {
             return Cow::Borrowed(self);
-        };
+        }
         let mut built = self.clone();
         built.variants.clear();
         for symbol in built.symbols.values_mut() {
-            symbol.build.is_left_out = symbol.build.is_left_out_in(variant);
-            let variation = std::mem::take(&mut symbol.build.variants).remove(name);
-            let Some(Variation { value, lib, .. }) = variation else {
-                continue;
-            };
-            symbol.value = value.unwrap_or(std::mem::take(&mut symbol.value));
-            symbol.lib = lib.or(symbol.lib.take());
+            *symbol = symbol.in_variant(variant);
         }
         for block in built.blocks.values_mut() {
             block.build.is_left_out = block.build.is_left_out_in(variant);

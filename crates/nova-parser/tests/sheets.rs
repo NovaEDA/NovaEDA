@@ -4,8 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nova_core::{
-    Analysis, FIRST_SHEET, Id, Label, LabelKind, NoConnect, Point, Schematic, Sheet, Simulation,
-    Source, Variant,
+    Analysis, BomColumn, BomLayout, FIRST_SHEET, Id, Label, LabelKind, NoConnect, Point, Schematic,
+    Sheet, Simulation, Source, Variant,
 };
 use nova_parser::parser::prj_parser::create_prj;
 use nova_parser::parser::project::{OpenError, join_sheets, open_project, save_schematic};
@@ -308,6 +308,57 @@ fn the_project_file_lists_the_variants() {
 
     dir.write("blink.nva_prj", &text);
     schematic.variants.clear();
+    save_schematic(&mut opened.file, &schematic).unwrap();
+    assert_eq!(dir.read("blink.nva_prj"), before);
+}
+
+#[test]
+fn the_project_file_has_the_columns_of_the_bill() {
+    let dir = TempDir::project();
+    let before = dir.read("blink.nva_prj");
+    assert!(!before.contains("bom"), "{before}");
+    let mut opened = open_project(&dir.0).unwrap();
+    let mut schematic = opened.project.schematic.clone();
+    let number = BomColumn {
+        name: "Part number".into(),
+        title: "MPN".into(),
+    };
+    schematic.bom = BomLayout {
+        columns: vec![BomColumn::new("References"), number],
+        group_by: vec!["Value".into(), "Tolerance".into()],
+    };
+    save_schematic(&mut opened.file, &schematic).unwrap();
+    let text = dir.read("blink.nva_prj");
+    assert!(text.contains("[bom]\n"), "{text}");
+    assert!(text.contains("title = \"MPN\""), "{text}");
+    assert_eq!(open_project(&dir.0).unwrap().project.schematic, schematic);
+
+    let table = "[bom]\ncolumns = [\"Value\", { name = \"Part number\", title = \"MPN\" }]\n\
+                 group_by = []\n";
+    dir.write("blink.nva_prj", &format!("{before}\n{table}"));
+    let written = open_project(&dir.0).unwrap().project.schematic.bom;
+    assert_eq!(written.columns[1].title(), "MPN");
+    assert!(written.group_by.is_empty());
+    for (old, new, says) in [
+        ("\"Value\"", "\"Part number\"", "two columns are called"),
+        ("\"Value\"", "\"\"", "a column needs a name"),
+        (
+            "group_by = []",
+            "group_by = [\"\"]",
+            "a column needs a name",
+        ),
+        ("group_by = []", "", "missing field `group_by`"),
+        (", title = \"MPN\"", "", "ProjectBomColumn"),
+    ] {
+        assert!(table.contains(old), "{old}");
+        let table = table.replace(old, new);
+        dir.write("blink.nva_prj", &format!("{before}\n{table}"));
+        let found = problems(&dir.0);
+        assert!(found[0].contains(says), "{new}: {found:?}");
+    }
+
+    dir.write("blink.nva_prj", &text);
+    schematic.bom = BomLayout::default();
     save_schematic(&mut opened.file, &schematic).unwrap();
     assert_eq!(dir.read("blink.nva_prj"), before);
 }

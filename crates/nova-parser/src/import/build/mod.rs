@@ -7,7 +7,7 @@ pub(super) mod schematic;
 
 use std::collections::HashSet;
 
-use nova_core::{Corner, Id, Ink, InkShape, Point, Shape};
+use nova_core::{Corner, Id, Ink, InkShape, Point, Shape, is_field_name};
 
 use super::curves::Spot;
 
@@ -185,6 +185,17 @@ pub(super) fn clean(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
+}
+
+/// The name for a field of a part that is called so in the file, if it has a
+/// name there. Some are taken.
+pub(super) fn field_name(name: &str) -> Option<String> {
+    let name = clean(name);
+    let is_there = !name.trim().is_empty();
+    is_there.then(|| match is_field_name(&name) {
+        true => name,
+        false => format!("{name} (field)"),
+    })
 }
 
 /// Text on as many lines as it has, without other characters that no file
