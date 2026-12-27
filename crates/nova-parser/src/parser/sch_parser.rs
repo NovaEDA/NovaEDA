@@ -17,7 +17,8 @@
 //!   (drawing "6666…" :text "Status light" :at 12.7mm 12.7mm :size 2mm))
 //! ```
 //!
-//! The name is that of the sheet and can be left out. A symbol may also have
+//! The name is that of the sheet and can be left out. So can the paper that it is
+//! drawn on, `(paper :at 0mm 0mm :size 297mm 210mm)`, with its top left corner. A symbol may also have
 //! `:footprint "…"` and, if it is mirrored, `:flip yes`. The kind of a label is
 //! `signal`, `global`, `port`, `power` or `ground`; `signal` is left out.
 //!
@@ -75,7 +76,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use nova_core::{Bundle, Exception, Point, Swaps, is_field_name};
+use nova_core::{Bundle, Exception, Frame, Point, Swaps, is_field_name};
 use uuid::Uuid;
 
 use crate::parser::figures::{plain_ink, plain_ink_parts};
@@ -151,6 +152,16 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
             item.end()?;
             continue;
         }
+        if name == "paper" {
+            let frame = read_paper(&mut item)?;
+            item.end()?;
+            for sheet in &mut schematic.sheets {
+                if sheet.frame.replace(frame).is_some() {
+                    return Err(node.error("`paper` is there twice").into());
+                }
+            }
+            continue;
+        }
         if name == "level" {
             remarks::read_level(&mut item, &mut schematic.levels)?;
             item.end()?;
@@ -220,6 +231,20 @@ pub fn parse_sch_str(text: &str) -> Result<Schematic, FileError> {
         }
     }
     Ok(schematic)
+}
+
+/// Reads the paper that a sheet is drawn on.
+fn read_paper(item: &mut Form) -> Result<Frame, ParseError> {
+    let at = item.point(":at")?;
+    let [width, height] = item.required(":size")?;
+    let size = Size {
+        width: width.as_length()?,
+        height: height.as_length()?,
+    };
+    match Frame::is_possible(size) {
+        true => Ok(Frame { at, size }),
+        false => Err(item.error("the sides of a paper are between 50mm and 5000mm")),
+    }
 }
 
 /// Reads how something is turned and whether it is mirrored.
@@ -529,6 +554,15 @@ pub fn serialize_sch(schematic: &Schematic) -> Result<String, FileError> {
     if !sheet.name.is_empty() {
         let name = Node::list("name", vec![Node::string(&sheet.name)]);
         sexpr::write_line(&name, &mut text);
+    }
+    if let Some(frame) = &sheet.frame {
+        let mut parts = Node::point(":at", frame.at).to_vec();
+        parts.extend([
+            Node::atom(":size"),
+            Node::length(frame.size.width),
+            Node::length(frame.size.height),
+        ]);
+        sexpr::write_line(&Node::list("paper", parts), &mut text);
     }
     for level in remarks::level_nodes(&schematic.levels) {
         sexpr::write_line(&level, &mut text);

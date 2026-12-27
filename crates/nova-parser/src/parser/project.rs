@@ -241,8 +241,11 @@ pub fn join_sheets(
             continue;
         }
         used.extend(page.ids());
-        let name = page.sheets.first().map(|sheet| sheet.name.clone());
-        let sheet = Sheet::new(name.unwrap_or_default(), file);
+        let own = page.sheets.pop().unwrap_or_else(|| Sheet::new("", ""));
+        let sheet = Sheet {
+            frame: own.frame,
+            ..Sheet::new(own.name, file)
+        };
         // The first sheet keeps what is about the whole design.
         let mut exceptions = std::mem::take(&mut page.exceptions);
         exceptions.retain(|id, _| used.insert(*id));

@@ -4,8 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nova_core::{
-    Analysis, BomColumn, BomLayout, FIRST_SHEET, Id, Label, LabelKind, NoConnect, Point, Schematic,
-    Sheet, Simulation, Source, Variant,
+    Analysis, BomColumn, BomLayout, FIRST_SHEET, Frame, Heading, Id, Label, LabelKind, NoConnect,
+    Point, Schematic, Sheet, Simulation, Size, Source, Variant,
 };
 use nova_parser::parser::prj_parser::create_prj;
 use nova_parser::parser::project::{OpenError, join_sheets, open_project, save_schematic};
@@ -76,6 +76,46 @@ fn a_sheet_can_have_a_name() {
     let empty = text.replace("\"Power\"", "\"\"");
     let error = parse_sch_str(&empty).unwrap_err().to_string();
     assert!(error.contains("must not be empty"), "{error}");
+}
+
+#[test]
+fn a_sheet_can_be_on_paper() {
+    let frame = Frame {
+        at: Point {
+            x: -10_000_000,
+            y: 0,
+        },
+        size: Size {
+            width: 210_000_000,
+            height: 297_000_000,
+        },
+    };
+    let paper = "  (paper :at -10mm 0mm :size 210mm 297mm)\n";
+    let on_paper = |number| {
+        let name = "(name \"Power\")\n";
+        sheet("Power", number, "VCC").replace(name, &format!("{name}{paper}"))
+    };
+    let text = on_paper(1);
+    let schematic = parse_sch_str(&text).unwrap();
+    assert_eq!(schematic.sheets[0].frame, Some(frame));
+    assert_eq!(serialize_sch(&schematic).unwrap(), text);
+    let pages = [1, 2].map(|number| {
+        let page = parse_sch_str(&on_paper(number)).unwrap();
+        (format!("{number}.nva_sch"), page)
+    });
+    let (joined, wrong) = join_sheets(pages);
+    let frames: Vec<_> = joined.sheets.iter().map(|sheet| sheet.frame).collect();
+    assert_eq!(frames, [Some(frame), Some(frame)], "{wrong:?}");
+
+    for (new, says) in [
+        (format!("{paper}{paper}"), "`paper` is there twice"),
+        (paper.replace("210mm", "10mm"), "between 50mm and 5000mm"),
+        (paper.replace("210mm", "-210mm"), "between 50mm and 5000mm"),
+        (paper.replace(" :size 210mm 297mm", ""), "needs `:size`"),
+    ] {
+        let error = parse_sch_str(&text.replace(paper, &new)).unwrap_err();
+        assert!(error.to_string().contains(says), "{new}: {error}");
+    }
 }
 
 #[test]
@@ -449,6 +489,38 @@ fn the_project_file_has_the_simulations() {
 
     dir.write("blink.nva_prj", &written);
     schematic.simulations.clear();
+    save_schematic(&mut opened.file, &schematic).unwrap();
+    assert_eq!(dir.read("blink.nva_prj"), before);
+}
+
+#[test]
+fn the_project_file_has_the_title_block() {
+    let dir = TempDir::project();
+    let before = dir.read("blink.nva_prj");
+    assert!(!before.contains("heading"), "{before}");
+    let mut opened = open_project(&dir.0).unwrap();
+    let mut schematic = opened.project.schematic.clone();
+    schematic.heading = Heading {
+        title: "Motor \"driver\"".into(),
+        company: "Acme".into(),
+        revision: "B".into(),
+        date: "2026-12-27".into(),
+        notes: vec!["For the test only".into()],
+    };
+    save_schematic(&mut opened.file, &schematic).unwrap();
+    let text = dir.read("blink.nva_prj");
+    assert!(text.contains("[heading]\n"), "{text}");
+    assert_eq!(open_project(&dir.0).unwrap().project.schematic, schematic);
+
+    dir.write(
+        "blink.nva_prj",
+        &format!("{before}\n[heading]\nrevision = 2\n"),
+    );
+    let found = problems(&dir.0);
+    assert!(found[0].contains("expected a string"), "{found:?}");
+
+    dir.write("blink.nva_prj", &text);
+    schematic.heading = Heading::default();
     save_schematic(&mut opened.file, &schematic).unwrap();
     assert_eq!(dir.read("blink.nva_prj"), before);
 }

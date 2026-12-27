@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 
 use nova_core::{
-    Area, Block, Direction, FIRST_SHEET, Id, Ink, InkShape, LabelKind, NoConnect, PlacedSymbol,
-    Point, PointIndex, Shape, Sketch, Wire,
+    Area, Block, Direction, FIRST_SHEET, Frame, Id, Ink, InkShape, LabelKind, NoConnect,
+    PlacedSymbol, Point, PointIndex, Shape, Sketch, Wire,
 };
 
 use super::Ids;
@@ -111,6 +111,8 @@ pub(crate) struct NewLabel {
 pub(crate) struct Page {
     /// The name of the sheet. That of the first one can be empty.
     pub(crate) name: String,
+    /// The paper that it is on.
+    pub(crate) frame: Option<Frame>,
     pub(crate) units: Vec<Unit>,
     pub(crate) wires: Vec<(Id, Wire)>,
     pub(crate) buses: Vec<(Id, Wire)>,

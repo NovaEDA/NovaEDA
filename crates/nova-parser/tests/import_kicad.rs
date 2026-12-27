@@ -3,10 +3,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use nova_core::{
-    Align, Barred, Caption, Contour, Dimension, Drawing, FIRST_SHEET, Hatch, Ink, InkShape, Joint,
-    Keepout, LabelKind, LandKind, LandShape, Layer, Limits, Making, Measure, Net, NetClass, Part,
-    Plane, Point, Schematic, Shape, Side, Size, Sizes, Teardrops, Text, Via, check_design, erc,
-    id_in, is_inside, nets, whole,
+    Align, Barred, Caption, Contour, Dimension, Drawing, FIRST_SHEET, Frame, Hatch, Heading, Ink,
+    InkShape, Joint, Keepout, LabelKind, LandKind, LandShape, Layer, Limits, Making, Measure, Net,
+    NetClass, Part, Plane, Point, Schematic, Shape, Side, Size, Sizes, Teardrops, Text, Via,
+    check_design, erc, id_in, is_inside, nets, whole,
 };
 use nova_parser::import::{ImportedDesign, import_design, save_design};
 use nova_parser::parser::pcb_parser::serialize_pcb;
@@ -227,6 +227,48 @@ fn takes_over_what_is_drawn_on_a_sheet() {
     has(polygon(Contour::polygon(corners), true), 0);
     let notes = notes.join("\n");
     assert!(notes.contains("left out 1 picture"), "{notes}");
+}
+
+#[test]
+fn takes_over_the_paper_and_the_title_block() {
+    let dir = TempDir::new();
+    let of = |items: &str| {
+        dir.write("a.kicad_sch", &sheet(items));
+        dir.import("a.kicad_sch")
+    };
+    let paper = |text: &str| {
+        let design = of(text);
+        design.project.schematic.sheets[0].frame
+    };
+    let on = |x: f64, y: f64| {
+        let end = mm(x, y);
+        let (width, height) = (end.x, end.y);
+        Some(Frame {
+            at: Point::default(),
+            size: Size { width, height },
+        })
+    };
+    assert_eq!(paper(""), None);
+    assert_eq!(paper("(paper \"A3\")"), on(420.0, 297.0));
+    assert_eq!(paper("(paper \"A4\" portrait)"), on(210.0, 297.0));
+    assert_eq!(paper("(paper \"USLedger\")"), on(431.8, 279.4));
+    assert_eq!(paper("(paper \"C\")"), on(558.8, 431.8));
+    assert_eq!(paper("(paper \"User\" 300 200.5)"), on(300.0, 200.5));
+    for useless in ["\"User\" 3 200", "\"User\"", "\"User\" x y", "\"Napkin\""] {
+        assert_eq!(paper(&format!("(paper {useless})")), None, "{useless}");
+    }
+
+    let block = "(title_block (title \"Motor driver\") (date \"2026-12-27\") (rev \"B\")
+         (company \"Acme\") (comment 2 \"second\") (comment 1 \"first\") (comment 3 \"\"))";
+    let design = of(block);
+    let wanted = Heading {
+        title: "Motor driver".into(),
+        company: "Acme".into(),
+        revision: "B".into(),
+        date: "2026-12-27".into(),
+        notes: vec!["first".into(), "second".into()],
+    };
+    assert_eq!(design.project.schematic.heading, wanted);
 }
 
 #[test]

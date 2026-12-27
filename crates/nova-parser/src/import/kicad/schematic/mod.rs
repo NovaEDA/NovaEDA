@@ -1,5 +1,6 @@
 //! Reading `.kicad_sch` schematics, with all their sheets.
 
+mod paper;
 mod sheets;
 mod symbols;
 
@@ -7,7 +8,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use nova_core::{
-    FIRST_SHEET, Id, Ink, InkShape, NoConnect, Point, PointIndex, Project, Shape, Variant, Wire,
+    FIRST_SHEET, Heading, Id, Ink, InkShape, NoConnect, Point, PointIndex, Project, Shape, Variant,
+    Wire,
 };
 
 use self::sheets::{Inner, inner_sheet};
@@ -91,6 +93,7 @@ pub(super) fn read(
         let schematic = &mut project.schematic;
         schematic.groups = groups.finish(&mut ids, |id| schematic.sheet_of(id));
         schematic.variants = named(reader.variants);
+        schematic.heading = reader.heading;
         return Ok(reader.symbols);
     }
 
@@ -112,6 +115,7 @@ pub(super) fn read(
     let (schematic, groups) = (&mut project.schematic, reader.groups);
     schematic.groups = groups.finish(&mut ids, |id| schematic.sheet_of(id));
     schematic.variants = named(reader.variants);
+    schematic.heading = reader.heading;
     Ok(reader.symbols)
 }
 
@@ -197,6 +201,8 @@ struct Reader<'r> {
     room: Room,
     /// The names of the variants, as they were found.
     variants: Vec<String>,
+    /// What the title block of the first sheet says.
+    heading: Heading,
     /// Whether the sheet that is read is in one that is not fitted.
     is_left_out: bool,
     /// How many marks say that a net is supplied.
@@ -223,6 +229,7 @@ impl<'r> Reader<'r> {
             units: HashMap::new(),
             pages: Vec::new(),
             variants: Vec::new(),
+            heading: Heading::default(),
             is_left_out: false,
             same_nets: Vec::new(),
             symbols: HashMap::new(),
@@ -251,6 +258,7 @@ impl<'r> Reader<'r> {
         };
         if self.root.is_none() {
             self.root = Some(id_of(items).unwrap_or_default().to_string());
+            self.heading = paper::heading_of(items);
             self.read_placed(items);
         }
         Ok(items)
@@ -267,6 +275,7 @@ impl<'r> Reader<'r> {
     ) -> Result<Vec<Inner>, ParseError> {
         let root = sexpr::parse(text)?;
         let items = self.items_of(&root)?;
+        page.frame = paper::frame_of(items);
         let is_blocks = self.way == Way::Blocks;
         let library = find(items, "lib_symbols").unwrap_or_default();
         let library: HashMap<&str, &[Node]> = children(library, "symbol")

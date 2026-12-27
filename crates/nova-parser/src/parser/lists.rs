@@ -1,20 +1,56 @@
-//! What a project file lists of its schematic: sheets, variants, simulations and
-//! the columns of the bill of materials.
+//! What a project file lists of its schematic: sheets, variants, simulations,
+//! the columns of the bill of materials and the title block.
 
-use nova_core::{Analysis, BomColumn, BomLayout, Schematic, Simulation, Source, Variant};
+use nova_core::{Analysis, BomColumn, BomLayout, Heading, Schematic, Simulation, Source, Variant};
 
 use crate::parser::prj_parser::{
-    ProjectAnalysis, ProjectBom, ProjectBomColumn, ProjectDocuments, ProjectManifest,
-    ProjectSimulation, ProjectSource, ProjectVariant, SourceKind,
+    ProjectAnalysis, ProjectBom, ProjectBomColumn, ProjectDocuments, ProjectHeading,
+    ProjectManifest, ProjectSimulation, ProjectSource, ProjectVariant, SourceKind,
 };
 use crate::parser::project::{plain_path, sheet_files};
 
-/// Gives a schematic what its project file lists: the variants, the simulations
-/// and how the bill of materials is laid out.
+/// Gives a schematic what its project file lists: the variants, the simulations,
+/// how the bill of materials is laid out and the title block.
 pub fn take_lists(schematic: &mut Schematic, manifest: &ProjectManifest) {
     schematic.variants = listed_variants(manifest);
     schematic.simulations = manifest.simulations.iter().map(simulation_of).collect();
     schematic.bom = manifest.bom.as_ref().map_or_default(layout_of);
+    schematic.heading = heading_of(&manifest.heading);
+}
+
+fn heading_of(listed: &ProjectHeading) -> Heading {
+    let ProjectHeading {
+        title,
+        company,
+        revision,
+        date,
+        notes,
+    } = listed.clone();
+    Heading {
+        title,
+        company,
+        revision,
+        date,
+        notes,
+    }
+}
+
+/// The opposite of [`heading_of`].
+fn listed_heading(heading: &Heading) -> ProjectHeading {
+    let Heading {
+        title,
+        company,
+        revision,
+        date,
+        notes,
+    } = heading.clone();
+    ProjectHeading {
+        title,
+        company,
+        revision,
+        date,
+        notes,
+    }
 }
 
 fn layout_of(listed: &ProjectBom) -> BomLayout {
@@ -121,9 +157,9 @@ fn listed_simulation(simulation: &Simulation) -> ProjectSimulation {
     }
 }
 
-/// Lists the sheets, the variants, the simulations and the bill of materials of
-/// a schematic in what a project file says. Sheets that were listed keep their spelling, and the file
-/// of the first one stays the same.
+/// Lists the sheets, the variants, the simulations, the bill of materials and the
+/// title block of a schematic in what a project file says. Sheets that were
+/// listed keep their spelling, and the file of the first one stays the same.
 ///
 /// Returns whether that changed something.
 ///
@@ -166,6 +202,9 @@ pub fn list_schematic(manifest: &mut ProjectManifest, schematic: &Schematic) -> 
         is_other = true;
         manifest.bom = listed_layout(&schematic.bom);
     }
+    let heading = listed_heading(&schematic.heading);
+    is_other |= heading != manifest.heading;
+    manifest.heading = heading;
     if listed_variants(manifest) != schematic.variants {
         is_other = true;
         let variants = schematic.variants.iter().map(|variant| ProjectVariant {

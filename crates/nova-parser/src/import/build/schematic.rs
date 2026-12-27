@@ -138,12 +138,16 @@ pub(super) fn lay_out(
     let sheets: Vec<Sheet> = (pages.iter_mut().skip(1))
         .map(|page| {
             let file = Sheet::free_file(&page.name, |file| !files.insert(file.to_lowercase()));
-            Sheet::new(std::mem::take(&mut page.name), file)
+            Sheet {
+                frame: page.frame,
+                ..Sheet::new(std::mem::take(&mut page.name), file)
+            }
         })
         .collect();
     let mut schematic = Schematic::default();
     if let (Some(first), Some(page)) = (schematic.sheets.first_mut(), pages.first_mut()) {
         first.name = std::mem::take(&mut page.name);
+        first.frame = page.frame;
     }
     schematic.sheets.extend(sheets);
 
