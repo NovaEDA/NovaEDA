@@ -18,7 +18,7 @@ mod update;
 use std::collections::BTreeSet;
 
 use eframe::egui;
-use nova_core::{Id, Layer, Point, Project, left_out_parts};
+use nova_core::{Area, Id, Layer, Point, Project, left_out_parts};
 use nova_layout::{BoardEditor, BoardItem, DrawnAs, FanOut, Fault, Step, copy_layout};
 
 use crate::app::{Action, NovaApp, Window};
@@ -126,6 +126,34 @@ impl NovaApp {
         if let Err(error) = page.act(&mut document.editor, act) {
             self.here.message = error;
         }
+    }
+
+    /// The middle of what is in sight of the board.
+    pub(crate) fn board_middle(&self) -> Point {
+        (self.board.as_ref()).map_or(Point::default(), |page| page.view.middle())
+    }
+
+    /// Makes a step on the board, and shows what is selected after it.
+    ///
+    /// # Errors
+    ///
+    /// The error says why the design cannot be changed like this.
+    pub(crate) fn place_on_board(
+        &mut self,
+        place: impl FnOnce(&mut BoardEditor, &Project) -> Option<Step>,
+    ) -> Result<(), String> {
+        let (Some(document), Some(page)) = (&mut self.document, &mut self.board) else {
+            return Ok(());
+        };
+        page.act(&mut document.editor, |board, project| {
+            Ok(place(board, project))
+        })?;
+        let scene = page.editor.scene();
+        let areas = page.editor.selection().iter();
+        let areas = areas.filter_map(|item| scene.area_of(*item));
+        let around = Area::around(areas.flat_map(|area| [area.from, area.to]));
+        page.view.bring(around);
+        Ok(())
     }
 
     /// Works on another layer of the board. A route that is begun goes on

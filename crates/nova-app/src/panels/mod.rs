@@ -1,5 +1,6 @@
 //! The menus, buttons and panels around the sheet.
 
+mod artwork;
 mod blocks;
 mod bom;
 mod context;
@@ -23,10 +24,11 @@ mod target;
 mod units;
 mod variants;
 
+pub(crate) use artwork::Bringing;
 pub(crate) use blocks::{BlockAsked, NewBlock};
 pub(crate) use bom::Billing;
 pub(crate) use context::menu_point;
-pub(crate) use form::{Reader, Rows, Values, choose_grid, read_length};
+pub(crate) use form::{Reader, Rows, Values, choose_grid, pick, read_length};
 pub(crate) use heading::Papering;
 pub(crate) use inspector::{Edited, NetPins, arrow_button, text_field};
 pub(crate) use leads::Leading;

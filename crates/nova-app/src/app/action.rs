@@ -38,6 +38,8 @@ pub(crate) enum Action {
     Fabricate,
     /// Asks what is shown of the board on paper.
     Print,
+    /// Asks for a drawing of another program, to place it.
+    BringIn,
     /// Asks how the board is written as a solid body.
     Shape,
     /// Looks at Gerber files.
@@ -467,6 +469,7 @@ impl NovaApp {
             | Action::Export(_)
             | Action::Fabricate
             | Action::Print
+            | Action::BringIn
             | Action::Shape
             | Action::OpenPlots
             | Action::OpenPlotFolder => {}
@@ -613,6 +616,14 @@ impl NovaApp {
             }
             Action::Fabricate => self.ask_to_fabricate(),
             Action::Print => self.ask_to_print(),
+            Action::BringIn => {
+                let words = &texts.artwork;
+                let title = words.ask.trim_end_matches('…');
+                let dialog = ask(title).add_filter(&words.files, &["dxf", "svg"]);
+                if let Some(file) = dialog.pick_file() {
+                    self.bring_in(&file);
+                }
+            }
             Action::Shape => self.ask_for_body(),
             Action::OpenPlots => {
                 if let Some(files) = ask(&texts.plots.title).pick_files() {

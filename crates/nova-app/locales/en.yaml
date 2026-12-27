@@ -116,6 +116,31 @@ heading:
   notes: Notes
   each_line: One in each line
 
+# A drawing of a CAD or a drawing program that is put on a board or a sheet.
+artwork:
+  ask: Place a drawing (DXF, SVG)…
+  files: Drawings
+  placing: "Place {name}"
+  becomes: As
+  front_print: Print on the front
+  back_print: Print on the back
+  front_copper: Copper on the front
+  back_copper: Copper on the back
+  note: Note
+  outline: Outline of the board
+  takes_place: It takes the place of the outline and of what is cut out of the board.
+  width: Width
+  size: "{width} mm x {height} mm"
+  pen: Width of lines
+  spot: Where
+  in_sight: In the middle of the view
+  as_in_file: Where it is in its file
+  top_left_at: Top left at
+  fill: Fill what lines go around
+  layers: Layers
+  no_size: the width has to be more than zero
+  place: Place
+
 # A block shows a sheet inside of another one.
 block:
   new: New block…

@@ -62,6 +62,11 @@ texts! {
         ask, paper, no_paper, own_size, width, height, upright, for_all, title, company, revision, date, notes,
         each_line,
     }
+    artwork: ArtworkTexts {
+        ask, files, placing, becomes, front_print, back_print, front_copper, back_copper, note,
+        outline, takes_place, width, size, pen, spot, in_sight, as_in_file, top_left_at, fill,
+        layers, no_size, place,
+    }
     block: BlockTexts {
         new, rename, sheet, new_sheet, draw, go_in, go_out, update, pins, up, down, across, no_sheet,
     }

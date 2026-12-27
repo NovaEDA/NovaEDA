@@ -139,6 +139,7 @@ deeds! {
     ListBom: Design, DESIGN, [];
     Fabricate: Design, DESIGN, [];
     Print: Design, &[Place::Board], [];
+    BringIn: Design, DESIGN, [];
     Shape: Design, &[Place::Board], [];
 
     Undo: Edit, EVERYWHERE, ["Ctrl+Z"];
@@ -245,6 +246,7 @@ impl Deed {
             Action::ListBom => Deed::ListBom,
             Action::Fabricate => Deed::Fabricate,
             Action::Print => Deed::Print,
+            Action::BringIn => Deed::BringIn,
             Action::Shape => Deed::Shape,
             Action::Undo => Deed::Undo,
             Action::Redo => Deed::Redo,
@@ -303,6 +305,7 @@ impl Deed {
             Deed::ListBom => &texts.bom.ask,
             Deed::Fabricate => &texts.fab.ask,
             Deed::Print => &texts.paper.ask,
+            Deed::BringIn => &texts.artwork.ask,
             Deed::Shape => &texts.body.ask,
             Deed::Undo => &menu.undo,
             Deed::Redo => &menu.redo,
@@ -638,6 +641,7 @@ impl NovaApp {
             Deed::ListBom => Action::ListBom,
             Deed::Fabricate => Action::Fabricate,
             Deed::Print => Action::Print,
+            Deed::BringIn => Action::BringIn,
             Deed::Shape => Action::Shape,
             Deed::Undo => Action::Undo,
             Deed::Redo => Action::Redo,

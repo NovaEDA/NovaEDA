@@ -235,6 +235,27 @@ fn choose(ui: &mut egui::Ui, title: &str, names: &[String], chosen: &mut usize) 
     Edited::at_once(*chosen != before)
 }
 
+/// A list to choose one of. `title` is the label that says what it is.
+pub(crate) fn pick<'t, T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    title: egui::Id,
+    width: f32,
+    value: &mut T,
+    choices: &[T],
+    name: impl Fn(T) -> &'t str,
+) {
+    ComboBox::from_id_salt(title)
+        .width(width)
+        .selected_text(name(*value))
+        .show_ui(ui, |ui| {
+            for choice in choices {
+                ui.selectable_value(value, *choice, name(*choice));
+            }
+        })
+        .response
+        .labelled_by(title);
+}
+
 /// A list of grids. Returns the one that was chosen.
 pub(crate) fn choose_grid(ui: &mut egui::Ui, title: &str, present: i64) -> Option<i64> {
     // With a space before the unit, for reading.

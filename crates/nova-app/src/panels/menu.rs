@@ -89,6 +89,9 @@ impl NovaApp {
             self.entry(ui, actions, save_as, Action::SaveAs);
             self.entry(ui, actions, close, Action::ClosePage);
         }
+        if seen.can_edit() && (seen.on_sheet || seen.on_board) {
+            self.entry(ui, actions, &self.texts.artwork.ask, Action::BringIn);
+        }
         if seen.can_edit() && seen.on_sheet {
             let export = Action::Export;
             self.entry(ui, actions, &texts.export_svg, export(Export::Svg));
