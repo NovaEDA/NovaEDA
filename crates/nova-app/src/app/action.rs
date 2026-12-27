@@ -40,6 +40,10 @@ pub(crate) enum Action {
     Print,
     /// Asks for a drawing of another program, to place it.
     BringIn,
+    /// Asks for another project, to add it to this one.
+    AddProject,
+    /// Asks where to save what is selected as a project.
+    SaveSelected,
     /// Asks how the board is written as a solid body.
     Shape,
     /// Looks at Gerber files.
@@ -470,6 +474,8 @@ impl NovaApp {
             | Action::Fabricate
             | Action::Print
             | Action::BringIn
+            | Action::AddProject
+            | Action::SaveSelected
             | Action::Shape
             | Action::OpenPlots
             | Action::OpenPlotFolder => {}
@@ -622,6 +628,21 @@ impl NovaApp {
                 let dialog = ask(title).add_filter(&words.files, &["dxf", "svg"]);
                 if let Some(file) = dialog.pick_file() {
                     self.bring_in(&file);
+                }
+            }
+            Action::AddProject => {
+                let title = texts.pieces.ask.trim_end_matches('…');
+                let dialog = ask(title).add_filter(&files.project, &["nva_prj"]);
+                if let Some(file) = dialog.pick_file() {
+                    self.add_project(&file);
+                }
+            }
+            Action::SaveSelected => {
+                let words = &texts.pieces;
+                let title = words.save.trim_end_matches('…');
+                let dialog = ask(title).set_file_name(&words.part);
+                if let Some(folder) = dialog.save_file() {
+                    self.save_selected(&folder);
                 }
             }
             Action::Shape => self.ask_for_body(),

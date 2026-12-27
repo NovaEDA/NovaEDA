@@ -28,8 +28,8 @@ use crate::chooser::{Choice, Chooser};
 use crate::details::Details;
 use crate::footprint::Making;
 use crate::panels::{
-    Billing, Bringing, Changing, Classing, Leading, Listing, Naming, NetPins, NewBlock, Papering,
-    Part, PartTable, Problems, Repeat, Target, Values,
+    Adding, Billing, Bringing, Changing, Classing, Leading, Listing, Naming, NetPins, NewBlock,
+    Papering, Part, PartTable, Problems, Repeat, Target, Values,
 };
 use crate::scene::Graphics;
 use crate::settings::Settings;
@@ -69,6 +69,8 @@ pub(crate) enum Dialog {
     Heading(Box<Papering>),
     /// A drawing of another program that is to be placed.
     Artwork(Box<Bringing>),
+    /// Another project that is to be added to this one.
+    Piece(Box<Adding>),
     /// What a new block shows.
     Block(NewBlock),
     /// The pins of a symbol.

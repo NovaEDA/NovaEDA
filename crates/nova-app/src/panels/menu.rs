@@ -93,6 +93,14 @@ impl NovaApp {
             self.entry(ui, actions, &self.texts.artwork.ask, Action::BringIn);
         }
         if seen.can_edit() && seen.on_sheet {
+            let pieces = &self.texts.pieces;
+            self.entry(ui, actions, &pieces.ask, Action::AddProject);
+            if self
+                .editor()
+                .is_some_and(|editor| !editor.selection().is_empty())
+            {
+                self.entry(ui, actions, &pieces.save, Action::SaveSelected);
+            }
             let export = Action::Export;
             self.entry(ui, actions, &texts.export_svg, export(Export::Svg));
             self.entry(ui, actions, &texts.export_pdf, export(Export::Pdf));

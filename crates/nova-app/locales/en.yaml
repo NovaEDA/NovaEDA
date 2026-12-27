@@ -141,6 +141,25 @@ artwork:
   no_size: the width has to be more than zero
   place: Place
 
+# Another project that is put into this one, and a part that is made one.
+pieces:
+  ask: Add another project…
+  adding: "Add {name}"
+  amount: "Parts: {parts}, sheets: {sheets}"
+  name: Name
+  sheets: Its first sheet
+  as_block: Becomes a sheet that a block shows
+  on_sheet: Goes on the shown sheet
+  block_hint: Its ports are the pins of the block. Supplies and global labels are joined by their names.
+  sheet_hint: Labels are joined with those of the same name that are on the sheet.
+  with_board: Put what is on its board beside this one
+  others: "These are something else in this project, which is used:"
+  add: Add
+  added: "Added {name}"
+  added_with_board: "Added {name}. What is on its board is beside this one"
+  save: Save the selection as a project…
+  part: Part
+
 # A block shows a sheet inside of another one.
 block:
   new: New block…

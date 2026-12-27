@@ -67,6 +67,10 @@ texts! {
         outline, takes_place, width, size, pen, spot, in_sight, as_in_file, top_left_at, fill,
         layers, no_size, place,
     }
+    pieces: PieceTexts {
+        ask, adding, amount, name, sheets, as_block, on_sheet, block_hint, sheet_hint, with_board,
+        others, add, added, added_with_board, save, part,
+    }
     block: BlockTexts {
         new, rename, sheet, new_sheet, draw, go_in, go_out, update, pins, up, down, across, no_sheet,
     }

@@ -140,6 +140,8 @@ deeds! {
     Fabricate: Design, DESIGN, [];
     Print: Design, &[Place::Board], [];
     BringIn: Design, DESIGN, [];
+    AddProject: Design, &[Place::Sheet], [];
+    SaveSelected: Design, &[Place::Sheet], [];
     Shape: Design, &[Place::Board], [];
 
     Undo: Edit, EVERYWHERE, ["Ctrl+Z"];
@@ -247,6 +249,8 @@ impl Deed {
             Action::Fabricate => Deed::Fabricate,
             Action::Print => Deed::Print,
             Action::BringIn => Deed::BringIn,
+            Action::AddProject => Deed::AddProject,
+            Action::SaveSelected => Deed::SaveSelected,
             Action::Shape => Deed::Shape,
             Action::Undo => Deed::Undo,
             Action::Redo => Deed::Redo,
@@ -306,6 +310,8 @@ impl Deed {
             Deed::Fabricate => &texts.fab.ask,
             Deed::Print => &texts.paper.ask,
             Deed::BringIn => &texts.artwork.ask,
+            Deed::AddProject => &texts.pieces.ask,
+            Deed::SaveSelected => &texts.pieces.save,
             Deed::Shape => &texts.body.ask,
             Deed::Undo => &menu.undo,
             Deed::Redo => &menu.redo,
@@ -642,6 +648,8 @@ impl NovaApp {
             Deed::Fabricate => Action::Fabricate,
             Deed::Print => Action::Print,
             Deed::BringIn => Action::BringIn,
+            Deed::AddProject => Action::AddProject,
+            Deed::SaveSelected => Action::SaveSelected,
             Deed::Shape => Action::Shape,
             Deed::Undo => Action::Undo,
             Deed::Redo => Action::Redo,
