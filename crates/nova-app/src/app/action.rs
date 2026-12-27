@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Event, Popup, ViewportCommand, ViewportId};
 use nova_core::{Alike, Arrangement, Command, Id, LabelKind, Layer, Measure, PenKind, Point};
-use nova_layout::{DrawnAs, Film, FootprintTool, PieceId, RouteMode, Twin};
+use nova_layout::{DrawnAs, FanOut, Film, FootprintTool, PieceId, RouteMode, Twin};
 use nova_schematic::{Editor, PinStep, SymbolTool, Tool};
 
 use super::{Dialog, Export, NovaApp, Window};
@@ -193,6 +193,10 @@ pub(crate) enum Action {
     /// Selects and shows what a problem is about, which has this place among
     /// all that were found.
     ShowProblem(usize),
+    /// Leads the track that is begun to its end.
+    Complete,
+    /// Leads the pads of the selected parts out to vias.
+    FanOut(FanOut),
     /// Makes a step of this name.
     Step(&'static str, Vec<Command>),
     /// Shows or hides what is on a film of the board.
@@ -510,6 +514,8 @@ impl NovaApp {
             | Action::SetMode(_)
             | Action::Bend
             | Action::Finish
+            | Action::Complete
+            | Action::FanOut(_)
             | Action::ShowFilm(..)
             | Action::EditPins
             | Action::Repeat

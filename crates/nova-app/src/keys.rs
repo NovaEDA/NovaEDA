@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 use nova_core::{LabelKind, PenKind};
-use nova_layout::DrawnAs;
+use nova_layout::{DrawnAs, FanOut};
 use nova_schematic::Tool;
 use serde::{Deserialize, Serialize};
 
@@ -184,7 +184,9 @@ deeds! {
     Tune: Board, &[Place::Board], ["U"];
     Via: Board, &[Place::Board], ["V"];
     Bend: Board, &[Place::Board], ["Slash"];
+    Complete: Board, &[Place::Board], ["E"];
     Finish: Board, &[Place::Board], ["Enter"];
+    FanOut: Board, &[Place::Board], ["O"];
     FrontLayer: Board, &[Place::Board], ["PageUp"];
     BackLayer: Board, &[Place::Board], ["PageDown"];
     NextLayer: Board, &[Place::Board], ["Plus"];
@@ -259,6 +261,8 @@ impl Deed {
             Action::ZoomToFit => Deed::Fit,
             Action::Annotate => Deed::Number,
             Action::LeadOut => Deed::LeadOut,
+            Action::Complete => Deed::Complete,
+            Action::FanOut(FanOut::Open) => Deed::FanOut,
             Action::NewSheet => Deed::NewSheet,
             Action::NewBlock => Deed::Block,
             Action::GoIn => Deed::GoIn,
@@ -333,6 +337,8 @@ impl Deed {
             Deed::Via => &board.add_via,
             Deed::Bend => &board.bend,
             Deed::Finish => &board.finish,
+            Deed::Complete => &board.complete,
+            Deed::FanOut => &board.fan_out,
             Deed::FrontLayer => &board.front_layer,
             Deed::BackLayer => &board.back_layer,
             Deed::NextLayer => &board.next_layer,
@@ -658,6 +664,8 @@ impl NovaApp {
             Deed::SheetBefore => Action::SheetBeside(true),
             Deed::Bend => Action::Bend,
             Deed::Finish => Action::Finish,
+            Deed::Complete => Action::Complete,
+            Deed::FanOut => Action::FanOut(FanOut::Open),
             Deed::Lock => Action::Lock,
             Deed::FrontLayer | Deed::BackLayer | Deed::NextLayer | Deed::LayerBefore => {
                 let editor = self.board_editor()?;

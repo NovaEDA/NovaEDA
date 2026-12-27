@@ -86,6 +86,7 @@ impl NovaApp {
                 ("{via}", Deed::Via),
                 ("{bend}", Deed::Bend),
                 ("{back}", Deed::Delete),
+                ("{complete}", Deed::Complete),
                 ("{end}", Deed::Finish),
                 ("{give_up}", Deed::Cancel),
             ] {

@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 
 use eframe::egui;
 use nova_core::{Id, Layer, Point, Project, left_out_parts};
-use nova_layout::{BoardEditor, BoardItem, DrawnAs, Fault, Step, copy_layout};
+use nova_layout::{BoardEditor, BoardItem, DrawnAs, FanOut, Fault, Step, copy_layout};
 
 use crate::app::{Action, NovaApp, Window};
 use crate::canvas::{Gesture, View};
@@ -39,6 +39,9 @@ use rules::Counting;
 pub(crate) use setup::{SetUp, Setup};
 pub(crate) use tools::{ToolKind, modes};
 pub(crate) use update::{Updated, Updating};
+
+/// How many pads are named that something could not be done with.
+const NAMED: usize = 5;
 
 /// The board as it is shown. It stays as it is while its window is closed.
 #[derive(Debug)]
@@ -138,6 +141,40 @@ impl NovaApp {
         });
     }
 
+    /// Leads the track that is begun to its end, or one from what the pointer
+    /// is on.
+    fn complete_track(&mut self) {
+        let Some(page) = &self.board else {
+            return;
+        };
+        let Some(at) = page.editor.led_to().or(self.here.cursor) else {
+            return;
+        };
+        let reach = page.view.reach();
+        self.act_on_board(|board, project| board.complete(project, at, reach));
+    }
+
+    /// Leads the pads of the selected parts out to vias, and says which of them
+    /// have no room for one.
+    fn fan_out(&mut self, which: FanOut) {
+        let (mut left, mut is_done) = (Vec::new(), false);
+        self.change_board(|board, project| {
+            let fanned = board.fan_out(project, which);
+            (left, is_done) = (fanned.left, fanned.step.is_some());
+            fanned.step
+        });
+        let words = &self.texts.board;
+        if !left.is_empty() {
+            let pads = match left.len() {
+                ..=NAMED => left.join(", "),
+                count => format!("{}, … ({count})", left[..NAMED].join(", ")),
+            };
+            self.here.message = words.no_room_to_fan.replace("{pads}", &pads);
+        } else if !is_done {
+            self.here.message = words.none_to_fan.clone();
+        }
+    }
+
     /// Puts what was typed in the panel on the board. Returns whether that was
     /// possible, and says why if it was not.
     pub(crate) fn commit_board(&mut self) -> bool {
@@ -204,6 +241,8 @@ impl NovaApp {
             }),
             Action::Bend => page.editor.bend_otherwise(),
             Action::Finish => self.change_board(BoardEditor::finish),
+            Action::Complete => self.complete_track(),
+            Action::FanOut(which) => self.fan_out(*which),
             Action::Rotate | Action::Flip | Action::Delete | Action::Cut
                 if page.editor.is_all_held() =>
             {

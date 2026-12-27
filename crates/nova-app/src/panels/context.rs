@@ -135,6 +135,7 @@ impl NovaApp {
             self.arrange_menu(ui, actions);
             self.repeat_entry(ui, actions);
             if has_parts {
+                self.fan_entries(ui, actions);
                 self.entry(ui, actions, &texts.board.lock, Action::Lock);
             }
             let has_lines = selection.iter().any(|item| !is_part(item));

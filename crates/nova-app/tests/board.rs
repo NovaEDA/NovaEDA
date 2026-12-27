@@ -496,6 +496,44 @@ fn the_values_of_a_zone_are_typed() {
 }
 
 #[test]
+fn a_track_is_completed_and_pads_are_led_out() {
+    let dir = TempDir::new();
+    let mut window = board(&dir);
+    let open = |window: &Window| {
+        let editor = window.state().board_editor().unwrap();
+        editor.scene().air.len()
+    };
+    let count = |window: &Window| {
+        let board = &project(window).board;
+        (board.tracks.len(), board.vias.len())
+    };
+    // One of each net, as there is no copper in the zone yet.
+    assert_eq!((open(&window), count(&window)), (2, (1, 0)));
+    press(&mut window, Key::X);
+    click(&mut window, mm(8, 10));
+    click(&mut window, mm(8, 14));
+    press(&mut window, Key::E);
+    let (tracks, vias) = count(&window);
+    assert!(tracks > 2 && vias == 0);
+    assert_eq!(open(&window), 1);
+    // Nothing is left to do there.
+    point_at(&mut window, mm(8, 10));
+    press(&mut window, Key::E);
+    assert!(shows(&window, "All of IN is connected"));
+    press(&mut window, Key::Escape);
+
+    command(&mut window, Key::A);
+    let at = screen(&window, mm(10, 10));
+    right_click_at(&mut window, at);
+    button(&mut window, "Connect pads to zones with vias");
+    assert_eq!((open(&window), count(&window).1), (0, 2));
+    press(&mut window, Key::O);
+    assert!(shows(&window, "No pad of what is selected needs a via"));
+    command(&mut window, Key::Z);
+    assert_eq!((open(&window), count(&window).1), (1, 0));
+}
+
+#[test]
 fn the_values_of_a_text_are_typed() {
     let dir = TempDir::new();
     let mut window = board(&dir);

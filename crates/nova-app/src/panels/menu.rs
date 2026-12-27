@@ -2,6 +2,7 @@
 
 use eframe::egui;
 use nova_core::Arrangement;
+use nova_layout::FanOut;
 
 use crate::app::{Action, Export, NovaApp, Page, Window};
 
@@ -167,6 +168,9 @@ impl NovaApp {
         }
         if seen.on_board {
             self.entry(ui, actions, &self.texts.board.lock, Action::Lock);
+            self.fan_entries(ui, actions);
+            let complete = &self.texts.board.complete;
+            self.entry(ui, actions, complete, Action::Complete);
         }
         ui.separator();
         self.entry(ui, actions, &self.texts.ruler.measure, Action::Measure);
@@ -240,6 +244,18 @@ impl NovaApp {
     pub(crate) fn repeat_entry(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let repeat = format!("{}…", self.texts.repeat.title);
         self.entry(ui, actions, &repeat, Action::Repeat);
+    }
+
+    /// The ways to lead the pads of the selected parts out.
+    pub(crate) fn fan_entries(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let words = &self.texts.board;
+        let ways = [
+            (&words.fan_out, FanOut::Open),
+            (&words.fan_to_zones, FanOut::ToZones),
+        ];
+        for (name, which) in ways {
+            self.entry(ui, actions, name, Action::FanOut(which));
+        }
     }
 
     /// The ways to line up what is selected.
