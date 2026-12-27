@@ -373,6 +373,33 @@ fn files_that_would_never_end_are_refused() {
     );
     assert!(read("names.svg", &text).is_err());
 
+    // A hidden line of many corners in a block that is used in rows.
+    let corners = "0 VERTEX\n10 1\n20 1\n".repeat(1_000);
+    let text = format!(
+        "0 SECTION\n2 BLOCKS\n0 BLOCK\n2 A\n0 POLYLINE\n60 1\n{corners}0 SEQEND\n0 ENDBLK\n0 ENDSEC
+        0 SECTION\n2 ENTITIES\n0 INSERT\n2 A\n70 9999\n71 9999\n0 ENDSEC\n0 EOF"
+    );
+    let message = read("corners.dxf", &dxf(&text)).unwrap_err();
+    assert!(message.contains("too often"), "{message}");
+
+    // A long line that is hidden, and many remarks, both used often.
+    let uses = r##"<use href="#a"/>"##.repeat(5_000);
+    let long = format!(
+        r#"<path id="a" visibility="hidden" d="M0 0{}"/>"#,
+        "h1".repeat(20_000)
+    );
+    let remarks = format!(r#"<g id="a">{}</g>"#, "<!-- -->".repeat(2_000));
+    for (name, inner) in [("long.svg", long), ("remarks.svg", remarks)] {
+        let message = read(name, &svg("", &(inner + &uses))).unwrap_err();
+        assert!(message.contains("too often"), "{message}");
+    }
+
+    // A long style for many names, which is kept once.
+    let names = ".a,".repeat(100_000);
+    let style = format!("<style>{names}.b{{x:{}}}</style>", "y".repeat(1_000_000));
+    let inner = format!(r#"{style}<path class="b" d="M0 0h9v9z"/>"#);
+    assert!(read("style.svg", &svg("", &inner)).is_ok());
+
     // A group that is in itself.
     let inner = r##"<g id="a"><path d="M0 0h1"/><use href="#a"/></g>"##;
     let message = read("loop.svg", &svg("", inner)).unwrap_err();

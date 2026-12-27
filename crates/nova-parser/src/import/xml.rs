@@ -26,15 +26,38 @@ pub(super) fn parse(text: &str) -> Result<Document<'_>, String> {
 fn growth(text: &str) -> usize {
     /// How many names the reader follows inside of another one.
     const MOST_INSIDE: usize = 256;
-    let given = text.split("<!ENTITY").skip(1);
-    // Up to the next one is more than long enough.
-    let given = given.map(|given| given.split_once("]>").map_or(given, |(given, _)| given));
-    let (longest, is_nested) = given.fold((0, false), |(longest, is_nested), given| {
-        (longest.max(given.len()), is_nested || given.contains('&'))
-    });
+    let (longest, is_nested) = longest_name(text.as_bytes());
     let inside = if is_nested { MOST_INSIDE } else { 1 };
     let uses = text.bytes().filter(|byte| *byte == b'&').count();
     longest.saturating_mul(inside).saturating_mul(uses)
+}
+
+/// How long the longest text is that has a short name, and whether such a text
+/// has short names in it.
+///
+/// The text is what is between the first quote after `<!ENTITY` and the next
+/// one of its kind, whatever else is in it. All places are looked at that could
+/// give a name, even those in remarks.
+fn longest_name(text: &[u8]) -> (usize, bool) {
+    let end = text.len();
+    // From the end, so that each place knows what comes after it.
+    let (mut double, mut single, mut name) = (end, end, end);
+    let mut value = end..end;
+    let (mut longest, mut is_nested) = (0, false);
+    for (at, byte) in text.iter().enumerate().rev() {
+        match byte {
+            b'"' => value = at + 1..std::mem::replace(&mut double, at),
+            b'\'' => value = at + 1..std::mem::replace(&mut single, at),
+            b'&' => name = at,
+            b'<' if text[at..].starts_with(b"<!ENTITY") => {
+                longest = longest.max(value.len());
+                // The next `&` can be before the text, which is no matter.
+                is_nested |= name < value.end;
+            }
+            _ => {}
+        }
+    }
+    (longest, is_nested)
 }
 
 #[cfg(test)]
@@ -54,5 +77,22 @@ mod tests {
         assert!(parse(&file(&"x".repeat(100_000), 2_000)).is_err());
         // Without such names it can be as large as it is.
         assert_eq!(growth("<x>&amp;&lt;</x>"), 0);
+    }
+
+    #[test]
+    fn a_short_name_ends_only_at_its_quote() {
+        let of = |text: &str| longest_name(text.as_bytes());
+        assert_eq!(
+            of(r#"[<!ENTITY a "12]>45">]><x y="1234567890"/>"#),
+            (6, false)
+        );
+        assert_eq!(of(r#"[<!ENTITY a '12"<!ENTITY'>]>"#), (11, false));
+        assert_eq!(of(r#"[<!ENTITY a "1"><!ENTITY b "&a;&a;">]>"#), (6, true));
+        assert_eq!(of(r#"[<!ENTITY a "1">]><x>&a;</x>"#), (1, false));
+        assert_eq!(of(r#"[<!ENTITY a "never closed"#), (12, false));
+        let text = "]>".repeat(50_000);
+        let uses = "&a;".repeat(2_000);
+        let file = format!("<!DOCTYPE x [<!ENTITY a \"{text}\">]><x>{uses}</x>");
+        assert!(parse(&file).is_err());
     }
 }

@@ -1,7 +1,8 @@
 //! Drawings in the format SVG.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::f64::consts::{PI, TAU};
+use std::rc::Rc;
 
 use roxmltree::{Document, Node};
 
@@ -188,6 +189,11 @@ fn paint(color: &str) -> Option<Paint> {
     Some(if is_white { Paint::White } else { Paint::Ink })
 }
 
+/// How much it is to read a text, next to looking at one thing.
+fn effort(text: &str) -> usize {
+    1 + text.len() / 16
+}
+
 /// The settings of a style: names and values.
 fn settings(style: &str) -> impl Iterator<Item = (&str, &str)> {
     let settings = style
@@ -196,14 +202,18 @@ fn settings(style: &str) -> impl Iterator<Item = (&str, &str)> {
     settings.map(|(name, value)| (name.trim(), value.trim()))
 }
 
-/// The settings for many things at once, by what they are for: `.class`,
-/// `#name` or the kind of the thing.
+/// The settings for many things at once.
 #[derive(Debug, Default)]
-struct StyleSheet(Vec<(String, String)>);
+struct StyleSheet {
+    /// In the order in which they count.
+    rules: Vec<Rc<str>>,
+    /// Which ones are for `.class`, `#name`, the kind of a thing or `*`.
+    named: HashMap<String, Vec<usize>>,
+}
 
 impl StyleSheet {
     fn of(document: &Document) -> StyleSheet {
-        let mut rules = Vec::new();
+        let mut rules: Vec<(String, Rc<str>)> = Vec::new();
         let nodes = document.descendants();
         let sheets = nodes.filter(|node| node.tag_name().name() == "style");
         for sheet in sheets {
@@ -213,8 +223,9 @@ impl StyleSheet {
                 let Some((names, settings)) = rule.split_once('{') else {
                     continue;
                 };
+                let settings: Rc<str> = settings.into();
                 let names = names.split(',').map(|name| name.trim().to_string());
-                rules.extend(names.map(|name| (name, settings.to_string())));
+                rules.extend(names.map(|name| (name, Rc::clone(&settings))));
             }
         }
         // Later ones win, and so do those that are for fewer things.
@@ -224,26 +235,28 @@ impl StyleSheet {
             _ => 0,
         };
         rules.sort_by_key(|(name, _)| weight(name));
-        StyleSheet(rules)
+        let mut sheet = StyleSheet::default();
+        for (name, settings) in rules {
+            sheet.named.entry(name).or_default().push(sheet.rules.len());
+            sheet.rules.push(settings);
+        }
+        sheet
     }
 
-    /// The settings for one thing.
-    fn for_node<'s>(&'s self, node: Xml<'s>) -> impl Iterator<Item = (&'s str, &'s str)> {
-        let is_for = move |name: &str| {
-            if let Some(class) = name.strip_prefix('.') {
-                let mut classes = node
-                    .attribute("class")
-                    .unwrap_or_default()
-                    .split_whitespace();
-                return classes.any(|own| own == class);
-            }
-            match name.strip_prefix('#') {
-                Some(id) => node.attribute("id") == Some(id),
-                None => name == "*" || node.tag_name().name() == name,
-            }
-        };
-        let rules = self.0.iter().filter(move |(name, _)| is_for(name));
-        rules.flat_map(|(_, rule)| settings(rule))
+    /// The rules for one thing.
+    fn for_node(&self, node: Xml) -> Vec<&str> {
+        if self.rules.is_empty() {
+            return Vec::new();
+        }
+        let classes = node.attribute("class").unwrap_or_default();
+        let classes: BTreeSet<&str> = classes.split_whitespace().collect();
+        let mut names = vec!["*".to_string(), node.tag_name().name().to_string()];
+        names.extend(classes.iter().map(|class| format!(".{class}")));
+        names.extend(node.attribute("id").map(|id| format!("#{id}")));
+        let rules = names.iter().filter_map(|name| self.named.get(name));
+        let mut rules: Vec<usize> = rules.flatten().copied().collect();
+        rules.sort_unstable();
+        rules.into_iter().map(|rule| &*self.rules[rule]).collect()
     }
 }
 
@@ -271,9 +284,11 @@ impl<'a> Reader<'a> {
         look: &Look,
         depth: usize,
     ) -> Result<(), String> {
-        let children = node.children().filter(Node::is_element);
-        for child in children {
-            self.add(child, place, look, depth + 1)?;
+        for child in node.children() {
+            self.drawing.visit(1)?;
+            if child.is_element() {
+                self.add(child, place, look, depth + 1)?;
+            }
         }
         Ok(())
     }
@@ -288,14 +303,17 @@ impl<'a> Reader<'a> {
         if depth > DEEPEST {
             return Err("its groups are too deep in each other".into());
         }
-        // Each setting of the sheet is looked at.
-        self.drawing.visit(1 + self.sheet.0.len() / 16)?;
+        let rules = self.sheet.for_node(node);
+        let texts = node.attributes().map(|one| one.value());
+        let texts = texts.chain(rules.iter().copied());
+        self.drawing.visit(texts.map(effort).sum())?;
         let mut look = look.clone();
         let mut is_shown = true;
         let attributes = node.attributes().filter(|one| one.namespace().is_none());
         let attributes = attributes.map(|one| (one.name(), one.value()));
+        let rules = rules.into_iter().flat_map(settings);
         let own = settings(node.attribute("style").unwrap_or_default());
-        for (name, value) in attributes.chain(self.sheet.for_node(node)).chain(own) {
+        for (name, value) in attributes.chain(rules).chain(own) {
             match name {
                 "display" => is_shown &= value.trim() != "none",
                 "opacity" => is_shown &= !is_clear(value),

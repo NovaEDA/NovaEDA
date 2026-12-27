@@ -230,6 +230,8 @@ impl<'t> Reader<'_, 't> {
                 let rest = entities.as_slice();
                 let own = rest.iter().take_while(|next| next.kind == "VERTEX");
                 corners.extend(own);
+                let sizes = corners.iter().map(|corner| 1 + corner.pairs.len() / 16);
+                self.drawing.visit(sizes.sum())?;
                 entities = rest[corners.len()..].iter();
             }
             let own = entity.text(8).unwrap_or("0");
