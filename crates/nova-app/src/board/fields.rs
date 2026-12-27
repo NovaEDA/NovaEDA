@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use nova_core::{
-    Barred, Board, Caption, Command, Dimension, Drawing, Hole, Joint, Keepout, Layer, Measure,
-    Object, Part, Plane, Project, Side, Size, Track, Via, Zone,
+    Barred, Board, Caption, Command, Dimension, Drawing, Hatch, Hole, Joint, Keepout, Layer,
+    Measure, Object, Part, Plane, Project, Side, Size, Track, Via, Zone,
 };
 use nova_layout::{BoardEditor, BoardItem, Step, caption_of};
 use nova_parser::parser::pcb_parser::serialize_pcb;
@@ -21,6 +21,10 @@ const PRINTED: [Plane; 3] = [Plane::Ink(Side::Top), Plane::Ink(Side::Bottom), Pl
 
 /// The bridges that lead to a pad if nothing else is said.
 const SPOKE: i64 = 250_000;
+
+/// The lines that a zone is filled with are at least that wide if nothing else
+/// is said.
+const LINE: i64 = 250_000;
 
 /// What the panel calls a layer of copper.
 pub(super) fn layer_name(layer: Layer, texts: &BoardTexts) -> String {
@@ -245,6 +249,12 @@ fn rows_of_zone(rows: &mut Rows, zone: &Zone, board: &Board, texts: &Texts) {
         rows.length(&words.spoke, spoke);
     }
     rows.text(&words.rank, zone.rank.to_string());
+    rows.flag(&words.hatched, zone.hatch.is_some());
+    if let Some(hatch) = zone.hatch {
+        rows.length(&words.line_width, hatch.width);
+        rows.length(&words.line_gap, hatch.gap);
+        rows.angle(&words.line_turn, hatch.turn);
+    }
     rows.corners(&zone.contour);
 }
 
@@ -453,6 +463,19 @@ fn read_zone(
         other => other,
     };
     let rank = form.text().to_string();
+    let is_hatched = form.flag();
+    let hatch = match known.hatch {
+        Some(_) => Hatch {
+            width: form.size()?,
+            gap: form.size()?,
+            turn: form.angle()?,
+        },
+        None => Hatch {
+            width: width.max(LINE),
+            gap: 2 * width.max(LINE),
+            turn: 45_000,
+        },
+    };
     let no_rank = || texts.board.no_rank.replace("{text}", &rank);
     Ok(Zone {
         net,
@@ -461,6 +484,7 @@ fn read_zone(
         width,
         joint,
         rank: rank.parse().map_err(|_| no_rank())?,
+        hatch: is_hatched.then_some(hatch),
         contour: form.corners(&known.contour)?,
     })
 }

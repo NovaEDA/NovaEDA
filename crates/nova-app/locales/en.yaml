@@ -774,6 +774,11 @@ board:
   spoke: Bridge width
   # Which of two zones comes first where they overlap.
   rank: Priority
+  # Lines that go across one another, instead of copper all over.
+  hatched: Filled with lines
+  line_width: Line width
+  line_gap: Gap between lines
+  line_turn: Angle of lines
   no_tracks: No tracks
   no_vias: No vias
   no_pads: No pads

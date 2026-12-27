@@ -483,6 +483,12 @@ fn the_values_of_a_zone_are_typed() {
     press(&mut window, Key::Enter);
     let joint = zone(&window).joint;
     assert!(matches!(joint, Joint::Thermal { spoke: 300_000, .. }));
+    button(&mut window, "Filled with lines");
+    assert!(zone(&window).hatch.is_some());
+    retype(&mut window, "Gap between lines", "0.8");
+    press(&mut window, Key::Enter);
+    let hatch = zone(&window).hatch.unwrap();
+    assert_eq!((hatch.gap, hatch.turn), (800_000, 45_000));
     // It has to be on a layer.
     button(&mut window, "Layer Top");
     button(&mut window, "Layer Bottom");

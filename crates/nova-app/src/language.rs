@@ -132,6 +132,7 @@ texts! {
         ink_top, ink_bottom, courtyard_top, courtyard_bottom, note, edge, air, outline, reference,
         part, track, via, zone, keepout, area, bars_nothing, cut, many, side, layer, on_layer, from_layer, to_layer,
         print_reference, clearance, least_width, pads, solid, thermal, apart, gap, spoke, rank,
+        hatched, line_width, line_gap, line_turn,
         no_tracks, no_vias, no_pads, no_fill, no_parts, no_layer, same_layer, wide_hole, no_rank,
         lock, copy_layout, copy_layout_to, all_others, locked, held, all_held, route, route_pair, match_length, add_via, add_hole, dimension, measure_as, measures, level, upright,
         direct, radius, diameter, printed, away, letters, draw_as, print, a_note, track_width, by_rules, in_its_way, stop, go_around, push_aside, route_keys,
