@@ -5,7 +5,7 @@ use nova_parser::parser::fp_parser::parse_fp;
 use nova_parser::parser::mod_parser::parse_mod;
 use nova_parser::parser::prj_parser::create_prj;
 use nova_parser::parser::project::open_project;
-use nova_parser::parser::shelf::{Shelf, folder_near};
+use nova_parser::parser::shelf::{Shelf, folder_near, loaded_folder, loads_folder, use_loaded};
 use nova_parser::parser::sym_parser::parse_sym;
 use uuid::Uuid;
 
@@ -283,4 +283,23 @@ fn nothing_is_written_outside_of_a_project() {
         assert!(error.contains("outside of the project"), "{error}");
     }
     assert!(!dir.0.join("elsewhere").exists());
+}
+
+#[test]
+fn the_library_that_was_loaded_last_is_used() {
+    let dir = TempDir::new();
+    let data = dir.0.join("data");
+    assert_eq!(loaded_folder(&data), None);
+    for name in ["parts-1", "parts-2"] {
+        let folder = loads_folder(&data).join(name).join("std");
+        fs::create_dir_all(&folder).unwrap();
+        use_loaded(&data, name).unwrap();
+        assert_eq!(loaded_folder(&data), Some(folder));
+    }
+
+    // Nothing else is taken for it.
+    for name in ["parts-3", "../data/library/parts-1", "..", ""] {
+        use_loaded(&data, name).unwrap();
+        assert_eq!(loaded_folder(&data), None, "{name}");
+    }
 }

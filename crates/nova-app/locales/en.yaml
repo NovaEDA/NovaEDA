@@ -71,6 +71,23 @@ welcome:
   layers: "Copper layers: {count}"
   size: "{width} × {height} mm"
 
+# The parts that every project can take, in the window to start from.
+library:
+  ask: Parts library…
+  title: Parts library
+  offer: "More than 37,000 parts with their footprints and 3D models, for all of your projects. They are downloaded from github.com (about 35 MB) and take 4 GB on this computer."
+  load: Download
+  later: Not now
+  asking: Looking for the newest one…
+  loading: Downloading…
+  unpacking: Unpacking…
+  failed: The parts library could not be downloaded
+  again: Try again
+  here: "Version {version} is on this computer."
+  newest: "It is the newest one."
+  look: Look for a newer one
+  hide: Hide
+
 # The column left of the sheet.
 tools:
   select: Select

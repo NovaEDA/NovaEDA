@@ -54,6 +54,9 @@ texts! {
     welcome: Welcome {
         new, open, import, recent, none, hint, not_saved, sheets, symbols, parts, layers, size,
     }
+    library: LibraryTexts {
+        ask, title, offer, load, later, asking, loading, unpacking, failed, again, here, newest, look, hide,
+    }
     tools: Tools { select, symbol, wire, label, global_label, power, ground, port, no_connect, bus, block, highlight }
     sheet: Sheet {
         name, new, rename, delete, move_left, move_right, next, before, move_to, deleted,

@@ -19,7 +19,10 @@ pub(crate) fn run(names: &[String]) -> Result<Outcome, String> {
         .map_err(|error| format!("{}: {error}", lock.display()))?
         .ok_or("the project is open in another program")?;
     let folder = standard_folder().ok_or_else(|| {
-        format!("there is no standard library; {FOLDER_VARIABLE} can name its folder")
+        format!(
+            "there is no standard library; the editor can load it, or {FOLDER_VARIABLE} can name \
+             its folder"
+        )
     })?;
     let shelf = Shelf::open(folder);
 

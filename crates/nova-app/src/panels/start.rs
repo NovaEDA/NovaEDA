@@ -26,6 +26,7 @@ const CARD_WORDS: f32 = 44.0;
 impl NovaApp {
     pub(super) fn start_panels(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         egui::Panel::bottom("status").show(ui, |ui| self.status(ui));
+        self.library_panel(ui);
         egui::Panel::left("projects")
             .default_size(270.0)
             .resizable(false)

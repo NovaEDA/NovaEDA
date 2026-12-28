@@ -133,6 +133,9 @@ impl NovaApp {
         let settings = &self.texts.settings;
         self.entry(ui, actions, &settings.ask, Action::Settings);
         self.entry(ui, actions, &settings.ask_keys, Action::ListKeys);
+        if self.supply.is_some() {
+            self.entry(ui, actions, &self.texts.library.ask, Action::ShowLibrary);
+        }
         ui.separator();
         if seen.has_design {
             self.entry(ui, actions, &texts.close, Action::CloseProject);

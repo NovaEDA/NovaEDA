@@ -173,8 +173,8 @@ pub(crate) enum Command {
     /// folders are read too, to any depth.
     ///
     /// The standard library, from which every project can take parts, is the
-    /// folder `library/std` that comes with the program, or the one that
-    /// the variable NOVA_LIBRARY names.
+    /// folder `library/std` that comes with the program, the one that the
+    /// editor has loaded, or the one that the variable NOVA_LIBRARY names.
     #[command(subcommand)]
     Lib(LibCommand),
 }
